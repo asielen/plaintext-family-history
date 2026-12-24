@@ -37,7 +37,7 @@ Intake for legacy notes. The archive has a home for every kind of research paper
    - **A search already run**, including one that found nothing, is a *research-log* entry in `notes/research-log.md`, the archive's one search log (SPEC §17c).
    - **Everything else** (strategy, musings about several people, draft write-ups) goes to `notes/research/`.
 
-   Resolve every name against the index (`fha find "Margaret Cole"`) so refs pin to IDs. An ambiguous name gets a short candidate list for the human. A name with no match stays a plain name: this skill never mints person stubs (that happens at process time, when there is evidence to hang on them).
+   Resolve all the names of the pile with one `fha brief --who "Margaret Cole" "Thomas Hartley"` so refs pin to IDs. Its "Open" lines show the questions already written about them. An ambiguous name gets a short candidate list for the human. A name with no match stays a plain name: this skill never mints person stubs (that happens at process time, when there is evidence to hang on them).
 
 4. **Capture the ruling.** Present the numbered plan and take one reply: "file 1–6 as proposed; 7 is a question about Margaret, not a guess; skip 9." Repeat back anything he changed, then write. Ask at most one plain question per ambiguous chunk. A chunk that fits nowhere cleanly is proposed for `notes/research/`, so nothing is dropped and the session doesn't stall.
 
@@ -59,7 +59,7 @@ Intake for legacy notes. The archive has a home for every kind of research paper
 
 6. **Leave a resume marker if the session ends mid-pile, outside the original.** Write the dated resume state to a separate place; never append it to the named pile. Scraps mode: a `{stem}.import.md` sidecar note beside the pile, or a scratch note under `notes/research/`, carrying the marker `<!-- import-notes 2026-07-22: chunks 1-9 filed; "London letters" section onward not yet -->`. Keep mode: the coverage note lives in the source record once it exists (`fha source note <s-id> --text "…"`), following `process-source`'s own rule for long documents. Either way the original file stays byte-for-byte as the human handed it over.
 
-7. **Close out.** `fha index --changed` (the notes were written straight into files, which no command indexed), then `fha normalize-links --dry-run` (this skill writes a lot, and the tidy pass catches a bracket slip), then `fha lint`. Tell him where everything landed in plain words ("two questions on Margaret's sheet, a guess about Thomas written beside its question, and Aunt Mary's memories are in the inbox ready to process") and name the next step, usually `process-source` on the new inbox items. Only now, and only on his explicit say-so, is a fully filed scraps file deleted.
+7. **Close out.** `fha index --changed` (the notes were written straight into files, which no command indexed), then `fha normalize-links --dry-run` (this skill writes a lot, and the tidy pass catches a bracket slip), then `fha lint --changed` (plain `fha lint` without Git). Tell him where everything landed in plain words ("two questions on Margaret's sheet, a guess about Thomas written beside its question, and Aunt Mary's memories are in the inbox ready to process") and name the next step, usually `process-source` on the new inbox items. Only now, and only on his explicit say-so, is a fully filed scraps file deleted.
 
 ## Guardrails
 

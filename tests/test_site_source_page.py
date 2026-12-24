@@ -1995,15 +1995,17 @@ class PeopleNotInTheTreeTests(_SourcePage):
         return named[:named.index('</ul>')]
 
     def test_a_name_the_record_gives_is_listed_with_no_link_on_both_builds(self):
+        # Hiram has a number but no record, so the shared page counts him as
+        # living and leaves him out; Jonas is only a name, and stays.
         self.seed()
         self.build()
         linked = self.root / 'linked'
         self.build(linked=True, out=linked)
-        for out in (self.out, linked):
+        for out, rows in ((self.out, 2), (linked, 3)):       # Thomas, Jonas, Hiram
             named = self.named(self.page('s-lodgelist1', out))
             self.assertIn('Jonas Pike', named)
-            self.assertIn('Hiram Coombs', named)
-            self.assertEqual(named.count('<li class="prow">'), 3)   # Thomas, Jonas, Hiram
+            self.assertEqual('Hiram Coombs' in named, out == linked)
+            self.assertEqual(named.count('<li class="prow">'), rows)
             self.assertNotIn('<a href="../persons/p-zzz', named)
             self.assertIn('Not in the tree yet', named)
 

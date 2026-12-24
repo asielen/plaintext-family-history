@@ -28,10 +28,9 @@ Records disagree all the time: a census age is rounded, a death certificate's in
 
 1. **Pin the question.** Restate it as one fact about one person, in his words and then plainly ("When was Thomas Edward Hartley born?"). Resolve the person:
    ```
-   fha find "Thomas Edward Hartley"
-   fha find --related <p-id>
+   fha brief --who "Thomas Hartley" --kind birth   # first given name and surname: who this may be, and the open questions
    ```
-   Look for a question entry already open about it (the person's research file, `notes/questions.md`): this work adds to it rather than starting a twin. If he is not sure which fact is in doubt, run `fha compare <p-id>` with no `--fact`: it lists the facts whose records disagree ("Birth: 3 records, years 1838 to 1840 (they disagree)") and he picks one.
+   When it shows more than one person, ask him which. A question it lists as open about this fact is the entry this work adds to, rather than starting a twin (`--json` lists them all when it says there are more). If he is not sure which fact is in doubt, run `fha compare <p-id>` with no `--fact`: it lists the facts whose records disagree ("Birth: 3 records, years 1838 to 1840 (they disagree)") and he picks one.
 
 2. **Lay the records side by side.**
    ```
@@ -109,7 +108,7 @@ Records disagree all the time: a census age is rounded, a death certificate's in
    ```
    fha index --changed                # the argument's prose was written straight into its record
    fha normalize-links --dry-run      # --write as well in an archive with links: obsidian
-   fha lint
+   fha lint --changed                 # plain `fha lint` in an archive without Git
    ```
    Report plainly: what the table showed, what was drafted and where, what is waiting for him. The one next step is usually "read the argument, then we can go through its claim in review-claims".
 

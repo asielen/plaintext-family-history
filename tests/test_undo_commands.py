@@ -46,6 +46,7 @@ for folder in (REPO, REPO / 'tools', HERE):
 
 import build_commands_doc  # noqa: E402
 import fha  # noqa: E402
+import helper  # noqa: E402
 import serve  # noqa: E402
 import set_aside as set_aside_tool  # noqa: E402
 import site_css  # noqa: E402
@@ -190,6 +191,16 @@ A_CLAIM = '''- value: The lodge supper in Fairview
 
 '''
 
+DRAFTS = f'''- source: {CENSUS}
+  new_people:
+    boarder: {{name: Rose Tillman, sex: F, birth: about 1830}}
+  facts:
+    - type: residence
+      value: Rose Tillman lived with the Hartleys in Easton
+      date: 1850
+      persons: [boarder, {THOMAS}]
+'''
+
 A_BOOK = '''---
 id: s-bee5000001
 title: A history of Breton County
@@ -221,6 +232,8 @@ CHANGES = {
             f'--role child:{THOMAS} --role parent:{CALEB}'),
         # His mother is no parent on it any more: their lines in each other's records go too.
         Row(f'claim c-2e6b1f9c45 --role child:{THOMAS} --role parent:{CALEB} --role witness:{CHASTINA}'),
+        Row('claim c-d22ce0ac77 --clear place --clear place-text'),
+        Row('claim new --from-file ../drafts.yaml', put('../drafts.yaml', DRAFTS)),
     ],
     'decisions': [
         Row('confirm xref c-77a0c5e218 c-fa0000001a --as corroborates'),
@@ -513,6 +526,9 @@ LEAVES_ALONE = [
     Row('metrics'),
     Row(f'compare {THOMAS}'),
     Row(f'compare {THOMAS} {CAESAR}'),
+    Row('claim list'),
+    Row('brief --who "Thomas Hartley" "Margaret Cole" --place Fairview --year 1880'),
+    Row('helper'),
     Row('calendar june'),
     Row('date convert 1732-02-11 --from julian'),
     Row('date feast Michaelmas 1850'),
@@ -769,15 +785,19 @@ class TestWhatItCosts(unittest.TestCase):
 ONLY_READ = {
     'any of them': '-h --help --root --json --text --dry-run --no-wait',
     'backup': '--to --include-assets --allow-incomplete',
+    'brief': '--who --place --year --date --kind --page --from-file',
     'calendar': '--week --days --year --birthdays --include-suggested --format',
+    'claim list': '--around --limit',
     'compare': '--fact --accepted-only --include-rejected',
     'cooccur': '--threshold',
     'date convert': '--from',
     'date feast': '--church',
+    'doctor': '--live',
     'find': '--related --spelling-groups --sounds-like --not-looked-at-since --duplicate-pages --site --date '
             '--kind --limit',
     'gedcom': '--mode --generations --all --include-living --basic --out',
     'gedcom import': '--plan-out --as-new-tree --confirm-matches',
+    'helper': '--long',
     'id mint': '-n',
     'index': '--catch-up --changed --source -v --verbose --schedule-help',
     'install': '--repo',
@@ -794,7 +814,7 @@ ONLY_READ = {
     'places candidates': '--threshold --unsettled --all --include-suggested',
     'relate': '--all --cm --connections --suggested --max-named',
     'reorganize': '--yes --batch-size --group-threshold --limit',
-    'report': '--full --section',
+    'report': '--full --section --live',
     'repositories': '--place --country --year --record --topic --access --limit',
     'set-aside': '--group-of --from-file --alone --reason --despite-tie --undo --list',
     **dict.fromkeys(('site', 'site pictures', 'site snapshot', 'site trace'),
@@ -885,6 +905,12 @@ class TestNoCommandIsForgotten(unittest.TestCase):
     def test_what_only_reads_does_not(self):
         self.assertEqual([row.words for row in LEAVES_ALONE if turns.writes(shlex.split(row.words))],
                          ['stubs'], 'Give each of the others a line in turns._READS.')
+
+    def test_the_helper_holds_nobody_up(self):
+        """A round of it can take hours. Each of its chores is a command of its own."""
+        words = [*(['helper', word] for word in ('on', 'off', 'status', 'round')),
+                 *(['--root', 'D:/Archive', *chore.argv] for chore in helper.CHORES)]
+        self.assertEqual([these for these in words if turns.writes(these)], [])
 
     def test_every_one_says_in_plain_words_what_it_does(self):
         """`fha undo` shows that beside the command, for somebody who does not

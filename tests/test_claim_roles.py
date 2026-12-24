@@ -834,11 +834,13 @@ class WhoIsLeftOutTests(_Archive):
 
     def test_people_are_looked_through_once_for_one_command(self) -> None:
         # Every command it prints is tried first, and in a large archive each look takes a while.
-        looked, walk, rglob = [], _lib.walk_files, Path.rglob
+        looked, walk, rglob, scan = [], _lib.walk_files, Path.rglob, _lib._scan_md_entries
         self._written(*self.BIRTH)
         new = 'p-eeeeeeeeee'
         with mock.patch.object(_lib, 'walk_files', lambda at, *a, **k: (
                 looked.append(Path(at).name), walk(at, *a, **k))[1]), \
+                mock.patch.object(_lib, '_scan_md_entries', lambda at, *a, **k: (
+                    looked.append(Path(at).name), scan(at, *a, **k))[1]), \
                 mock.patch.object(Path, 'rglob', lambda at, *a, **k: (
                     looked.append(at.name), rglob(at, *a, **k))[1]):
             self.assertEqual(len(self._refused(f'parent:{JOHN}')[1]), 2)
@@ -1119,6 +1121,30 @@ class WordsTests(_Archive):
                 self.assertEqual(code, EXIT_FAILURE)
                 self.assertIn(f'--role {right}:', said)
                 self.assertFalse(read_record(self.source)['claims'])
+
+    def test_a_brother_is_asked_about_on_a_relationship_and_kept_elsewhere(self) -> None:
+        for word in ('brother', 'sister', 'sibbling'):
+            with self.subTest(word=word):
+                code, said = self.mint('relationship', '--role', f'{word}:{ADA},{JOHN}')
+                self.assertEqual(code, EXIT_FAILURE, said)
+                self.assertIn('--role sibling:', said)
+                self.assertNotIn('family tie', said)
+                self.assertFalse(read_record(self.source)['claims'])
+        for ctype, whose in (('death', 'deceased'), ('census', 'head'), ('event', 'sitter')):
+            with self.subTest(ctype=ctype):
+                self.holding('')
+                code, said = self.mint(ctype, '--role', f'{whose}:{ADA}', '--role', f'brother:{JOHN}')
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual(self.roles(), {whose: [ADA], 'brother': [JOHN]})
+
+    def test_a_fact_that_names_a_brother_is_still_corrected(self) -> None:
+        """A marriage with his brother on it, typed by hand years ago."""
+        self.holding(_claim(f'  roles:\n    brother: [{JOHN}]\n', ctype='marriage', people=(MARGARET, THOMAS, JOHN)))
+        code, said = self.run_cli(CID, '--role', f'spouse:{MARGARET},{THOMAS}')
+        self.assertIn(f'--role brother:{JOHN}', said)       # what John would lose, in a command to paste
+        code, said = self.run_cli(CID, '--role', f'spouse:{MARGARET},{THOMAS}', '--role', f'brother:{JOHN}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.roles(), {'spouse': [MARGARET, THOMAS], 'brother': [JOHN]})
 
     def test_another_word_is_kept_and_said_to_make_no_tie(self) -> None:
         code, said = self.mint('birth', '--role', f'child:{ADA}', '--role', f'godparent:{JOHN}')

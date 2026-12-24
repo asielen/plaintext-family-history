@@ -22,7 +22,7 @@ Any photo-shaped ask: "show me photos of X", "pictures of grandma", "which photo
 ## Flow
 
 1. **Resolve who or what.**
-   - A person-shaped ask → `fha find "<name as spoken>"` to land on a p-id. If more than one person matches, ask **one** plain question ("Two Margarets: the one born 1849, or her granddaughter?") rather than refusing.
+   - A person-shaped ask → `fha brief --who "<name>"`, to land on a p-id. For a word like "grandma", ask who she is unless the archive already tells you. If more than one person matches, ask **one** plain question ("Two Margarets: the one born 1849, or her granddaughter?") rather than refusing.
    - A time-shaped ask → translate to EDTF yourself without asking the human about it: "the 1950s" → `195X`, "around 1912" → `1912~`.
    - A topic-shaped ask ("the farm") → a `--keyword` or `--text` term.
 

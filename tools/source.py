@@ -263,6 +263,7 @@ from _lib import (
     shell_flag,
     shell_last_word,
     index_after_write,
+    write_through_index,
     _find_claims_block,
     attachment_base,
     claims_in_text,
@@ -284,7 +285,6 @@ from _lib import (
     is_valid_edtf,
     link_list_lines,
     mint_ids,
-    scan_ids_in_tree,
     scan_person_record_ids,
     restore_undo_copy,
     run_undo_steps,
@@ -3491,11 +3491,22 @@ def _cmd_source_clear_keyword(args: argparse.Namespace) -> int:
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
-    return _emit_write('fha source clear-keyword', args, archive_root, run_source_clear_keyword(
+    result = run_source_clear_keyword(
         archive_root, fha_config, source_id=args.source_id,
         keyword=args.keyword, replace_with=getattr(args, 'replace_with', None),
         file=getattr(args, 'file', None),
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=bool(getattr(args, 'dry_run', False)))
+    if result.changed and not getattr(args, 'dry_run', False):
+        # The index keeps the size of the file, by which a second copy of it is
+        # noticed (`_lib.HeldFiles`). Its record did not change, so no later
+        # `--changed` would read the new size.
+        record = find_source_record_path(archive_root, normalize_id(args.source_id))
+        status, _line, _warnings = write_through_index(
+            archive_root, 'fha source clear-keyword', [record] if record else [])
+        if status in ('busy', 'stopped', 'failed'):
+            result.add('info', f'The index has not read the changed file yet: run `{fha_launcher()} index '
+                               f'{fmt_id_display(normalize_id(args.source_id))}` when no other fha command is running.')
+    return _emit(result)
 
 
 _CLEAR_KEYWORD_DESCRIPTION = """\

@@ -41,7 +41,7 @@ def _extra_parsers() -> list[tuple[str, argparse.ArgumentParser]]:
     """Commands fha.py routes to a parser of their own before argparse runs
     (TOOLING §1): they never appear in the main parser's tree."""
     sys.path.insert(0, str(ROOT / 'tools'))
-    from claim import build_claim_new_parser
+    from claim import build_claim_list_parser, build_claim_new_parser
     from process import build_process_refile_parser
     import gedcom_import
 
@@ -50,6 +50,7 @@ def _extra_parsers() -> list[tuple[str, argparse.ArgumentParser]]:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     gedcom_import._add_arguments(gi)
     return [('claim new', build_claim_new_parser()),
+            ('claim list', build_claim_list_parser()),
             ('process refile', build_process_refile_parser()),
             ('gedcom import', gi)]
 

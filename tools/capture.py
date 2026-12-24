@@ -126,12 +126,16 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     ResearchLogSweep,
     EXIT_CLEAN,
+    BARE_FILE_BODY,
+    NEEDS_INFO_BARE,
+    NEEDS_INFO_NO_TITLE,
     HeldFiles,
     same_file_bytes,
     same_place,
     downloads_dir,
     PHOTO_EXTENSIONS,
     PICTURE_SUFFIXES,
+    is_system_file,
     free_filing_name,
     jpeg_filing_name,
     jpeg_filing_note,
@@ -866,7 +870,7 @@ def _resolve_recipe_result(
             bits = [result.title.rstrip('.'), result.repository]
             result.citation = '. '.join(b for b in bits if b) + f'. {url}'
         if not result.body.strip():
-            result.body = '*(no notes came with this file)*'
+            result.body = BARE_FILE_BODY
 
     return recipe_name, result
 
@@ -1884,16 +1888,11 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]], 
     main = _main_file_without_page(cap, assets)
     if not str(cap.get('title') or '').strip():
         cap['title'] = _title_from_file_name(main)
-        cap['needs_info'] = (_NEEDS_INFO_NO_TITLE if cap.get('source_date') or cap.get('people')
-                             else _NEEDS_INFO_BARE)
+        cap['needs_info'] = (NEEDS_INFO_NO_TITLE if cap.get('source_date') or cap.get('people')
+                             else NEEDS_INFO_BARE)
     if not str(cap.get('source_type') or '').strip():
         # As `fha process` types a bare file: a picture is a photo, all else `other`.
         cap['source_type'] = 'photo' if _is_picture(main) and main.suffix.lower() != '.pdf' else 'other'
-
-
-# Why an item is marked `needs_info: true` (SPEC §14).
-_NEEDS_INFO_BARE = 'filed from a bare file; no title, date or people recorded'
-_NEEDS_INFO_NO_TITLE = 'came in without a title, so its file name stands in for one'
 
 
 def _title_from_file_name(path: Path) -> str:
@@ -2052,8 +2051,6 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 
 # Every kind of picture the archive shows, and PDF.
 _LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
-# Files Windows and macOS leave in a folder by themselves (a Mac's start with a dot).
-_SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
 # The add-on's own record of a batch download, `_{site}-batch-ledger.json`.
 _BATCH_LEDGER_RE = re.compile(r'^_.+-batch-ledger.*\.json$', re.I)
 # A file changed this recently may still be being copied in: it is looked at
@@ -2093,7 +2090,7 @@ def _loose_files(staging: Path) -> list[Path]:
     names first, so of `farm.jpg` and `farm (1).jpg` the plain name is kept."""
     return sorted(
         (p for p in staging.iterdir()
-        if p.is_file() and not p.name.startswith('.') and p.name.lower() not in _SYSTEM_FILES
+        if p.is_file() and not is_system_file(p.name)
         and not _is_unfinished(p.name) and not _BATCH_LEDGER_RE.match(p.name)
         and not _BATCH_LIST_RE.match(p.name)),
         key=lambda p: (len(p.stem), p.name.lower()),
@@ -2244,7 +2241,7 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
                 result = run_capture(
                     archive_root, fha_config, url=None, title=_title_from_file_name(path),
                     source_type='other' if path.suffix.lower() == '.pdf' else 'photo',
-                    source_date=None, asset=path, html=None, needs_info=_NEEDS_INFO_BARE,
+                    source_date=None, asset=path, html=None, needs_info=NEEDS_INFO_BARE,
                     log_search=False, dry_run=dry_run)
             except Exception as e:  # noqa: BLE001 - one file never stops the others
                 leave(path, f'{e}')

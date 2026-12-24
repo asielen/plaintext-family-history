@@ -7,8 +7,11 @@ index.py - fha index: build the SQLite query surface.
                              that name them (update_index)
   fha index --changed        Targeted update of every file changed since the
                              index last read it (the path manifest)
+  fha index --catch-up       The nightly job: --changed, a look through the
+                             document folders so `fha report` need not (_catch_up),
+                             and a thirtieth of the records proven (_prove_part)
   fha index --source S-xxxx  Upsert one source (incremental, sub-second)
-  fha index --schedule-help  Print the nightly Task Scheduler / cron setup
+  fha index --schedule-help  Say how to have --catch-up done by itself (`fha helper on`)
 
 The index is a disposable SQLite cache - never authoritative, always rebuildable.
 SPEC §8.7, TOOLING §2.
@@ -20,11 +23,11 @@ SPEC record model: persons, sources, claims, and derived tables (relationships,
 citations, FTS) built for query efficiency.
 
 Two modes:
-  Full rebuild (build_index):     drop all tables and re-index everything from
-    scratch.  Use after any structural change (new person files, moved records).
-  Incremental upsert (upsert_source):  re-index one source and its claims in
-    place, then re-derive relationships.  Use after editing a single source file
-    - completes in under a second on a normal archive.
+  Full rebuild (build_index):     re-index everything from scratch into a new
+    file, which takes the old one's place at the end.  Use after any structural
+    change (new person files, moved records).
+  One source (upsert_source):  the older `--source` form of the targeted
+    update below, for one source file.
   Targeted update (update_index):  re-read the named or changed files, plus
     the records that refer to a name, alias, id or merge that changed, then
     recalculate events and relationships once.  Rebuilds everything instead
@@ -49,20 +52,28 @@ the index as it was.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
+import hashlib
 import json
 import math
 import os
 import re
-import shlex
+import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    AliasLookup,
+    NotingNames,
+    replace_link_names,
     scan_caches_read_only,
     sqlite_readonly_uri,
     scan_caches_writable,
@@ -71,13 +82,20 @@ from _lib import (
     read_capture_log_lines,
     capture_log_path,
     get_roots,
+    format_size,
     pending_rebuild_add,
     pending_rebuild_clear,
     pending_rebuild_path,
     pending_rebuild_read,
     INDEX_PENDING_TARGET,
+    FolderListings,
     index_pending_count,
     index_pending_note,
+    index_put_right_text,
+    INDEX_REBUILT_KEY,
+    index_rounds,
+    note_index_rounds,
+    open_photo_catalog,
     index_merge_survivors,
     join_claim_roles,
     configure_utf8_stdout,
@@ -89,7 +107,10 @@ from _lib import (
     EXIT_WARNINGS,
     ID_RE,
     INDEX_SCHEMA_VERSION,
+    PICTURE_SUFFIXES,
+    is_system_file,
     person_public_variants,
+    plainly_without,
     TEXT_COMPANION_ROLES,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
@@ -103,6 +124,7 @@ from _lib import (
     is_place_note_path,
     is_place_page,
     citation_rows,
+    is_place_page_file,
     place_page_files,
     place_page_prose_lines,
     place_page_search_text,
@@ -113,10 +135,13 @@ from _lib import (
     link_field_refs,
     load_fha_yaml,
     normalize_id,
+    note_unsaved_images,
     parse_question_blocks,
     optional_scalar,
     source_copy_of,
     source_display_note,
+    source_needs_details,
+    source_original,
     source_display_title,
     source_named_as,
     main_files_entry,
@@ -125,6 +150,10 @@ from _lib import (
     relationship_claim_parties,
     role_meaning,
     parse_filename,
+    kept_fingerprint,
+    documents_folder_sid,
+    loose_files_path,
+    fingerprint_of_today,
     place_marker_text,
     place_kind_text,
     person_file_kind,
@@ -144,6 +173,7 @@ from _lib import (
     roots_change_orphans,
     format_roots_orphan_warning,
     index_manifest_path,
+    file_stamp,
     record_path_manifest,
     social_parties,
     SOCIAL_TIE_SUBTYPES,
@@ -168,17 +198,23 @@ from _lib import (
     _indexed_record_file,
     _is_generated_companion_parts,
     _scan_md_entries,
-    is_place_page_file,
-    delete_notes_fts_path,
+    FILE_KINDS_CACHE,
+    FileScanCache,
+    is_generated_text,
+    is_place_page,
+    person_body_facts,
+    delete_fts_rows,
     event_files,
     locate_claim_records,
     manifest_diff,
     record_freshness_snapshot,
-    notes_fts_rowids_by_path,
     read_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import _replace_retries_permission_errors  # Windows: no rename onto an open file
+from _lib import SQLITE_PAGE_BYTES  # large pages: fewer trips to the disk
 from _lib import read_text_waiting  # a read refused mid-swap waits it out
+from word_list import fill_word_list  # which words are in which file, for searches
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -209,6 +245,11 @@ configure_utf8_stdout()
 #                              superseded_by:/hypothesis:) → normalized id | None
 #                              (composes _lib.optional_scalar + normalize_id)
 #    _merge_survivors        - persons table → {merged P-id: survivor} (SPEC §9)
+#    _FiledFiles             - size, time and picture fingerprint kept of a filed file
+#    fill_fingerprints       - reads the pictures that have none yet, a minute at a time,
+#                              after the heavy-run lock is given back
+#    _note_loose_files       - the files in the folders of filed sources that no record lists
+#    _text_keys              - a files: list with word keys, so JSON can hold it
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
@@ -234,7 +275,12 @@ configure_utf8_stdout()
 #    _derive_relationships   - accepted claims → relationships adjacency list
 #
 #  Top-level build functions
-#    build_index             - full rebuild: drop, re-index everything, derive
+#    _open_index             - open the index file with its write lock, waiting
+#                              for another command's update
+#    _start_new_index        - the new file a full rebuild fills, the old locked
+#    _put_in_place           - give it the old one's name, when nobody has that open
+#    _copy_into_old          - or copy it into the old one, when somebody keeps that open
+#    build_index             - full rebuild: re-index everything, derive
 #    upsert_source           - incremental: re-index one source, re-derive
 #    update_index            - targeted: re-read named/changed files and the
 #                              records that refer to a changed name or merge,
@@ -242,8 +288,17 @@ configure_utf8_stdout()
 #                              falls back to build_index (#658)
 #    upsert_person           - update_index for one person
 #
+#  Refresh for the report, and the nightly job
+#    refresh_index           - `fha report`: what changed, with a full rebuild's warnings
+#    _outside_now / _refresh_plan - what changed outside the record files
+#    _Reach / away_text      - the folders nobody can look into now, and the line about them
+#    folders_away            - the same question for the helper, before its long work
+#    _catch_up               - the nightly look through the document folders
+#    _prove_part             - a thirtieth of the records read again and compared
+#
 #  CLI
 #    register                - attach 'index' to the main fha parser
+#    _ready_searches         - after a full rebuild: what the first search would read
 #    _run_index              - argparse → build_index / upsert_source bridge
 #    _run_targeted           - argparse → update_index, in words
 #    _standalone_main        - for `python tools/index.py` direct invocation
@@ -276,8 +331,7 @@ def _is_restricted_value(value) -> bool:
 # WAL journal mode: a crash during indexing leaves the prior index readable.
 # kind column in person_files: profile | research | timeline | sources-index | draft-queue
 
-_DDL = f"""
-PRAGMA journal_mode=WAL;
+_SCHEMA = f"""
 PRAGMA foreign_keys=OFF;
 PRAGMA user_version={INDEX_SCHEMA_VERSION};
 
@@ -303,7 +357,10 @@ CREATE TABLE IF NOT EXISTS persons(
   no_known_children INTEGER DEFAULT 0,
   birth TEXT,                 -- provisional, unsourced birth EDTF (non-load-bearing)
   death TEXT,                 -- provisional, unsourced death EDTF (non-load-bearing)
-  path TEXT NOT NULL
+  path TEXT NOT NULL,
+  draft_waiting INTEGER,      -- 1 while a drafted biography waits for the owner
+  body_cites TEXT             -- the sources and claims the page's words link, as JSON
+                              -- (both `_lib.person_body_facts`; NULL when unread)
 );
 -- person_variants: alternate searchable names from person records.
 CREATE TABLE IF NOT EXISTS person_variants(person_id TEXT, variant TEXT);
@@ -337,8 +394,14 @@ CREATE TABLE IF NOT EXISTS sources(
   path TEXT NOT NULL,
   display_title TEXT,     -- the title written for relatives (SPEC §14), one line;
                           -- NULL when absent or not one line (`_lib.source_display_title`)
-  display_note TEXT       -- a sentence or two for relatives (SPEC §14), as one
+  display_note TEXT,      -- a sentence or two for relatives (SPEC §14), as one
                           -- paragraph; NULL when absent (`_lib.source_display_note`)
+  needs_info TEXT,        -- why the source still waits to be described (SPEC §14
+                          -- `needs_info:`); NULL when not (`_lib.source_needs_details`)
+  original TEXT,          -- where the original is held (`original:`, SPEC A.6), as
+                          -- JSON; NULL when none (`_lib.source_original`)
+  files TEXT              -- the `files:` list as written, as JSON; NULL when none.
+                          -- `fha doctor`'s photo checks weigh every line of it
 );
 -- source_copies: each s-id a source's `copy_of:` names (SPEC Appendix A.6), as
 -- written (normalized, not resolved): copies of one record, one piece of
@@ -366,7 +429,11 @@ CREATE TABLE IF NOT EXISTS source_files(
                           -- the `files:` entry carries no `date:` of its own
   exists_on_disk INTEGER,
   in_inventory INTEGER,
-  is_primary INTEGER DEFAULT 0  -- 1 on the source's main file (SPEC §14)
+  is_primary INTEGER DEFAULT 0,  -- 1 on the source's main file (SPEC §14)
+  size INTEGER,          -- the file as it was when its record was read, for
+  mtime_ns INTEGER,      -- `_lib.HeldFiles`; NULL when it was not there
+  fingerprint TEXT       -- `_lib.picture_fingerprint` of a picture; '' when it
+                          -- has none, NULL while nobody has read it (`_FiledFiles`)
 );
 
 -- claims: extracted assertions from sources, with date/place/search fields.
@@ -522,6 +589,23 @@ CREATE TABLE IF NOT EXISTS aliases(
   kind TEXT              -- id | stem | name | variant | claim
 );
 
+-- names_in_sources, names_in_links: who uses a name. When a name or an id comes
+-- to mean another record (a rename, a second person of that name, a merge), the
+-- quick update asks here which files to read again (`_lib.NotingNames`). One
+-- row per name, lowercase, found or not. The first holds every name and id a
+-- source's own fields and claims were resolved through, the second every name a
+-- file's `[[...]]` links use (a link by id is in `citations`).
+CREATE TABLE IF NOT EXISTS names_in_sources(
+  name TEXT,
+  source_id TEXT,
+  PRIMARY KEY(name, source_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS names_in_links(
+  name TEXT,
+  path TEXT,
+  PRIMARY KEY(name, path)
+) WITHOUT ROWID;
+
 -- source_places: source-to-place edges from a source's `places:` frontmatter
 -- (resolved to L-ids), the location half of the human graph surface.
 CREATE TABLE IF NOT EXISTS source_places(source_id TEXT, place_id TEXT);
@@ -627,6 +711,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts
 -- `ORDER BY rowid` - the order this build wrote the rows, which is the order
 -- they came back in before these indexes existed).
 CREATE INDEX IF NOT EXISTS idx_claims_source_id ON claims(source_id);
+-- The open facts (`fha claim list`, the workbench's Review page) are a few
+-- hundred among tens of thousands, asked for record by record. This keeps only
+-- those, in that order; `reviewed` is in it so that counting them, and telling
+-- the ones looked at from the rest, never opens the claims table.
+CREATE INDEX IF NOT EXISTS idx_claims_open ON claims(source_id, id, reviewed)
+  WHERE status = 'suggested';
 CREATE INDEX IF NOT EXISTS idx_claim_persons_claim_id ON claim_persons(claim_id);
 CREATE INDEX IF NOT EXISTS idx_claim_persons_person_id ON claim_persons(person_id);
 CREATE INDEX IF NOT EXISTS idx_source_files_source_id ON source_files(source_id);
@@ -635,7 +725,47 @@ CREATE INDEX IF NOT EXISTS idx_source_people_person_id ON source_people(person_i
 -- `fha report` asks for each lead's past searches, and the site for each
 -- person's: thousands of questions on a big archive.
 CREATE INDEX IF NOT EXISTS idx_search_log_person_id ON search_log(person_id);
+-- The quick update (`update_index`) forgets and reads again the rows of a few
+-- changed files. These find a file's or a record's rows, so that saving one
+-- record reads that record's rows and not every table whole.
+CREATE INDEX IF NOT EXISTS idx_persons_path ON persons(path);
+-- The workbench's pairs page goes through the people by name, a few at a time.
+-- It leaves merged people out, which also keeps SQLite from reading everyone
+-- through it for a question that expects the people in the order they were read.
+CREATE INDEX IF NOT EXISTS idx_persons_by_name ON persons(name, id)
+  WHERE COALESCE(merged_into, '') = '';
+CREATE INDEX IF NOT EXISTS idx_persons_merged_into ON persons(merged_into)
+  WHERE merged_into IS NOT NULL AND merged_into != '';
+CREATE INDEX IF NOT EXISTS idx_person_files_path ON person_files(path);
+CREATE INDEX IF NOT EXISTS idx_person_variants_person_id ON person_variants(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_face_tags_person_id ON person_face_tags(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_external_person_id ON person_external(person_id);
+CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path);
+CREATE INDEX IF NOT EXISTS idx_source_places_source_id ON source_places(source_id);
+-- A place page asks for the sources at its place; it reads every source's
+-- places for that when only the lookup above is there.
+CREATE INDEX IF NOT EXISTS idx_source_places_place_id ON source_places(place_id);
+CREATE INDEX IF NOT EXISTS idx_source_copies_source_id ON source_copies(source_id);
+CREATE INDEX IF NOT EXISTS idx_source_named_as_source_id ON source_named_as(source_id);
+CREATE INDEX IF NOT EXISTS idx_claim_role_people_claim_id ON claim_role_people(claim_id);
+CREATE INDEX IF NOT EXISTS idx_claim_links_claim_id ON claim_links(claim_id);
+CREATE INDEX IF NOT EXISTS idx_aliases_alias ON aliases(alias);
+CREATE INDEX IF NOT EXISTS idx_aliases_canonical_id ON aliases(canonical_id);
+CREATE INDEX IF NOT EXISTS idx_citations_path ON citations(path);
+CREATE INDEX IF NOT EXISTS idx_citations_token ON citations(token);
+CREATE INDEX IF NOT EXISTS idx_names_in_sources_source_id ON names_in_sources(source_id);
+CREATE INDEX IF NOT EXISTS idx_names_in_links_path ON names_in_links(path);
+CREATE INDEX IF NOT EXISTS idx_search_log_path ON search_log(path);
+CREATE INDEX IF NOT EXISTS idx_hypotheses_path ON hypotheses(path);
+-- A full-text table finds words, not files: asked for one file's rows, it reads
+-- the text of every record. FTS5 keeps that text in a plain table beside it,
+-- `<name>_content`, whose columns c0, c1, ... are the full-text table's own in
+-- order, and an ordinary index on it answers at once (`_lib.fts_rowids`).
+CREATE INDEX IF NOT EXISTS idx_notes_fts_path ON notes_fts_content(c0);
+CREATE INDEX IF NOT EXISTS idx_transcripts_fts_source_id ON transcripts_fts_content(c0);
+CREATE INDEX IF NOT EXISTS idx_transcripts_fts_path ON transcripts_fts_content(c1);
 """
+_DDL = 'PRAGMA journal_mode=WAL;' + _SCHEMA
 
 # One home for the vocabulary: `_lib.SOCIAL_TIE_SUBTYPES` is both the set of
 # subtypes that derive a social edge here and the set of `roles:` keys
@@ -764,43 +894,96 @@ _TABLES = (
     'claim_role_people', 'claim_links', 'source_people', 'source_places',
     'source_copies', 'source_named_as', 'relationships',
     'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
-    'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
+    'hypothesis_persons', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
+    'notes_fts', 'transcripts_fts',
     'events', 'event_people', 'event_sources', 'event_claims',
     RECORD_PRIVACY_TABLE,
 )
+_DROP_TABLES = ''.join(f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES)
+# How long a rebuild waits for another command's update, which can take minutes
+# too; how long a quick update waits for the index; and how long a finished
+# rebuild waits for the old index to be closed. A backup or a page of the
+# workbench has it open for seconds, a virus scanner that reads a large index
+# from a hard disk for a minute or two.
 _REBUILD_WAIT_SECONDS = 600
+_UPDATE_WAIT_SECONDS = 5
+_SWAP_WAIT_SECONDS = 120
+
+# Memory for the pages of the index a build or update has open, in KB. SQLite's
+# own choice is 2 MB, so on an index of several GB it wrote pages out and read
+# them back over and over. Only what is used is taken.
+_INDEX_CACHE_KB = 256 * 1024
+
+
+def _open_index(db_path: Path, begin: str, wait: float, *,
+                say_so: bool = False) -> sqlite3.Connection:
+    """The index file, open, after running the SQL `begin`, which asks for the
+    write lock. While another command has that lock it tries again for `wait`
+    seconds, then raises SQLite's own "database is locked"; with `say_so` it
+    says after a second that it is waiting.
+
+    Between two tries the file is closed: a full rebuild can only put its new
+    file in place while nobody has the old one open, and a command waiting
+    here must not be what holds it up."""
+    started = time.monotonic()
+    told = False
+    while True:
+        before = _file_number(db_path)
+        conn = sqlite3.connect(str(db_path), timeout=0)
+        try:
+            conn.execute(f'PRAGMA cache_size=-{_INDEX_CACHE_KB}')
+            conn.executescript(begin)
+            if before in (None, _file_number(db_path)):
+                return conn
+            conn.close()    # a rebuild put a new file here meanwhile: open that one
+            continue
+        except sqlite3.OperationalError as e:
+            conn.close()
+            waited = time.monotonic() - started
+            if 'locked' not in str(e) or waited >= wait:
+                raise
+            if say_so and waited >= 1 and not told:
+                told = True
+                print('Another command is updating the index. Waiting for it to finish.',
+                      file=sys.stderr)
+        except BaseException:
+            conn.close()
+            raise
+        time.sleep(0.1)
+
+
+def _file_number(path: Path) -> int | None:
+    """The number the disk knows this file by; another file of the same name
+    has another. None when there is no file."""
+    try:
+        return os.stat(path).st_ino
+    except OSError:
+        return None
 
 
 def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     """The index, open, with every table it needs.
 
-    `start_over`, for a full rebuild: with every table empty, in a transaction
-    that the caller commits once they are filled. The tables used to be emptied
-    first and for good, so while a rebuild ran (minutes on a big archive), and
-    after one that was cut short, `fha find` and `fha xref` answered as if the
-    archive held nothing."""
+    `start_over`, for a full rebuild inside the file that is there: with every
+    table empty, in a transaction that the caller commits once they are
+    filled, so other commands see the old rows until then. SQLite reads the
+    whole old file to empty its tables, so a rebuild makes a new file
+    whenever it can (`_start_new_index`)."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
-    conn = sqlite3.connect(str(db_path))
     if start_over:
-        # It waits for another command's update, which can take minutes too. It
-        # asks once a second, so Ctrl+C is heard.
-        conn.execute('PRAGMA busy_timeout=1000')
-        begin = 'BEGIN IMMEDIATE;\n' + ''.join(
-            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _DDL
-        for turn in range(_REBUILD_WAIT_SECONDS, -1, -1):
-            try:
-                conn.execute('PRAGMA journal_mode=WAL')     # not possible inside the transaction
-                conn.executescript(begin)
-                break
-            except sqlite3.OperationalError as e:
-                if 'locked' not in str(e) or not turn:
-                    raise
-                if turn == _REBUILD_WAIT_SECONDS:
-                    print('Another command is updating the index. Waiting for it to finish.',
-                          file=sys.stderr)
+        conn = _open_index(
+            db_path, 'PRAGMA journal_mode=WAL;\nBEGIN IMMEDIATE;\n' + _DROP_TABLES + _SCHEMA,
+            _REBUILD_WAIT_SECONDS, say_so=True)
+        _drop_half_made(db_path)
     else:
-        conn.executescript(_DDL)
+        conn = _open_index(db_path, _DDL, _UPDATE_WAIT_SECONDS)
+        conn.execute(f'PRAGMA busy_timeout={_UPDATE_WAIT_SECONDS * 1000}')
+    _index_claim_places(conn)
+    return conn
+
+
+def _index_claim_places(conn: sqlite3.Connection) -> None:
     # A place page and a place's gallery ask for the claims at one place; with
     # no index that read every claim once per place. It is made here, not in
     # `_DDL`: a cache from before claims had a `place_id` column is still on
@@ -809,7 +992,229 @@ def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     # indexes in `_DDL` (no schema bump; the next write adds it).
     if any(row[1] == 'place_id' for row in conn.execute('PRAGMA table_info(claims)')):
         conn.execute('CREATE INDEX IF NOT EXISTS idx_claims_place_id ON claims(place_id)')
-    return conn
+
+
+# ── A full rebuild makes a new file ───────────────────────────────────────────
+#
+# Emptying the old tables makes SQLite read every page of the old index, which
+# on a hard disk takes hours once the index is several GB. So a rebuild fills a
+# new file beside the old one and gives it the old one's name at the end:
+#
+#   1. `_start_new_index` takes the old index's write lock and keeps it. Other
+#      commands go on reading the old rows; one that wants to write waits, as
+#      for any other update.
+#   2. `build_index` fills the new file in one transaction.
+#   3. `_put_in_place` swaps the two, once nobody else has the old one open.
+#      If somebody keeps it open, the new rows are copied into the old file.
+#
+# A run that is stopped at any point leaves the old index whole. The next
+# rebuild or update removes the half-made file, under the same write lock, so
+# it is never one that is still being filled.
+
+
+def _new_index_path(db_path: Path) -> Path:
+    return db_path.with_name('index-new.sqlite')
+
+
+def _half_made_files(db_path: Path) -> list[Path]:
+    """The new file of a rebuild beside this index, and what SQLite keeps beside that."""
+    new = _new_index_path(db_path)
+    return [new, *(new.with_name(new.name + end) for end in ('-journal', '-wal', '-shm'))]
+
+
+def _drop_half_made(db_path: Path) -> None:
+    """Remove the new file of a rebuild that did not finish. The caller holds
+    the index's write lock."""
+    for path in _half_made_files(db_path):
+        try:
+            path.unlink()
+        except OSError:
+            pass    # there is none, or a scanner has it: the next run tries again
+
+
+def _room_problem(db_path: Path, was_full: bool = False) -> str | None:
+    """What to tell him when the disk has no room for another index, or None.
+
+    It takes the size of the index as it is and a quarter more, for the
+    archive may have grown. Filling the old file again needs as much, for its
+    `-wal` journal. What a stopped rebuild left counts as free, for the next one
+    removes it before anything else. `was_full`: a rebuild has just found the
+    disk full, so what is free now was too little."""
+    def size_of(paths: list[Path]) -> int:
+        return sum(p.stat().st_size for p in paths if p.exists())
+    try:
+        real = db_path.resolve()        # a linked index is filled on its own disk
+        size = size_of([real, real.with_name(real.name + '-wal')])
+        free = shutil.disk_usage(real.parent).free
+        if not was_full:
+            free += size_of(_half_made_files(real))
+    except OSError:
+        size = free = 0     # it cannot say: then the rebuild finds out
+    need = (max(size, free) if was_full else size) * 5 // 4
+    if free >= need and not was_full:
+        return None
+    return ('The disk that holds the search index is too full to rebuild it: that takes about '
+            f'{format_size(need)} of free space and there is {format_size(free)}. '
+            + ('The index as it was is still in use, without what changed since. ' if size else '')
+            + 'Make room on that disk, for instance by emptying the Recycle Bin or Trash, '
+            'then run `fha index` again.')
+
+
+def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connection]:
+    """(the old index with its write lock held, the new one with empty tables
+    in an open transaction)."""
+    old = _open_index(db_path, 'BEGIN IMMEDIATE;', _REBUILD_WAIT_SECONDS, say_so=True)
+    try:
+        _drop_half_made(db_path)
+        # The tables are dropped too: Windows keeps a half-made file that a
+        # scanner is reading, and its rows must not end up in this index.
+        # The limit on memory is set again after the page size: SQLite holds it
+        # as a number of pages of the old size, and as many of these are 4 GB.
+        new = _open_index(_new_index_path(db_path), f'PRAGMA page_size={SQLITE_PAGE_BYTES};\n'
+                          f'PRAGMA cache_size=-{_INDEX_CACHE_KB};\n'
+                          'BEGIN;\n' + _DROP_TABLES + _SCHEMA, 0)
+        _index_claim_places(new)
+    except BaseException:
+        old.close()
+        raise
+    return old, new
+
+
+def _data_version(conn: sqlite3.Connection) -> int:
+    """A number that changes when another connection commits to this index."""
+    return conn.execute('PRAGMA data_version').fetchone()[0]
+
+
+def _index_head(db_path: Path) -> bytes:
+    """The first bytes of an index whose `-wal` journal is off. Every commit
+    changes them: SQLite counts it there, or notes that the journal is on."""
+    with open(db_path, 'rb') as f:
+        return f.read(100)
+
+
+_STILL_IN_USE = 'The index is still in use'
+_CHANGED_MEANWHILE = 'Another command has just updated the index'
+
+
+def _put_in_place(old: sqlite3.Connection, db_path: Path) -> str | None:
+    """Give the finished new index the old one's name; None when done.
+
+    Otherwise the old index is as it was, and the answer says why, for the line
+    he sees before it is filled again: another program kept it open for
+    `_SWAP_WAIT_SECONDS` and the new rows could not be copied into it either
+    (`_copy_into_old`), or a command updated it in a moment when nobody held
+    its lock, and the new file does not have that update.
+
+    `locking_mode=EXCLUSIVE` makes SQLite open the transaction only when nobody
+    else has the file open, and keep that lock from then on. So nothing can be
+    written between the look at `data_version` and the rename. Turning the
+    `-wal` journal off writes what it still holds into the old index and
+    deletes it; it would otherwise be read as part of the new one."""
+    new = _new_index_path(db_path)
+    seen, whole = _data_version(old), _stat_key(new)
+    started = time.monotonic()
+    give_up = started + _SWAP_WAIT_SECONDS
+    told = False
+    try:
+        while True:
+            old.rollback()
+            old.execute('PRAGMA locking_mode=EXCLUSIVE')
+            try:
+                old.execute('BEGIN EXCLUSIVE')
+                break
+            except sqlite3.OperationalError as e:
+                if 'locked' not in str(e):
+                    return _STILL_IN_USE
+            old.execute('PRAGMA locking_mode=NORMAL')
+            if time.monotonic() >= give_up:
+                return _copy_into_old(old, seen, whole, db_path)
+            if not told and time.monotonic() - started >= 1:
+                told = True
+                print('Another program has the index open. Waiting for it to finish.',
+                      file=sys.stderr)
+            try:
+                old.execute('BEGIN IMMEDIATE')      # nobody updates it while this waits
+            except sqlite3.OperationalError:
+                return _CHANGED_MEANWHILE           # somebody is
+            time.sleep(0.1)
+        if _data_version(old) != seen or _stat_key(new) != whole:
+            return _CHANGED_MEANWHILE
+        old.rollback()
+        old.execute('PRAGMA journal_mode=DELETE')
+        if not _replace_retries_permission_errors():
+            os.replace(new, db_path)
+            return None
+        # Windows renames onto a file only when nobody has it open, this
+        # program included, so the lock has to go first. Until the rename
+        # succeeds, each turn looks whether a command wrote to the old index,
+        # and whether another rebuild began to fill the new file.
+        head = _index_head(db_path)
+        old.close()
+        while True:
+            try:
+                if _index_head(db_path) != head or _stat_key(new) != whole:
+                    return _CHANGED_MEANWHILE
+                os.replace(new, db_path)
+                return None
+            except PermissionError:
+                if time.monotonic() >= give_up:
+                    break
+                time.sleep(0.1)
+        # The journal goes on again, so that others can read while the rows are
+        # copied. SQLite counts that as a change of its own.
+        old = sqlite3.connect(str(db_path))
+        if _index_head(db_path) != head:
+            return _CHANGED_MEANWHILE
+        old.execute('PRAGMA journal_mode=WAL')
+        return _copy_into_old(old, _data_version(old), whole, db_path)
+    except FileNotFoundError:
+        return _CHANGED_MEANWHILE   # it took the new file for a half-made one
+    except sqlite3.OperationalError:
+        return _STILL_IN_USE
+    finally:
+        old.close()
+
+
+def _copy_into_old(old: sqlite3.Connection, seen: int, whole: list[int] | None,
+                   db_path: Path) -> str | None:
+    """Copy the finished new index over the old one, which another program
+    keeps open; None when done, else as `_put_in_place`.
+
+    SQLite's own backup does it, page by page in one transaction: other
+    commands read the old rows until the end, and a copy that is cut short
+    leaves them. It has the write lock from its first step to its last, so a
+    look at `data_version` after a step sees every update made before that. It
+    cannot change the page size of an index in use, so an old index with small
+    pages is filled from the records instead."""
+    print(f'{_STILL_IN_USE}, so the new rows are being copied into the old file.',
+          file=sys.stderr, flush=True)
+
+    class Changed(Exception):
+        pass
+
+    def look(status: int, _left: int, _total: int) -> None:
+        # Somebody else is writing, or has written. (Any other answer ends the
+        # copy by itself, and after the last step the change is this one.)
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or status == sqlite3.SQLITE_OK and (
+                _data_version(old) != seen or _stat_key(_new_index_path(db_path)) != whole):
+            raise Changed
+    try:
+        with (contextlib.closing(sqlite3.connect(_new_index_path(db_path))) as source,
+              contextlib.closing(sqlite3.connect(db_path)) as target):
+            count = source.execute('PRAGMA page_count').fetchone()[0]
+            # Never all of it in the first step: that would be done before the look.
+            source.backup(target, pages=max(1, min(500, count // 2)), progress=look, sleep=0)
+    except Changed:
+        return _CHANGED_MEANWHILE
+    except sqlite3.Error:
+        return _STILL_IN_USE
+    try:
+        old.execute('BEGIN IMMEDIATE')
+        _drop_half_made(db_path)
+        old.rollback()
+    except sqlite3.OperationalError:
+        pass        # who has the lock now removes it
+    return None
 
 
 def _privacy_row(path: Path, archive_root: Path, stat_key: tuple[int, int] | None,
@@ -1248,6 +1653,29 @@ def _index_research_log_block(
         )
 
 
+def _note_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str, str]] | None,
+                   rank: int, reason: str, sql: str, args: tuple) -> None:
+    """Add `(rank, reason, id)` to `taken` when `sql` finds a row: the row that
+    an id (the first of `args`) is about to take the place of, read from another
+    file. The index keeps one row per id, so once it is written nothing shows
+    there were two. A quick update stops for the lowest rank; a full build
+    keeps the last file's row and remembers the id (`_SHARED_IDS_KEY`)."""
+    if taken is not None and conn.execute(sql, args).fetchone():
+        taken.append((rank, reason, args[0]))
+
+
+def _note_person_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str, str]] | None,
+                          pid: str, kind: str, rel: Path) -> None:
+    """`_note_if_taken` for the person file at `rel`: its id, when it is a
+    profile, and its (id, kind)."""
+    if kind == 'profile':
+        _note_if_taken(conn, taken, 0, f'two person records share the id {pid}',
+                       'SELECT 1 FROM persons WHERE id=? AND path != ?', (pid, str(rel)))
+    _note_if_taken(conn, taken, 1, f'two {kind} files share the id {pid}',
+                   'SELECT 1 FROM person_files WHERE person_id=? AND kind=? AND path != ?',
+                   (pid, kind, str(rel)))
+
+
 def _index_person(
     conn: sqlite3.Connection,
     path: Path,
@@ -1255,6 +1683,7 @@ def _index_person(
     on_parse_error=None,
     on_decode_error=None,
     texts: dict[Path, str] | None = None,
+    taken: list[tuple[int, str, str]] | None = None,
 ) -> None:
     """
     Index one person .md file into persons and person_files.
@@ -1303,6 +1732,8 @@ def _index_person(
     person it never saw. With the row there, every exporter's fail-closed
     read of the file (`_lib.read_restriction_marker` cannot decode it)
     withholds them, and `unknown` reads as living everywhere.
+
+    `taken` is a quick update's: see `_note_if_taken`.
     """
     if path.suffix.lower() != '.md':
         # SPEC §13 spells every person record `.md`, and the walker only ever
@@ -1327,6 +1758,7 @@ def _index_person(
             stem = path.stem
             surname = (stem.split('__')[0].replace('_', ' ').title()
                        if '__' in stem else None)
+            _note_person_if_taken(conn, taken, pid, 'profile', path.relative_to(archive_root))
             conn.execute(
                 '''INSERT OR REPLACE INTO persons
                    (id, name, surname, sex, living, tier, status, merged_into,
@@ -1397,6 +1829,7 @@ def _index_person(
     # just `id:`) stays a profile, which is what it is.
     is_person_record = carries_person_record_fields(meta)
     kind = person_file_kind(path, meta)
+    _note_person_if_taken(conn, taken, pid, kind, path.relative_to(archive_root))
 
     is_companion = kind != 'profile'
 
@@ -1420,8 +1853,9 @@ def _index_person(
         conn.execute(
             '''INSERT OR REPLACE INTO persons
                (id, name, surname, sex, living, tier, status, merged_into,
-                no_known_marriages, no_known_children, birth, death, path)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                no_known_marriages, no_known_children, birth, death, path,
+                draft_waiting, body_cites)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (
                 pid, name, surname,
                 # sex: (SPEC §9, optional) - blank must land as '', matching
@@ -1446,6 +1880,7 @@ def _index_person(
                 optional_scalar(meta.get('birth')),
                 optional_scalar(meta.get('death')),
                 str(path.relative_to(archive_root)),
+                *person_body_facts(rec['body']),
             ),
         )
         _index_privacy_facts(conn, path, archive_root,
@@ -1603,6 +2038,411 @@ def _merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     return index_merge_survivors(conn)
 
 
+# How long one quick update reads pictures for their fingerprint, so that saving
+# one fact stays quick when a program changed all photos of its source. The
+# rest are read later (`fill_fingerprints`).
+_UPDATE_READ_SECONDS = 2.0
+# How long a full `fha index`, or the nightly one, goes on reading pictures
+# that have no fingerprint yet, once the index is done, and how often it saves.
+_FILL_SECONDS = 60.0
+_FILL_SAVE_SECONDS = 1.0
+
+
+class _Reach:
+    """Which folders of `roots:` cannot be looked into now: on a drive that is
+    away, on a cloud folder that has not synced, or closed to this user.
+
+    A file in such a folder is not there to `os.stat`, exactly like a deleted
+    one. So before a file counts as gone, `hides` looks at the folders above
+    it. `names` collects the folders met, as the owner knows them."""
+
+    _USUAL = ('documents', 'photos')
+
+    def __init__(self, archive_root: Path, fha_config: dict) -> None:
+        self._root = Path(archive_root)
+        self._config = fha_config
+        roots = get_roots(fha_config) if isinstance(fha_config, dict) else {}
+        self._named = set(roots) if isinstance(roots, dict) else set()
+        self.names: list[str] = []
+        self.away: dict[str, Path] = {}     # alias: its folder, not to be reached
+        self.held: list[str] = []           # of `names`: those the index has files from
+        self.unused: list[str] = []         # aliases not there that nothing in the index is from
+
+    def place(self, file_path: str) -> Path:
+        return resolve_path(file_path, self._config, self._root)
+
+    def add(self, name: str) -> None:
+        if name not in self.names:
+            self.names.append(name)
+
+    def _root_away(self, alias: str, listed: bool) -> bool:
+        """Whether a root folder is out of reach. An empty one is when records
+        have files `listed` in it: that is how a drive that is not plugged in
+        looks where its folder stays behind (Linux), and a cloud folder before
+        it syncs. The system's own files do not count. A folder that fha.yaml
+        does not name counts when it is one of the usual two and has files
+        listed; any other name is a slip in a record."""
+        if alias in self.away:
+            return True
+        base = self.place(alias)
+        try:
+            if not _is_empty(base) or not listed:
+                return False
+        except FileNotFoundError:
+            if alias not in self._named and not (listed and alias in self._USUAL):
+                return False
+        except OSError:
+            pass
+        self.away[alias] = base
+        self.add(self._root_name(alias))
+        return True
+
+    def _root_name(self, alias: str) -> str:
+        shown = _archive_relative(self.place(alias), self._root)
+        return alias if shown == alias else f'{alias} ({shown})'
+
+    def root_names(self) -> dict[str, str]:
+        """Every root folder's name as `names` gives it, with its alias."""
+        return {self._root_name(alias): alias for alias in sorted({*self._USUAL, *self._named})}
+
+    def look_at_roots(self, conn: sqlite3.Connection) -> None:
+        """Ask it of every root at once, by the files the index lists. A
+        working copy often has no such folders, and says nothing of it. Nor is
+        a folder asked for that no record lists a file in and no link comes
+        from: he deleted `photos/`, or has a drive for films and none filed."""
+        if is_working_copy(self._root):
+            return
+        listed = {row[0]: row[1] for row in conn.execute(
+            "SELECT substr(p, 1, instr(p, '/') - 1), MAX(seen) FROM (SELECT "
+            "replace(path, '\\', '/') AS p, exists_on_disk AS seen FROM source_files) GROUP BY 1")}
+        for alias in sorted({*self._USUAL, *self._named}):
+            before = len(self.names)
+            if not self._root_away(alias, alias in listed):
+                continue
+            if listed.get(alias):
+                self.held += self.names[before:]
+            elif (alias not in listed and self.names[before:]     # not one known to be needed
+                  and not self._has_links(conn, alias)):
+                del self.names[before:], self.away[alias]
+                self.unused.append(alias)
+
+    def _has_links(self, conn: sqlite3.Connection, alias: str) -> bool:
+        """Whether the index has links from a note in this root folder."""
+        folder = _archive_relative(self.place(alias), self._root) + '/'
+        return conn.execute("SELECT 1 FROM citations WHERE substr(replace(path, '\\', '/'), 1, ?) = ? "
+                            'LIMIT 1', (len(folder), folder)).fetchone() is not None
+
+    def hides(self, file_path: str) -> bool:
+        """Whether nobody can say now if this file, listed in a record and not
+        found, is still there."""
+        alias, _, rest = str(file_path).replace('\\', '/').partition('/')
+        if not rest:
+            return False
+        if self._root_away(alias, True):
+            return True
+        folder = self.place(alias)
+        for part in rest.split('/')[:-1]:
+            folder = folder / part
+            try:
+                with os.scandir(folder):
+                    pass
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                return False
+            except OSError as error:
+                if getattr(error, 'winerror', None) == 123 or error.errno == errno.ENAMETOOLONG:
+                    return False      # no folder can have that name
+                self.add(_archive_relative(folder, self._root))
+                return True
+        return False
+
+
+def _is_empty(folder: Path) -> bool:
+    """Whether a folder holds nothing, or only files the system or a cloud
+    program put there. OSError when it is not there or does not open."""
+    with os.scandir(folder) as entries:
+        return all(is_system_file(entry.name) for entry in entries)
+
+
+def _reads(path: Path) -> bool:
+    """Whether a file gives its text now. A cloud folder can list a file it
+    has not fetched, and another program can hold one."""
+    try:
+        with open(path, 'rb') as fh:
+            fh.read(1)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def away_text(archive_root: Path, fha_config: dict, names) -> str:
+    """One line that names the folders nobody could look into (`_Reach.names`),
+    says whether the index holds anything from them, and what to do."""
+    def listing(some: list[str]) -> str:
+        return ', '.join(some[:5]) + (f' and {len(some) - 5} more' if len(some) > 5 else '')
+
+    names = list(names)
+    reach = _Reach(archive_root, fha_config)
+    kept = _index_has_from(archive_root, reach, names)
+    lost = [name for name in names if name not in kept]
+    if not lost:
+        holds = 'The index keeps what it had from there. '
+    elif not kept:
+        holds = 'The index has nothing from there now, so search does not find it. '
+    else:
+        holds = (f'The index keeps what it had from {listing(kept)}. It has nothing from '
+                 f'{listing(lost)} now, so search does not find that. ')
+    emptied = []
+    for name, alias in reach.root_names().items():
+        with contextlib.suppress(OSError):
+            if name in names and _is_empty(reach.place(alias)):
+                emptied.append(name)
+    return (f'Could not be reached, and so not looked through: {listing(names)}. {holds}'
+            'Connect the drive, or let the cloud folder sync (a folder that has moved needs its '
+            'new place under `roots:` in fha.yaml), and the next `fha report` reads it again.'
+            + (f' Or, if you emptied {listing(emptied)} yourself, put a file in there, a short note '
+               'for example: the next `fha report` then takes the old files as deleted.'
+               if emptied else ''))
+
+
+def _index_has_from(archive_root: Path, reach: _Reach, names: list[str]) -> list[str]:
+    """Those of `names` that the index holds something from: a file it has as
+    being there, a transcript's text, or the links in a note. A name can also
+    be one transcript that did not open; only its text counts then."""
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return []
+    aliases = reach.root_names()
+    place = {name: aliases.get(name, name) for name in names}
+    shown = {alias: _archive_relative(reach.place(alias), archive_root) for alias in aliases.values()}
+    held: set[str] = set()
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        for path, is_text in conn.execute(
+                'SELECT path, 0 FROM source_files WHERE exists_on_disk = 1 '
+                'UNION SELECT c1, 1 FROM transcripts_fts_content '
+                'UNION SELECT path, 0 FROM citations'):
+            path = _posix(path)
+            alias, _, rest = path.partition('/')
+            # As the record writes it, and as a folder on another drive is named.
+            for way in {path, f'{shown.get(alias, alias)}/{rest}'}:
+                held.update(name for name, folder in place.items()
+                            if way.startswith(f'{folder}/') or (is_text and way == folder))
+    return [name for name in names if name in held]
+
+
+def _warn_away(archive_root: Path, fha_config: dict, result: Result) -> int:
+    """Print the line about folders out of reach, if there are any, and return
+    the exit code: 1 at least with such a line."""
+    away = result.data.get('away')
+    if not away:
+        return result.exit_code
+    print(f'WARNING: {away_text(archive_root, fha_config, away)}', file=sys.stderr)
+    return max(result.exit_code, EXIT_WARNINGS)
+
+
+class _FiledFiles:
+    """The size, time and picture fingerprint the index keeps of a filed file.
+
+    `_lib.HeldFiles` picks by them where to look for a copy. A fingerprint
+    means reading the whole picture, so it is taken over from the row the index
+    had for that source's file while size and time are the same. A file called
+    something else now takes over the one of a file its record no longer
+    lists, unless two such files were alike in both. A quick update reads the
+    pictures that are new or changed, while there is time (`seconds_left`, a
+    list of one number that an update starting over hands in again). A full
+    rebuild reads none: with no index to take from, it would open every
+    picture there is.
+
+    With `reach`, a quick update (`sids`) also keeps the rows of files in a
+    folder nobody can look into now, their transcripts' text included, so that
+    editing a record while the drive is away loses nothing. Not those of
+    `moved_roots`, which fha.yaml has given another place. `unsure` says that
+    a file was hidden and there was no row to keep: the document folders then
+    have to be looked through again (`_forget_documents_seen`)."""
+
+    def __init__(self, conn: sqlite3.Connection | None = None, sids=None, *,
+                 seconds_left: list[float] | None = None,
+                 reach: _Reach | None = None, moved_roots=frozenset()) -> None:
+        self._seconds_left = seconds_left or [0.0]
+        self._had: dict[tuple, dict[str, str | None]] = {}      # -> {path: fingerprint}
+        self._reach = reach
+        self._rows: dict[tuple[str, str], tuple] = {}    # the files that were there
+        self._texts: dict[tuple[str, str], str] = {}
+        self.unsure = False
+        if conn is None:
+            return
+        columns = ('SELECT source_id, size, mtime_ns, fingerprint, path, exists_on_disk '
+                   'FROM source_files')
+        rows = conn.execute(columns) if sids is None else _in_chunks(
+            conn, columns + ' WHERE source_id IN ({})', set(sids))
+        for sid, size, mtime_ns, fingerprint, path, on_disk in rows:
+            fingerprint = fingerprint_of_today(fingerprint)
+            self._had.setdefault((sid, size, mtime_ns), {})[path] = fingerprint
+            if on_disk and sids is not None and path.replace('\\', '/').partition('/')[0] not in moved_roots:
+                self._rows[sid, path] = size, mtime_ns, fingerprint
+        if sids is None or reach is None:
+            return
+        for sid, path in _in_chunks(conn, 'SELECT c0, c1 FROM transcripts_fts_content '
+                                    'WHERE c0 IN ({})', set(sids)):
+            if (path.replace('\\', '/').partition('/')[0] not in moved_roots
+                    and not _reads(reach.place(path))):
+                self._texts[sid, path] = conn.execute(
+                    'SELECT c2 FROM transcripts_fts_content WHERE c0=? AND c1=?',
+                    (sid, path)).fetchone()[0]
+
+    def row_out_of_reach(self, sid: str, file_path: str) -> tuple | None:
+        """(size, mtime_ns, fingerprint) to keep for a file that is not found
+        because its folder is out of reach, or None."""
+        if self._reach is None or not self._reach.hides(file_path):
+            return None
+        row = self._rows.get((sid, file_path))
+        self.unsure = self.unsure or row is None
+        return row
+
+    def text_out_of_reach(self, sid: str, file_path: str, there: bool) -> str:
+        """The text to keep for a transcript that is not found, or that is
+        `there` and does not open; '' when it is gone, or nothing was kept."""
+        if self._reach is None:
+            return ''
+        if there:
+            self._reach.add(file_path)
+        elif not self._reach.hides(file_path):
+            return ''
+        self.unsure = self.unsure or (sid, file_path) not in self._texts
+        return self._texts.get((sid, file_path), '')
+
+    @classmethod
+    def of_index(cls, db_path: Path, reach: _Reach | None = None) -> _FiledFiles:
+        """Everything the index at `db_path` keeps; nothing when it cannot be read or is older."""
+        if db_path.is_file():
+            try:
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    return cls(conn, reach=reach)
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                pass
+        return cls(reach=reach)
+
+    def facts(self, sid: str, alias: str, path: Path, seen: os.stat_result | None,
+              listed: set[str]) -> tuple:
+        """(size, mtime_ns, fingerprint) for the file's row (`alias`: its path in
+        the record, `listed`: the paths of all files the record has now)."""
+        if seen is None or not stat.S_ISREG(seen.st_mode):
+            return None, None, None
+        had = self._had.get((sid, seen.st_size, seen.st_mtime_ns), {})
+        known = ([had[alias]] if alias in had
+                 else [kept for was, kept in had.items() if was not in listed])
+        fingerprint = known[0] if len(known) == 1 else None
+        if len(known) != 1 and self._seconds_left[0] > 0 and path.suffix.lower() in PICTURE_SUFFIXES:
+            began = time.monotonic()
+            fingerprint = kept_fingerprint(path)
+            self._seconds_left[0] -= time.monotonic() - began
+        return seen.st_size, seen.st_mtime_ns, fingerprint
+
+
+def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None,
+                      seconds: float | None = None) -> int:
+    """Read filed pictures that have no fingerprint in the index yet, for
+    `_FILL_SECONDS` at most (or `seconds`), and return how many. What is left waits for the
+    next run; meanwhile `_lib.HeldFiles` reads such a picture when its size
+    fits. `on_start(how many are still to read)` is called first, if any are.
+
+    Run after the index is done and the heavy-run lock is given back, so that
+    he can go on working in another window. The index is opened only to save
+    what was read, about once a second, and no other command waits longer.
+    Ctrl+C ends it like a finished run: the index is complete without these."""
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    read: list[tuple] = []
+    done = 0
+
+    def save() -> None:
+        if read and db_path.is_file():
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+                conn.executemany('UPDATE source_files SET fingerprint = ? WHERE rowid = ? AND path = ? '
+                                 'AND size = ? AND mtime_ns = ?', read)
+        read.clear()
+
+    try:
+        if not db_path.is_file():
+            return 0
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            rows = [row for row in conn.execute(
+                'SELECT rowid, path, size, mtime_ns FROM source_files '
+                'WHERE fingerprint IS NULL AND size IS NOT NULL ORDER BY path')
+                if os.path.splitext(row[1])[1].lower() in PICTURE_SUFFIXES]
+        if rows and on_start is not None:
+            on_start(len(rows))
+        now = time.monotonic()
+        until = now + (_FILL_SECONDS if seconds is None else seconds)
+        save_at = now + _FILL_SAVE_SECONDS
+        for rowid, alias, size, mtime_ns in rows:
+            if time.monotonic() > until:
+                break
+            path = resolve_path(alias, fha_config, archive_root)
+            if _stat_key(path) != [mtime_ns, size]:
+                continue            # not the file the index saw: the next update's to read
+            fingerprint = kept_fingerprint(path)
+            if fingerprint is None:
+                continue
+            read.append((fingerprint, rowid, alias, size, mtime_ns))
+            done += 1
+            if time.monotonic() > save_at:
+                save()
+                save_at = time.monotonic() + _FILL_SAVE_SECONDS
+        save()
+    except (sqlite3.Error, KeyboardInterrupt):
+        pass        # the index itself is done, and works without these
+    return done
+
+
+def _note_loose_files(archive_root: Path, fha_config: dict) -> None:
+    """Note the files in the folders of filed sources that no record lists, with
+    their size, for `_lib.HeldFiles`: it does not open those folders, so a file
+    he laid there by hand would not be found when a copy of it comes in.
+
+    This lists the documents folder, so only a full rebuild and a look
+    through every filed file (the nightly job's, or that of `fha report`) do
+    it, never a quick update. It is
+    a file beside the index, not a table in it: a quick update keeps every
+    table as a rebuild would write it, and cannot know this."""
+    documents = resolve_path('documents', fha_config, archive_root)
+    out = loose_files_path(archive_root)
+    loose: dict[str, int] = {}
+    try:
+        with contextlib.closing(sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))) as conn:
+            listed = {os.path.normcase(str(path).replace('\\', '/'))
+                      for (path,) in conn.execute('SELECT path FROM source_files')}
+        for here, folders, names in os.walk(documents):
+            inside = Path(here).relative_to(documents).parts
+            folders[:] = [f for f in folders if not f.startswith('.') and (inside or f != DOCUMENTS_SET_ASIDE_DIR)]
+            if not any(documents_folder_sid(part) for part in inside):
+                continue
+            for name in names:
+                alias = '/'.join(('documents', *inside, name))
+                if name.startswith('.') or is_template_file(name) or os.path.normcase(alias) in listed:
+                    continue
+                seen = _stat_key(os.path.join(here, name))
+                if seen is not None:
+                    loose[alias] = seen[1]
+        tmp = out.with_name(out.name + '.tmp')
+        tmp.write_text(json.dumps(loose), encoding='utf-8')
+        os.replace(tmp, out)
+    except (OSError, ValueError, sqlite3.Error):
+        pass        # the list stays as it was; the next rebuild writes it
+
+
+def _text_keys(value: object) -> object:
+    """`value` with every key a word, all the way down. YAML reads the line
+    `- 1920-05-01: front.jpg` as a map whose key is a date, and JSON refuses
+    to write one: a slip in one `files:` line must not stop the whole index."""
+    if isinstance(value, dict):
+        return {str(key): _text_keys(inner) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [_text_keys(inner) for inner in value]
+    return value
+
+
 def _index_source(
     conn: sqlite3.Connection,
     path: Path,
@@ -1617,8 +2457,13 @@ def _index_source(
     on_text_warning=None,
     rec_stat: tuple[int, int] | None = None,
     texts: dict[Path, str] | None = None,
+    taken: list[tuple[int, str, str]] | None = None,
+    filed: _FiledFiles | None = None,
 ) -> None:
     """Index one source markdown file.
+
+    `taken` is a quick update's: see `_note_if_taken`. `filed` has what the
+    index kept of the source's files until now.
 
     `texts`, when given, keeps the file's text for the full build's citation
     scan (`_index_citations`), so it is not opened a second time.
@@ -1715,12 +2560,17 @@ def _index_source(
     else:
         pub_ok = None
 
+    original = source_original(meta)
+    _note_if_taken(conn, taken, 0, f'two source records share the id {sid}',
+                   'SELECT 1 FROM sources WHERE id=? AND path != ?',
+                   (sid, str(path.relative_to(archive_root))))
     conn.execute(
         '''INSERT OR REPLACE INTO sources
            (id, title, source_type, date_edtf, date_min, date_max,
             repository, restricted, source_class, publication_ok,
-            status, superseded_by, path, display_title, display_note)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            status, superseded_by, path, display_title, display_note,
+            needs_info, original, files)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (
             sid, title, source_type, date_edtf, mn, mx,
             # repository:/source_class: are both optional (SPEC §14) - blank
@@ -1737,6 +2587,10 @@ def _index_source(
             str(path.relative_to(archive_root)),
             source_display_title(meta),
             source_display_note(meta),
+            source_needs_details(meta, rec['claims']),
+            json.dumps(original, ensure_ascii=False) if original else None,
+            json.dumps(_text_keys(meta['files']), ensure_ascii=False, default=str)
+            if isinstance(meta.get('files'), list) else None,
         ),
     )
     # The privacy readers skip a source the `restricted` column already
@@ -1754,7 +2608,11 @@ def _index_source(
     # People listed on the source - the human graph surface (frontmatter
     # cross-links). Entries may be bare P-ids or name-first `[[Ken Smith]]`
     # links; resolve each to a canonical P-id via the alias map.
-    survivors = survivors or {}
+    #
+    # Every name and id asked from here on is noted (`names_in_sources`).
+    asked: set[str] = set()
+    alias_map = NotingNames(alias_map, asked)
+    survivors = NotingNames(survivors, asked)
     for pid in dict.fromkeys(survivors.get(p, p)
                              for p in _resolve_link_field(meta.get('people'), alias_map)):
         conn.execute(
@@ -1795,6 +2653,7 @@ def _index_source(
     # so the site and the workbench open it first.
     files_list = meta.get('files') if isinstance(meta.get('files'), list) else []
     main_entry = main_files_entry(files_list)
+    listed = {str(f.get('file', '')) for f in files_list if isinstance(f, dict)}
     for f in files_list:
         if not isinstance(f, dict):
             continue
@@ -1836,18 +2695,30 @@ def _index_source(
         # separate design decision, not this bug fix's scope.
         file_status = str(f.get('status', ''))
 
+        filed = filed or _FiledFiles()
         resolved = resolve_path(file_path, fha_config, archive_root)
         # In working-copy mode assets are assumed present on the main machine;
         # store NULL rather than 0 so callers know "unknown" vs "absent".
-        exists = None if is_working_copy(archive_root) else (1 if resolved.exists() else 0)
+        try:
+            seen = None if is_working_copy(archive_root) else os.stat(resolved)
+            exists = None if seen is None else 1
+        except (OSError, ValueError):
+            seen, exists = None, 0
+        facts = filed.facts(sid, file_path, resolved, seen, listed)
+        if exists == 0:
+            # On a drive that is away it is not gone: it keeps its row.
+            kept = filed.row_out_of_reach(sid, file_path)
+            if kept is not None:
+                exists, facts = 1, kept
 
         conn.execute(
             '''INSERT INTO source_files
                (source_id, path, role, copy, derived, original_filename,
-                date_edtf, exists_on_disk, in_inventory, is_primary)
-               VALUES (?,?,?,?,?,?,?,?,1,?)''',
+                date_edtf, exists_on_disk, in_inventory, is_primary,
+                size, mtime_ns, fingerprint)
+               VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)''',
             (sid, file_path, role, copy_letter, derived, orig_name,
-             file_date_edtf, exists, is_main),
+             file_date_edtf, exists, is_main, *facts),
         )
 
         # Text companion (role: transcript / transcription / extracted-text):
@@ -1871,11 +2742,17 @@ def _index_source(
             # Before the read: a correction saved while this runs then
             # reads as changed next time, not as already read.
             text_stats[f'{sid}\n{file_path}'] = _stat_key(resolved)
-        if is_text and resolved.exists():
+        if is_text:
             try:
                 dump_text = resolved.read_text(encoding='utf-8')
+            except (FileNotFoundError, NotADirectoryError):
+                dump_text = filed.text_out_of_reach(sid, file_path, there=False)
             except OSError:
-                dump_text = ''
+                # It will not open, or its folder will not. No time and size are
+                # kept for it, so the next look reads it again.
+                dump_text = filed.text_out_of_reach(sid, file_path, there=os.path.isfile(resolved))
+                if text_stats is not None and not os.path.isdir(resolved):
+                    text_stats[f'{sid}\n{file_path}'] = None
             except UnicodeDecodeError:
                 # A hand-edited or corrupted companion that is not valid UTF-8 must
                 # NOT abort the whole build. UnicodeDecodeError is a ValueError, not
@@ -1889,6 +2766,8 @@ def _index_source(
                 if on_text_warning is not None:
                     on_text_warning(warning)
                 dump_text = ''
+            except ValueError:
+                dump_text = ''       # no file can have that name
             if dump_text.strip():
                 conn.execute(
                     'INSERT INTO transcripts_fts(source_id, path, content) '
@@ -1948,6 +2827,8 @@ def _index_source(
         value_org = optional_scalar(claim.get('value_org'))
         reviewed_by = optional_scalar(claim.get('reviewed_by'))
 
+        _note_if_taken(conn, taken, 1, f'two source records hold the claim id {cid}',
+                       'SELECT 1 FROM claims WHERE id=? AND source_id != ?', (cid, sid))
         conn.execute(
             '''INSERT OR REPLACE INTO claims
                (id, source_id, type, subtype, date_edtf, date_min, date_max,
@@ -2037,6 +2918,10 @@ def _index_source(
                         'INSERT INTO claim_links(claim_id, rel, target_id) VALUES (?,?,?)',
                         (cid, link_type, tid),
                     )
+
+    # OR IGNORE: two files may hold one id until the owner sorts it out.
+    conn.executemany('INSERT OR IGNORE INTO names_in_sources(name, source_id) VALUES (?,?)',
+                     [(name, sid) for name in sorted(asked)])
 
     # FTS index body
     body = rec['body']
@@ -2197,6 +3082,18 @@ _LOST_EVENT = (
 )
 
 
+class _KnownIds:
+    """`rid in known`: whether the index holds a person, source, claim or
+    place with that id, asked one id at a time."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __contains__(self, rid: str) -> bool:
+        return any(self._conn.execute(f'SELECT 1 FROM {table} WHERE id=?', (rid,)).fetchone()
+                   for table in ('persons', 'sources', 'claims', 'places'))
+
+
 def _index_events(
     conn: sqlite3.Connection,
     archive_root: Path,
@@ -2218,16 +3115,20 @@ def _index_events(
     Returns the number of event files read. A file that will not read is
     reported through `on_parse_error` (or `on_decode_error`) and gets no row.
     """
-    alias_map = _resolve_map_from_aliases(conn)
+    alias_map = AliasLookup(conn)
     survivors = _merge_survivors(conn)
-    known: set[str] = set()
-    for table in ('persons', 'sources', 'claims', 'places'):
-        known |= {r[0] for r in conn.execute(f'SELECT id FROM {table}')}
+    known = _KnownIds(conn)
 
+    # Every event's links are resolved before the first event is written: an
+    # event's own `aliases:` go into the same table of names, and one called
+    # "Susan Cole" must not hide the person from the events after it.
+    events = [(event, resolve_event_links(event, known, alias_map, survivors)
+               if event.readable else None)
+              for event in read_events(archive_root, on_error=on_error,
+                                       on_decode_error=on_decode_error)]
     count = 0
     seen: set[str] = set()
-    for event in read_events(archive_root, on_error=on_error,
-                             on_decode_error=on_decode_error):
+    for event, links in events:
         count += 1
         if not event.readable:
             if on_parse_error is not None and event.reason != 'the file is not saved as UTF-8 text':
@@ -2237,7 +3138,6 @@ def _index_events(
         if id_type_of(eid) != 'E' or eid in seen:
             continue   # no usable e-id, or a second file with the same one: lint W175
         seen.add(eid)
-        links = resolve_event_links(event, known, alias_map, survivors)
         date_edtf = event.date
         dmin, dmax = edtf_bounds_or_blank(date_edtf)
         rel = str(event.path.relative_to(archive_root))
@@ -2299,8 +3199,10 @@ def _clear_event_rows(conn: sqlite3.Connection) -> None:
     `upsert_source` can re-read the events after a source's claims change:
     a member claim that now names another person must show on the event at
     once, as it would after a full rebuild."""
-    conn.execute('DELETE FROM notes_fts WHERE path IN (SELECT path FROM events)')
-    conn.execute("DELETE FROM aliases WHERE canonical_id LIKE 'e-%'")
+    for (path,) in conn.execute('SELECT path FROM events').fetchall():
+        delete_fts_rows(conn, 'notes_fts', path)
+    # GLOB, not LIKE: LIKE ignores letter case, so it cannot use the lookup.
+    conn.execute("DELETE FROM aliases WHERE canonical_id GLOB 'e-*'")
     for table in ('events', 'event_people', 'event_sources', 'event_claims'):
         conn.execute(f'DELETE FROM {table}')
 
@@ -2419,7 +3321,9 @@ def _index_citations_for_file(
             return set()
     lines = place_page_prose_lines(text) if place_page else text.splitlines()
     rel = str(path.relative_to(archive_root))
-    rows = citation_rows(lines, alias_map)
+    asked: set[str] = set()
+    rows = citation_rows(lines, NotingNames(alias_map, asked))
+    replace_link_names(conn, rel, asked)
     conn.executemany('INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
                      [(token, kind, rel, lineno) for token, kind, lineno in rows])
     return {token for token, kind, _n in rows if kind == 'C'}
@@ -2484,22 +3388,62 @@ _KIN_CLAIM_WHERE = ("status = 'accepted' AND COALESCE(negated, 0) = 0 AND type I
                     "('relationship', 'birth', 'marriage', 'divorce', 'death')")
 
 
-def _holds_kin_claims(conn: sqlite3.Connection, rels) -> bool:
-    """Whether the source files at these paths (forward slashes) hold, in the
-    index now, a claim `_derive_relationships` reads. Saving a claim that
-    is not one of them (a residence, a disputed note) then leaves the family
-    graph as it was, and the catch-up skips recalculating it (a second or
-    more on a large archive)."""
-    for rel in rels:
-        if conn.execute(
-                'SELECT 1 FROM claims WHERE source_id IN '
-                '(SELECT id FROM sources WHERE path = ?) AND ' + _KIN_CLAIM_WHERE
-                + ' LIMIT 1', (_native(rel),)).fetchone():
-            return True
-    return False
+def _in_chunks(conn: sqlite3.Connection, sql: str, values) -> list[tuple]:
+    """Every row of `sql`, asked for a few hundred `values` at a time: `{}` in
+    it stands for the list after IN. SQLite limits how many values one
+    question may carry."""
+    values = sorted(values)
+    rows: list[tuple] = []
+    for start in range(0, len(values), 500):
+        chunk = values[start:start + 500]
+        rows += conn.execute(sql.format(','.join('?' * len(chunk))), chunk)
+    return rows
 
 
-def _derive_relationships(conn: sqlite3.Connection) -> None:
+def _kin_people(conn: sqlite3.Connection, rels) -> set[str]:
+    """Everyone named on a claim `_derive_relationships` reads, in the source
+    files at these paths (forward slashes) as the index holds them now. Nobody
+    for a source of residences and occupations: saving one leaves the family
+    graph as it was."""
+    return {row[0] for row in _in_chunks(
+        conn, 'SELECT person_id FROM claim_persons WHERE claim_id IN '
+        '(SELECT id FROM claims WHERE ' + _KIN_CLAIM_WHERE + ' AND source_id IN '
+        '(SELECT id FROM sources WHERE path IN ({})))', {_native(rel) for rel in rels})}
+
+
+_KIN_COLUMNS = 'SELECT id, type, subtype, date_edtf, date_min, date_max FROM claims WHERE '
+
+
+def _kin_claims_of(conn: sqlite3.Connection, people: set[str]) -> list[tuple]:
+    """The claims behind these people's ties: every one that can make a tie
+    and names one of them, then every one that can end a tie (a divorce, a
+    death) and names one of them or anyone on the first ones. The second half
+    is wider because a wife's death ends her husband's marriage too."""
+    def naming(who: set[str], types: str) -> list[tuple]:
+        cids = {row[0] for row in _in_chunks(
+            conn, 'SELECT claim_id FROM claim_persons WHERE person_id IN ({})', who)}
+        return _in_chunks(conn, _KIN_COLUMNS + _KIN_CLAIM_WHERE
+                          + f' AND type IN ({types}) AND id IN ({{}})', cids)
+
+    making = naming(people, "'relationship', 'birth', 'marriage'")
+    around = {row[0] for row in _in_chunks(
+        conn, 'SELECT person_id FROM claim_persons WHERE claim_id IN ({})',
+        {row[0] for row in making})}
+    return making + naming(people | around, "'divorce', 'death'")
+
+
+def _forget_ties(conn: sqlite3.Connection, people: set[str]) -> None:
+    """Drop every tie these people have, from both ends. Each tie is written
+    as two rows, one per person, so the far ends are found through their own."""
+    others = _in_chunks(
+        conn, 'SELECT DISTINCT other_id, person_id FROM relationships '
+        'WHERE person_id IN ({})', people)
+    conn.executemany('DELETE FROM relationships WHERE person_id = ? AND other_id = ?', others)
+    conn.executemany('DELETE FROM relationships WHERE person_id = ?',
+                     [(pid,) for pid in people])
+
+
+def _derive_relationships(conn: sqlite3.Connection, people: set[str] | None = None) -> None:
     """
     Materialise relationship edges from accepted claims into the relationships table.
 
@@ -2508,8 +3452,13 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     can ask "who are this person's parents?" with a simple SELECT.
 
     Called at the end of both full rebuild and incremental upsert so the table
-    is always current.  Only accepted claims are used - suggested claims
-    (reviewed or not) don't become load-bearing graph edges.
+    is always current.  With `people`, only their ties are dropped and worked
+    out again (`_kin_claims_of`): what a quick update passes, everyone named
+    before or after on a family claim of a source it read again. Everyone
+    else's ties come from claims that did not change.
+
+    Only accepted claims are used: suggested claims (reviewed or not) don't
+    become load-bearing graph edges.
 
     Parent/child and spouse edges are keyed on the claim's `roles:` map (child +
     parent, or spouse), not on `subtype:` - `subtype` now names the *nature* of a
@@ -2534,26 +3483,22 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     married to his father-in-law, a bystander filed as somebody's friend, a
     son's marriage ended on the day his father died.
     """
-    conn.execute('DELETE FROM relationships')
-    # The death branch below closes a marriage by either partner's id; the
-    # table's own unique index covers person_id, this one other_id.
-    conn.execute('CREATE INDEX IF NOT EXISTS _idx_relationships_spouse_lookup '
-                 'ON relationships(other_id, rel)')
-
     # Negated claims record a researched negative - "these two did NOT marry",
     # "no death record found" (SPEC §8.6). They are accepted findings, but they
     # assert the absence of a bond, so they must never mint a relationship edge
     # nor end one: a negated marriage would otherwise create phantom spouse
-    # edges, and a negated divorce/death would wrongly close a real spouse edge.
-    # `negated` is stored 0/1 on the claims table (COALESCE guards legacy NULLs).
-    rows = conn.execute(
-        '''SELECT c.id, c.type, c.subtype, c.date_edtf, c.date_min, c.date_max
-           FROM claims c
-           WHERE c.status = 'accepted'
-             AND COALESCE(c.negated, 0) = 0
-             AND c.type IN ('relationship', 'birth', 'marriage', 'divorce', 'death')
-           ORDER BY CASE c.type WHEN 'divorce' THEN 1 WHEN 'death' THEN 1 ELSE 0 END'''
-    ).fetchall()
+    # edges, and a negated divorce/death would wrongly close a real spouse edge
+    # (`_KIN_CLAIM_WHERE`). Divorces and deaths come last: they end ties that
+    # must be there first.
+    if people is None:
+        conn.execute('DELETE FROM relationships')
+        rows = conn.execute(
+            _KIN_COLUMNS + _KIN_CLAIM_WHERE
+            + " ORDER BY CASE type WHEN 'divorce' THEN 1 WHEN 'death' THEN 1 ELSE 0 END"
+        ).fetchall()
+    else:
+        _forget_ties(conn, people)
+        rows = _kin_claims_of(conn, people)
 
     for (cid, ctype, subtype, date_edtf, dmin, dmax) in rows:
         # One row per persons: ENTRY, and claim_persons has no UNIQUE
@@ -2745,27 +3690,35 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
             # closing a living relative's marriage.
             subjects = vital_subjects('death', all_persons)
             for deceased_id in (pids if subjects is None else subjects):
-                # Two statements, each on an index, where one `person_id = ?
-                # OR other_id = ?` read the whole table once per death claim:
-                # about 2,000 deaths made that most of a targeted update.
-                # A row matching both halves is set once, then left alone.
-                for column in ('person_id', 'other_id'):
-                    conn.execute(
-                        f'''UPDATE relationships SET date_end = ?
-                            WHERE {column} = ? AND rel = 'spouse'
-                              AND (date_end IS NULL OR date_end > ?)''',
-                        (dmin, deceased_id, dmin),
-                    )
-    # Built for the death lookups above only, and dropped again so that no
-    # reader's query plan, and so no row order on a page, changes (see the
-    # note on lookup indexes in _DDL).
-    conn.execute('DROP INDEX IF EXISTS _idx_relationships_spouse_lookup')
+                # Both rows of each marriage, found through the deceased's
+                # own: the table is looked up by person_id only.
+                spouses = conn.execute(
+                    "SELECT DISTINCT other_id FROM relationships "
+                    "WHERE person_id = ? AND rel = 'spouse'", (deceased_id,)).fetchall()
+                for (spouse_id,) in spouses:
+                    for pair in ((deceased_id, spouse_id), (spouse_id, deceased_id)):
+                        conn.execute(
+                            '''UPDATE relationships SET date_end = ?
+                               WHERE person_id = ? AND rel = 'spouse' AND other_id = ?
+                                 AND (date_end IS NULL OR date_end > ?)''',
+                            (dmin, *pair, dmin),
+                        )
 
 
 # ── Full build ────────────────────────────────────────────────────────────────
 
+def _source_files_named(db_path: Path) -> set[str]:
+    """The source files the index at `db_path` keeps rows of, by stored path;
+    none when it cannot be read."""
+    if db_path.is_file():
+        with contextlib.suppress(sqlite3.Error):
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+                return {row[0] for row in conn.execute('SELECT path FROM sources')}
+    return set()
+
+
 def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
-                *, cache_dir: Path | None = None) -> Result:
+                *, cache_dir: Path | None = None, in_place: bool = False) -> Result:
     """Rebuild the index from scratch; return a Result summarizing the build.
 
     The `verbose` progress lines stay inline (they narrate each build step as it
@@ -2774,7 +3727,30 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     `changed`, and `data['mode'] = 'full'` to distinguish this drop-and-rebuild
     from the incremental `upsert_source` path.  An in-process caller (e.g.
     `fha report`'s refresh) can read what was built without parsing the logs.
+
+    The new index is made in a file beside the old one and put in its place at
+    the end. `in_place` fills the old file again instead, when it could not be
+    replaced. On a disk without room for either, the Result has EXIT_FAILURE
+    and one message saying how much is needed, and the old index stays as it
+    was.
     """
+    db_path = (archive_root / '.cache' if cache_dir is None else Path(cache_dir)) / 'index.sqlite'
+    problem = _room_problem(db_path)
+    if problem is None:
+        try:
+            return _build_index(archive_root, fha_config, verbose, cache_dir, in_place)
+        except sqlite3.OperationalError as e:
+            if getattr(e, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                raise
+            problem = _room_problem(db_path, was_full=True)
+    return Result(ok=False, exit_code=EXIT_FAILURE,
+                  data={'mode': 'full', 'db_path': str(db_path), 'no_room': True},
+                  messages=[Message(level='error', text=problem, next_step='fha index')])
+
+
+def _build_index(archive_root: Path, fha_config: dict, verbose: bool,
+                 cache_dir: Path | None, in_place: bool) -> Result:
+    """`build_index`, on a disk that seems to have room."""
     # `cache_dir` builds somewhere else: a dry run's preview of a full
     # rebuild, which writes nothing under the archive (no manifest, no
     # roots stamp) and is thrown away by its caller.
@@ -2819,6 +3795,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # one build, and the human should read its name once.
     on_decode_error = undecodable_file_recorder(undecodable_files)
 
+    began = time.time()
     # The file list and times are taken BEFORE any record is read, as a
     # targeted update takes them (`_apply_targeted`): a record written while
     # this build runs (another session's `fha claim`, a hand edit) then reads
@@ -2839,7 +3816,21 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
-    conn = _get_db(cache_dir, start_over=True)
+    reach = _Reach(archive_root, fha_config)
+    filed = _FiledFiles.of_index(db_path, reach)      # before the tables are emptied
+    named_before = _source_files_named(db_path)
+    # Ids that two files hold (`_SHARED_IDS_KEY`).
+    taken: list[tuple[int, str, str]] = []
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    # A link keeps pointing where he made it point, so that file is filled again.
+    in_place = in_place or preview or db_path.is_symlink()
+    old: sqlite3.Connection | None = None
+    finished = False
+    if in_place:
+        conn = _get_db(cache_dir, start_over=True)
+    else:
+        old, conn = _start_new_index(db_path)
     try:
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
@@ -2853,8 +3844,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
 
             # People
             #
-            # `walk_files` with a recorder, not rglob: this build DROPS every
-            # table first, so a folder that will not list does not merely go
+            # `walk_files` with a recorder, not rglob: this build starts
+            # from empty tables, so a folder that will not list does not merely go
             # unread - the persons, claims and citations that live under it
             # disappear from the index while the build reports success. The
             # rows themselves are rebuildable from the records (the index is a
@@ -2867,7 +3858,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 for path in read_ahead(
                         walk_files(people_root, suffix='.md', on_error=on_error)):
                     _index_person(conn, path, archive_root, on_parse_error,
-                                  on_decode_error, texts=record_texts)
+                                  on_decode_error, texts=record_texts, taken=taken)
                     person_count += 1
             if verbose:
                 print(f'  indexed {person_count} person files')
@@ -2886,15 +3877,21 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             sources_root = archive_root / 'sources'
             source_count = 0
             if sources_root.exists():
-                for path in read_ahead(
-                        walk_files(sources_root, suffix='.md', on_error=on_error)):
+                # Of two files with one id the last one read is kept. So a file
+                # the index did not name before, such as a copy made by hand,
+                # goes first, and the record his decisions went into stays.
+                files = sorted(
+                    walk_files(sources_root, suffix='.md', on_error=on_error),
+                    key=lambda p: str(p.relative_to(archive_root)) in named_before)
+                for path in read_ahead(files):
                     def text_warning(text: str, path: Path = path) -> None:
                         printed_warnings.append(text)
                         warned_files.add(_archive_relative(path, archive_root))
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
                                   survivors=survivors, text_stats=text_stats,
-                                  on_text_warning=text_warning, texts=record_texts)
+                                  on_text_warning=text_warning, texts=record_texts,
+                                  taken=taken, filed=filed)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -2933,6 +3930,11 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # targeted update after an fha.yaml edit re-reads just the
             # sources whose files moved (`_roots_stamp`).
             _set_meta(conn, _ROOTS_KEY, _roots_stamp(fha_config))
+            _set_meta(conn, _SHARED_IDS_KEY, json.dumps(sorted({rid for *_, rid in taken})))
+            _set_meta(conn, INDEX_REBUILT_KEY, repr(began))
+        if not in_place:
+            conn.execute('PRAGMA journal_mode=WAL')     # as every index is
+        finished = True
     finally:
         # Without this, every build_index call leaks one open sqlite3.Connection
         # (the `with conn:` context manager only commits/rolls back - it never
@@ -2941,6 +3943,14 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
         # test's cleanup, or `fha photoindex tag-person` writing right after a
         # `fha report` refresh in the same process.
         conn.close()
+        if old is not None and not finished:
+            _drop_half_made(db_path)
+            old.close()
+    why = _put_in_place(old, db_path) if old is not None else None
+    if why:
+        print(f'{why}, so it is being rebuilt in the old file. This takes longer.',
+              file=sys.stderr, flush=True)
+        return build_index(archive_root, fha_config, verbose, in_place=True)
 
     if verbose:
         size_kb = db_path.stat().st_size // 1024
@@ -2961,6 +3971,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
         _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
+        _note_loose_files(archive_root, fha_config)
         # So the next new person or accepted birth opens no other record.
         keep_person_names(archive_root)
 
@@ -3016,6 +4027,11 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         # A full rebuild settles everything a quick update left for it.
         pending_rebuild_clear(archive_root, INDEX_PENDING_TARGET)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        reach.look_at_roots(conn)
+    if not preview and (reach.names or unreadable_dirs):
+        # Built without some of the documents: the next report looks for them.
+        _forget_documents_seen(archive_root)
     return Result(
         exit_code=EXIT_WARNINGS if warned else EXIT_CLEAN,
         data={
@@ -3029,6 +4045,9 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # Records whose YAML the build could not read, so the index holds
             # less than the files do until they are fixed (#62).
             'unreadable_records': unreadable_records,
+            # The folders of `roots:` that could not be reached (`_Reach`).
+            'away': reach.names,
+            'away_unused': reach.unused,
             'db_path': str(db_path),
         },
         messages=[
@@ -3106,8 +4125,9 @@ def _require_existing_index(cache_dir: Path) -> bool:
     try:
         conn = sqlite3.connect(str(db_path))
         try:
-            conn.execute('SELECT 1 FROM persons LIMIT 1')
-            conn.execute('SELECT 1 FROM sources LIMIT 1')
+            # The newest columns too: an index without them needs a rebuild.
+            conn.execute('SELECT draft_waiting FROM persons LIMIT 1')
+            conn.execute('SELECT files FROM sources LIMIT 1')
             conn.execute('SELECT 1 FROM claims LIMIT 1')
         finally:
             conn.close()
@@ -3118,6 +4138,7 @@ def _require_existing_index(cache_dir: Path) -> bool:
 
 def upsert_source(
     archive_root: Path, fha_config: dict, source_id: str, on_parse_error=None,
+    on_rebuild=None,
 ) -> str:
     """
     Incremental re-index of one source and its claims.
@@ -3132,12 +4153,12 @@ def upsert_source(
       'undecodable'   - the file was found but its bytes are not UTF-8, so
                         nothing could be read from it (#68).
 
-    Deletion order matters: child tables must be deleted before their parent rows.
-    citations references sources.path, so it is deleted before sources.
-
-    Re-derives relationships after the upsert so the relationships table
-    reflects any changed claim statuses.  Does not re-index persons or places
-    - those only change on a full rebuild.
+    The rows are written by `update_index`, handed this one file, so whatever
+    follows from the change (a note using a name the source just gained, the
+    family ties, the link of a fact it cites) is as after a full rebuild. Like
+    every targeted update it rebuilds everything when the index cannot be
+    trusted at all. `on_rebuild` is then called with the rebuild's Result: what
+    it has to say (a record it could not read) is not said here.
 
     `on_parse_error` is the same recorder the full rebuild uses (see
     `_parse_error_recorder`), and it is here because the two paths have to
@@ -3165,162 +4186,30 @@ def upsert_source(
     if found is None:
         return 'not_found'
 
-    # Before any mutation (see the docstring): a file whose bytes will not
-    # decode is a file with nothing to re-insert, and the upsert deletes
-    # first. Read (and parsed) via `read_record` rather than a bare
-    # `read_text_or_report` decode check (audit finding: reading the file
-    # here just to check decodability, discarding the text, then having
-    # `_index_source` read and parse the SAME file again moments later was a
-    # genuine double read+decode of every upserted source) - `undecodable`
-    # answers "do these bytes decode" exactly as before (an `OSError` is a
-    # different, silent answer here, same as `read_text_or_report`; see
-    # `read_record`'s own docstring), and the parsed `rec` is threaded
-    # through to `_index_source` below instead of re-read there.
-    _decode_failed: list[Path] = []
-    rec_stat = privacy_stat_key(found)   # before the read, for `_privacy_row`
-    rec = read_record(found, on_decode_error=_decode_failed.append)
-    if _decode_failed:
+    # Before anything is forgotten: a file whose bytes will not decode is a
+    # file with nothing to put back.
+    try:
+        found.read_bytes().decode('utf-8')
+    except UnicodeDecodeError:
         return 'undecodable'
+    except OSError:
+        pass   # the update's own read meets it
 
     cache_dir = archive_root / '.cache'
     if not _require_existing_index(cache_dir):
         return 'index_absent'
-
-    # A record that would not parse is a warning a full rebuild repeats, so
-    # the index remembers it (`_update_warn_files`) whoever the caller is.
-    warned: list[bool] = []
-
-    def recorder(*args) -> None:
-        warned.append(True)
-        if on_parse_error is not None:
-            on_parse_error(*args)
-
-    conn = _get_db(cache_dir)
+    conn = sqlite3.connect(str(cache_dir / 'index.sqlite'))
     try:
-        with conn:
-            source_row = conn.execute('SELECT path FROM sources WHERE id=?', (sid,)).fetchone()
-            source_path = source_row[0] if source_row else None
-
-            existing_claim_ids = [
-                row[0] for row in
-                conn.execute('SELECT id FROM claims WHERE source_id=?', (sid,)).fetchall()
-            ]
-            if existing_claim_ids:
-                placeholders = ','.join('?' * len(existing_claim_ids))
-                conn.execute(f'DELETE FROM claim_persons WHERE claim_id IN ({placeholders})', existing_claim_ids)
-                conn.execute(f'DELETE FROM claim_role_people WHERE claim_id IN ({placeholders})',
-                             existing_claim_ids)
-                conn.execute(f'DELETE FROM claim_links WHERE claim_id IN ({placeholders})', existing_claim_ids)
-            conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
-            if source_path:
-                conn.execute('DELETE FROM citations WHERE path=?', (source_path,))
-                conn.execute('DELETE FROM notes_fts WHERE path=?', (source_path,))
-                conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
-                             (source_path,))
-            conn.execute('DELETE FROM sources WHERE id=?', (sid,))
-            conn.execute('DELETE FROM source_files WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_people WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_places WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_copies WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_named_as WHERE source_id=?', (sid,))
-            # Drop this source's alias rows (its own id/stems and any on-demand
-            # C-id aliases owned by it) so a renamed stem or removed citation
-            # doesn't leave a stale resolution behind.
-            # What other files can call this source by, before the upsert:
-            # a name added or dropped changes which notes cite it, and this
-            # upsert re-reads only the source's own file (see below).
-            aliases_before = {
-                (row[0], row[1]) for row in conn.execute(
-                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
-                    (sid,))
-            }
-            conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
-            # Forward-safety: drop any transcript rows for this source so a future
-            # transcript-indexing pass cannot leave stale FTS content behind.
-            conn.execute('DELETE FROM transcripts_fts WHERE source_id=?', (sid,))
-
-            # Resolve map for this source's name-first frontmatter links and
-            # claims. Persons/places are unchanged on an upsert, so the
-            # surviving alias rows already carry their names - but OTHER
-            # sources' aliases survive here too, which the full build's map
-            # never saw (it snapshots before any source is indexed). The
-            # ('P', 'L') filter reduces this table to that same snapshot, so
-            # a clashing alias on another record can't drop the
-            # claim_persons/source_people rows the full build keeps (the
-            # row-for-row equivalence contract, round-2 finding 8).
-            link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
-            _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          recorder, rec=rec, rec_stat=rec_stat,
-                          survivors=_merge_survivors(conn),
-                          # A transcript warning is one string, not a parse
-                          # error's four arguments: it only marks the index.
-                          on_text_warning=lambda _warning: warned.append(True))
-            # Re-scan citations for the re-indexed source file (resolving stems),
-            # with the map refreshed to include this source's reinserted stems.
-            _index_citations_for_file(
-                conn, found, archive_root, _resolve_map_from_aliases(conn),
-            )
-            # Rebuild this source's on-demand C-id aliases from EVERY citation
-            # site, not just its own file - a `[[C-…]]` to one of its claims may
-            # live in a person profile we didn't rescan, and we just dropped the
-            # alias row above.
-            this_claims = {
-                row[0] for row in conn.execute('SELECT id FROM claims WHERE source_id=?', (sid,))
-            }
-            cited_here = {
-                row[0] for row in conn.execute("SELECT DISTINCT token FROM citations WHERE kind='C'")
-            }
-            _register_cited_claim_aliases(conn, cited_here & this_claims)
-
-            # Events carry the people and source of each member claim, so a
-            # claim this upsert changed must show on its event at once - the
-            # same rows a full rebuild would write.
-            _clear_event_rows(conn)
-            _index_events(conn, archive_root)
-
-            _derive_relationships(conn)
-            aliases_after = {
-                (row[0], row[1]) for row in conn.execute(
-                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
-                    (sid,))
-            }
-            # A record that would not read is a warning a full rebuild
-            # repeats, so `fha report` reads this file again next time.
-            rel = _archive_relative(found, archive_root)
-            _update_warn_files(conn, [rel], [rel] if warned else [])
-            names_changed = aliases_after != aliases_before
+        stored = [path for (path,) in
+                  conn.execute('SELECT path FROM sources WHERE id=?', (sid,))]
     finally:
-        # See build_index's matching comment: `with conn:` never closes the
-        # connection, and a leaked handle blocks later deletion/replacement
-        # of the .sqlite file (most visibly on Windows).
         conn.close()
-
-    # #48: patch the manifest for exactly the one file this upsert touched,
-    # instead of a full re-walk of sources/people/notes for a one-source
-    # change - see _lib.py's "Freshness manifests" section and
-    # update_path_manifest's docstring for why an incremental writer patches
-    # rather than replaces. `source_path` (read above, before the deletes) is
-    # the OLD stored path; index.py stores it with whatever slash convention
-    # `str(Path)` gives on this platform, never `.as_posix()`'d, so it is
-    # normalized before use as a manifest key. A rename (same S-id, new
-    # filename or folder) drops the stale old key - left in place, it would
-    # read as a phantom deletion forever, since nothing else ever removes it.
-    new_key = Path(found).relative_to(archive_root).as_posix()
-    updates: dict[str, float | None] = {}
-    try:
-        updates[new_key] = found.stat().st_mtime
-    except OSError:
-        pass   # vanished between the read above and here; next full rebuild heals it
-    if source_path:
-        old_key = source_path.replace('\\', '/')
-        if old_key != new_key:
-            updates[old_key] = None
-    update_path_manifest(index_manifest_path(archive_root), updates)
-    if names_changed:
-        # Notes elsewhere that use a name this source just gained (or lost)
-        # are not read again here (`update_index` would), so the next full
-        # rebuild settles them (#699).
-        pending_rebuild_add(archive_root, INDEX_PENDING_TARGET, [(new_key, PENDING_NAMES)])
+    # Where the index read it from last, too: the file may have moved.
+    result = update_index(archive_root, fha_config,
+                          paths=[found.relative_to(archive_root), *stored],
+                          on_parse_error=on_parse_error)
+    if on_rebuild is not None and result.data.get('fallback'):
+        on_rebuild(result)
     return 'indexed'
 
 
@@ -3333,11 +4222,13 @@ def upsert_source(
 # What keeps it equal to a full rebuild: a record's rows come from its own file
 # plus two shared maps, the name map (`aliases`: which record a name, alias or
 # id means) and the merge map (which person a merged record now counts as). So
-# the update re-reads the changed files, compares both maps before and after,
-# and re-reads every other source that mentions a name or id whose meaning
-# changed (and re-checks the links of any other file that does). Re-reading a
-# referring source leaves both maps as they were, so the ripple stops after one
-# step. Events and relationships are then recalculated whole, once.
+# the update re-reads the changed files, compares their names (and the merge
+# map) before and after, and re-reads every other source that uses a name or id
+# whose meaning changed (and re-checks the links of any other file that does).
+# The index knows which files those are (`names_in_sources`, `names_in_links`).
+# Re-reading a referring source leaves both maps as they were, so the ripple
+# stops after one step. Events are then read again whole, once, and the
+# relationships of the people concerned are worked out again.
 #
 # Places (places.yaml and place pages) and fha.yaml are read by the targeted
 # update too: the place list is read again whole (it is one small file), and
@@ -3371,11 +4262,17 @@ _WARN_FILES_KEY = 'rebuild_warn_files'
 # re-reads the sources whose files sit under a root that changed.
 _ROOTS_KEY = 'roots'
 
+# The ids that two files held when the index was built whole, as a JSON list.
+# The rows of both are in the index then, some of them doubled, and once one
+# file is deleted or renumbered nothing in the tables says which were its own.
+# So a quick update looks at these ids first, and reads the files that remain
+# again when no two of them share an id any more (`_settled_ids`).
+_SHARED_IDS_KEY = 'shared_ids'
+
 # Reasons the index's pending-rebuild log gives (one word each).
 PENDING_DUPLICATE = 'duplicate'     # two files hold one id: the index keeps one
 PENDING_UNREADABLE = 'unreadable'   # a folder would not open
 PENDING_CAPTURE = 'capture'         # the old capture log changed
-PENDING_NAMES = 'names'             # `fha index --source` changed a source's names
 PENDING_UNKNOWN = 'unknown'         # an id of a kind the update cannot place
 
 
@@ -3471,7 +4368,7 @@ def _unreadable_folders_warning(folders, archive_root: Path) -> str:
     )
 
 
-def refresh_index(archive_root: Path, fha_config: dict) -> Result:
+def refresh_index(archive_root: Path, fha_config: dict, *, look: bool = False) -> Result:
     """Bring the index up to date for `fha report`, ending where a full
     rebuild would (the same rows, the same warnings), re-reading only what
     changed.
@@ -3493,6 +4390,14 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     or deleted since the index last read them; what it cannot settle waits
     in the pending-rebuild log, as everywhere else.
 
+    Looking for changed documents lists one folder per source, half an hour
+    on a big archive's hard disk. So the document folders are left alone while
+    the nightly job (`_catch_up`) has looked through them in the last two days
+    (`_documents_seen`), unless `look` asks for it. `data['documents_seen']`
+    is then when that was, and None when they were looked through here. What
+    the index has from a folder nobody can look into now stays, and
+    `data['away']` names the folder (`_Reach`).
+
     A full rebuild runs only when the index cannot be trusted at all: the
     `update_index` cases, no stored record of these other files or of which
     files warn, or the working-copy marker came or went (every attached
@@ -3503,11 +4408,15 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     warn_files = _index_warn_files(db_path)
     if stored is None or warn_files is None:
         return build_index(archive_root, fha_config)
-    outside, unreadable = _outside_md_snapshot(archive_root)
+    seen = None if look else _documents_seen(archive_root)
+    reach = _Reach(archive_root, fha_config)
+    outside, unreadable = _outside_now(archive_root, fha_config, stored, look=seen is None,
+                                       reach=reach)
     # The `roots:` stamp a rebuild keeps (seeded, or moved on when no filed
     # asset is orphaned); a change that orphans files warns, every time.
     orphaned = roots_change_orphans(archive_root, fha_config, record=True)
-    plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside)
+    plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside, look=seen is None,
+                         reach=reach)
     if plan is None:
         return build_index(archive_root, fha_config)
     paths, citation_paths, texts = plan
@@ -3519,11 +4428,21 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
                           citation_paths=citation_paths, text_stats=reread_texts)
     if result.data.get('mode') == 'full':
         return result
+    result.data['documents_seen'] = seen
+    if seen is None:
+        # A folder that would not open is named in the rebuild's words below.
+        said = {_archive_relative(folder, archive_root) for folder in unreadable}
+        result.data['away'] = [name for name in dict.fromkeys(
+            [*reach.names, *result.data.get('away', ())]) if name not in said]
+        if result.data['away'] or unreadable or result.exit_code == EXIT_FAILURE:
+            _forget_documents_seen(archive_root)
     if result.exit_code != EXIT_FAILURE:
         # Every time and size here was taken before its file was read, so a
         # change saved meanwhile shows next time.
         texts.update(reread_texts)
         _write_refresh_inputs(archive_root, outside, texts)
+        if seen is None:
+            _note_loose_files(archive_root, fha_config)
 
     # The notes in the order a rebuild gives them: places, roots:, folders,
     # files not saved as UTF-8, records that would not read.
@@ -3564,7 +4483,77 @@ def _refresh_inputs_path(archive_root: Path) -> Path:
     return Path(archive_root) / '.cache' / _REFRESH_INPUTS_NAME
 
 
-def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list[Path]]:
+# How long the report trusts the nightly look through the document folders.
+# Two days, so that one night with the computer off changes nothing.
+_DOCUMENTS_SEEN_SECONDS = 2 * 86400
+
+
+def _documents_seen(archive_root: Path) -> float | None:
+    """When the nightly job last looked through the document folders, or None
+    when that is two days ago or more, never, or in the future (a clock that
+    was set back): then `fha report` has to look itself."""
+    seen = index_rounds(archive_root).get('documents')
+    if seen is None or not 0 <= time.time() - seen < _DOCUMENTS_SEEN_SECONDS:
+        return None
+    return seen
+
+
+def _forget_documents_seen(archive_root: Path) -> None:
+    """The last look through the document folders counts no more: a later one
+    failed, or something could not be reached. The next `fha report` looks
+    itself. When it was is still known, to be told (`last_finished_look`)."""
+    seen = index_rounds(archive_root).get('documents')
+    if seen is not None:
+        note_index_rounds(archive_root, documents=None, documents_before=seen)
+
+
+def last_finished_look(archive_root: Path) -> float | None:
+    """When the nightly job last finished its look, when that look no longer
+    counts (`_documents_seen`); None when it does, or there never was one."""
+    notes = index_rounds(archive_root)
+    seen = notes.get('documents', notes.get('documents_before'))
+    if seen is None or seen > time.time() or _documents_seen(archive_root) is not None:
+        return None
+    return seen
+
+
+def _documents_folder(archive_root: Path, fha_config: dict) -> str:
+    """The documents folder as 'documents/' when it is inside the archive, else ''."""
+    try:
+        rel = os.path.relpath(resolve_path('documents', fha_config, archive_root), archive_root)
+    except ValueError:
+        return ''     # on another drive
+    rel = _posix(rel)
+    return '' if rel.split('/')[0] in ('.', '..') else rel + '/'
+
+
+def _outside_now(archive_root: Path, fha_config: dict, stored: dict, *,
+                 look: bool, reach: _Reach) -> tuple[dict[str, list[int]], list[Path]]:
+    """`_outside_md_snapshot`; without `look`, the `.md` files in the documents
+    folder are given as they were last seen, and none of its folders is listed.
+    So are the files in a folder that is out of reach or will not open."""
+    documents = '' if look else _documents_folder(archive_root, fha_config)
+    outside, unreadable = _outside_md_snapshot(archive_root, documents)
+    if look:
+        conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
+        try:
+            reach.look_at_roots(conn)
+        except sqlite3.Error:
+            pass       # an index of other tools: `_refresh_plan` asks for a rebuild
+        finally:
+            conn.close()
+    left = [documents] if documents else []
+    left += [_archive_relative(folder, archive_root).rstrip('/') + '/'
+             for folder in (*unreadable, *reach.away.values())]
+    if left:
+        inside = tuple(os.path.normcase(folder) for folder in left)
+        outside.update((rel, then) for rel, then in stored['md'].items()
+                       if rel not in outside and os.path.normcase(rel).startswith(inside))
+    return outside, unreadable
+
+
+def _outside_md_snapshot(archive_root: Path,
+                         leave_out: str = '') -> tuple[dict[str, list[int]], list[Path]]:
     """The `.md` files the citation scan reads (`_index_citations`) that the
     record manifest does not watch, as {archive-relative path: [mtime_ns,
     size]}, and the folders that would not open anywhere in that walk.
@@ -3572,30 +4561,37 @@ def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list
     The walk is `_index_citations`' own (`_scan_md_entries` follows
     `walk_files`), so a folder the rebuild would warn about is found here
     too, wherever it is. A record file the manifest watches is left out:
-    `update_index(changed=True)` already reads it when it changes."""
+    `update_index(changed=True)` already reads it when it changes. The folder
+    `leave_out` ('documents/') is not entered."""
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
     out: dict[str, list[int]] = {}
+    kinds = FileScanCache(archive_root, FILE_KINDS_CACHE)
     for rel, entry in _scan_md_entries(archive_root,
-                                       on_error=unreadable_dir_recorder(unreadable)):
+                                       on_error=unreadable_dir_recorder(unreadable),
+                                       leave_out=leave_out):
         folders = rel.split('/')[:-1] if rel else []
         if '.cache' in folders or (folders and folders[0] == 'out'):
             continue   # the citation scan skips these
         top = folders[0] if folders else ''
         if top in ('sources', 'notes', 'events'):
             continue   # watched by the record manifest
+        key = f'{rel}{entry.name}'
         if top == 'people' and not _is_generated_companion_parts(
-                (*folders, entry.name), entry.path):
+                (*folders, entry.name), entry.path,
+                lambda _p: kinds.judge(key, entry, 'utf-8-sig', is_generated_text)):
             continue
         if top == 'places' and len(folders) == 1:
             path = Path(entry.path)
-            if is_place_note_path(path, archive_root) and is_place_page_file(path):
+            if is_place_note_path(path, archive_root) and kinds.judge(
+                    key, entry, 'utf-8', lambda text: is_place_page(path, text)):
                 continue
         try:
             st = entry.stat()
         except OSError:
             continue
-        out[f'{rel}{entry.name}'] = [st.st_mtime_ns, st.st_size]
+        out[key] = [st.st_mtime_ns, st.st_size]
+    kinds.save()
     return out, unreadable
 
 
@@ -3612,19 +4608,16 @@ class _AttachedFiles:
     size, answered from one listing per folder.
 
     A rebuild asks `Path.exists()` of every attached file, and asking it
-    again of tens of thousands of files would cost seconds. A name in its
-    folder's listing that is not a link is there, and the listing carries
-    its time and size. Anything else (a link, a name that differs only in
-    case, a folder that lists with an error other than "not there") is
-    asked of `os.path.exists` / `os.stat`, so each answer is the one the
-    rebuild would get. Paths are worked out as `resolve_path` does, with
-    each root resolved once."""
+    again of tens of thousands of files would cost seconds. What the listing
+    cannot say for sure (`_lib.FolderListings`) is asked of `os.path.exists`
+    / `os.stat`, so each answer is the one the rebuild would get. Paths are
+    worked out as `resolve_path` does, with each root resolved once."""
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self._root = archive_root
         self._config = fha_config
         self._bases: dict[str, str] = {}
-        self._folders: dict[str, dict[str, os.DirEntry] | None | bool] = {}
+        self._listings = FolderListings()
 
     def path(self, file_path: str) -> str:
         """`os.fspath(resolve_path(file_path, ...))`, by the same rule."""
@@ -3640,55 +4633,17 @@ class _AttachedFiles:
             return os.fspath(Path(base, rest))
         return base + os.sep + rest.replace('/', os.sep)
 
-    def _entry(self, text: str):
-        """(DirEntry or None, whether that answer can be trusted)."""
-        folder, name = os.path.split(text)
-        if name in ('', '.', '..'):
-            return None, False
-        if folder not in self._folders:
-            try:
-                with os.scandir(folder or '.') as entries:
-                    self._folders[folder] = {os.path.normcase(e.name): e
-                                             for e in entries}
-            except (FileNotFoundError, NotADirectoryError):
-                self._folders[folder] = False   # no folder, so no file in it
-            except OSError:
-                self._folders[folder] = None    # ask each file
-        listing = self._folders[folder]
-        if listing is False:
-            return None, True
-        if listing is None:
-            return None, False
-        entry = listing.get(os.path.normcase(name))
-        if entry is None:
-            return None, False
-        try:
-            plain = not entry.is_symlink() and not (
-                getattr(entry, 'is_junction', lambda: False)())
-        except OSError:
-            plain = False
-        return (entry, True) if plain else (None, False)
-
     def exists(self, file_path: str) -> bool:
         text = self.path(file_path)
-        entry, sure = self._entry(text)
+        entry, sure = self._listings.entry(text)
         if sure:
             return entry is not None
         return os.path.exists(text)
 
     def stat_key(self, file_path: str) -> list[int] | None:
         text = self.path(file_path)
-        entry, sure = self._entry(text)
-        try:
-            if sure and entry is None:
-                return None
-            if sure and entry.is_file(follow_symlinks=False):
-                st = entry.stat()   # a folder's listed size is not os.stat's
-            else:
-                st = os.stat(text)
-        except OSError:
-            return None
-        return [st.st_mtime_ns, st.st_size]
+        state = self._listings.state(text)
+        return state and [state.mtime_ns, state.size]
 
 
 def _stat_key(path) -> list[int] | None:
@@ -3737,12 +4692,15 @@ def _read_refresh_inputs(archive_root: Path) -> dict | None:
 
 
 def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: dict,
-                  outside: dict[str, list[int]],
+                  outside: dict[str, list[int]], *, reach: _Reach, look: bool = True,
                   ) -> tuple[list[str], set[str], dict] | None:
     """What `update_index` must read besides the changed records, so the
     index ends as a rebuild would: (record paths to re-read, other `.md`
     files whose links to re-read, each transcript's time and size now,
-    taken before anything is read). None when only a rebuild will do."""
+    taken before anything is read). None when only a rebuild will do. Without
+    `look` no attached file is looked for, and the transcripts keep the time
+    and size they were last seen with. Neither is a file in a folder that is
+    out of `reach`: its source is not read again on that account."""
     if stored.get('working_copy') != is_working_copy(archive_root):
         return None
     paths: set[str] = set()
@@ -3754,6 +4712,8 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
             # rebuild (its search text and person_files row); the rest are
             # read for their links only.
             (paths if rel.startswith('people/') else citation_paths).add(rel)
+    if not look:
+        return sorted(paths), citation_paths, dict(stored['texts'])
     try:
         conn = sqlite3.connect(str(db_path))
     except sqlite3.Error:
@@ -3765,16 +4725,27 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
     changed_sids: set[str] = set()
     try:
         source_paths = dict(conn.execute('SELECT id, path FROM sources'))
-        for sid, file_path, role, on_disk in conn.execute(
-                'SELECT source_id, path, role, exists_on_disk FROM source_files'):
-            if _is_text_companion(file_path, role):
-                key = f'{sid}\n{file_path}'
+        for sid, file_path, role, on_disk, size, mtime_ns in conn.execute(
+                'SELECT source_id, path, role, exists_on_disk, size, mtime_ns FROM source_files'):
+            key = f'{sid}\n{file_path}'
+            text = _is_text_companion(file_path, role)
+            away = str(file_path).replace('\\', '/').partition('/')[0] in reach.away
+            if not away and text:
                 texts_now[key] = files.stat_key(file_path)
                 if key not in texts or texts[key] != texts_now[key]:
+                    away = texts_now[key] is None and reach.hides(file_path)
+                    if not away:
+                        changed_sids.add(sid)
+            if (not away and check_disk and sid not in changed_sids
+                    and ((1 if files.exists(file_path) else 0) != on_disk
+                         or (size is not None and files.stat_key(file_path) != [mtime_ns, size]))):
+                away = not files.exists(file_path) and reach.hides(file_path)
+                if not away:
                     changed_sids.add(sid)
-            if (check_disk and sid not in changed_sids
-                    and (1 if files.exists(file_path) else 0) != on_disk):
-                changed_sids.add(sid)
+            if away and text:
+                texts_now.pop(key, None)
+                if key in texts:
+                    texts_now[key] = texts[key]
     except sqlite3.Error:
         return None
     finally:
@@ -3783,6 +4754,306 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
         if sid in source_paths:
             paths.add(_posix(source_paths[sid]))
     return sorted(paths), citation_paths, texts_now
+
+
+def _catch_up(archive_root: Path, fha_config: dict, *, dry_run: bool = False) -> Result:
+    """The nightly job's quick update: the records that changed, and a look
+    through every document folder for transcripts and attached files that
+    changed, came or went, so that `fha report` need not look
+    (`refresh_index`). When it looked is noted last, once all it found is in
+    the index, and the note of an earlier look is taken away first: a run that
+    failed or was stopped half way leaves none, and the report looks itself.
+    The time noted is from before the look began.
+
+    A folder that cannot be reached is passed over, the index keeps what it had
+    from there, and `data['away']` names it. The look is then not complete, so
+    it is not noted either. `data['looked']` says whether it was."""
+    began = time.time()
+    if not dry_run:
+        _forget_documents_seen(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    stored = _read_refresh_inputs(archive_root)
+    reach = _Reach(archive_root, fha_config)
+    unreadable: list[Path] = []
+    plan = None
+    if stored is not None and db_path.is_file():
+        with scan_caches_read_only() if dry_run else contextlib.nullcontext():
+            outside, unreadable = _outside_now(archive_root, fha_config, stored, look=True,
+                                               reach=reach)
+        plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside, reach=reach)
+    if plan is None:
+        # No index, or no note of what it read besides the records: this
+        # update rebuilds the index or leaves that to the next report.
+        result = update_index(archive_root, fha_config, changed=True, dry_run=dry_run)
+    else:
+        paths, citation_paths, texts = plan
+        reread_texts: dict = {}
+        result = update_index(
+            archive_root, fha_config, changed=True, dry_run=dry_run,
+            paths={rel: 'it, or a file attached to it, changed since the last look'
+                   for rel in paths},
+            citation_paths=citation_paths, text_stats=reread_texts)
+    record_folders = result.data.get('unreadable_dirs') or []
+    away = result.data['away'] = list(dict.fromkeys(
+        [*reach.names, *result.data.get('away', ()),
+         *(name for name in (_archive_relative(p, archive_root) for p in unreadable)
+           if name not in record_folders)]))
+    if away and result.exit_code == EXIT_CLEAN:
+        result.exit_code = EXIT_WARNINGS
+    if dry_run or result.exit_code == EXIT_FAILURE:
+        return result
+    if result.data.get('mode') != 'full':
+        if plan is None:
+            return result
+        texts.update(reread_texts)
+        _write_refresh_inputs(archive_root, outside, texts)
+        _note_loose_files(archive_root, fha_config)
+    noted = _note_documents_seen(archive_root, fha_config, began, away or record_folders,
+                                 {*reach.unused, *result.data.get('away_unused', ())})
+    if result.data.get('mode') != 'full':
+        result.data['looked'] = noted
+    return result
+
+
+def _note_documents_seen(archive_root: Path, fha_config: dict, began: float,
+                         unreadable, unused) -> bool:
+    """Note that the document folders were looked through. Not when a folder
+    would not open, or when a drive that `roots:` names is not there, unless
+    it is one of the `unused` (`_Reach`): then the note of an earlier look
+    goes too, and the next report looks itself. Returns whether it was noted."""
+    if unreadable or not all(os.path.isdir(resolve_path(alias, fha_config, archive_root))
+                             for alias in get_roots(fha_config) if alias not in unused):
+        _forget_documents_seen(archive_root)
+        return False
+    note_index_rounds(archive_root, documents=began, documents_before=None)
+    return True
+
+
+def _rebuild_would_lose(archive_root: Path, fha_config: dict) -> list[str]:
+    """The folders out of reach that the index has something from, which a full
+    rebuild now would leave out: the nightly job waits with one until they are
+    back. Asked of each root, and of each record folder that did not open."""
+    reach = _Reach(archive_root, fha_config)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return []        # no index to lose anything from
+    try:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            reach.look_at_roots(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    names = reach.held
+    _header, waiting = pending_rebuild_read(
+        pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
+    for entry, why in waiting:
+        if why == PENDING_UNREADABLE:
+            try:
+                with os.scandir(archive_root / entry):
+                    pass
+            except FileNotFoundError:
+                pass
+            except OSError:
+                names = [*names, entry.rstrip('/')]
+    return names
+
+
+def folders_away(archive_root: Path, fha_config: dict) -> list[str]:
+    """The folders of `roots:` that cannot be reached now and hold files of the
+    archive: those that records list (`_Reach`), and the photo library when
+    the photo catalog has photos of it. The helper asks before its long work.
+    A folder that nothing is known of, as in a new archive, is not named."""
+    if is_working_copy(archive_root):
+        return []
+    reach = _Reach(archive_root, fha_config)
+    with contextlib.suppress(sqlite3.Error):
+        catalog = open_photo_catalog(archive_root)
+        if catalog is not None:
+            with contextlib.closing(catalog):
+                if catalog.execute("SELECT 1 FROM photos WHERE path NOT LIKE 'MISSING:%' LIMIT 1").fetchone():
+                    reach._root_away('photos', listed=True)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if db_path.is_file():
+        with (contextlib.suppress(sqlite3.Error),
+              contextlib.closing(sqlite3.connect(str(db_path))) as conn):
+            reach.look_at_roots(conn)
+    return reach.names
+
+
+# ── The rows proven a part at a time ──────────────────────────────────────────
+#
+# A quick update reads what it can tell has changed. For what it cannot tell,
+# and for a fault in the tools themselves, the nightly job reads a thirtieth of
+# the record files again each night and looks whether their rows change.
+
+_PARTS = 30
+
+# The tables that hold more of a person, a source and a claim, by its id.
+_PERSON_TABLES = ('person_variants', 'person_face_tags', 'person_external')
+_SOURCE_TABLES = ('source_files', 'source_people', 'source_places', 'source_copies',
+                  'source_named_as', 'names_in_sources')
+_CLAIM_TABLES = ('claim_persons', 'claim_role_people', 'claim_links')
+
+# The rows a record file puts in the index: by its path, and by the id of the
+# record it holds.
+_ROWS_BY_PATH = (
+    'SELECT * FROM person_files WHERE path=?',
+    f'SELECT * FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
+    'SELECT * FROM search_log WHERE path=?',
+    'SELECT * FROM hypotheses WHERE path=?',
+    'SELECT * FROM hypothesis_persons WHERE hypothesis_id IN '
+    '(SELECT id FROM hypotheses WHERE path=?)',
+    'SELECT * FROM citations WHERE path=?',
+    'SELECT * FROM names_in_links WHERE path=?',
+    'SELECT c0, c1 FROM notes_fts_content WHERE c0=?',
+)
+_ROWS_BY_ID = {
+    'persons': tuple(f'SELECT * FROM {table} WHERE person_id=?' for table in _PERSON_TABLES),
+    'sources': (
+        *(f'SELECT * FROM {table} WHERE source_id=?' for table in ('claims', *_SOURCE_TABLES)
+          if table != 'source_files'),
+        # Without the fingerprint, which is filled in later (`fill_fingerprints`).
+        'SELECT path, role, copy, derived, original_filename, date_edtf, exists_on_disk, '
+        'in_inventory, is_primary, size, mtime_ns FROM source_files WHERE source_id=?',
+        *(f'SELECT * FROM {table} WHERE claim_id IN (SELECT id FROM claims WHERE source_id=?)'
+          for table in _CLAIM_TABLES),
+        'SELECT c0, c1, c2 FROM transcripts_fts_content WHERE c0=?'),
+    'events': tuple(f'SELECT * FROM {table} WHERE event_id=?' for table in
+                    ('event_people', 'event_sources', 'event_claims')),
+}
+_ROWS_OF_PLACES = ('SELECT * FROM places', 'SELECT * FROM place_names',
+                   'SELECT * FROM place_history',
+                   'SELECT * FROM aliases WHERE canonical_id IN (SELECT id FROM places)')
+
+# Rows whose person, source or claim is not in the index. A right index has
+# none. Reading a file again finds what to take out by the record's own row, so
+# without that row these would stay and stand twice.
+_LEFT_OVER = (
+    *(f'DELETE FROM {table} WHERE person_id NOT IN (SELECT id FROM persons)'
+      for table in _PERSON_TABLES),
+    *(f'DELETE FROM {table} WHERE source_id NOT IN (SELECT id FROM sources)'
+      for table in ('claims', *_SOURCE_TABLES)),
+    *(f'DELETE FROM {table} WHERE claim_id NOT IN (SELECT id FROM claims)'
+      for table in _CLAIM_TABLES),
+    'DELETE FROM transcripts_fts WHERE rowid IN (SELECT id FROM transcripts_fts_content '
+    'WHERE c0 NOT IN (SELECT id FROM sources))',
+    'DELETE FROM aliases WHERE canonical_id NOT IN (SELECT id FROM persons UNION ALL '
+    'SELECT id FROM sources UNION ALL SELECT id FROM places UNION ALL SELECT id FROM events)',
+)
+
+
+def _rows_of_files(db_path: Path, rels) -> dict[str, bytes]:
+    """{file: a short digest of all its rows}, a small version of what
+    `tests/index_equivalence.py` compares. The order of the rows does not
+    count, and a row that is there twice counts twice."""
+    digests: dict[str, bytes] = {}
+    conn = sqlite3.connect(str(db_path))
+    try:
+        # The family ties of a source's claims: read once for all the files,
+        # since no lookup finds a tie by its claim.
+        paths = {_native(rel) for rel in rels}
+        ties: dict[str, list[tuple]] = {
+            sid: [] for sid, path in conn.execute('SELECT id, path FROM sources') if path in paths}
+        for sid, *row in conn.execute('SELECT c.source_id, r.* FROM relationships r '
+                                      'JOIN claims c ON c.id = r.claim_id'):
+            if sid in ties:
+                ties[sid].append(tuple(row))
+        for rel in rels:
+            # places.yaml's notes are kept under this spelling on Windows too.
+            path = rel if rel == 'places/places.yaml' else _native(rel)
+            found = [(sql, row) for sql in _ROWS_BY_PATH for row in conn.execute(sql, (path,))]
+            for table, queries in _ROWS_BY_ID.items():
+                for record in conn.execute(f'SELECT * FROM {table} WHERE path=?', (path,)).fetchall():
+                    rid = record[0]
+                    found.append((table, record))
+                    found += [(sql, row) for sql in
+                              (*queries, 'SELECT * FROM aliases WHERE canonical_id=?')
+                              for row in conn.execute(sql, (rid,))]
+                    found += [('relationships', row) for row in ties.get(rid, ())]
+            if rel == 'places/places.yaml':
+                found += [(sql, row) for sql in _ROWS_OF_PLACES for row in conn.execute(sql)]
+            text = '\n'.join(sorted(map(repr, found)))
+            digests[rel] = hashlib.sha256(text.encode('utf-8', 'backslashreplace')).digest()
+    finally:
+        conn.close()
+    return digests
+
+
+def _part_of(rel: str) -> int:
+    """Which of the thirty parts a file is in. It goes by the file's name
+    alone, so a file stays in its part whatever is added or taken away
+    meanwhile, and thirty rounds in a row reach every file."""
+    return zlib.crc32(rel.encode('utf-8', 'backslashreplace')) % _PARTS
+
+
+def _next_part(archive_root: Path) -> int:
+    return int(index_rounds(archive_root).get('part', 0)) % _PARTS
+
+
+def _tonights_part(archive_root: Path, part: int) -> tuple[dict, dict]:
+    """The record files whose turn it is, and those that every update reads
+    whole (the events, the questions and the research log), each as {file: its
+    time and size}. Left out are a file that changed since the index read it (the next quick update
+    reads it), one that will not open now, and one whose id another file holds
+    too: only a full rebuild settles those rows, and lint names both files."""
+    listed = read_path_manifest(index_manifest_path(archive_root)) or {}
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
+    try:
+        shared = json.loads(_meta_value(conn, _SHARED_IDS_KEY) or '[]')
+    finally:
+        conn.close()
+    doubled = {_posix(path.relative_to(archive_root))
+               for top, kinds in (('people', 'P'), ('sources', 'SC'))
+               for path in _files_declaring(
+                   archive_root, top, [rid for rid in shared if id_type_of(rid) in kinds])}
+    always = {rel: stamp for rel, stamp in listed.items() if rel.startswith('events/')
+              or rel in ('notes/questions.md', 'notes/research-log.md')}
+    return {rel: stamp for rel, stamp in sorted(listed.items())
+            if _part_of(rel) == part and rel not in doubled
+            and _targeted_kind(rel)[0] not in (None, 'links', 'settings', 'capture')
+            and file_stamp(archive_root / rel) == stamp
+            and _opens(archive_root / rel, archive_root, [])}, always
+
+
+def _prove_part(archive_root: Path, fha_config: dict) -> int:
+    """Read tonight's part of the record files again, as a quick update reads
+    changed ones, and return how many had other rows in the index than that
+    gives. The update has then put them right, with whatever follows from
+    them. How far the rounds have come is noted last: a round stopped half way
+    changes nothing, and the next night does the same part.
+
+    A file saved while this runs is not counted: its rows were right until
+    then, and the list of read files says whether they are now."""
+    began = time.time()
+    part = _next_part(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    files, always = _tonights_part(archive_root, part)
+    compared = files | always
+    before = _rows_of_files(db_path, compared)
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+            for sql in _LEFT_OVER:
+                conn.execute(sql)
+        result = update_index(archive_root, fha_config, paths=list(files))
+    except (OSError, sqlite3.OperationalError):
+        return 0      # another program holds a file, or the index: tomorrow again
+    if result.exit_code == EXIT_FAILURE:
+        return 0
+    wrong = 0
+    if result.data.get('mode') != 'full':
+        after = _rows_of_files(db_path, compared)
+        wrong = sum(before[rel] != after[rel] and file_stamp(archive_root / rel) == stamp
+                    for rel, stamp in compared.items())
+    done = index_rounds(archive_root) | {f'read_{part}': began}
+    read = [done.get(f'read_{n}') for n in range(_PARTS)]
+    note_index_rounds(archive_root, **{
+        'part': (part + 1) % _PARTS, f'read_{part}': began,
+        'put_right': done.get('put_right', 0) + wrong,
+        # Every record has been read again since the oldest of the thirty.
+        'proven': None if None in read else min(read)})
+    return wrong
 
 
 # Top-level record folders a targeted update re-reads, and what each holds.
@@ -3847,63 +5118,96 @@ def _targeted_kind(rel: str) -> tuple[str | None, str]:
     return 'links', ''
 
 
-def _alias_map_without_claims(
-    conn: sqlite3.Connection, record_types: tuple[str, ...] | None = None,
-) -> dict[str, str]:
-    """`resolve_map_from_aliases` over every alias row except the on-demand
-    claim aliases: the map a full rebuild resolves with, since it registers
-    claim aliases only after its citation scan (`_register_cited_claim_aliases`)."""
-    idx: dict[str, set[str]] = {}
-    for alias, cid in conn.execute(
-            "SELECT alias, canonical_id FROM aliases WHERE kind != 'claim'"):
-        if record_types is not None and id_type_of(cid) not in record_types:
-            continue
-        idx.setdefault(alias, set()).add(cid)
-    return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
+def _record_ids(conn: sqlite3.Connection, table: str, rels) -> set[str]:
+    """The ids of the persons or sources the index reads from these files
+    (forward-slash paths) now."""
+    return {row[0] for row in _in_chunks(
+        conn, f'SELECT id FROM {table} WHERE path IN ({{}})', {_native(rel) for rel in rels})}
 
 
-def _changed_keys(old: dict[str, str], new: dict[str, str]) -> set[str]:
-    """Names and ids whose meaning differs between two alias maps: added,
-    gone (deleted, or now shared by two records) or pointing elsewhere."""
-    return {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+def _names_of(conn: sqlite3.Connection, ids) -> dict[str, set[str]]:
+    """{record: every name and id that leads to it}, for these records, as the
+    index holds them now. Claim aliases are left out, as in `AliasLookup`."""
+    names: dict[str, set[str]] = {rid: set() for rid in ids}
+    for rid, alias in _in_chunks(
+            conn, "SELECT canonical_id, alias FROM aliases "
+            "WHERE kind != 'claim' AND canonical_id IN ({})", names):
+        names[rid].add(alias)
+    return names
 
 
-def _probe_for(key: str) -> str:
-    """The text to look for in a file that might use the name or id `key`.
+def _changed_meanings(conn: sqlite3.Connection, before: dict[str, set[str]],
+                      after: dict[str, set[str]],
+                      record_types: tuple[str, ...] | None = None) -> set[str]:
+    """Names and ids that mean another record than they did, or one where they
+    meant none or several, or the other way round.
 
-    The longest word of it, not the whole key: a name split over two lines
-    of YAML, or written `O''Brien` inside single quotes, still contains its
-    longest word. Looking too widely only re-reads an extra file; looking too
-    narrowly would leave a stale row, so a key whose words are all short is
-    looked for whole."""
-    words = re.findall(r'\w+', key)
-    longest = max(words, key=len, default='')
-    return longest if len(longest) >= 4 else key
+    `before` and `after` are `_names_of` for every record this update read
+    again, taken before the first was forgotten and now. No other record's
+    names moved, so who else holds a name now also held it then, and the old
+    meaning is known without keeping a copy of every name in the archive."""
+    def holders(names: dict[str, set[str]]) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {}
+        for rid, aliases in names.items():
+            if record_types is None or id_type_of(rid) in record_types:
+                for alias in aliases:
+                    out.setdefault(alias, set()).add(rid)
+        return out
+
+    was, now = holders(before), holders(after)
+    moved = {alias for alias in was.keys() | now.keys() if was.get(alias) != now.get(alias)}
+    others: dict[str, set[str]] = {}
+    for alias, rid in _in_chunks(
+            conn, "SELECT alias, canonical_id FROM aliases "
+            "WHERE kind != 'claim' AND alias IN ({})", moved):
+        if rid not in before and rid not in after and (
+                record_types is None or id_type_of(rid) in record_types):
+            others.setdefault(alias, set()).add(rid)
+
+    def meaning(held: dict[str, set[str]], alias: str) -> str | None:
+        ids = held.get(alias, set()) | others.get(alias, set())
+        return next(iter(ids)) if len(ids) == 1 else None
+
+    return {alias for alias in moved if meaning(was, alias) != meaning(now, alias)}
 
 
-def _scan_md_for(archive_root: Path, probes: set[str],
-                 unreadable: list[Path]) -> dict[Path, set[str]]:
-    """{file: the probes its text contains} over every `.md` file the full
-    rebuild's citation scan reads. Case is ignored (alias keys are lowercase).
-    A folder that will not open means a file using a changed name may be
-    missed: it is added to `unreadable`, and the caller notes it for the next
-    full rebuild."""
-    found: dict[Path, set[str]] = {}
-    packet_out_root = archive_root / 'out'
-    for path in walk_files(archive_root, suffix='.md',
-                           on_error=unreadable_dir_recorder(unreadable),
-                           skip_top=(SET_ASIDE_DIR,)):
-        if ('.cache' in path.parts or DOCUMENTS_SET_ASIDE_DIR in path.parts
-                or path.is_relative_to(packet_out_root)):
-            continue
+def _files_using(conn: sqlite3.Connection, root: Path, names, table: str,
+                 unreadable: list[Path]) -> dict[str, str]:
+    """{file (forward slashes): the first of `names` it uses}, in path order,
+    from `names_in_sources` or `names_in_links`.
+
+    A file that will not open now is left out, and so keeps the rows it has:
+    one that is gone is for `--changed` to find, and a folder that will not
+    open is added to `unreadable`, for the caller to note."""
+    sql = ('SELECT s.path, n.name FROM names_in_sources n JOIN sources s ON s.id = n.source_id '
+           'WHERE n.name IN ({})' if table == 'names_in_sources'
+           else 'SELECT path, name FROM names_in_links WHERE name IN ({})')
+    found: dict[Path, str] = {}
+    for native, name in _in_chunks(conn, sql, names):
+        path = root / native
+        found[path] = min(name, found.get(path, name))
+    return {_posix(path.relative_to(root)): found[path] for path in sorted(found)
+            if _opens(path, root, unreadable)}
+
+
+def _opens(path: Path, root: Path, unreadable: list[Path]) -> bool:
+    """Whether a file in the archive opens. When it does not because a folder
+    above it will not list, the topmost such folder is added to `unreadable`."""
+    try:
+        with open(path, 'rb'):
+            return True
+    except OSError:
+        pass
+    for folder in reversed(path.relative_to(root).parents):
         try:
-            text = path.read_text(encoding='utf-8', errors='ignore').lower()
+            with os.scandir(root / folder):
+                pass
+        except FileNotFoundError:
+            break
         except OSError:
-            continue
-        hits = {p for p in probes if p in text}
-        if hits:
-            found[path] = hits
-    return found
+            unreadable.append(root / folder)
+            break
+    return False
 
 
 class _FilesById:
@@ -4011,8 +5315,8 @@ class _IdLineCache:
         except sqlite3.Error:
             return {}
 
-    def files_declaring(self, top: str, wanted: set[str],
-                        skip) -> dict[Path, set[str]]:
+    def files_declaring(self, top: str, wanted: set[str], skip,
+                        listed: list | None = None) -> dict[Path, set[str]]:
         """`_files_declaring` for ids that all match `_CACHEABLE_ID`."""
         noted = self._noted(top)
         fresh: list[tuple] = []
@@ -4020,8 +5324,9 @@ class _IdLineCache:
         unreadable: list[Path] = []
         settled_before = time.time_ns() - _ID_LINE_SETTLE_NS
         found: dict[Path, set[str]] = {}
-        for folder, entry in _scan_md_entries(self.root / top,
-                                              on_error=unreadable_dir_recorder(unreadable)):
+        entries = listed if listed is not None else _scan_md_entries(
+            self.root / top, on_error=unreadable_dir_recorder(unreadable))
+        for folder, entry in entries:
             rel = f'{top}/{folder}{entry.name}'
             seen.add(rel)
             try:
@@ -4051,6 +5356,8 @@ class _IdLineCache:
                 if read_ok and key is not None and key[0] < settled_before:
                     fresh.append((rel, top, key[0], key[1], name_id, values))
             if rel in skip:
+                continue
+            if name_id not in wanted and plainly_without(values, wanted):
                 continue
             hits = {name_id} & wanted
             for value in values.split():
@@ -4087,13 +5394,15 @@ class _IdLineCache:
             self.conn = None
 
 
-def _files_declaring(archive_root: Path, top: str, ids,
-                     skip=frozenset()) -> dict[Path, set[str]]:
+def _files_declaring(archive_root: Path, top: str, ids, skip=frozenset(),
+                     listed: list | None = None) -> dict[Path, set[str]]:
     """{file: the ids it may declare} for the `.md` files under `top` whose
     text has an `id` key naming one of `ids` (a record's own id, or a claim
     or working-answer id in a list), or whose file name carries one. Callers
     confirm each hit by reading the file; a link to an id elsewhere in the
-    text is not a hit. `skip` holds forward-slash paths to leave out.
+    text is not a hit. `skip` holds forward-slash paths to leave out. `listed`
+    is a listing of all of `top` made a moment ago (`_scan_md_entries`), which
+    saves making another.
 
     The key is matched in every way YAML writes it, not only at the start of
     a line: `id : …`, `"id": …` and a claim pasted as a flow mapping
@@ -4109,7 +5418,7 @@ def _files_declaring(archive_root: Path, top: str, ids,
     if not wanted:
         return found
     if all(_CACHEABLE_ID.fullmatch(w) for w in wanted):
-        return _IdLineCache(archive_root).files_declaring(top, set(wanted), skip)
+        return _IdLineCache(archive_root).files_declaring(top, set(wanted), skip, listed)
     pattern = re.compile(
         rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?('
         + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted)
@@ -4282,8 +5591,8 @@ def _ids_without_files(archive_root: Path, ids) -> list[str]:
 
 
 def _work_for_changes(
-    archive_root: Path, stored: dict[str, float] | None,
-    unreadable: list[Path] | None = None,
+    archive_root: Path, stored: dict | None,
+    unreadable: list[Path] | None = None, sources: list | None = None, *, dry_run: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Every record file added, edited or deleted since the index last read
     it, from the path manifest: ({path: why}, full-rebuild reason or None).
@@ -4291,11 +5600,16 @@ def _work_for_changes(
     The files inside a folder that will not open are not listed, so they
     would read as deleted. They are left as the index has them instead (the
     folder goes into `unreadable`, and the caller notes it for the next full
-    rebuild): a drive that is briefly away must not empty the index."""
+    rebuild): a drive that is briefly away must not empty the index.
+    `sources` receives the listing of sources/ (`record_freshness_snapshot`).
+
+    A list from earlier tools holds times and no sizes. It is compared by time
+    this once, and the files that still have theirs get their size noted, so
+    the next look compares both."""
     if stored is None:
         return {}, 'there is no record of which files the index last read'
     # One walk gives both the folders that would not open and the files.
-    snapshot = record_freshness_snapshot(archive_root)
+    snapshot = record_freshness_snapshot(archive_root, sources)
     blocked = tuple(_archive_relative(p, archive_root).rstrip('/') + '/'
                     for p in snapshot.unreadable)
     if unreadable is not None:
@@ -4309,6 +5623,10 @@ def _work_for_changes(
     for rel in diff['removed']:
         if not rel.startswith(blocked):
             work[rel] = 'deleted since the last update'
+    unsized = {rel: snapshot.manifest[rel] for rel, then in stored.items()
+               if not isinstance(then, tuple) and rel in snapshot.manifest and rel not in work}
+    if unsized and not dry_run:
+        update_path_manifest(index_manifest_path(archive_root), unsized)
     return work, None
 
 
@@ -4322,42 +5640,39 @@ def _forget_working_answers(conn: sqlite3.Connection, rel_paths) -> None:
         conn.execute('DELETE FROM search_log WHERE path=?', (rel,))
 
 
-def _forget_person_file(conn: sqlite3.Connection, rel: str, fts_rowids) -> None:
+def _forget_person_file(conn: sqlite3.Connection, rel: str) -> None:
     """Drop every row a person file put in the index (`_index_person`), by
     its stored path. Its citations go with the citation re-scan."""
     row = conn.execute('SELECT id FROM persons WHERE path=?', (rel,)).fetchone()
     if row:
         pid = row[0]
-        for table in ('person_variants', 'person_face_tags', 'person_external'):
+        for table in _PERSON_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE person_id=?', (pid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (pid,))
         conn.execute('DELETE FROM persons WHERE id=?', (pid,))
     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
     conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
-    delete_notes_fts_path(conn, fts_rowids, rel)
+    delete_fts_rows(conn, 'notes_fts', rel)
     _forget_working_answers(conn, (rel,))
 
 
-def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
-                        transcript_sids: list[str]) -> None:
+def _forget_source_file(conn: sqlite3.Connection, rel: str) -> None:
     """Drop every row a source file put in the index (`_index_source`), by
-    its stored path. Its transcript rows are dropped in one pass afterwards
-    (`transcript_sids`), its citations with the citation re-scan."""
+    its stored path. Its citations go with the citation re-scan."""
     row = conn.execute('SELECT id FROM sources WHERE path=?', (rel,)).fetchone()
     if row:
         sid = row[0]
-        for table in ('claim_persons', 'claim_role_people', 'claim_links'):
+        for table in _CLAIM_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE claim_id IN '
                          '(SELECT id FROM claims WHERE source_id=?)', (sid,))
         conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM sources WHERE id=?', (sid,))
-        for table in ('source_files', 'source_people', 'source_places',
-                      'source_copies', 'source_named_as'):
+        for table in _SOURCE_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
-        transcript_sids.append(sid)
+        delete_fts_rows(conn, 'transcripts_fts', sid)
     conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
-    delete_notes_fts_path(conn, fts_rowids, rel)
+    delete_fts_rows(conn, 'notes_fts', rel)
 
 
 def _index_note_file(conn: sqlite3.Connection, path: Path, archive_root: Path,
@@ -4385,7 +5700,12 @@ def _rescan_citations(conn: sqlite3.Connection, archive_root: Path,
         chunk = natives[start:start + 500]
         conn.execute(f'DELETE FROM citations WHERE path IN ({",".join("?" * len(chunk))})',
                      chunk)
-    pages = set(place_page_files(archive_root))
+        conn.execute(f'DELETE FROM names_in_links WHERE path IN ({",".join("?" * len(chunk))})',
+                     chunk)
+    # Only the pages among these files count. To list every page opens every
+    # place note there is, each time somebody saves one fact.
+    pages = {path for path in (archive_root / rel for rel in rels)
+             if is_place_note_path(path, archive_root) and is_place_page_file(path)}
     packet_out_root = archive_root / 'out'
     for rel in sorted(rels):
         path = archive_root / rel
@@ -4399,11 +5719,11 @@ def _rescan_citations(conn: sqlite3.Connection, archive_root: Path,
                                   place_page=path in pages)
 
 
-def _mtime_or_none(path: Path) -> float | None:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
+def _cited_claims(conn: sqlite3.Connection, rels) -> set[str]:
+    """The claims these files (forward-slash paths) cite, in the index now."""
+    return {row[0] for row in _in_chunks(
+        conn, "SELECT DISTINCT token FROM citations WHERE kind = 'C' AND path IN ({})",
+        {_native(rel) for rel in rels})}
 
 
 def _read_or_none(path: Path) -> dict | None:
@@ -4453,7 +5773,8 @@ def _source_file_ids(path: Path) -> tuple[str, set[str]]:
     return sid, {c for c in cids if c.startswith('c-')}
 
 
-def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> dict[str, str]:
+def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels,
+                             listed: list | None = None) -> dict[str, str]:
     """Check the source files about to be re-read against every other source
     file, before anything is forgotten. Returns {other file: why} for the
     files that now hold an id the index still files under one of `rels`
@@ -4487,7 +5808,7 @@ def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> dict
         if not wanted:
             return extra
         added = False
-        for path in sorted(_files_declaring(root, 'sources', wanted, set(rels))):
+        for path in sorted(_files_declaring(root, 'sources', wanted, set(rels), listed)):
             sid, cids = _source_file_ids(path)
             if not sid:
                 continue
@@ -4590,10 +5911,11 @@ def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
 
 def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
-    work: dict[str, str], stored_manifest: dict[str, float] | None,
+    work: dict[str, str], stored_manifest: dict | None,
     on_parse_error=None, on_decode_error=None, citation_only=(),
     text_stats: dict | None = None, on_text_warning=None,
     skip=frozenset(), unreadable: list[Path] | None = None,
+    seconds_left: list[float] | None = None, listed: list | None = None,
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -4604,7 +5926,9 @@ def _apply_targeted(
     `skip` holds files (forward slashes) left as the index has them; they
     still count as read in the manifest, since the caller notes them for the
     next full rebuild. A folder that would not open is added to `unreadable`
-    rather than stopping the update."""
+    rather than stopping the update. `seconds_left` is the time there is for
+    reading pictures (`_FiledFiles`). `listed` is the listing of sources/ this
+    update has made already, if any."""
     root = archive_root
     if unreadable is None:
         unreadable = []
@@ -4618,12 +5942,12 @@ def _apply_targeted(
         by_kind[kind].append(rel)
     for rels in by_kind.values():
         rels.sort()
-    # Each file's time is taken BEFORE it is read: an edit landing mid-run
-    # then leaves the file newer than the manifest says, so it reads stale.
+    # Each file's time and size are taken BEFORE it is read: an edit landing
+    # mid-run then differs from what the manifest says, so it reads stale.
     # Only the files the manifest watches: a links-only file is not one. A
     # file left waiting counts as read too: the pending log carries it.
-    manifest: dict[str, float | None] = {
-        rel: _mtime_or_none(root / rel) for rel in work
+    manifest: dict[str, tuple[float, int] | None] = {
+        rel: file_stamp(root / rel) for rel in work
         if _targeted_kind(rel)[0] not in (None, 'links')}
     citation_paths: set[str] = set(by_kind['links'])
     deferred: dict[str, str] = {rel: PENDING_DUPLICATE for rel in sorted(skip)}
@@ -4658,7 +5982,7 @@ def _apply_targeted(
         by_kind[_targeted_kind(rel)[0]].append(rel)
         reread[rel] = why
         read.add(rel)
-        manifest[rel] = _mtime_or_none(root / rel)
+        manifest[rel] = file_stamp(root / rel)
     _check_shared_person_ids(conn, root, by_kind['person'])
 
     # fha.yaml reaches the index through `roots:` alone, which decides where
@@ -4666,6 +5990,7 @@ def _apply_targeted(
     # file under a root that changed are read again.
     roots_now = _roots_stamp(fha_config)
     roots_then = _meta_value(conn, _ROOTS_KEY)
+    moved_roots: set[str] = set()      # what came from their old place is not kept
     if roots_then != roots_now:
         try:
             old_roots = json.loads(roots_then) if roots_then else None
@@ -4677,6 +6002,7 @@ def _apply_targeted(
             alias = str(file_path).replace('\\', '/').split('/', 1)[0]
             if old_roots is None or old_roots.get(alias) != new_roots.get(alias):
                 moved_sids.add(sid)
+                moved_roots.add(alias)
         for sid in sorted(moved_sids):
             row = conn.execute('SELECT path FROM sources WHERE id=?', (sid,)).fetchone()
             if not row:
@@ -4687,16 +6013,19 @@ def _apply_targeted(
             by_kind['source'].append(rel)
             reread[rel] = 'its files are found through roots: in fha.yaml, which changed'
             read.add(rel)
-            manifest[rel] = _mtime_or_none(root / rel)
+            manifest[rel] = file_stamp(root / rel)
         _set_meta(conn, _ROOTS_KEY, roots_now)
 
-    old_pl = _alias_map_without_claims(conn, ('P', 'L'))
-    old_links = _alias_map_without_claims(conn)
+    def people_and_places() -> set[str]:
+        ids = _record_ids(conn, 'persons', by_kind['person'])
+        if by_kind['places']:
+            ids |= {row[0] for row in conn.execute('SELECT id FROM places')}
+        return ids
+
+    # Every name of the records read again below, as it stands before each is
+    # forgotten (`_changed_meanings`).
+    names_before = _names_of(conn, people_and_places())
     old_survivors = _merge_survivors(conn)
-    # Claim aliases are re-registered from every citation at the end, as the
-    # full rebuild does; until then the maps below must not see them.
-    conn.execute("DELETE FROM aliases WHERE kind = 'claim'")
-    fts_rowids = notes_fts_rowids_by_path(conn)
 
     # 0. Places: the whole list, read again as a rebuild reads it. A name or
     # alternate name that changed then shows in the alias maps below, so the
@@ -4708,7 +6037,7 @@ def _apply_targeted(
         for table in ('places', 'place_names', 'place_history'):
             conn.execute(f'DELETE FROM {table}')
         # `_index_places` files its notes under this literal path.
-        delete_notes_fts_path(conn, fts_rowids, 'places/places.yaml')
+        delete_fts_rows(conn, 'notes_fts', 'places/places.yaml')
         places_printed: list[str] = []
         place_warnings = _index_places(conn, root, places_printed)
         printed.extend(places_printed)
@@ -4717,9 +6046,10 @@ def _apply_targeted(
 
     # 0b. Place pages: their prose, as `_index_place_pages` reads it.
     if by_kind['place_page']:
-        pages = set(place_page_files(root))
+        pages = {path for path in (root / rel for rel in by_kind['place_page'])
+                 if is_place_note_path(path, root) and is_place_page_file(path)}
         for rel in by_kind['place_page']:
-            delete_notes_fts_path(conn, fts_rowids, _native(rel))
+            delete_fts_rows(conn, 'notes_fts', _native(rel))
             citation_paths.add(rel)
             path = root / rel
             if path not in pages:
@@ -4750,97 +6080,71 @@ def _apply_targeted(
 
     # 1. People: forget each file's rows, then read the file again.
     for rel in by_kind['person']:
-        _forget_person_file(conn, _native(rel), fts_rowids)
+        _forget_person_file(conn, _native(rel))
         citation_paths.add(rel)
-    known_people = dict(conn.execute('SELECT id, path FROM persons'))
-    known_files = {(p, k): path for p, k, path in conn.execute(
-        'SELECT person_id, kind, path FROM person_files')}
     for rel in by_kind['person']:
         path = root / rel
         if not path.is_file():
             continue
-        native = _native(rel)
-        _index_person(conn, path, root, on_parse_error, on_decode_error)
-        for (pid,) in conn.execute('SELECT id FROM persons WHERE path=?', (native,)):
-            if known_people.get(pid, native) != native:
-                raise _FullRebuildNeeded(f'two person records share the id {pid}',
-                                         paths=[rel])
-            known_people[pid] = native
-        for pid, kind in conn.execute(
-                'SELECT person_id, kind FROM person_files WHERE path=?', (native,)):
-            if known_files.get((pid, kind), native) != native:
-                raise _FullRebuildNeeded(f'two {kind} files share the id {pid}',
-                                         paths=[rel])
-            known_files[(pid, kind)] = native
+        taken: list[tuple[int, str, str]] = []
+        _index_person(conn, path, root, on_parse_error, on_decode_error, taken=taken)
+        if taken:
+            raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
 
     # 2. Sources: the changed ones, plus every source that mentions a name or
     # id whose meaning the people and places above changed (a rename, a new
     # namesake, an alias, a merge, a deletion).
-    transcript_sids: list[str] = []
-    new_pl = _alias_map_without_claims(conn, ('P', 'L'))
     new_survivors = _merge_survivors(conn)
     moved = {p for p in old_survivors.keys() | new_survivors.keys()
              if old_survivors.get(p) != new_survivors.get(p)}
-    probe_keys: dict[str, str] = {}
-    for key in sorted(_changed_keys(old_pl, new_pl) | moved):
-        probe_keys.setdefault(_probe_for(key), key)
-    matched = _scan_md_for(root, set(probe_keys), unreadable) if probe_keys else {}
-    sources_root = root / 'sources'
+    changed = _changed_meanings(
+        conn, names_before, _names_of(conn, names_before.keys() | people_and_places()),
+        ('P', 'L'))
     referrers: list[str] = []
-    for path, hits in sorted(matched.items()):
-        rel = _posix(path.relative_to(root))
-        if not path.is_relative_to(sources_root) or rel in reread or rel in skip:
+    for rel, name in _files_using(conn, root, changed | moved, 'names_in_sources',
+                                  unreadable).items():
+        if rel in reread or rel in skip:
             continue
-        key = probe_keys[sorted(hits)[0]]
-        reread[rel] = f'it mentions "{key}", which now means a different record (or none)'
+        reread[rel] = f'it mentions "{name}", which now means a different record (or none)'
         read.add(rel)
-        manifest[rel] = _mtime_or_none(path)
+        manifest[rel] = file_stamp(root / rel)
         referrers.append(rel)
-    for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers).items():
+    for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers,
+                                             listed).items():
         if rel in skip:
             continue
         reread[rel] = why
         read.add(rel)
-        manifest[rel] = _mtime_or_none(root / rel)
+        manifest[rel] = file_stamp(root / rel)
         referrers.append(rel)
-    kin_touched = _holds_kin_claims(conn, by_kind['source'] + referrers)
+    kin_people = _kin_people(conn, by_kind['source'] + referrers)
+    source_ids = _record_ids(conn, 'sources', by_kind['source'] + referrers)
+    names_before.update(_names_of(conn, source_ids))
+    reach = _Reach(root, fha_config)
+    filed = _FiledFiles(conn, source_ids, seconds_left=seconds_left, reach=reach,
+                        moved_roots=moved_roots)
     for rel in by_kind['source'] + referrers:
-        _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
+        _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
-    for start in range(0, len(transcript_sids), 500):
-        chunk = transcript_sids[start:start + 500]
-        conn.execute('DELETE FROM transcripts_fts WHERE source_id IN '
-                     f'({",".join("?" * len(chunk))})', chunk)
-    known_sources = dict(conn.execute('SELECT id, path FROM sources'))
-    known_claims = {r[0] for r in conn.execute('SELECT id FROM claims')}
+    links = AliasLookup(conn, ('P', 'L'))
     for rel in by_kind['source'] + referrers:
         path = root / rel
         if not path.is_file():
             continue
-        native = _native(rel)
-        _index_source(conn, path, root, fha_config, new_pl, on_parse_error,
+        taken = []
+        _index_source(conn, path, root, fha_config, links, on_parse_error,
                       on_decode_error, survivors=new_survivors,
-                      text_stats=text_stats, on_text_warning=text_warning_for(rel))
-        for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (native,)):
-            if known_sources.get(sid, native) != native:
-                raise _FullRebuildNeeded(f'two source records share the id {sid}',
-                                         paths=[rel])
-            known_sources[sid] = native
-            claim_ids = {r[0] for r in conn.execute(
-                'SELECT id FROM claims WHERE source_id=?', (sid,))}
-            shared = claim_ids & known_claims
-            if shared:
-                raise _FullRebuildNeeded(
-                    f'two source records hold the claim id {sorted(shared)[0]}',
-                    paths=[rel])
-            known_claims |= claim_ids
-    kin_touched = kin_touched or _holds_kin_claims(conn, by_kind['source'] + referrers)
+                      text_stats=text_stats, on_text_warning=text_warning_for(rel),
+                      taken=taken, filed=filed)
+        if taken:
+            raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
+    kin_people |= _kin_people(conn, by_kind['source'] + referrers)
 
     # 3. Notes: each changed note's search text; the questions file and the
     # research log are re-read whole, as `_index_notes` reads them.
     if by_kind['note']:
         for rel in by_kind['note']:
-            delete_notes_fts_path(conn, fts_rowids, _native(rel))
+            delete_fts_rows(conn, 'notes_fts', _native(rel))
             citation_paths.add(rel)
         _forget_working_answers(conn, ('notes/questions.md',
                                        _native('notes/research-log.md')))
@@ -4860,46 +6164,48 @@ def _apply_targeted(
     gone |= {k for k in (stored_manifest or {}) if k.startswith('events/')}
     gone = {rel for rel in gone - set(event_rels) if not (root / rel).exists()}
     for rel in event_rels:
-        manifest.setdefault(rel, _mtime_or_none(root / rel))
+        manifest.setdefault(rel, file_stamp(root / rel))
     for rel in gone:
         manifest[rel] = None
     citation_paths |= set(event_rels) | gone
     read |= set(event_rels) | gone
+    names_before.update(_names_of(
+        conn, {row[0] for row in conn.execute('SELECT id FROM events')}))
     _clear_event_rows(conn)
     _index_events(conn, root, unreadable_dir_recorder(events_unreadable),
                   on_parse_error, on_decode_error)
     unreadable.extend(events_unreadable)
 
     # 5. Links: every file whose `[[…]]` links may now resolve differently.
-    links_map = _alias_map_without_claims(conn)
-    link_probes: dict[str, str] = {}
-    for key in sorted(_changed_keys(old_links, links_map)):
-        link_probes.setdefault(_probe_for(key), key)
-    extra = set(link_probes) - set(probe_keys)
-    if extra:
-        for path, hits in _scan_md_for(root, extra, unreadable).items():
-            matched.setdefault(path, set()).update(hits)
-    links_only: list[str] = []
-    for path, hits in sorted(matched.items()):
-        if not hits & set(link_probes):
-            continue
-        rel = _posix(path.relative_to(root))
-        if rel in skip:
-            continue
-        if rel not in citation_paths:
-            links_only.append(rel)
-            citation_paths.add(rel)
+    reread_now = (people_and_places()
+                  | _record_ids(conn, 'sources', by_kind['source'] + referrers)
+                  | {row[0] for row in conn.execute('SELECT id FROM events')})
+    changed = _changed_meanings(
+        conn, names_before, _names_of(conn, names_before.keys() | reread_now))
+    links_only = [rel for rel in _files_using(conn, root, changed, 'names_in_links', unreadable)
+                  if rel not in citation_paths and rel not in skip]
+    citation_paths.update(links_only)
     citation_paths |= set(citation_only)
-    _rescan_citations(conn, root, citation_paths, links_map)
-    cited = {r[0] for r in conn.execute("SELECT DISTINCT token FROM citations WHERE kind = 'C'")}
-    _register_cited_claim_aliases(conn, cited)
+    # A claim's on-demand alias can change when a file here cites it, before or
+    # after, or when a source read again holds it.
+    claims = _cited_claims(conn, citation_paths)
+    _rescan_citations(conn, root, citation_paths, AliasLookup(conn))
+    claims |= _cited_claims(conn, citation_paths)
+    claims |= {row[0] for row in _in_chunks(
+        conn, 'SELECT id FROM claims WHERE source_id IN '
+        '(SELECT id FROM sources WHERE path IN ({}))',
+        {_native(rel) for rel in by_kind['source'] + referrers})}
+    conn.executemany("DELETE FROM aliases WHERE alias = ? AND kind = 'claim'",
+                     [(cid,) for cid in claims])
+    _register_cited_claim_aliases(conn, {row[0] for row in _in_chunks(
+        conn, "SELECT DISTINCT token FROM citations WHERE kind = 'C' AND token IN ({})",
+        claims)})
 
-    # 6. Relationships, once, when a re-read source held a claim they are
-    # made from, before or after. Otherwise every claim and claim_persons
-    # row `_derive_relationships` reads is the one it read last time, so it
-    # would write the same table again.
-    if kin_touched:
-        _derive_relationships(conn)
+    # 6. Relationships, once, for the people named on a family claim of a
+    # re-read source, before or after. Everyone else's come from claims and
+    # claim_persons rows that are as they were.
+    if kin_people:
+        _derive_relationships(conn, kin_people)
 
     for folder in unreadable:
         deferred.setdefault(_archive_relative(folder, root).rstrip('/') + '/',
@@ -4907,7 +6213,8 @@ def _apply_targeted(
     return {'reread': reread, 'links_rechecked': links_only,
             'events': len(event_rels), 'manifest': manifest,
             'place_warnings': place_warnings, 'printed': printed,
-            'warned': warned, 'read': read, 'deferred': deferred}
+            'warned': warned, 'read': read, 'deferred': deferred,
+            'away': reach.names, 'unsure': filed.unsure}
 
 
 def _still_shared(archive_root: Path, rel: str) -> bool:
@@ -4943,6 +6250,38 @@ def _still_shared(archive_root: Path, rel: str) -> bool:
     return False
 
 
+def _settled_ids(conn: sqlite3.Connection, archive_root: Path) -> tuple[list[str], set[str]]:
+    """(the ids two files still share, the files to read again because an id
+    of `_SHARED_IDS_KEY` is one file's alone now). Those are the file that
+    holds the id and the one the index read its row from: forgetting that one
+    drops every row of the id, the other file's included."""
+    raw = _meta_value(conn, _SHARED_IDS_KEY)
+    waiting: list[str] = []
+    files: set[str] = set()
+    for rid in json.loads(raw) if raw else []:
+        if not is_valid_id(rid):
+            continue   # an unfinished id, `c-todo` say: `fha lint` asks for a real one
+        top, sql = {
+            'P': ('people', 'SELECT path FROM person_files WHERE person_id = ?'),
+            'S': ('sources', 'SELECT path FROM sources WHERE id = ?'),
+            'C': ('sources', 'SELECT path FROM sources WHERE id IN '
+                             '(SELECT source_id FROM claims WHERE id = ?)'),
+        }[id_type_of(rid)]
+        holders = {_posix(path.relative_to(archive_root))
+                   for path in _files_declaring(archive_root, top, [rid])}
+        stored = {_posix(row[0]) for row in conn.execute(sql, (rid,))}
+        # A file held by another program, or in a folder that will not open,
+        # is not a file that is gone: its rows stay until it can be read.
+        closed: list[Path] = []
+        held = any(not _opens(archive_root / rel, archive_root, closed)
+                   and (archive_root / rel).exists() for rel in sorted(stored)) or closed
+        if held or any(_still_shared(archive_root, rel) for rel in holders):
+            waiting.append(rid)
+        else:
+            files |= holders | stored
+    return waiting, files
+
+
 def _keep_waiting_people_private(conn: sqlite3.Connection, archive_root: Path,
                                  waiting) -> None:
     """FAIL CLOSED for a person file left waiting because another file holds
@@ -4974,13 +6313,14 @@ def _keep_waiting_people_private(conn: sqlite3.Connection, archive_root: Path,
 def update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
-    citation_paths=(), text_stats: dict | None = None,
+    citation_paths=(), text_stats: dict | None = None, on_parse_error=None,
 ) -> Result:
     """`_update_index`; a `dry_run` saves no cache file in `.cache/` either
     (AGENTS_TOOLING: a dry run writes, moves and deletes nothing)."""
     kwargs = dict(changed=changed, paths=paths, dry_run=dry_run,
                   allow_full_rebuild=allow_full_rebuild,
-                  citation_paths=citation_paths, text_stats=text_stats)
+                  citation_paths=citation_paths, text_stats=text_stats,
+                  on_parse_error=on_parse_error)
     if not dry_run:
         return _update_index(archive_root, fha_config, ids, **kwargs)
     with scan_caches_read_only():
@@ -4990,12 +6330,13 @@ def update_index(
 def _update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
-    citation_paths=(), text_stats: dict | None = None,
+    citation_paths=(), text_stats: dict | None = None, on_parse_error=None,
 ) -> Result:
     """Bring the index up to date for some records instead of rebuilding it.
 
     `ids` are person, source, claim (its source) or event ids; `paths` are
-    record files a command just wrote (absolute or archive-relative);
+    record files a command just wrote (absolute or archive-relative), or a
+    mapping of such files to why each is read;
     `changed` adds every record file added, edited or deleted since the
     index last read it (the path manifest, so hand edits count too). The
     records that refer to a changed name, alias, id or merge are re-read as
@@ -5010,7 +6351,9 @@ def _update_index(
     will not open, the old capture log) is left as the index had it, noted
     in the pending-rebuild log for the next full `fha index` (#699), and
     listed in `data['deferred']` ({record path or folder: one-word reason});
-    `data['pending']` is how many entries the log then holds.
+    `data['pending']` is how many entries the log then holds. A record's files
+    in a folder that is out of reach keep the rows they had, and `data['away']`
+    names the folder (`_Reach`).
     `dry_run` works everything out and changes nothing: `data['reread']`
     lists each file with the reason. Ids that name no record end the call
     with EXIT_FAILURE and `data['unknown_ids']`, before anything changes.
@@ -5072,6 +6415,7 @@ def _update_index(
     reason: str | None = None
     work: dict[str, str] = {}
     unreadable_records: list[Path] = []
+    listed: list | None = None
     conn = sqlite3.connect(str(db_path))
     try:
         row = conn.execute('SELECT value FROM meta WHERE key=?',
@@ -5093,7 +6437,11 @@ def _update_index(
             for rel, why in found.items():
                 work.setdefault(rel, why)
         if reason is None and changed:
-            found, reason = _work_for_changes(archive_root, stored, unreadable_records)
+            listing: list = []
+            found, reason = _work_for_changes(archive_root, stored, unreadable_records, listing,
+                                              dry_run=dry_run)
+            # Listed whole, it serves the look for shared ids too.
+            listed = None if unreadable_records else listing
             for rel, why in found.items():
                 work.setdefault(rel, why)
     finally:
@@ -5109,12 +6457,21 @@ def _update_index(
         except ValueError:
             continue   # outside the archive: no rebuild reads it either
         if _targeted_kind(rel)[0] is not None:
-            work.setdefault(rel, 'written by this command')
+            work.setdefault(rel, paths[raw] if isinstance(paths, dict)
+                            else 'written by this command')
     if not work and not citation_paths and not unreadable_records:
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
     skip: set[str] = set()
+    still_shared: list[str] = []
     if work:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            still_shared, settled = _settled_ids(conn, archive_root)
+        finally:
+            conn.close()
+        for rel in sorted(settled):
+            work.setdefault(rel, 'it shared an id with another file when last read')
         # Files left out earlier for sharing an id are looked at again
         # whenever something changed: the other copy may be gone or
         # renumbered now, and then this file must be read or its record goes
@@ -5130,26 +6487,36 @@ def _update_index(
                 work.setdefault(entry, 'it shared an id with another file when last read')
 
     parse_warnings: list[tuple[str, str, str]] = []
+    unparsed: list[tuple] = []   # for the caller's own `on_parse_error`
     undecodable: list[Path] = []
     printed: list[str] = []
+
+    def note_parse_error(*args) -> None:
+        unparsed.append(args)
+        _parse_error_recorder(parse_warnings, archive_root)(*args)
+
     unreadable: list[Path] = list(unreadable_records)
     duplicates: list[str] = []
+    seconds_left = [_UPDATE_READ_SECONDS]       # for pictures, all turns together
     while True:
-        del parse_warnings[:], undecodable[:], printed[:]
+        del parse_warnings[:], unparsed[:], undecodable[:], printed[:]
         unreadable[:] = list(unreadable_records)
         # A preview opens the file as it is: `_get_db` would first run the
         # schema script, a write the rollback below cannot undo.
         conn = sqlite3.connect(str(db_path)) if dry_run else _get_db(archive_root / '.cache')
         try:
             conn.execute('BEGIN IMMEDIATE')
+            if not dry_run:
+                _drop_half_made(db_path)
             try:
                 plan = _apply_targeted(
                     conn, archive_root, fha_config, work, stored,
-                    _parse_error_recorder(parse_warnings, archive_root),
+                    note_parse_error,
                     undecodable_file_recorder(undecodable),
                     citation_only={_posix(r) for r in citation_paths},
                     text_stats=text_stats, on_text_warning=printed.append,
-                    skip=frozenset(skip), unreadable=unreadable)
+                    skip=frozenset(skip), unreadable=unreadable, seconds_left=seconds_left,
+                    listed=listed)
             except _FullRebuildNeeded as need:
                 conn.rollback()
                 fresh = [p for p in need.paths if p not in skip]
@@ -5167,6 +6534,8 @@ def _update_index(
             warned |= {rel for rel, _code, _text in parse_warnings}
             warned |= {_archive_relative(p, archive_root) for p in undecodable}
             _update_warn_files(conn, plan['read'], warned)
+            if work:
+                _set_meta(conn, _SHARED_IDS_KEY, json.dumps(still_shared))
             if dry_run:
                 conn.rollback()
             else:
@@ -5179,20 +6548,26 @@ def _update_index(
             conn.close()
         break
 
+    if on_parse_error is not None:
+        for args in unparsed:
+            on_parse_error(*args)
     data['reread'] = plan['reread']
     data['links_rechecked'] = plan['links_rechecked']
     data['links_reread'] = sorted(_posix(r) for r in citation_paths)
     data['events'] = plan['events']
     data['deferred'] = dict(plan['deferred'])
     data['duplicates'] = duplicates
+    data['away'] = plan['away']
     data['pending'] = 0
     if not dry_run:
+        if plan['unsure']:
+            _forget_documents_seen(archive_root)
         # Only files the manifest watches: a generated companion handed in
         # by a command would otherwise read as a deleted file next time.
         # places.yaml, fha.yaml and the old capture log are watched too.
         update_path_manifest(index_manifest_path(archive_root), {
-            rel: mtime for rel, mtime in plan['manifest'].items()
-            if mtime is None or _targeted_kind(rel)[0] in ('places', 'settings', 'capture')
+            rel: stamp for rel, stamp in plan['manifest'].items()
+            if stamp is None or _targeted_kind(rel)[0] in ('places', 'settings', 'capture')
             or _indexed_record_file(archive_root / rel, archive_root)})
         # The index file must read newer than every file just read, whether
         # or not SQLite has folded its write-ahead log into it yet.
@@ -5255,10 +6630,14 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
-  fha index --catch-up       --changed, or a full rebuild when a quick update
-                             left something waiting for one (the nightly task)
-  fha index --schedule-help  Show how to have --catch-up run by itself every
-                             night, with this archive's folder filled in
+  fha index --catch-up       --changed, and a look through the document folders
+                             for changed transcripts and files; or a full
+                             rebuild when a quick update left something waiting
+                             for one. Then a thirtieth of the records is read
+                             again and compared with the index, so in thirty
+                             nights all are (the helper runs this)
+  fha index --schedule-help  Say how to have this done by itself every day
+                             (`fha helper on`)
 
 A quick update reads places and fha.yaml too. What it cannot settle (two
 files with one id, a folder that will not open) it notes for the next full
@@ -5292,9 +6671,10 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
                    help='Update every record file added, edited or deleted since '
                         'the last update')
     p.add_argument('--catch-up', action='store_true',
-                   help='Like --changed, but rebuild everything when an earlier quick '
-                        'update left something waiting for a full rebuild (for the '
-                        'nightly task)')
+                   help='Like --changed, and look through the document folders for changed '
+                        'transcripts and files too; rebuild everything when an earlier '
+                        'quick update left something waiting for a full rebuild (`fha helper` '
+                        'runs this once a day)')
     p.add_argument('--dry-run', action='store_true',
                    help='With ids or --changed: list what would be re-read and why, '
                         'and change nothing')
@@ -5305,74 +6685,36 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress, or with ids or --changed, each file re-read')
     p.add_argument('--schedule-help', action='store_true',
-                   help='Print how to run `fha index --changed` every night with '
-                        'Task Scheduler (Windows) or cron (Mac, Linux), with this '
-                        "archive's folder filled in. Sets nothing up itself")
+                   help='Say how to have this done by itself every day: `fha helper on`. '
+                        'Sets nothing up itself')
     add_no_wait_argument(p)
 
 
-def schedule_help_text(archive_root: Path, *, windows: bool,
-                       python_dir: str | None = None) -> str:
-    """How to have the index refresh itself nightly, filled in for this archive.
-
-    Hand edits reach search and the timelines only when the index re-reads
-    them, and nobody remembers to run it. This prints the exact boxes to fill
-    in (Task Scheduler) or the one line to paste (cron); it never creates a
-    task itself, since that changes his computer, not his archive. `--no-wait`
-    makes a night when another fha command is busy a skip, never a pile-up.
-    `python_dir` goes first on cron's PATH, which is short and often lacks
-    the Python the launcher needs (a python.org or Homebrew install on a Mac).
-    """
-    root = str(archive_root)
-    tail = [
-        'With --no-wait, a night when another fha command is working on the '
-        'archive is skipped, and the next night catches up.',
-        'To check it ran: run `fha doctor`; its "index" line says fresh.',
-    ]
-    if windows:
-        launcher = archive_root / 'fha.cmd'
-        program = f'"{launcher}"' if ' ' in str(launcher) else str(launcher)
-        lines = [
-            'To refresh the index every night with Windows Task Scheduler:',
-            '  1. Open Task Scheduler from the Start menu and click Create Basic Task.',
-            '  2. Name it "Refresh family archive index", choose Daily, and pick a',
-            '     time the computer is usually on.',
-            '  3. Choose "Start a program" and fill in the three boxes:',
-            f'       Program/script:  {program}',
-            '       Add arguments:   index --catch-up --no-wait',
-            f'       Start in:        {root}',
-            '     (Start in takes no quotation marks.)',
-            '  4. Click Finish.',
-        ]
-        if not launcher.is_file():
-            lines.append('This folder has no fha.cmd yet; `fha update-tools` puts it back.')
-        lines += tail
-        lines.append('To turn it off: open Task Scheduler Library, right-click the task, '
-                     'and choose Disable (or Delete).')
-    else:
-        path = f'PATH={shlex.quote(python_dir)}:"$PATH" ' if python_dir else ''
-        lines = [
-            'To refresh the index every night at 2:30 a.m., run `crontab -e`, '
-            'paste this line at the end, then save and close:',
-            f'  30 2 * * * cd {shlex.quote(root)} && {path}./fha index --catch-up '
-            '--no-wait >/dev/null 2>&1',
-        ]
-        if not (archive_root / 'fha').is_file():
-            lines.append('This folder has no fha launcher yet; `fha update-tools` puts it back.')
-        lines += tail
-        lines.append('To turn it off: run `crontab -e` again and delete that line.')
-    return '\n'.join(lines)
+def schedule_help_text() -> str:
+    """What `--schedule-help` prints: the helper does this now, in one step."""
+    return '\n'.join([
+        'Run `fha helper on` in your archive folder. It sets up one task on this computer that',
+        'does this and more: it takes up the records you changed by hand every 15 minutes, and',
+        'once a day it checks the whole archive, while you are not using the computer.',
+        'See how it is going with `fha helper`, and turn it off with `fha helper off`.',
+        'A nightly task you set up yourself earlier still works. Delete it once the helper is on:',
+        'it does the same work a second time.',
+    ])
 
 
 def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
-    """`--schedule-help` only prints, so it never waits on the heavy-run lock."""
+    """The two parts of `fha index` that need no heavy-run lock: `--schedule-help`,
+    which only prints, and reading pictures once the index is done, so that no
+    other command waits for that (`_run_index` says when, in `pictures_of`)."""
     if not getattr(args, 'schedule_help', False):
-        return _run_index(args)
+        code = _run_index(args)
+        if getattr(args, 'pictures_of', None):
+            fill_fingerprints(*args.pictures_of, on_start=_say_reading_pictures)
+        return code
     archive_root = resolve_root_arg(args, command='fha index')
     if archive_root is None:
         return EXIT_FAILURE
-    print(schedule_help_text(archive_root, windows=os.name == 'nt',
-                             python_dir=os.path.dirname(sys.executable) or None))
+    print(schedule_help_text())
     return EXIT_CLEAN
 
 
@@ -5397,6 +6739,34 @@ def _say_reading_pages(count: int) -> None:
           'this takes a moment once.', flush=True)
 
 
+def _ready_searches(archive_root: Path, fha_config: dict) -> None:
+    """After a full rebuild, read what is new or changed for the searches, so
+    that the first one is as fast as the next: the words of saved pages, which
+    of them stand in for a record image that was not saved, and the list of
+    which words are in which file."""
+    warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+    note_unsaved_images(archive_root, fha_config)
+    fill_word_list(archive_root, fha_config)
+
+
+def _say_reading_pictures(count: int) -> None:
+    """One line before the pictures are read, so he knows the index is done."""
+    print(f'The index is done. {count} filed picture{"s are" if count != 1 else " is"} still to be read, so that '
+          'a second copy of one is noticed quickly. This stops by itself within about a minute, and the next '
+          '`fha index` goes on from there. You can go on working in another window, and pressing Ctrl+C here '
+          'does no harm.', flush=True)
+
+
+def _said_no_room(result: Result) -> bool:
+    """Whether a full rebuild stopped because the disk is too full, after
+    printing what to do about it."""
+    if not result.data.get('no_room'):
+        return False
+    for m in result.messages:
+        print(f'ERROR: {m.text}', file=sys.stderr)
+    return True
+
+
 @heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
@@ -5419,7 +6789,11 @@ def _run_index(args: argparse.Namespace) -> int:
 
     if getattr(args, 'catch_up', False):
         waiting, damaged = index_pending_count(archive_root)
-        if waiting or damaged:
+        away = _rebuild_would_lose(archive_root, fha_config) if waiting or damaged else []
+        if away:
+            print('A full rebuild of the index is waiting until this can be reached: '
+                  f'{", ".join(away)}.')
+        elif waiting or damaged:
             plural = 's' if waiting != 1 else ''
             if getattr(args, 'dry_run', False):
                 what = ('the list of what is waiting is damaged' if damaged else
@@ -5427,16 +6801,39 @@ def _run_index(args: argparse.Namespace) -> int:
                         f'wait{"s" if waiting == 1 else ""} for one')
                 print(f'Would rebuild the whole index, because {what}. Nothing was changed.')
                 return EXIT_CLEAN
+            began = time.time()
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
-            warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+            if _said_no_room(result):
+                return result.exit_code
+            _note_documents_seen(archive_root, fha_config, began,
+                                 result.data['unreadable_dirs'] or result.data['away'],
+                                 result.data['away_unused'])
+            _ready_searches(archive_root, fha_config)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             what = ('the list of what was waiting was damaged' if damaged else
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
-            return result.exit_code
+            args.pictures_of = archive_root, fha_config
+            return _warn_away(archive_root, fha_config, result)
         args.changed = True
+        if not getattr(args, 'dry_run', False):
+            args.pictures_of = archive_root, fha_config
+        code = _run_targeted(args, archive_root, fha_config)
+        if not getattr(args, 'dry_run', False):
+            # What the update left for a full rebuild gets one tomorrow, and
+            # that reads every file.
+            if code != EXIT_FAILURE and not any(index_pending_count(archive_root)):
+                wrong = _prove_part(archive_root, fha_config)
+                if wrong:
+                    print(index_put_right_text(wrong))
+        elif code != EXIT_FAILURE and (archive_root / '.cache' / 'index.sqlite').is_file():
+            with scan_caches_read_only():
+                files, _always = _tonights_part(archive_root, _next_part(archive_root))
+            print(f'Would also read {len(files)} record file(s) that have not changed again, '
+                  'and compare them with the index.')
+        return code
     if (getattr(args, 'ids', None) or getattr(args, 'changed', False)
             or (getattr(args, 'source', None) and getattr(args, 'dry_run', False))):
         return _run_targeted(args, archive_root, fha_config)
@@ -5449,9 +6846,10 @@ def _run_index(args: argparse.Namespace) -> int:
     if getattr(args, 'source', None):
         # Same seam as the full rebuild: collect, then render at this layer.
         parse_warnings: list[tuple[str, str, str]] = []
+        rebuilds: list[Result] = []
         status = upsert_source(
             archive_root, fha_config, args.source,
-            _parse_error_recorder(parse_warnings, archive_root),
+            _parse_error_recorder(parse_warnings, archive_root), rebuilds.append,
         )
         if status == 'invalid_id':
             print(
@@ -5467,7 +6865,8 @@ def _run_index(args: argparse.Namespace) -> int:
             return EXIT_FAILURE
         if status == 'index_absent':
             print(
-                'ERROR: incremental --source requires an existing full index; run `fha index` first.',
+                'ERROR: --source updates an index that is already complete, and this archive has '
+                'none these tools can use. Run `fha index` first.',
                 file=sys.stderr,
             )
             return EXIT_FAILURE
@@ -5483,7 +6882,18 @@ def _run_index(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_FAILURE
+        for rebuilt in rebuilds:   # the whole index, so everything it met is said
+            if _said_no_room(rebuilt):
+                return rebuilt.exit_code
+            for m in rebuilt.messages:
+                print(f'WARNING: {m.text}', file=sys.stderr)
+            print(f'Rebuilt the whole index, because {rebuilt.data["fallback"]}.')
+            warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+            return _warn_away(archive_root, fha_config, rebuilt)
         print(f'Upserted source {args.source}')
+        note = index_pending_note(archive_root)
+        if note:   # it shares an id with another file, say
+            print(note)
         warm_page_text_cache(
             archive_root, fha_config, on_many=_say_reading_pages,
             only=_document_files_of(archive_root, fha_config,
@@ -5503,16 +6913,17 @@ def _run_index(args: argparse.Namespace) -> int:
                 f'Index cache is out of date or unreadable{suffix}; rebuilding from archive files.'
             )
         result = build_index(archive_root, fha_config, verbose=getattr(args, 'verbose', False))
-        # Read new or changed saved pages now, so the first search after a
-        # capture batch is fast (_lib.warm_page_text_cache).
-        warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+        if _said_no_room(result):
+            return result.exit_code
+        _ready_searches(archive_root, fha_config)
         # Render the Result's warnings (the _cmd layer's job): each already
         # names the record and the fix, per the next-step rule.
         for m in result.messages:
             print(f'WARNING: {m.text}', file=sys.stderr)
         if not getattr(args, 'verbose', False):
-            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}')
-        return result.exit_code
+            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}', flush=True)
+        args.pictures_of = archive_root, fha_config
+        return _warn_away(archive_root, fha_config, result)
 
     return EXIT_CLEAN
 
@@ -5522,13 +6933,21 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     dry_run = getattr(args, 'dry_run', False)
     verbose = getattr(args, 'verbose', False)
     ids = list(args.ids or ()) + ([args.source] if getattr(args, 'source', None) else [])
-    result = update_index(archive_root, fha_config, ids=ids,
-                          changed=bool(getattr(args, 'changed', False)),
-                          dry_run=dry_run)
+    if getattr(args, 'catch_up', False) and not ids:
+        result = _catch_up(archive_root, fha_config, dry_run=dry_run)
+    else:
+        result = update_index(archive_root, fha_config, ids=ids,
+                              changed=bool(getattr(args, 'changed', False)),
+                              dry_run=dry_run)
+    if _said_no_room(result):
+        return result.exit_code
     data = result.data
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
         print(f'{prefix}: {m.text}', file=sys.stderr)
+    nightly = bool(getattr(args, 'catch_up', False))
+    if nightly or data.get('mode') == 'full':
+        result.exit_code = _warn_away(archive_root, fha_config, result)
     if data.get('unknown_ids'):
         return result.exit_code
     reason = data.get('fallback')
@@ -5538,7 +6957,15 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
                   'changed; run `fha index` to rebuild everything.')
             return result.exit_code
         print(f'Rebuilt the whole index, because {reason}.')
-        warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+        _ready_searches(archive_root, fha_config)
+        return result.exit_code
+    if data.get('nothing') and 'looked' in data:
+        print('Nothing has changed since the last update, in the records or in the '
+              'document folders.' if data['looked'] else
+              'Nothing has changed since the last update in what could be reached.')
+        note = index_pending_note(archive_root)
+        if note:
+            print(note)
         return result.exit_code
     if data.get('nothing'):
         print('No record file has changed since the last update. Files outside the '
@@ -5551,10 +6978,13 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         return result.exit_code
     reread = data['reread']
     links = data['links_rechecked']
+    other = data['links_reread']    # files outside the record folders, by the nightly look
     if dry_run:
         print('Would re-read:')
         for rel, why in reread.items():
             print(f'  {rel}: {why}')
+        for rel in other:
+            print(f'  {rel}: added, edited or deleted since the last look')
         if links:
             print('Would re-check the links in:')
             for rel in links:
@@ -5569,8 +6999,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
               'Nothing was changed.')
         return result.exit_code
     deferred = data.get('deferred') or {}
-    named = sum(1 for why in reread.values() if not why.startswith('it mentions'))
-    ripple = len(reread) - named
+    named = sum(1 for why in reread.values() if not why.startswith('it mentions')) + len(other)
+    ripple = len(reread) + len(other) - named
     line = f'Index updated: re-read {named} file(s)'
     if ripple:
         line += f' and {ripple} that mention a name or id that changed'
@@ -5580,6 +7010,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     if verbose:
         for rel, why in reread.items():
             print(f'  {rel}: {why}')
+        for rel in other:
+            print(f'  {rel}: added, edited or deleted since the last look')
         for rel in links:
             print(f'  {rel}: links re-checked')
     if deferred:
@@ -5599,7 +7031,6 @@ _DEFERRED_WHY = {
     PENDING_DUPLICATE: 'shares an id with another file; the index kept what it had',
     PENDING_UNREADABLE: 'a folder that would not open; the index kept what it had',
     PENDING_CAPTURE: 'the old capture log changed',
-    PENDING_NAMES: "a source's names changed; notes using them were not read again",
     PENDING_UNKNOWN: 'not something a quick update can read',
 }
 

@@ -44,8 +44,10 @@ fha process "inbox/Trip/IMG_0001.jpg" --type photo --dest "Trip"   # a photo, in
 fha process "inbox/scans/*"   # many at once: one preview, one question, then every file is filed
 fha report                    # the review queue and research leads
 fha report --section questions-to-ask   # before a call or visit: your open questions, by who to ask (their ask: line), most important first
+fha claim list                # every drafted fact still waiting for your yes or no
 fha find --text "Rose Hartley"   # search everything
 fha find --sounds-like "Hartley"   # names that sound alike, every spelling
+fha brief --who "Thomas Hartley" --place Fairview --year 1871   # before filing a record: who this may be, what is said already
 fha find --spelling-groups         # surnames that probably belong together
 fha find --not-looked-at-since 2026-06-01 --site wikitree   # whose WikiTree page to look at again
 fha find --duplicate-pages --site wikitree   # who has two WikiTree pages, to merge there
@@ -58,6 +60,7 @@ fha undo                      # take back the last change a command made: it sho
 fha undo --list               # the last 20 changes; fha undo 412 takes back number 412
 fha undo --redo               # make the change again that you just took back
 fha backup                    # dated zip beside the archive; to restore, unzip it
+fha helper on                 # have the slow work done ahead by one small background task; `fha helper` says how it is going, `fha helper off` stops it
 fha update-tools --dry-run --repo PATH-TO-PROJECT   # preview a tools update (docs/UPDATING.md)
 fha relate p-aaaa p-bbbb      # how are these two related?
 fha relate p-aaaa p-bbbb --connections   # how do the records join these two, step by step?

@@ -170,8 +170,8 @@ class CutShortBase(BatchBase):
         """A source lists every file there is in the library, and each one it
         lists is there; nothing waits in the inbox, and each picture and letter
         he had is there whole, with or without keywords. (The words of a notes
-        file are in the record. What exiftool left beside a photo that is the
-        same goes at the next change to that, and lint names it.)"""
+        file are in the record, if it says anything. What exiftool left beside a
+        photo that is the same goes at the next change to that, and lint names it.)"""
         held, records = self.held(), self.records()
         held = {name: data for name, data in held.items() if held.get(name.removesuffix('_exiftool_tmp')) != data
                 or not name.endswith('_exiftool_tmp')}
@@ -184,9 +184,15 @@ class CutShortBase(BatchBase):
         whole = {data.partition(MARK)[0] for data in held.values()}
         words = '\n'.join(record.read_text(encoding='utf-8') for record in records)
         for name, it in before.items():
-            if it != 'folder' and not name.startswith('sources/'):
+            if it != 'folder' and not name.startswith('sources/') and _lib.BARE_FILE_BODY.encode() not in it[0]:
                 self.assertTrue(it[0].partition(MARK)[0] in whole or name.endswith('notes.md') and 'Mine.' in words,
                                 name)
+
+    def bare_notes(self, name):
+        """What `fha capture` writes beside a file that came with nothing else."""
+        self.file(f'inbox/{name}.notes.md', (
+            f'---\ntitle: {name}\nneeds_info: true\nneeds_info_reason: {_lib.NEEDS_INFO_BARE}\n---\n'
+            f'{_lib.BARE_FILE_BODY}\n').encode())
 
     def next_image(self):
         """A source with one image of a film, and a captured folder with the next."""
@@ -254,6 +260,7 @@ class AtEveryMoment(CutShortBase):
         def make():
             self.file('inbox/IMG_5.png', _png(1))
             self.file('inbox/IMG_5-back.png', _png(2))
+            self.bare_notes('IMG_5-back')
         self.every_moment(make, 'inbox/*', 'inbox/IMG_5*', '--variants', 'one')
 
     def test_the_variations_of_one_photo_where_they_lie(self):
@@ -262,12 +269,13 @@ class AtEveryMoment(CutShortBase):
             self.file('photos/Trip/IMG_5-back.png', _png(2))
         self.every_moment(make, 'photos/Trip/*', 'photos/Trip/IMG_5.png', '--variants', 'one')
 
-    def test_a_letter_with_its_back_and_notes(self):
+    def test_the_front_and_the_back_of_a_letter_with_notes(self):
         def make():
-            self.file('inbox/letter.pdf', b'%PDF-1 the front of it')
+            self.file('inbox/letter-front.pdf', b'%PDF-1 the front of it')
+            self.file('inbox/letter-front.notes.md', '\ufeff---\r\ntitle: A letter\r\n---\r\nMine.\n'.encode())
             self.file('inbox/letter-back.pdf', b'%PDF-1 the back of it')
-            self.file('inbox/letter.notes.md', '\ufeff---\r\ntitle: A letter\r\n---\r\nMine.\n'.encode())
-        self.every_moment(make, 'inbox/*', 'inbox/letter.pdf', '--type', 'letter')
+            self.bare_notes('letter-back')
+        self.every_moment(make, 'inbox/*', 'inbox/letter-front.pdf', '--type', 'letter')
 
     def test_a_letter_in_his_documents_folder(self):
         def make():

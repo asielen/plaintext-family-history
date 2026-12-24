@@ -23,6 +23,9 @@ claim.py - fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8
                 [--notes TEXT] [--reviewed-by NAME] [--keep-living]
                 [--confirm-deceased] [--dry-run] [--root PATH]
 
+  fha claim new --from-file DRAFTS.yaml [--dry-run] [--json] [--no-wait] [--root PATH]
+                (many records at once: claim_file.py)
+
 Two verbs share one file because both are surgical `## Claims` block writers on
 an existing source record, and the second (`new`) was built by lifting the
 first's machinery rather than inventing a second way to edit the block.
@@ -128,9 +131,9 @@ already perform by hand (issue #81) - a claim minted straight from
 The edit is **surgical**: only the one named claim's entry inside its source
 `.md` `## Claims` block is touched - its sibling claims, the block's key order,
 and any hand comments are preserved - mirroring `places geocode`'s surgical
-`places.yaml` edit and `process --more`'s frontmatter edit. The claim is located
-by scanning the `sources/` records directly (the `.md` files are the truth), so
-the command works even when `.cache/index.sqlite` is stale or absent. After a
+`places.yaml` edit and `process --more`'s frontmatter edit. The claim is read
+in its source file, which the index may name but never decides (the `.md` files
+are the truth, `_lib.locate_claim_records`), so the command works even when `.cache/index.sqlite` is stale or absent. After a
 write the command line brings the index up to date itself
 (`_lib.index_after_write`, #658); the engine's "run `fha index`" reminder is
 what shows when it cannot (no index yet, another fha command busy).
@@ -302,19 +305,29 @@ CODE MAP
     run_claim_new             - validate, locate source, mint id, append, return a Result
     _cmd_claim_new
 
+  fha claim list (the open facts, read from the index)
+    count_open_facts / read_open_facts - the one reader of them, for this
+                                command and the workbench's Review page
+    run_claim_list            - whole, or around some people and sources
+    _open_fact_lines          - one fact as the terminal shows it
+    _cmd_claim_list
+
   CLI wiring
     _add_arguments / _add_new_arguments
-    register / build_claim_new_parser / _standalone_main
+    register / build_claim_new_parser / build_claim_list_parser / _standalone_main
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import datetime
 import difflib
 import functools
 import io
 import itertools
+import json
 import math
 import re
 import sqlite3
@@ -337,6 +350,10 @@ from _lib import (
     role_meaning,
     role_near_miss,
     shell_flag,
+    add_no_wait_argument,          # one run of `--from-file` at a time
+    heavy_run_lock_or_refusal,
+    IdsInUse,
+    ids_in_use,
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     SEX_IMPLYING_ROLES,
@@ -377,7 +394,7 @@ from _lib import (
     claims_in_text,
     find_person_record_path,
     listing_people_once,
-    find_source_record_path,
+    locate_source_record,
     fmt_id_display,
     convert_written_links,
     yaml_list_link_text,
@@ -412,6 +429,9 @@ from _lib import (
     read_person_records,
     KIN_INDEX_TABLES,             # are two people already parent and child, or siblings
     RecordedKin,
+    index_person_survivor,
+    merged_source_holder,
+    open_index_db,
     open_index_quietly,
     recorded_kin_between,
     event_files,                  # an event listing a corrected claim (SPEC §15a)
@@ -422,7 +442,6 @@ from _lib import (
     reapply_newline,
     resolve_root_arg,
     result_fail,
-    scan_ids_in_tree,
     set_person_living,
     sqlite_cache_schema_status,
     write_text_exact_atomic,
@@ -558,13 +577,13 @@ def _checked_roles(
     hyphen (`Mother` -> `mother`, `household member` -> `household_member`). A
     near miss (`parents`, `parnet`) is refused with the word it was meant to
     be: written, it would keep the parents out of the tree (SPEC §8.3). Any
-    other word outside the list is a descriptive role, valid and kept, with a
-    line saying it makes no family tie. The people pass the same checks as
+    other word outside the list is a descriptive role, valid and kept
+    (`_say_what_makes_no_tie`). So is `brother`, except on a relationship
+    (`_relationship_problem`). The people pass the same checks as
     `--persons`."""
     if roles is None:
         return None, None
     out: RoleMap = {}
-    descriptive: list[str] = []
     for raw_word, people in roles.items():
         word = _role_word(raw_word)
         if not word.isidentifier() or safe_load_yaml(word) != word:
@@ -572,13 +591,11 @@ def _checked_roles(
                          f'--role {raw_word!r} is not a word a part can have. The parts are: '
                          f'{_role_words()}.'), None
         meant = role_near_miss(word)
-        if meant is not None:
+        if meant not in (None, 'sibling'):
             return _fail(result, 'failed',
                          f'--role {raw_word} is not a part the tools read, and left that way '
                          f'it would record no tie. Use --role {meant}:… instead. '
                          'Nothing was changed.'), None
-        if word not in CLAIM_ROLE_WORDS | set(CLAIM_ROLE_SYNONYMS) | {'subject'}:
-            descriptive.append(word)
         out.setdefault(word, []).extend(people)
     refusal, _date, _ids = _validate_field_args(
         result, archive_root, place=None, place_text=None, persons=_role_people(out),
@@ -597,12 +614,17 @@ def _checked_roles(
                      f'{fmt_id_display(both[0])} is given as both the child and a parent. '
                      'Nobody is their own parent; keep the one the record says. '
                      'Nothing was changed.'), None
-    for word in descriptive:
-        result.add('info', f'`{word}` is not one of the parts that make a family tie, so it '
-                           'only says what part they had in this record. The parts that do '
-                           'are child, parent and spouse (son, daughter, mother, father, '
-                           'husband and wife are read as those).')
     return None, out
+
+
+def _say_what_makes_no_tie(result: Result, typed: RoleMap | None) -> None:
+    """A line for each word he typed that places people and makes no family tie."""
+    for word in typed or ():
+        if word not in CLAIM_ROLE_WORDS | set(CLAIM_ROLE_SYNONYMS) | {'subject'}:
+            result.add('info', f'`{word}` is not one of the parts that make a family tie, so it '
+                               'only says what part they had in this record. The parts that do '
+                               'are child, parent and spouse (son, daughter, mother, father, '
+                               'husband and wife are read as those).')
 
 
 def _role_words() -> str:
@@ -776,15 +798,6 @@ def _already_kin(
     if kin is None:
         return known, None
     who = _naming(record_display_names(archive_root, [a, b, *kin.parents]))
-    claims = ', '.join(fmt_id_display(c) for c in kin.claims)
-    if kin.child:
-        says = f'{who(kin.parents[0])} is recorded as a parent of {who(kin.child)} ({claims})'
-    elif kin.parents:
-        says = (f'{who(a)} and {who(b)} are both recorded as children of '
-                f'{_and(map(who, kin.parents))} ({claims})')
-    else:
-        says = (f'{claims} {"records" if len(kin.claims) == 1 else "record"} {who(a)} and '
-                f'{who(b)} as siblings')
     # Whoever the claim already calls a spouse married; else the child, not the parent.
     written = _written_roles(claim)
     one = next(iter(_role_people(written)), None) or kin.child or a
@@ -794,7 +807,7 @@ def _already_kin(
                             'since, run `fha index` and try again.')
     swap = '' if kin.child else ' (swap the two if it was the other way round)'
     return known, _Ask(
-        f'Two people on a {claim_type} are taken as the couple, but {says}, so say who married. '
+        f'Two people on a {claim_type} are taken as the couple, but {kin.said(a, b, who)}, so say who married. '
         f'Nothing was written.{old}',
         offer({**(written or {'spouse': [one]}), part: [other]}, when=(
             f'If this is the {claim_type} of {who(one)}, with {who(other)} on it as a {part}{swap}:'))
@@ -1242,7 +1255,11 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
     """Why this claim cannot be a `relationship` claim yet, or None.
 
     SPEC §8.3 requires its roles: map (lint E015), and a map naming one side
-    of a tie only records nothing (lint W159)."""
+    of a tie only records nothing (lint W159). Neither does `brother:`, since
+    the tie of brothers and sisters is read from `sibling:` alone."""
+    if slip := next((word for word in claim.get('roles') or () if role_near_miss(word) == 'sibling'), None):
+        return _Ask(f'--role {slip} is not a part that makes a tie between two people. Use --role sibling:… '
+                    'instead, with both of them. Nothing was changed.')
     if not claim.get('roles'):
         why = ('A relationship claim has to say who is who, and this one does not '
                '(SPEC §8.3).')
@@ -1277,6 +1294,10 @@ def _unresolvable_person_ids(archive_root: Path, ids: list[str]) -> list[str]:
             if find_person_record_path(archive_root, p) is None]
 
 
+def _no_source(archive_root: Path, sid: str) -> str:
+    return f'No source record {fmt_id_display(sid)} found under {archive_root / "sources"}.'
+
+
 def _place_known_in_index(archive_root: Path, place_id: str) -> bool:
     """Best-effort check: does `place_id` appear in `.cache/index.sqlite`'s places table?
 
@@ -1307,7 +1328,8 @@ def _place_known_in_index(archive_root: Path, place_id: str) -> bool:
 
 
 def _resolve_place_text_for_write(
-    archive_root: Path, place: str | None, place_text: str | None,
+    archive_root: Path, place: str | None, place_text: str | None, *,
+    known: Callable[[], dict] | None = None,
 ) -> dict | None:
     """Issue #79 point 3 - "resolve at write time": when a claim is about to
     carry `place_text` but no `place`, look the text up against the
@@ -1332,11 +1354,12 @@ def _resolve_place_text_for_write(
     place's hierarchy). `fha places link` applies the same rule to claims
     written earlier. A `'near'` tier is never auto-attached; see the
     docstring on `match_place_text_to_registry` for why a wrong `place_id`
-    is worse than an unlinked `place_text`.
+    is worse than an unlinked `place_text`. `known` gives the registry
+    already read (`SourceInHand.places`).
     """
     if place is not None or not place_text or not place_text.strip():
         return None
-    return match_place_text_to_registry(archive_root, place_text)
+    return match_place_text_to_registry(archive_root, place_text, **(known() if known else {}))
 
 
 def _place_match_note(cid_display: str, match: dict, *, dry_run: bool = False) -> str | None:
@@ -1602,15 +1625,17 @@ _locate_claims = locate_claim_records
 
 def _find_claim_record(archive_root: Path, claim_id: str, *,
                        hint: Path | None = None) -> tuple[Path, dict] | None:
-    """Scan `sources/` for the record whose `## Claims` block holds `claim_id`.
+    """The source record whose `## Claims` block holds `claim_id`, as
+    `(path, claim_dict)`, or None.
 
-    Returns `(path, claim_dict)` for the first match, or None. The `.md` files
-    are archive truth, so this never consults `.cache/index.sqlite` - the write
-    must work even when the index is stale or has never been built.
+    The `.md` files are archive truth. The index may name the file, but the
+    claim counts only when it is read there, and sources/ is searched when it
+    is not, so the write goes to the right file even when the index is stale
+    or has never been built (`_lib.locate_claim_records`).
 
     `hint` is a record a caller already located the claim in (a batch's
     existence gate, #225): that one file is re-read - so the claim dict is
-    fresh even after an earlier write in the same batch - and the full scan
+    fresh even after an earlier write in the same batch - and the search
     runs only if the claim is no longer there.
     """
     target = normalize_id(claim_id)
@@ -2938,7 +2963,8 @@ def _apply_relationships(
         aliases = person_alias_map(people)
         # The entries name people and claims as links: in the file-name form
         # when fha.yaml says links: obsidian (SPEC §18).
-        links = link_writer(archive_root)
+        links = link_writer(archive_root, people=people)
+        links.note_claim_sources(sources or {})
         naming = functools.partial(accepted_claims_naming, archive_root, alias_map=aliases,
                                    read_all=True, written=result.changed)
         if corrected:
@@ -3359,7 +3385,7 @@ def run_claim(
     # which source to refresh. Derived from the record's `_{S-id}.md` filename
     # suffix (`parse_filename`) rather than a second `read_record` parse of the
     # frontmatter: the suffix is the same identity convention
-    # `find_source_record_path` locates the file by, so it is both cheaper (pure
+    # `locate_source_record` locates the file by, so it is both cheaper (pure
     # string work, no re-parse) and reliable for any file that lives under
     # `sources/` at all. A record with no S-id suffix leaves the field None.
     parsed_name = parse_filename(record_path)
@@ -3463,6 +3489,7 @@ def run_claim(
         problem = _relationship_problem(archive_root, final, _claim_people(final)[0], offer, find)
         if problem is not None:
             return _refuse(result, problem)
+    _say_what_makes_no_tie(result, typed_roles)
 
     # Names for the list and for what is said about it, looked up once and only
     # when who is on the claim changes: a big batch of accepts never needs them.
@@ -4395,6 +4422,19 @@ def _render_new_claim_lines(
     return lines
 
 
+@dataclasses.dataclass
+class SourceInHand:
+    """One source `fha claim new --from-file` is adding facts to, and what that
+    run looks up once for all its records. Each fact is added to `text`, and
+    the run writes the record when all of them are in it."""
+    path: Path
+    text: str
+    ids: IdsInUse                                   # every id in the archive, and those drawn since
+    index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
+    places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
+    kin_facts: Callable[[str, str], list[dict]]     # what the whole file says of who is a child of whom, for two people
+
+
 @listing_people_once()
 def run_claim_new(
     archive_root: Path,
@@ -4421,6 +4461,7 @@ def run_claim_new(
     reviewed_by: str | None = None,
     roles: RoleMap | None = None,
     _trial: Callable[[str], str | None] | None = None,
+    _in_hand: SourceInHand | None = None,
 ) -> Result:
     """Mint a brand-new claim onto an existing source's `## Claims` block.
 
@@ -4501,6 +4542,11 @@ def run_claim_new(
     run at all - the claim still mints with `place_text` unlinked, but a
     warning names the parse problem and points at `fha lint`, rather than
     looking like an ordinary miss. `_trial` is `run_claim`'s.
+
+    With `_in_hand` (a suggested claim of `--from-file`) the claim goes into
+    the text held there and nothing is written; `data['claim']` is the claim
+    as it stands in it. A refusal then prints no command, which would write
+    one fact of the file by itself.
     """
     asked = dict(locals())
     result = Result(data={'status': None, 'claim_id': None, 'source_id': None})
@@ -4560,14 +4606,13 @@ def run_claim_new(
     if refusal is not None:
         return refusal
 
-    source_path = find_source_record_path(archive_root, sid)
+    source_path = _in_hand.path if _in_hand else locate_source_record(archive_root, sid)
     if source_path is None:
         return _notfound(
-            result,
-            f'No source record {fmt_id_display(sid)} found under {archive_root / "sources"}.',
+            result, _no_source(archive_root, sid),
             next_step='fha find ' + fmt_id_display(sid))
     try:
-        before = read_text_exact(source_path)
+        before = _in_hand.text if _in_hand else read_text_exact(source_path)
     except OSError as e:
         return _fail(result, 'failed', f'cannot read {source_path}: {e}',
                      next_step='Check the file is not open in another program and try again.')
@@ -4597,10 +4642,15 @@ def run_claim_new(
 
     find = _trial or _name_finder(archive_root)
     offer = _offering(run_claim_new, asked, command, {}, claim_type, find)
+    if _in_hand:
+        def offer(*_parts: object, **_more: object) -> tuple[Way, ...]:
+            return ()
     settled = _settle_roles(
         archive_root, {'negated': negated}, claim_type, persons_norm, roles_norm, fill_couple=True,
         retyped=False, offer=offer, find=find,
-        kin=lambda a, b: recorded_kin_between(archive_root, a, b, claims_in_text(before) or []))
+        kin=lambda a, b: recorded_kin_between(
+            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.kin_facts(a, b) if _in_hand else ())],
+            index=_in_hand.index() if _in_hand else None))
     if settled.problem is not None:
         return _refuse(result, settled.problem)
     persons_norm, roles_norm = settled.persons or [], settled.roles
@@ -4610,12 +4660,14 @@ def run_claim_new(
                            'roles': roles_norm}, persons_norm, offer, find)
         if problem is not None:
             return _refuse(result, problem)
+    _say_what_makes_no_tie(result, typed_roles)
 
     # Issue #79 point 3 - "resolve at write time": a brand-new claim has no
     # place: yet by definition, so this is the primary case the feature
     # targets. Only an exact registry match auto-attaches; see
     # _resolve_place_text_for_write / match_place_text_to_registry.
-    place_match = _resolve_place_text_for_write(archive_root, place, place_text)
+    place_match = _resolve_place_text_for_write(
+        archive_root, place, place_text, known=_in_hand and _in_hand.places)
     if place_match is not None and place_match['tier'] == 'exact':
         place = place_match['place_id']
 
@@ -4623,14 +4675,15 @@ def run_claim_new(
         if not (is_valid_id(claim_id) and id_type_of(claim_id) == 'C'):
             return _fail(result, 'invalid-id', f'{claim_id!r} is not a valid c-id. c-ids look like c-fd0000001a.')
         cid = normalize_id(claim_id)
-        if cid in scan_ids_in_tree(archive_root):
+        if not _in_hand and ids_in_use(archive_root, [cid]):
             return _fail(
                 result, 'refused',
                 f'{fmt_id_display(cid)} already exists in the archive - the earlier '
                 'preview is stale (something else changed since). Preview again, '
                 'then apply.')
     else:
-        cid = 'c-0000000000' if _trial else mint_ids('C', 1, archive_root)[0]
+        cid = 'c-0000000000' if _trial else mint_ids(
+            'C', 1, archive_root, used=_in_hand and _in_hand.ids)[0]
     result.data['claim_id'] = fmt_id_display(cid)
 
     # Confidence is required on every claim (SPEC §8.5) and the same section
@@ -4738,6 +4791,16 @@ def run_claim_new(
             return _refuse(result, question)
     if _trial:
         result.data['claim'] = minted
+        return result
+    if _in_hand:
+        _in_hand.text = reapply_newline(after, before)
+        result.data.update(status='ok', claim=minted)
+        _say_parts(result, settled, claim_type, who, None if dry_run else fmt_id_display(cid),
+                   dry_run=dry_run)
+        _say_whose_event(archive_root, result, minted, dry_run=dry_run, new=dry_run)
+        if registry_error_note is not None:
+            result.add('warning', _place_registry_error_note(
+                place_text, registry_error_note, dry_run=dry_run))
         return result
 
     if dry_run:
@@ -4851,7 +4914,53 @@ def _cmd_claim(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+FILE_RUN_LOCK = 'claim-file.lock'    # beside heavy-run.lock in .cache/
+
+
+def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
+    """`fha claim new --from-file`: many records at once (claim_file.py).
+
+    One run at a time on an archive, from before the file is read until the
+    index is up to date: a second run of the same file then finds the ids the
+    first one noted in it, and makes nobody twice. The lock is its own, so a
+    build of the site that takes hours holds up no filing. A preview writes
+    nothing and waits for nobody."""
+    from claim_file import run_claims_from_file     # only here: one fact by itself needs none of it
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    turn = contextlib.nullcontext() if args.dry_run else heavy_run_lock_or_refusal(
+        archive_root, 'fha claim new --from-file', wait=not args.no_wait, name=FILE_RUN_LOCK)
+    with turn as refused:
+        if refused:
+            result = result_fail(Result(data={'status': None, 'dry_run': False, 'records': []}), 'busy', refused)
+        else:
+            result = run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
+                                          in_hand=SourceInHand, dry_run=args.dry_run)
+            result = index_after_write(result, archive_root, command='fha claim new', dry_run=args.dry_run,
+                                       also=result.data.get('index_behind') or ())
+    if args.json:
+        print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
+        return result.exit_code
+    for msg in result.messages:
+        print(msg.text, file=sys.stderr if msg.level == 'error' else sys.stdout)
+    return result.exit_code
+
+
 def _cmd_claim_new(args: argparse.Namespace) -> int:
+    if args.from_file is not None:
+        alone = [f'--{_FLAG_NAMES.get(name, name).replace("_", "-")}' for name in _ONE_FACT_ARGS
+                 if getattr(args, name) not in (None, False)]
+        if alone:
+            args.usage_error(f'--from-file takes everything from the file, so leave out {", ".join(alone)}')
+        return _cmd_claim_new_from_file(args)
+    missing = [flag for flag, value in (('--source', args.source_id), ('--type', args.claim_type),
+                                        ('--value', args.value)) if value is None]
+    if missing:
+        args.usage_error(f'the following arguments are required: {", ".join(missing)} (or --from-file)')
+    for flag, given in (('--json', args.json), ('--no-wait', args.no_wait)):
+        if given:
+            args.usage_error(f'{flag} goes with --from-file')
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -4874,7 +4983,7 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
         place_text=getattr(args, 'place_text', None),
         persons=persons,
         subtype=getattr(args, 'subtype', None),
-        status=args.status,
+        status=args.status or 'accepted',
         confidence=getattr(args, 'confidence', None),
         negated=bool(getattr(args, 'negated', False)),
         information=getattr(args, 'information', None),
@@ -4894,6 +5003,218 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
         prefix = 'ERROR: ' if msg.level == 'error' else ''
         print(f'{prefix}{msg.text}', file=stream)
     return result.exit_code
+
+
+# ── fha claim list: the open facts ─────────────────────────────────────────────
+
+# An open fact: drafted (`status: suggested`), and nobody has said yes or no.
+# "Looked at" is one with a `reviewed:` date (SPEC §8.1): he read it and left it
+# open. Written with the status as a plain comparison, so that SQLite reads the
+# lookup that holds only these (`idx_claims_open`) and not every claim.
+_OPEN_SQL = "c.status = 'suggested'"
+_LOOKED_AT_SQL = "COALESCE(c.reviewed, '') != ''"
+
+# "One of these ids", as one parameter however many there are.
+_AMONG_IDS = 'IN (SELECT value FROM json_each(?))'
+
+
+# What a claim that says "researched, and it did not happen" (`negated: true`, SPEC
+# §8.6) is shown with. Its own wording need not say it ("Service in the war"), and
+# without this it could be accepted as something that happened.
+DID_NOT_HAPPEN = 'searched for, and it did not happen'
+
+
+def _open_where(looked_at: bool | None, people: Iterable[str] | None,
+                sources: Iterable[str] | None) -> tuple[str, list[str]]:
+    """The WHERE clause and its parameters for `read_open_facts`."""
+    where, args = _OPEN_SQL, []
+    if looked_at is not None:
+        where += f" AND {'' if looked_at else 'NOT '}({_LOOKED_AT_SQL})"
+    if people is not None or sources is not None:
+        where += (f' AND (c.source_id {_AMONG_IDS} OR c.id IN '
+                  f'(SELECT claim_id FROM claim_persons WHERE person_id {_AMONG_IDS}))')
+        args = [json.dumps(sorted(sources or ())), json.dumps(sorted(people or ()))]
+    return where, args
+
+
+def count_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
+                     people: Iterable[str] | None = None,
+                     sources: Iterable[str] | None = None) -> tuple[int, int, int]:
+    """(open facts, the records they are on, how many he looked at and left open)."""
+    where, args = _open_where(looked_at, people, sources)
+    facts, records, looked = conn.execute(
+        f'SELECT COUNT(*), COUNT(DISTINCT c.source_id), TOTAL({_LOOKED_AT_SQL}) '
+        f'FROM claims c WHERE {where}', args).fetchone()
+    return facts, records, int(looked)
+
+
+def read_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
+                    people: Iterable[str] | None = None,
+                    sources: Iterable[str] | None = None,
+                    limit: int | None = None) -> list[dict]:
+    """The open facts, record by record: every one, or only those he has
+    (`looked_at=True`) or has not (`False`) looked at, naming one of `people` or
+    on one of `sources`, the first `limit` of them.
+
+    Each is the claim's own columns (`id`, `type`, `value`, `date_edtf`, ...)
+    with `source_title`, `place_name` (the registered place's name) and
+    `people`: [(p-id, name or None)] in the claim's own order. The one reader of
+    them, so the list in the terminal and the Review page cannot differ."""
+    where, args = _open_where(looked_at, people, sources)
+    facts = [dict(zip(_OPEN_FACT_COLUMNS, row)) for row in conn.execute(
+        'SELECT c.id, c.source_id, s.title, c.type, c.subtype, c.value, c.date_edtf, '
+        'c.place_id, c.place_text, p.name, c.negated, c.confidence, c.information, '
+        'c.evidence, c.anchor, c.notes, c.reviewed '
+        'FROM claims c LEFT JOIN sources s ON s.id = c.source_id '
+        'LEFT JOIN places p ON p.id = c.place_id '
+        f'WHERE {where} ORDER BY c.source_id, c.id LIMIT ?',
+        [*args, -1 if limit is None else limit])]
+    named: dict[str, list[tuple[str, str | None]]] = {fact['id']: [] for fact in facts}
+    for cid, pid, name in conn.execute(
+            'SELECT cp.claim_id, cp.person_id, n.name FROM claim_persons cp '
+            f'LEFT JOIN persons n ON n.id = cp.person_id WHERE cp.claim_id {_AMONG_IDS} '
+            'ORDER BY cp.rowid', (json.dumps(list(named)),)):
+        named[cid].append((pid, name or None))
+    for fact in facts:
+        fact['people'] = named[fact['id']]
+    return facts
+
+
+_OPEN_FACT_COLUMNS = (
+    'id', 'source_id', 'source_title', 'type', 'subtype', 'value', 'date_edtf',
+    'place_id', 'place_text', 'place_name', 'negated', 'confidence', 'information',
+    'evidence', 'anchor', 'notes', 'reviewed')
+
+
+def run_claim_list(archive_root: Path, *, around: list[str] | None = None,
+                   limit: int | None = None) -> Result:
+    """Every open fact, from the index alone: no record file is opened and
+    nothing is written.
+
+    `around` (person or source ids, a merged one followed to the record that
+    stays) keeps the facts that name one of those people or are on one of those
+    records. `data` is {'total', 'records', 'looked_at', 'shown', 'more',
+    'around', 'facts'}: the first three count every fact that fits, `more` is how
+    many `limit` left off, and `around` is what was asked about, {'id', 'name'}."""
+    result = Result(data={'total': 0, 'records': 0, 'looked_at': 0, 'shown': 0,
+                          'more': 0, 'around': [], 'facts': []})
+    conn = open_index_db(archive_root, ('persons', 'sources', 'claims', 'claim_persons'))
+    if conn is None:
+        # open_index_db has already said why.
+        result.ok, result.exit_code = False, EXIT_FAILURE
+        return result
+    try:
+        people = sources = None
+        if around is not None:
+            people, sources = set(), set()
+            for raw in around:
+                given = normalize_id(raw)
+                record = index_person_survivor(conn, given)
+                name = conn.execute('SELECT name FROM persons WHERE id = ?', (record,)).fetchone()
+                if name:
+                    people.add(record)
+                else:
+                    if not conn.execute('SELECT 1 FROM sources WHERE id = ?', (record,)).fetchone():
+                        record = merged_source_holder(conn, given)
+                    if record is None:
+                        return _fail(
+                            result, 'not-found',
+                            f'{raw} is not a person or a source in the index. Check the '
+                            'ID with `fha find`; if the record is new, run `fha index` first.')
+                    sources.add(record)
+                    name = conn.execute('SELECT title FROM sources WHERE id = ?', (record,)).fetchone()
+                result.data['around'].append({'id': fmt_id_display(record), 'name': name[0]})
+                if record != given:
+                    result.add('info', f'{fmt_id_display(given)} was merged into '
+                                       f'{fmt_id_display(record)}; showing the facts around '
+                                       f'{fmt_id_display(record)}.')
+        total, records, looked_at = count_open_facts(conn, people=people, sources=sources)
+        facts = read_open_facts(conn, people=people, sources=sources, limit=limit)
+    except sqlite3.Error:
+        return _fail(result, 'failed', '.cache/index.sqlite cannot be read. Run `fha index` to '
+                                       'rebuild it, then ask again.')
+    finally:
+        conn.close()
+    result.data.update(total=total, records=records, looked_at=looked_at, shown=len(facts),
+                       more=total - len(facts), facts=[_open_fact_json(f) for f in facts])
+    return result
+
+
+def _open_fact_json(fact: dict) -> dict:
+    """One open fact as `--json` gives it: ids as they are shown elsewhere,
+    every field, null where the claim says nothing."""
+    out: dict = {key: fact[key] or None for key in _OPEN_FACT_COLUMNS}
+    for key in ('id', 'source_id', 'place_id'):
+        out[key] = fmt_id_display(out[key]) if out[key] else None
+    out['negated'] = bool(fact['negated'])
+    out['people'] = [{'id': fmt_id_display(pid), 'name': name} for pid, name in fact['people']]
+    return out
+
+
+def _open_fact_lines(fact: dict) -> list[str]:
+    """One open fact in the terminal, under its record's heading."""
+    kind = fact['type'] + (f" ({fact['subtype']})" if fact['subtype'] else '')
+    said = f"  {fact['id']}  {kind}: {fact['value'] or '(no wording)'}"
+    if fact['negated']:
+        said += f'  [{DID_NOT_HAPPEN}]'
+    people = ', '.join(p['name'] or p['id'] for p in fact['people'])
+    place = fact['place_text'] or fact['place_name'] or fact['place_id']
+    details = [f'{label}: {text}' for label, text in (
+        ('date', fact['date_edtf']), ('place', place), ('people', people),
+        ('confidence', fact['confidence'])) if text]
+    lines = [said, '      ' + '  |  '.join(details)] if details else [said]
+    if fact['notes']:
+        lines.append('      note: ' + ' '.join(str(fact['notes']).split()))
+    if fact['reviewed']:
+        lines.append(f"      looked at on {fact['reviewed']}, left open")
+    return lines
+
+
+def _count(n: int, one: str) -> str:
+    return f"{n} {one}{'' if n == 1 else 's'}"
+
+
+def _cmd_claim_list(args: argparse.Namespace) -> int:
+    """The only layer that prints `fha claim list`. `--json`: one object on
+    stdout, `more` in it above 0 when a limit cut the list, which is also said on
+    stderr, where every message goes so that stdout holds nothing else."""
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    if args.limit is not None and args.limit < 1:
+        print('ERROR: --limit must be 1 or more, for example --limit 50.', file=sys.stderr)
+        return EXIT_FAILURE
+    result = run_claim_list(archive_root, around=args.around, limit=args.limit)
+    for msg in result.messages:
+        print(f"{'ERROR: ' if msg.level == 'error' else ''}{msg.text}",
+              file=sys.stderr if args.use_json or msg.level == 'error' else sys.stdout)
+    if not result.ok:
+        return result.exit_code
+    data = result.data
+    if args.use_json:
+        print(json.dumps(data))
+        if data['more']:
+            print(f"NOTE: {data['more']} more left off. Add --limit {data['total']} to get "
+                  'them all.', file=sys.stderr)
+        return EXIT_CLEAN
+
+    where = ' around ' + ' and '.join(
+        f"{a['name']} [{a['id']}]" if a['name'] else a['id'] for a in data['around']) if args.around else ''
+    if not data['total']:
+        print(f'No open facts{where}: nothing is waiting for a yes or a no.')
+        return EXIT_CLEAN
+    looked = f", {data['looked_at']} of them looked at and left open" if data['looked_at'] else ''
+    print(f"{_count(data['total'], 'open fact')} from {_count(data['records'], 'record')}{where}{looked}.")
+    for sid, facts in itertools.groupby(data['facts'], key=lambda f: f['source_id']):
+        facts = list(facts)
+        print(f"\n{facts[0]['source_title'] or '(no title)'}  [{sid}]")
+        for fact in facts:
+            print('\n'.join(_open_fact_lines(fact)))
+    if data['more']:
+        print(f"\n{data['more']} more not shown. Add --limit {data['total']} to see them all.")
+    print('\nSay yes to one with `fha claim c-... --status accepted`, or see them side by side '
+          'with what other records say on the Review page of `fha serve`.')
+    return EXIT_CLEAN
 
 
 _ROLE_HELP = (
@@ -4986,14 +5307,29 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='Preview the YAML change without writing.')
 
 
+# What says one fact, by the names argparse keeps it under.
+_ONE_FACT_ARGS = ('source_id', 'claim_type', 'value', 'date', 'place', 'place_text', 'persons',
+                  'roles', 'negated', 'subtype', 'status', 'confidence', 'information', 'evidence',
+                  'anchor', 'notes', 'confirm_deceased', 'keep_living', 'reviewed_by')
+_FLAG_NAMES = {'source_id': 'source', 'claim_type': 'type', 'roles': 'role'}
+
+
 def _add_new_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument('--source', required=True, metavar='s-id', dest='source_id',
+    p.add_argument('--from-file', metavar='PATH', dest='from_file',
+                   help='Write the new people and facts of many records in one go, from a YAML '
+                        'file (above). Every fact is written as suggested. A record with a '
+                        'mistake waits and the others go in. The new ids are noted in the file, '
+                        'so the same command again finishes a stopped run and writes nothing twice.')
+    p.add_argument('--json', action='store_true',
+                   help='With --from-file: print what was done as JSON.')
+    add_no_wait_argument(p)
+    p.add_argument('--source', metavar='s-id', dest='source_id',
                    help='The source this claim is cited to (e.g. s-fa1234567b).')
-    p.add_argument('--type', required=True, dest='claim_type', metavar='TYPE',
+    p.add_argument('--type', dest='claim_type', metavar='TYPE',
                    choices=sorted(CLAIM_TYPES),
                    help='The claim type (SPEC §8.2). A relationship claim must say who is '
                         'who, with --role.')
-    p.add_argument('--value', required=True, metavar='TEXT',
+    p.add_argument('--value', metavar='TEXT',
                    help='The human-readable summary of the assertion.')
     p.add_argument('--date', metavar='DATE',
                    help='When it happened: EDTF (1880-06-15) or plain words like "about 1880".')
@@ -5015,7 +5351,7 @@ def _add_new_arguments(p: argparse.ArgumentParser) -> None:
                         'evidence: negative on the claim.')
     p.add_argument('--subtype', metavar='WORD',
                    help='Free-text refinement of the type (e.g. deacon for occupation).')
-    p.add_argument('--status', choices=NEW_CLAIM_STATUSES, default='accepted',
+    p.add_argument('--status', choices=NEW_CLAIM_STATUSES,
                    help='Review state to mint at (default: accepted, because a person typing this '
                         'command is the review; AI callers must pass --status suggested).')
     p.add_argument('--confidence', choices=CONFIDENCE_VALUES,
@@ -5087,7 +5423,20 @@ c-ids at once move status only: every id is checked first, and one bad id
 stops the whole batch before anything is written; field corrections take
 exactly one claim. Preview any change first with --dry-run.
 
-To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`)."""
+To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`).
+To see every fact still waiting for your verdict, use `fha claim list`."""
+
+_LIST_CLI_DESCRIPTION = """\
+Show every open fact: drafted for you, and not yet answered with a yes or a no.
+
+  fha claim list                   All of them, record by record
+  fha claim list --around p-...    Only those that name one person
+  fha claim list --around s-...    Only those from one record
+
+Each fact comes with its id, what it says, the date, the place and the people, how
+sure the draft is, and its note. One you looked at and left open says so, with the
+date. It reads the search index, opens no record and changes nothing. Answer with
+`fha claim <c-id> --status accepted` (or rejected, or disputed)."""
 
 _NEW_CLI_DESCRIPTION = """\
 Mint a brand-new claim onto an existing source record.
@@ -5104,16 +5453,40 @@ tree; the two people on a marriage are both spouses without it, unless the archi
 already has them as parent and child, or brother and sister. For a tie you only
 suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
-hand-edit right after minting. Preview any change first with --dry-run."""
+hand-edit right after minting. Preview any change first with --dry-run.
+
+Many records at once, from a YAML file:
+
+  fha claim new --from-file drafts.yaml --dry-run
+  fha claim new --from-file drafts.yaml
+
+  - source: s-4f5f215e60
+    new_people:
+      bride: {name: Margaret A. Cole, sex: F, birth: about 1850}
+    facts:
+      - type: marriage
+        value: Thomas Hartley married Margaret A. Cole in Fairview
+        date: February 1871
+        role: {spouse: [p-de957bcda1, bride]}
+        anchor: line 3
+    ai_pass: {by: the model, note: read from the scan}
+
+A fact has the keys of the flags below, and a new person those of `fha person new`
+(`force: true` for somebody else of a name the archive has). The word before a new
+person stands for them in the facts of that record; a later record calls them
+s-4f5f215e60/bride. A new person whose name is only close to somebody's, in the
+archive or in the file, is written, and a line names the other one. ai_pass
+(optional) is noted in the source's ai_passes:. The new ids are noted in the file as
+`id:`; leave them there."""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Register 'claim' onto the main fha parser.
 
     Only the flat review verb (`fha claim <C-id> …`) is registered here.
-    `fha claim new …` is NOT reachable through this subparser tree - its
-    positional-C-id shape would misparse `new` as a claim id - it is routed
-    instead by `fha.py`'s `_intercept_claim_new`, the same early-interception
+    `fha claim new …` and `fha claim list` are NOT reachable through this
+    subparser tree - its positional-C-id shape would misparse `new` as a claim
+    id - they are routed instead by `fha.py`'s `_intercept_claim_new`, the same early-interception
     pattern `fha gedcom import` uses (TOOLING §13a2)."""
     p = subs.add_parser(
         'claim',
@@ -5141,20 +5514,46 @@ def build_claim_new_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_new_arguments(parser)
-    parser.set_defaults(func=_cmd_claim_new)
+    parser.set_defaults(func=_cmd_claim_new, usage_error=parser.error)
     return parser
+
+
+def build_claim_list_parser() -> argparse.ArgumentParser:
+    """The parser for `fha claim list`, separate for the same reason
+    `build_claim_new_parser`'s is."""
+    parser = argparse.ArgumentParser(
+        prog='fha claim list',
+        description=_LIST_CLI_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument('--around', nargs='+', metavar='ID',
+                        help='Show only the open facts that name these people (p-...) or are '
+                             'on these sources (s-...).')
+    parser.add_argument('--limit', type=int, metavar='N',
+                        help='Show only the first N, and say how many more there are '
+                             '(default: all of them).')
+    parser.add_argument('--json', action='store_true', dest='use_json',
+                        help='Machine-readable: one object with the counts and the same facts, '
+                             'every field. "more" is how many a --limit left off.')
+    parser.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    parser.set_defaults(func=_cmd_claim_list)
+    return parser
+
+
+# The words that are a command of their own, not a claim id, after `fha claim`.
+SUBCOMMAND_PARSERS = {'new': build_claim_new_parser, 'list': build_claim_list_parser}
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
     """Entry point for `python tools/claim.py …`.
 
-    Mirrors `fha.py`'s `_intercept_claim_new`: when the first token is `new`,
-    route to `build_claim_new_parser()` instead of the flat review parser, so
+    Mirrors `fha.py`'s `_intercept_claim_new`: when the first token is `new` or
+    `list`, route to its own parser instead of the flat review parser, so
     `python tools/claim.py new --source … …` works the same as `fha claim new`.
     """
     argv_list = list(argv) if argv is not None else sys.argv[1:]
-    if argv_list and argv_list[0] == 'new':
-        args = build_claim_new_parser().parse_args(argv_list[1:])
+    if argv_list and argv_list[0] in SUBCOMMAND_PARSERS:
+        args = SUBCOMMAND_PARSERS[argv_list[0]]().parse_args(argv_list[1:])
         return args.func(args)
 
     parser = argparse.ArgumentParser(

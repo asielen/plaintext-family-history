@@ -83,11 +83,12 @@ _LOCKED_BYTE = 1 << 30                        # far past the text in the file, w
 # every command there is to this list.
 _REPAIRS = ('--fix', '--mint', '--spawn', '--format-w')
 _READS: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(('backup', 'calendar', 'compare', 'cooccur', 'date', 'doctor', 'find', 'id',
-                     'index', 'media', 'metrics', 'packet', 'relate', 'report', 'repositories',
+    **dict.fromkeys(('backup', 'brief', 'calendar', 'claim list', 'compare', 'cooccur', 'date', 'doctor',
+                     'find', 'id', 'index', 'media', 'metrics', 'packet', 'relate', 'report', 'repositories',
                      'search', 'wikitree', 'xref', 'views ahnentafel', 'views ahnentafel-index',
                      'views descendants', 'views family-sheet', 'views register', 'views tree',
                      'places lint', 'working-copy status'), ()),
+    'helper': (),                             # it works ahead for the others, and changes no record
     'install': (),                            # makes a new archive, where nobody is at work yet
     'lint': _REPAIRS,
     'check': _REPAIRS,

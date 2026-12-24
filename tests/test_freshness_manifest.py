@@ -57,6 +57,7 @@ import find
 import index as index_mod
 import photoindex
 from _lib import (
+    file_stamp,
     index_manifest_path,
     load_fha_yaml,
     manifest_diff,
@@ -533,7 +534,7 @@ class UpsertSourceManifestTests(unittest.TestCase):
         self.assertFalse(record_manifest_is_stale(self.root))
         manifest = read_path_manifest(index_manifest_path(self.root))
         rel = kept_path.relative_to(self.root).as_posix()
-        self.assertAlmostEqual(manifest[rel], kept_path.stat().st_mtime, places=3)
+        self.assertEqual(manifest[rel], file_stamp(kept_path))
 
     def test_upsert_still_detects_a_different_deleted_source(self) -> None:
         # Upserting source A must not paper over source B having vanished -
@@ -568,7 +569,7 @@ class UpsertSourceManifestTests(unittest.TestCase):
         self.assertFalse(record_manifest_is_stale(self.root))
         manifest_after = read_path_manifest(index_manifest_path(self.root))
         self.assertIn(rel, manifest_after)
-        self.assertAlmostEqual(manifest_after[rel], new_path.stat().st_mtime, places=3)
+        self.assertEqual(manifest_after[rel], file_stamp(new_path))
 
     def test_upsert_after_a_rename_drops_the_stale_old_key(self) -> None:
         # A rename (same S-id, new filename/folder) must not leave a phantom
@@ -629,7 +630,7 @@ class ResyncPersonProfileRowsManifestTests(unittest.TestCase):
         self.assertFalse(record_manifest_is_stale(self.root))
         manifest = read_path_manifest(index_manifest_path(self.root))
         rel = self.profile_path.relative_to(self.root).as_posix()
-        self.assertAlmostEqual(manifest[rel], self.profile_path.stat().st_mtime, places=3)
+        self.assertEqual(manifest[rel], file_stamp(self.profile_path))
 
     def test_guard_an_unpatched_manifest_would_read_stale(self) -> None:
         # Regression baseline: without the patch, the OLD manifest entry
@@ -666,6 +667,15 @@ class ManifestDiffPrimitiveTests(unittest.TestCase):
         diff = manifest_diff({'a': 1.0}, {'a': 2.0})
         self.assertEqual(diff, {'added': [], 'removed': [], 'modified': ['a']})
         self.assertTrue(manifest_has_changed(diff))
+
+    def test_another_size_at_the_same_time_is_a_modification(self) -> None:
+        self.assertEqual(manifest_diff({'a': (1.0, 5)}, {'a': (1.0, 6)})['modified'], ['a'])
+
+    def test_an_entry_without_a_size_is_compared_by_its_time(self) -> None:
+        # A list from earlier tools, or the photo catalog's.
+        self.assertEqual(manifest_diff({'a': 1.0}, {'a': (1.0, 6)})['modified'], [])
+        self.assertEqual(manifest_diff({'a': (1.0, 6)}, {'a': 1.0})['modified'], [])
+        self.assertEqual(manifest_diff({'a': 1.0}, {'a': (2.0, 6)})['modified'], ['a'])
 
     def test_no_change_is_not_flagged(self) -> None:
         diff = manifest_diff({'a': 1.0, 'b': 2.0}, {'a': 1.0, 'b': 2.0})

@@ -26,14 +26,16 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `_lib.py` | shared library for all fha tools |
 | `anniversaries.py` | fha calendar: family births, marriages, deaths and arrivals by month and day (TOOLING §7b) |
 | `backup.py` | fha backup: a dated zip snapshot of the archive |
+| `brief.py` | fha brief: what the archive knows about the names on a new record, or on up to 100 at once, before a fact is drafted (TOOLING §7e). Flags: `--who`, `--place`, `--year`, `--date`, `--kind`, `--page`, `--from-file`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown (also when nobody has the name), 2 a record it cannot read (a wrong key, kind or date is named), 3 index missing |
 | `capture.py` | fha capture: bring web records into the inbox (TOOLING §13b) |
-| `claim.py` | fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8) |
+| `claim.py` | fha claim: human-directed claim review + minting, and the list of open facts (AGENTS.md, SPEC §8) |
+| `claim_file.py` | `fha claim new --from-file`: the new people and facts of many records, written in one go from a YAML file (TOOLING §3b) |
 | `compare.py` | fha compare: every record about one fact of one person, side by side, or with a second person the two of them side by side (TOOLING §7d). Flags: `--fact` (one person only), `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person, no records for that fact or one record named twice, 2 bad ID, a name that matches several people or `--fact` with two people, 3 index missing |
 | `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry |
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |
-| `doctor.py` | fha doctor: archive health check |
+| `doctor.py` | fha doctor: archive health check. `--live`, `--root` |
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
 | `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
 | `undo.py` | fha undo: take back the last change a command or a workbench action made (TOOLING §3h). `--list`, `--redo`, `--yes`, `--dry-run`, `--no-wait`, `--root` all ✓ implemented. Exit codes 0 done, shown or declined, 1 no such change, 2 refused with nothing changed, 3 stopped part way or another command is at work |
@@ -41,8 +43,11 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `find.py` | fha find: the universal locator. `--not-looked-at-since DATE` (people whose pages on other sites were last looked at before then, or never) and `--duplicate-pages` (people with more than one page on a site): `--site`, `--json`, `--limit` all ✓ implemented |
 | `gedcom.py` | fha gedcom: derive a GEDCOM 5.5.1 exchange file (TOOLING §13a) |
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
+| `helper.py` | fha helper: one optional background task that works ahead and steps aside for everything else (TOOLING §13g). `on`, `off`, `status` (the default), `round`; flags `--long` (with `round`), `--root` all ✓ implemented. Exit codes: 0 done, 1 a round made way for another command, 3 it could not run, another command was at work, or a chore failed |
 | `id.py` | fha id: mint and check archive IDs |
-| `index.py` | fha index: build the SQLite query surface. Flags: ids, `--changed`, `--catch-up` (`--changed`, or a full rebuild when a quick update left something waiting: the nightly task), `--dry-run`, `--source`, `--schedule-help`, `--no-wait`, `-v`, `--root` all ✓ implemented. A quick update reads places.yaml, place pages and fha.yaml itself and notes what it cannot settle in `.cache/pending-rebuild-index.txt` (lint W205) |
+| `index.py` | fha index: build the SQLite query surface. Flags: ids, `--changed`, `--catch-up` (`--changed` and a look through the document folders, or a full rebuild when a quick update left something waiting; then a thirtieth of the records read again and compared: `fha helper` runs it once a day), `--dry-run`, `--source`, `--schedule-help`, `--no-wait`, `-v`, `--root` all ✓ implemented. A quick update reads places.yaml, place pages and fha.yaml itself and notes what it cannot settle in `.cache/pending-rebuild-index.txt` (lint W205) |
+| `index_code.py` | Works out which code decides what is in the search index, so an update of the tools rebuilds it only when that code changed. Run by `scaffold.py write-manifest`, which stores the answer in `index_code.json` (TOOLING §2) |
+| `last_check.py` | What the last whole check found, kept in `.cache/findings.sqlite` so `fha report` and `fha doctor` answer at once and say how old it is (TOOLING §3, The kept check) |
 | `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region), W202 (a place kind not on the list), W203 (a person's page_sections: line) W204 (the shared site out of date after quick builds (plain `fha site`), by how many records wait: under 25 a note, 25-199 a warning, 200 or more, or any privacy change, run `fha site --full` now) and W205 (the search index out of step after quick updates, at the same levels, run `fha index`) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
@@ -56,8 +61,8 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `repositories.py` | fha repositories: which archives and record sites hold a place's records in a year (TOOLING §7c). Flags: `--place`, `--country`, `--year`, `--record`, `--topic`, `--access`, `--limit`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 listed, 1 nothing matched, 2 bad arguments, 3 list or index missing |
 | `relate.py` | fha relate: how are two people related? `--connections` (how records connect two people, SPEC §14), `--suggested`, `--max-named` all ✓ implemented; `--suggested` and `--max-named` turn on `--connections` |
 | `reorganize.py` | fha reorganize: give each multi-file source its own documents folder (SPEC §12.1) |
-| `report.py` | fha report: the session report (research feed) |
-| `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
+| `report.py` | fha report: the session report (research feed). `--full`, `--section`, `--live`, `--no-wait`, `--root` |
+| `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json and `index_code.json` |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
 | `set_aside.py` | fha set-aside: take people and records that do not belong out of the archive, plan first, then `--apply`, and put them back (SPEC §9, TOOLING §3g). Flags: `--group-of`, `--from-file`, `--alone` (a record filed by mistake, out by itself with its claims: the people it names stay, and the plan says which facts and ties no other record gives), `--reason`, `--despite-tie`, `--apply`, `--undo FOLDER` (put a set-aside back: a plan, then `--apply`), `--list` (every set-aside folder and the command that puts it back), `--resume-undo`, `--no-wait`, `--json`, `--root` all ✓ implemented |
 | `site.py` | fha site: the static-HTML family explorer (TOOLING §12). `--both` (the shareable site and the private preview in one run, each exactly as built alone; refuses `--linked`, `--out`, `--swap`, `--dry-run` and `fha site pictures`) ✓ implemented |
@@ -74,7 +79,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_trace.py` | `fha site trace`: say which record, field and file a part of a built page (or some words on it) come from, and what to edit, from the page, the build's journal and the index; reads only. What each named section is made from is `site_trace.TRACE`, beside `site_sections.SECTIONS` (TOOLING §12, "Trace") |
 | `site_status.py` | The names of a site build's phases, the timer that writes `.cache/site-builds/last-timings.json`, and the status file and one-screen view a build shows (`fha site --status`, `--watch`) (TOOLING §12) |
 | `site_background.py` | `fha site --background` (a detached, low-priority build) and `fha site --stop` (a clean stop through a request file the build checks between records) (TOOLING §12) |
-| `site_changes.py` | The quick build, plain `fha site` (`--full` builds every page): which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears (TOOLING §12) |
+| `site_changes.py` | The quick build, plain `fha site` (`--full` builds every page): which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears; and the last look of every shared build, which stops it when something public was made private, merged or taken out while it ran (TOOLING §12) |
 | `site_order.py` | The order a site build writes record pages in: the home person's closest family first, by family steps; the order changes no page (TOOLING §12) |
 | `site_journal.py` | The site build's journal, its staging folder and the swap: a stopped `fha site` carries on where it stopped, `--fresh` starts over, `--swap` puts a waiting build in place (TOOLING §12) |
 | `site_slots.py` | One page render filled in for either site: the marked slots where the shared site and the preview put different words, filled in when a page is written, and the check that no slot mark reaches a site (TOOLING §12) |
@@ -84,6 +89,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `undo_log.py` | Remembers what a command changes while it runs, for `fha undo`: the log in `.cache/undo/` and what is in it (TOOLING §3h) |
 | `views.py` | fha views: generate view files from the index |
 | `wikitree.py` | fha wikitree: render a curated profile to the WikiTree dialect |
+| `word_list.py` | Which files can hold what was typed, so that `fha find --text` opens only those; `fha index` fills the list, `.cache/word-list.sqlite` (TOOLING §4a) |
 | `working_copy.py` | fha working-copy: working-copy mode for a synced records core |
 | `xref.py` | fha xref: cross-reference pass over the claim index |
 

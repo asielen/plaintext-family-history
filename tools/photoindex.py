@@ -246,6 +246,7 @@ from _lib import (
     GeneratedFileRefused,
     INDEX_SCHEMA_VERSION,
     PHOTOINDEX_CONFIG_KEY,
+    PHOTOINDEX_PEOPLE_KEY,
     PHOTOINDEX_SCAN_DUE_KEY,
     PHOTOINDEX_SCHEMA_VERSION,
     ExiftoolUnavailableError,
@@ -302,6 +303,7 @@ from _lib import (
     photoindex_config_drift,
     photoindex_config_fingerprint,
     photo_alias_is_ignored as _alias_is_ignored,
+    photo_people_from_records,
     photo_retie_candidates,
     photo_retie_same_named,
     photo_retie_target,
@@ -331,6 +333,7 @@ from _lib import (
     write_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import ask_helper_to_step_aside  # before a write in the catalog without that lock
 
 configure_utf8_stdout()
 
@@ -1295,12 +1298,23 @@ def _rebuild_photo_people(
     the folder list is returned so the caller can say so and hold the catalog
     stale. Returns [] on a scan that saw everything.
     """
+    # Taken before the index is read: a record saved in between then reads as
+    # changed afterwards (`photoindex_status`).
+    from_records = photo_people_from_records(archive_root, conn)
     index_fresh = _index_is_fresh(archive_root)
     face_tags, names = _load_face_tag_index(archive_root, index_fresh)
     keywords_by_path = _load_keywords_by_path(conn)
     face_regions_by_path = _load_face_regions_by_path(conn)
-    source_people, unreadable_source_dirs = _load_source_people(
-        conn, archive_root, index_fresh)
+    if from_records and index_fresh:
+        # What the index read of the records is noted below, so it is also what
+        # is used. It follows merges, and no record has to be opened again.
+        source_people: dict[str, list[str]] = {}
+        for sid, pid in from_records.listed:
+            source_people.setdefault(sid, []).append(pid)
+        unreadable_source_dirs: list[Path] = []
+    else:
+        source_people, unreadable_source_dirs = _load_source_people(
+            conn, archive_root, index_fresh)
     # A person the owner set aside (SPEC §9) is in no photo: the `p-`
     # keyword stays in the file (photos are never changed for it), but it
     # ties the photo to nobody, so no gallery or page counts them.
@@ -1376,6 +1390,10 @@ def _rebuild_photo_people(
                     'INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                     (path, pid, via),
                 )
+    if from_records and index_fresh:
+        write_cache_meta(conn, PHOTOINDEX_PEOPLE_KEY, from_records.stamp())
+    else:
+        conn.execute('DELETE FROM meta WHERE key=?', (PHOTOINDEX_PEOPLE_KEY,))
     return unreadable_source_dirs
 
 
@@ -1650,6 +1668,7 @@ def _query_photoindex(
     fha_config: dict,
     empty_payload: dict,
     query,
+    status: str | None = None,
 ) -> Result:
     """
     Run a read-only query against an existing photos.sqlite with shared cache handling.
@@ -1664,8 +1683,11 @@ def _query_photoindex(
     dict-style access (_lib.py), so callers keep reading `result['status']` /
     `result['candidates']` unchanged.  The `_cmd_*` layer derives the process exit
     code from the status, so this read helper leaves exit_code at its clean default.
+
+    `status` is `photoindex_status`'s answer when the caller already has it:
+    finding it walks the whole photo library.
     """
-    status, _lag = photoindex_status(archive_root, fha_config)
+    status = status or photoindex_status(archive_root, fha_config)[0]
     # An absent/unreadable index is a failure the CLI maps to EXIT_FAILURE; set
     # the same code here so headless callers returning Result.exit_code don't
     # read a missing/corrupt photos.sqlite as success.
@@ -2880,6 +2902,7 @@ def run_triage(
     top: int = 10,
     under: str | None = None,
     not_under: str | None = None,
+    status: str | None = None,
 ) -> Result:
     """
     Rank unprocessed photo groups (no `source_id`) by evidence signals
@@ -2893,7 +2916,8 @@ def run_triage(
     with the same any-variant group semantics and the same matcher
     (`_under_subtree`) as `find`: a mixed library's bulk-export folders would
     otherwise drown the few scanned ancestor photos that are triage's actual
-    subject.
+    subject. `status` is `photoindex_status`'s answer when the caller already
+    has it.
     """
     if top < 1:
         raise ValueError('--top must be a positive integer')
@@ -2924,7 +2948,7 @@ def run_triage(
         scored.sort(key=lambda c: (-c['score'], c['path']))
         return {'candidates': scored[:top]}
 
-    return _query_photoindex(archive_root, fha_config, {'candidates': []}, query)
+    return _query_photoindex(archive_root, fha_config, {'candidates': []}, query, status)
 
 
 # ── Report (fha photoindex report) ──────────────────────────────────
@@ -4014,6 +4038,7 @@ def apply_tag_person(
 
     tagged: list[str] = []
     failed: list[tuple[str, str]] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -4253,6 +4278,7 @@ def apply_untag_person(
     untagged: list[str] = []
     failed: list[tuple[str, str]] = []
     still: list[str] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -4671,6 +4697,7 @@ def run_set_summary(
 
     written: list[str] = []
     preserved_human: list[str] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -4865,6 +4892,11 @@ def _open_and_apply_schema(
     """
     conn = sqlite3.connect(str(db_path))
     try:
+        # A scan is one transaction and can take an hour. What it has not
+        # committed stays in memory (some 100 MB for 60,000 photos): SQLite
+        # would otherwise put part of it in the file early, and from then on
+        # nobody could read the catalog until the scan was done.
+        conn.execute('PRAGMA cache_spill=OFF')
         had_face_regions = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='photo_face_regions'"
         ).fetchone() is not None
@@ -6542,6 +6574,7 @@ def apply_publish(
     written: list[str] = []
     failed: list[tuple[str, str]] = []
     abs_by_path: dict[str, Path] = {}
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:

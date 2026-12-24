@@ -40,9 +40,10 @@ Always one person at a time.
 
    Show him the list grouped this way, one line per record: the record's title, what it says about the person in plain words, and what ties it. Facts he accepted are in the list too: an accepted claim can still rest on a tree.
 
-2. **Find the same-name neighbours, and read their notes first.** Search the **first given name and surname only**, never with a middle name or initial: a middle name shuts out the record that has none. Run the surname-only query as well.
+2. **Find the same-name neighbours, and read their notes first.** Search the **first given name and surname only**, never with a middle name or initial: a middle name shuts out the record that has none. Run the surname-only query as well. When `fha brief` was run this session with the name and with the surname alone, its answer holds the first three lines below, so do not run those again.
    ```
    fha find --sounds-like "<first given name> <surname>"   # people whose names sound alike, with a birth year when known
+   fha find --json "<first given name> <surname>" --kind person   # people who have the name as a private one, or in another alphabet
    fha find --sounds-like "<surname>"                      # the whole surname, for initials, nicknames and middle names
    fha search "<initial>. <surname>"                       # records that name only the initial
    fha report --section possible-duplicates                # pairs the report already noticed

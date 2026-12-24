@@ -35,7 +35,9 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import fha
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, is_back_scan_candidate, read_record
+from _lib import (
+    EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, is_back_scan_candidate, read_record, shell_quote,
+)
 from test_process import FakePhotoStore
 
 JPEG = b'\xff\xd8\xff\xe0 synthetic'
@@ -723,7 +725,7 @@ class PhotoDestTests(InboxFilingTestCase):
         rc, out, err = self._run(str(folder))
 
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('--dest "Cemetery Visit 2021"', err)
+        self.assertIn(f'--dest {shell_quote("Cemetery Visit 2021")}`', err)
         self.assertIn('inbox/Cemetery Visit 2021/IMG_0001.jpg', err)
         self.assertNotIn('Select groups', out)
 
@@ -761,7 +763,7 @@ class PhotoFilingFolderTests(InboxFilingTestCase):
         self.assertEqual(self._files_entries(record)[0]['file'],
                          'photos/_from-archive/IMG_0001.jpg')
         self.assertIn('_from-archive in your photo library', out)
-        self.assertIn('--dest "Cemetery Visit 2021"', out)
+        self.assertIn(f'--dest {shell_quote("Cemetery Visit 2021")})', out)
         self.assertNotIn('top of your photo library', out)
 
     def test_a_bundles_photos_file_into_from_archive(self) -> None:
@@ -989,7 +991,7 @@ class PhotoFilingFolderTests(InboxFilingTestCase):
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('_from-archive/IMG_0001.jpg', err.replace('\\', '/'))
         self.assertIn('already holds a file of that name there', err)
-        self.assertIn('--dest "Beach Trip 2019"', err)
+        self.assertIn(f'--dest {shell_quote("Beach Trip 2019")}`', err)
         self.assertTrue(photo.is_file())
 
     def test_more_beside_a_photo_at_the_library_top_stays_beside_it(self) -> None:

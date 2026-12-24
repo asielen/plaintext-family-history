@@ -52,7 +52,7 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
      fha find --related l-…
      ```
      for who else and what claims tie to that place. For the place's dated `history:` (what it was called or governed by at the time), read that entry in the place record directly. It isn't part of the index, so this is the one direct read in the flow, and it's one small record rather than a tree scan. If the place has a page of its own (`places/{slug}_{l-id}.md`; `fha places page <l-id> --dry-run` names it), its `## Description` and `## Biography` say what the place was; use only accepted prose from them (none inside an `AI-DRAFT` block), and nothing from `## Research Notes`.
-   - **When the photo is unprocessed** (no `s-id` yet), there's no source record to query. Rely on who the human names in the request and resolve each name the way `process-source` does: `fha find "<name>"`, and present candidates whenever it's ambiguous rather than guessing.
+   - **When the photo is unprocessed** (no `s-id` yet), there's no source record to query. Rely on who the human names in the request and resolve all the names the way `process-source` does, with one `fha brief --who "<name>" "<name>"`, and present candidates whenever it's ambiguous rather than guessing.
 
 3. **Draft the summary and show it verbatim.** Write plain sentences built only from what the archive holds: accepted claims and recorded relationships. Phrase anything speculative as such, or leave it out. Put the drafted text next to the current caption and **wait for an explicit yes, edit or no**; silence is never consent. Whatever the human approves, edited or not, is the exact text to write.
 
@@ -75,7 +75,7 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
    ```
    If the photo is **unprocessed** (no source record to write the pass on), say so plainly: the embedded `AI:` marker the write just added is the provenance inside the file (SPEC §20 rule 5). Suggest `fha process` when the photo looks like evidence (a dated scene, named people, something that deserves its own source record). That's a hand-off to `process-source`, not something this skill does. (No `sources/photos/*.md` was touched, so no catalog refresh is needed here.)
 
-6. **Close out.** The embedded write itself needs no rescan: the write verb updates the catalog in the same call, so `fha find` / `fha photoindex find` already see the new text. Step 5's source-record edit is the one thing that makes the catalog look stale, and step 5 handles it. Run `fha lint` only when step 5 touched a source record (the done-gate, `_STANDARD.md` §8). End by naming the next step: "Want me to do the other farm photos one at a time?"
+6. **Close out.** The embedded write itself needs no rescan: the write verb updates the catalog in the same call, so `fha find` / `fha photoindex find` already see the new text. Step 5's source-record edit is the one thing that makes the catalog look stale, and step 5 handles it. Only when step 5 touched a source record, run `fha lint --changed` once after the last photo (plain `fha lint` without Git; the done-gate, `_STANDARD.md` §8). End by naming the next step: "Want me to do the other farm photos one at a time?"
 
 ## Guardrails
 

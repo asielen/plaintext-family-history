@@ -12,46 +12,39 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 
 **What happened.** Search, trees and reports read from an *index*, a copy the tools build from your files. The tools' own changes keep it up to date as they are made; if you edited records by hand, or another fha command was busy at the time, the index can fall behind.
 
-**Fix.** Ask: *"Rebuild the index."* (Or run `fha index`.) The index is rebuilt from your files, so nothing is lost and you can do it as often as you like. `fha doctor` tells you when the index is out of date. To have it catch up by itself every night, see the next section.
+**Fix.** Ask: *"Rebuild the index."* (Or run `fha index`.) The index is rebuilt from your files, so nothing is lost and you can do it as often as you like. `fha doctor` tells you when the index is out of date. To have it catch up by itself, see the next section.
 
 ---
 
-## Have the index catch up by itself every night (optional)
+## Have the slow work done ahead (optional)
 
-**Why.** When you edit a record by hand (in Notepad, Obsidian or a file browser), search and the timelines see the change only once the index catches up. `fha index --changed` re-reads just the files added, edited or deleted since the last update, so it is quick. Now and then a quick update leaves something for a full rebuild (two files with the same id, say), which takes minutes on a big archive; `fha lint` counts what is waiting. Your computer can run `fha index --catch-up` every night for you: it does the quick update, or the full rebuild when something is waiting for one, while you sleep.
+**Why.** In a big archive some commands make you wait, because they first look for what you changed. `fha helper` does much of that ahead, while you are not waiting for it. Nothing needs it: without it everything works the same, only slower.
 
-**The easy way.** Run `fha index --schedule-help` in your archive folder. It prints the steps below with your own archive's folder filled in. It sets nothing up itself.
-
-**Windows (Task Scheduler).**
-
-1. Open the Start menu, type **Task Scheduler**, and open it.
-2. On the right, click **Create Basic Task**.
-3. Name it `Refresh family archive index` and click **Next**.
-4. Choose **Daily** and click **Next**. Pick a time the computer is usually on and click **Next**.
-5. Choose **Start a program** and click **Next**.
-6. Fill in the three boxes, using your archive's folder in place of `D:\Genealogy\Family Archive`:
-   - **Program/script:** `"D:\Genealogy\Family Archive\fha.cmd"` (with the quotation marks)
-   - **Add arguments:** `index --catch-up --no-wait`
-   - **Start in:** `D:\Genealogy\Family Archive` (no quotation marks)
-7. Click **Next**, then **Finish**.
-
-If the computer is often off or asleep at that time, right-click the task in the **Task Scheduler Library**, choose **Properties**, open the **Settings** tab and tick **Run task as soon as possible after a scheduled start is missed**. A black window may flash up for a moment when it runs.
-
-**Mac or Linux (cron).** Open Terminal, run `crontab -e`, paste this line at the end with your archive's folder in place of the one shown, then save and close:
+**Turn it on.** In your archive folder, run:
 
 ```
-30 2 * * * cd "/Users/you/Family Archive" && ./fha index --catch-up --no-wait >/dev/null 2>&1
+fha helper on
 ```
 
-That runs it every night at 2:30 a.m. If it never seems to run, use the line `fha index --schedule-help` prints instead: it also tells cron where your Python is. On a Mac, an archive in Documents or Desktop also needs cron to have Full Disk Access (System Settings, Privacy & Security, Full Disk Access; click **+**, press Command+Shift+G and type `/usr/sbin/cron`).
+From then on your computer starts a short round every 15 minutes. It takes up the records you changed by hand (in Notepad, Obsidian or a file browser), so that search and the timelines know of them. Once a day it also brings the whole index up to date, checks every record, so that `fha report` has a new check to show you, and refreshes the photo catalog and your private preview if you have them. It does that after 1 a.m., once you have run no `fha` command for ten minutes and, on Windows, not touched the computer for as long. It never changes a record, and no window opens. When you start something yourself, the helper stops within a moment. It tries again after 15 minutes, then after an hour, then after four hours, and then the next night.
 
-**When another command is running.** `--no-wait` means that if another fha command is working on the archive at that moment (a website build you left running, say), the nightly run does nothing that night instead of waiting in line. The next night picks up every change.
+**See that it runs.** Run `fha helper`. It says when the last round was and what it did, what the last whole check found, and what went wrong if something did. The first round comes within 15 minutes. To see one at once, run `fha helper round`, or `fha helper round --long` for the whole daily part. On a laptop with Windows it waits while you are on battery. On a Mac, an archive in Documents or on the Desktop may need Full Disk Access for Python (System Settings, Privacy & Security, Full Disk Access).
 
-**How to check it ran.** Run `fha doctor`. Its `index` line says `fresh` when the index has caught up with your files. On Windows, the **Task Scheduler Library** also shows the task's **Last Run Result**: `(0x0)` means it ran; `(0x1)` means it ran but something in a record needs a look, and running `fha index` yourself names it; `(0x3)` means it was skipped or could not start, and running `fha index --catch-up --no-wait` yourself says why. A task set up earlier with `--changed` still works; change it to `--catch-up` to have the full rebuild happen overnight too.
+If you move the archive or install another Python, run `fha helper on` again. That puts it right.
 
-**How to turn it off.** On Windows, right-click the task in the **Task Scheduler Library** and choose **Disable** (or **Delete**). On a Mac or Linux, run `crontab -e` and delete the line.
+**When a drive is away.** The daily part waits until your documents and photos can be reached, so that the check does not call every file on a missing drive lost. `fha helper` names the folder. Connect the drive, and the helper goes on by itself. Meanwhile the short rounds still take up the records you edit, and search keeps what it had from that drive. A full `fha index` is different: run without the drive, it leaves out everything on it, and says so. Connect the drive and run `fha report`, and search finds it all again.
 
-The nightly run watches record files only. After correcting a transcript or adding a document file, `fha index s-<id>` for its source still does that one.
+**When you emptied the folder yourself.** An empty folder looks just like a drive that is not plugged in, so the daily part waits, and `fha helper` asks you to connect it. Put any file in the folder, a short note for example. The helper then goes on, and the next `fha report` takes the old files as deleted. If you moved the files to another folder, put its new place under `roots:` in `fha.yaml` instead.
+
+**Turn it off.** Run `fha helper off`.
+
+**Before you delete an archive folder,** run `fha helper off` in it. Otherwise the entry stays in your computer's scheduler. It does no harm there, since it stops at once when the archive is gone. To remove it later, open **Task Scheduler** on Windows and delete the task whose name begins with `Family archive helper`. On a Mac, delete the file whose name begins with `Family-archive-helper` in the `Library/LaunchAgents` folder of your home folder. On Linux, run `crontab -e` and delete the line with `fha helper` in it.
+
+**If you once set up a nightly task by hand,** it goes on working, and the helper does all of it and more, so you can delete it. On Windows, open **Task Scheduler** from the Start menu, click **Task Scheduler Library**, right-click your task (`Refresh family archive index`, if you used the name we suggested), and choose **Delete**. On a Mac or Linux, run `crontab -e` and delete the line with `fha index` in it.
+
+**If you corrected a transcript by hand,** search finds the new words after the next daily part. To have them now, run `fha index s-<id>` for its source, or `fha report --live`, which looks through everything.
+
+**When the report is slow again.** `fha report` tells you when the daily look through your document folders last finished, if that is more than two days ago or a folder could not be reached since. It then looks through them itself, which takes longer. Run `fha helper`. It says when the last round was, and names a drive that is away. To have the look now, run `fha index --catch-up`. If it finishes without a complaint, the report is quick again.
 
 ---
 

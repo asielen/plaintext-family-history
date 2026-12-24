@@ -82,6 +82,7 @@ CODE MAP
     _skeleton_files            - the skeleton file list (archive-template remap)
     generate_manifest          - build the manifest dict from a repo clone
     _write_manifest            - (maintenance) regenerate and write manifest.json
+                                 (and tools/index_code.json, which is on it)
     load_manifest              - read+validate manifest.json from a repo dir
     _resolve_repo_root         - locate the clone/zip dir holding manifest.json
 
@@ -1488,8 +1489,21 @@ def _write_manifest(repo_root: Path) -> Path:
     `python tools/scaffold.py write-manifest --repo .` after any change to a
     tool, doc, or skeleton file. The committed manifest.json is the packing list
     `install`/`update-tools` read; this keeps it honest.
+
+    `tools/index_code.json` is written first, because it is on that list: which
+    code decides the search index (`index_code.py`). It is a file of its own
+    because an installed archive has the tools and no manifest.json.
     """
     repo_root = Path(repo_root).resolve()
+    if (repo_root / 'tools' / 'index.py').is_file():
+        import index_code   # only here: no run in an archive needs it
+        try:
+            index_code.write_index_code(repo_root / 'tools')
+        except SyntaxError as exc:
+            raise ScaffoldError(
+                f'The packing list was NOT written: {exc.filename} line {exc.lineno} is not '
+                f'valid Python ({exc.msg}). Fix that line, then run '
+                f'`python tools/scaffold.py write-manifest --repo .` again.') from exc
     manifest = generate_manifest(repo_root)
     path = repo_root / 'manifest.json'
     # LF on every platform: .gitattributes pins *.json to LF, so a CRLF file

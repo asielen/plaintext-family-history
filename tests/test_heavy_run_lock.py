@@ -376,28 +376,8 @@ class ScheduledRefreshTests(_ArchiveCase):
         finally:
             _finish(holder)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn('index --catch-up --no-wait', run.stdout)
-        self.assertIn(str(self.root), run.stdout)
-
-    def test_task_scheduler_boxes_are_filled_in(self) -> None:
-        import index
-        root = Path('D:/Genealogy/Family Archive')
-        text = index.schedule_help_text(root, windows=True)
-        self.assertIn(f'Program/script:  "{root / "fha.cmd"}"', text)
-        self.assertIn('Add arguments:   index --catch-up --no-wait', text)
-        self.assertIn(f'Start in:        {root}\n', text)
-        self.assertIn('Disable', text)
-
-    def test_cron_line_quotes_the_folder_and_finds_python(self) -> None:
-        import shlex
-
-        import index
-        root = Path('/home/ann/Family Archive')
-        text = index.schedule_help_text(root, windows=False, python_dir='/usr/local/bin')
-        self.assertIn(f'cd {shlex.quote(str(root))} '
-                      '&& PATH=/usr/local/bin:"$PATH" ./fha index --catch-up --no-wait '
-                      '>/dev/null 2>&1', text)
-        self.assertIn('crontab -e', text)
+        self.assertIn('fha helper on', run.stdout)
+        self.assertIn('fha helper off', run.stdout)
 
 
 class ReusedNumberTests(_ArchiveCase):
@@ -511,7 +491,7 @@ class ServeTests(_ArchiveCase):
         css = b'body { color: black; }\n'
         (site / 'assets' / 'styles.css').write_bytes(css)
         # Built by this session, then a record changed: wants a rebuild.
-        self.state.marker.write_text(f'{self.state.csrf_token}\n0\n', encoding='utf-8')
+        self.state.marker.write_text(f'{self.state.session_id}\n0\n', encoding='utf-8')
         self.state.pages_built_this_session = True       # as a real build sets it
         past = time.time() - 600
         os.utime(self.state.marker, (past, past))
@@ -520,7 +500,7 @@ class ServeTests(_ArchiveCase):
         return css
 
     def test_pages_left_by_an_earlier_session_are_not_served(self) -> None:
-        # Their buttons carry that session's security token and would fail.
+        # With no `.session` note beside them they may be half written.
         self._old_snapshot()
         self.state.marker.write_text('an-earlier-session\n0\n', encoding='utf-8')
         self.state.pages_built_this_session = False      # this session built none

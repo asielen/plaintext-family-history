@@ -387,7 +387,8 @@ PHOTOS_LEFT_OUT = 'photos'
 
 
 def attention_sentence(kind: str, *, finish: float | None = None, command: str = 'fha site',
-                       group: str = '', build_kind: str = 'full build') -> str:
+                       group: str = '', build_kind: str = 'full build',
+                       index_first: bool = False) -> str:
     """The plain sentence on the view's last line when something changes the
     wait. Always says when it will be done or what to do."""
     when = f' Done about {fmt_clock(finish)}.' if finish else ''
@@ -401,6 +402,11 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     if kind == 'failed':
         return (f'The build stopped{where} because of an error. The details are in '
                 f'{LOG_FILE.as_posix()}. Run `{command}` to build again.')
+    if kind == 'made-private':
+        run = f'Run `fha index`, then `{command}`,' if index_first else f'Run `{command}`'
+        return ('The build stopped to protect your privacy: your records changed while it ran, and '
+                'its pages may show something you now keep private, merged or took out. '
+                f'{run} to build the site as things stand now.')
     if kind == PHOTOS_LEFT_OUT:
         return ('This build leaves out the photos. To have them, stop it, run '
                 '`fha photoindex`, then build again.')
@@ -1015,9 +1021,13 @@ class StatusReporter:
         self.flush(force=True, draw=False)
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,
-               notes: list[str] | None = None, warnings: list[str] | None = None) -> None:
+               notes: list[str] | None = None, warnings: list[str] | None = None,
+               reason: str = '', index_first: bool = False) -> None:
         """The build ended: 'finished', 'stopped' (Ctrl+C) or 'failed'. Writes
-        the last status and, on a terminal, replaces the view with the summary."""
+        the last status and, on a terminal, replaces the view with the summary.
+        `reason` is the `attention_sentence` kind for a build that failed
+        without an error ('made-private'), and `index_first` says that `fha
+        index` must run before the next build."""
         self._closed = True    # no frame is drawn after this
         self._stop.set()
         asked = read_stop_request(self.root)
@@ -1051,10 +1061,11 @@ class StatusReporter:
             return   # the build never started: leave the last status as it was
         status = self.snapshot()
         if state != 'finished':
-            kind = 'failed' if state == 'failed' else 'stopped'
+            kind = (reason or 'failed') if state == 'failed' else 'stopped'
             cur = next((g['name'] for g in status['groups'] if g['state'] == 'running'), '')
             status['attention'] = {'kind': kind, 'text': attention_sentence(
-                kind, command=self.command, group=cur, build_kind=self.kind)}
+                kind, command=self.command, group=cur, build_kind=self.kind,
+                index_first=index_first)}
         self._write(status)
         if self._drawer is not None:
             # Wait out a draw stuck in a frozen console, so its old frame lands

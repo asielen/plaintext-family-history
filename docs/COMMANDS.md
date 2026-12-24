@@ -30,6 +30,7 @@ current folder.
 - [`fha relate`](#fha-relate)
 - [`fha metrics`](#fha-metrics)
 - [`fha compare`](#fha-compare)
+- [`fha brief`](#fha-brief)
 - [`fha calendar`](#fha-calendar)
 - [`fha date`](#fha-date)
 - [`fha repositories`](#fha-repositories)
@@ -57,6 +58,7 @@ current folder.
 - [`fha working-copy`](#fha-working-copy)
 - [`fha normalize-links`](#fha-normalize-links)
 - [`fha backup`](#fha-backup)
+- [`fha helper`](#fha-helper)
 - [`fha reconcile`](#fha-reconcile)
 - [`fha media`](#fha-media)
 - [`fha reorganize`](#fha-reorganize)
@@ -120,10 +122,14 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
-  fha index --catch-up       --changed, or a full rebuild when a quick update
-                             left something waiting for one (the nightly task)
-  fha index --schedule-help  Show how to have --catch-up run by itself every
-                             night, with this archive's folder filled in
+  fha index --catch-up       --changed, and a look through the document folders
+                             for changed transcripts and files; or a full
+                             rebuild when a quick update left something waiting
+                             for one. Then a thirtieth of the records is read
+                             again and compared with the index, so in thirty
+                             nights all are (the helper runs this)
+  fha index --schedule-help  Say how to have this done by itself every day
+                             (`fha helper on`)
 
 A quick update reads places and fha.yaml too. What it cannot settle (two
 files with one id, a folder that will not open) it notes for the next full
@@ -142,11 +148,11 @@ The index is a disposable cache, always rebuildable from your files.
 | `[id ...]` | Update just these records (person, source, claim or event ids) and the records that name them |
 | `--root` `PATH` | Archive root |
 | `--changed` | Update every record file added, edited or deleted since the last update |
-| `--catch-up` | Like --changed, but rebuild everything when an earlier quick update left something waiting for a full rebuild (for the nightly task) |
+| `--catch-up` | Like --changed, and look through the document folders for changed transcripts and files too; rebuild everything when an earlier quick update left something waiting for a full rebuild (`fha helper` runs this once a day) |
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
-| `--schedule-help` | Print how to run `fha index --changed` every night with Task Scheduler (Windows) or cron (Mac, Linux), with this archive's folder filled in. Sets nothing up itself |
+| `--schedule-help` | Say how to have this done by itself every day: `fha helper on`. Sets nothing up itself |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
@@ -586,6 +592,7 @@ Archive health check: what is wrong with this archive?
 Check that the tools, dependencies, and file paths are all wired correctly.
 
   fha doctor
+  fha doctor --live    Check every record now, however long it takes
 
 Run this when something's broken, or when setting up on a new machine. Safe on a
 fresh archive: missing caches are warnings, not errors.
@@ -594,6 +601,7 @@ fresh archive: missing caches are warnings, not errors.
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root |
+| `--live` | Check every record now instead of showing what the last whole check found |
 
 ## `fha find`
 
@@ -758,6 +766,41 @@ Read-only: nothing is written.
 | `--accepted-only` | Only accepted claims (default also shows suggested and disputed) |
 | `--include-rejected` | Also show rejected and superseded claims |
 | `--json` | Machine-readable JSON output |
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+
+## `fha brief`
+
+What the archive knows about the names on a new record, asked once.
+
+```text
+What the archive knows about the names on a new record, asked once, before a
+fact is drafted. It shows whether the record is here already, who the names may
+be, which place it is, what is said already, what clashes, who is living, and
+which questions are open. It only reads, and it never chooses for you.
+
+  fha brief --who "Thomas Hartley" "Margaret Cole" --place Fairview --year 1871 --kind marriage
+  fha brief --from-file waiting.yaml       up to 100 records, one answer for each
+
+Name the person the record is about first (the child, the one who died, the
+couple), then the others it names (parents, witnesses). A file is a list:
+
+  - who: [Thomas Hartley, Margaret Cole]
+    place: Fairview
+    year: 1871
+    kind: marriage
+    page: https://www.example.org/record/12
+```
+
+| Argument | What it does |
+|---|---|
+| `--who` `NAME [NAME ...]` | The names on the record, each in quotes, the person or couple it is about first |
+| `--place` `PLACE` | Where, as the record writes it ("Fairview, Kansas") |
+| `--year` `YEAR` | The year of the event (1871, or "about 1840") |
+| `--date` `DATE` | The date of the event, in place of --year (1871-03-04) |
+| `--kind` `KIND` | What it records: birth, death, marriage, census, residence or another claim type |
+| `--page` `ADDRESS` | The web address of the page, or the page's own number |
+| `--from-file` `FILE` | A YAML or JSON list of up to 100 records, each with who, place, year or date, kind and page |
+| `--json` | The same content in fields |
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 
 ## `fha calendar`
@@ -1066,12 +1109,16 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
+  fha report --live             Check every record and look through the document
+                                folders now, however long it takes
   fha report --section questions-to-ask
                                 Before a call or visit: your open questions,
                                 by who to ask (their ask: line), high first
 
-Refreshes the index, runs the checks, and compares against last session. Usually
-you'll hear this narrated by asking "what should I work on?".
+Refreshes the index and compares against last session. When checking every
+record takes long, it shows what the last whole check (fha lint) found and says
+when that was. Usually you'll hear this narrated by asking "what should I work
+on?".
 ```
 
 | Argument | What it does |
@@ -1079,6 +1126,7 @@ you'll hear this narrated by asking "what should I work on?".
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Ignore the snapshot baseline (everything looks new) |
 | `--section` `NAME` | Print only this section (still refreshes and records the full snapshot) |
+| `--live` | Check every record, and look through the document folders, now instead of showing what the last whole check found |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha packet`
@@ -1494,6 +1542,7 @@ stops the whole batch before anything is written; field corrections take
 exactly one claim. Preview any change first with --dry-run.
 
 To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`).
+To see every fact still waiting for your verdict, use `fha claim list`.
 ```
 
 | Argument | What it does |
@@ -1538,10 +1587,37 @@ already has them as parent and child, or brother and sister. For a tie you only
 suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
 hand-edit right after minting. Preview any change first with --dry-run.
+
+Many records at once, from a YAML file:
+
+  fha claim new --from-file drafts.yaml --dry-run
+  fha claim new --from-file drafts.yaml
+
+  - source: s-4f5f215e60
+    new_people:
+      bride: {name: Margaret A. Cole, sex: F, birth: about 1850}
+    facts:
+      - type: marriage
+        value: Thomas Hartley married Margaret A. Cole in Fairview
+        date: February 1871
+        role: {spouse: [p-de957bcda1, bride]}
+        anchor: line 3
+    ai_pass: {by: the model, note: read from the scan}
+
+A fact has the keys of the flags below, and a new person those of `fha person new`
+(`force: true` for somebody else of a name the archive has). The word before a new
+person stands for them in the facts of that record; a later record calls them
+s-4f5f215e60/bride. A new person whose name is only close to somebody's, in the
+archive or in the file, is written, and a line names the other one. ai_pass
+(optional) is noted in the source's ai_passes:. The new ids are noted in the file as
+`id:`; leave them there.
 ```
 
 | Argument | What it does |
 |---|---|
+| `--from-file` `PATH` | Write the new people and facts of many records in one go, from a YAML file (above). Every fact is written as suggested. A record with a mistake waits and the others go in. The new ids are noted in the file, so the same command again finishes a stopped run and writes nothing twice. |
+| `--json` | With --from-file: print what was done as JSON. |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 | `--source` `s-id` | The source this claim is cited to (e.g. s-fa1234567b). |
 | `--type` `TYPE` | The claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--value` `TEXT` | The human-readable summary of the assertion. |
@@ -1563,6 +1639,28 @@ hand-edit right after minting. Preview any change first with --dry-run.
 | `--reviewed-by` `NAME` | Who accepted the claim, written as reviewed_by: (SPEC §8.4). Defaults to "human" on an accepted claim; give a name when several researchers share the archive. Refused with --status suggested. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the claim block that would be appended, without writing. |
+
+### `fha claim list`
+
+```text
+Show every open fact: drafted for you, and not yet answered with a yes or a no.
+
+  fha claim list                   All of them, record by record
+  fha claim list --around p-...    Only those that name one person
+  fha claim list --around s-...    Only those from one record
+
+Each fact comes with its id, what it says, the date, the place and the people, how
+sure the draft is, and its note. One you looked at and left open says so, with the
+date. It reads the search index, opens no record and changes nothing. Answer with
+`fha claim <c-id> --status accepted` (or rejected, or disputed).
+```
+
+| Argument | What it does |
+|---|---|
+| `--around` `ID [ID ...]` | Show only the open facts that name these people (p-...) or are on these sources (s-...). |
+| `--limit` `N` | Show only the first N, and say how many more there are (default: all of them). |
+| `--json` | Machine-readable: one object with the counts and the same facts, every field. "more" is how many a --limit left off. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha confirm`
 
@@ -3050,6 +3148,37 @@ time). To restore a backup, unzip it.
 | `--include-assets` | Also pack the photos/documents roots into the zip (default: records only) |
 | `--dry-run` | Print the full plan and write nothing |
 | `--allow-incomplete` | Write the backup even if a folder could not be read (the zip is named ...-INCOMPLETE.zip and lists what is missing inside it) |
+
+## `fha helper`
+
+Have the slow work done ahead by one small background task (on, off, status).
+
+```text
+Have the slow work done ahead, by one small task on this computer.
+
+  fha helper on              Set it up for this archive (no administrator needed)
+  fha helper off             Take it away again, and stop a round that is running
+  fha helper                 Is it on, what did it do last, and what went wrong
+  fha helper round           Do a round now, as the task does every 15 minutes
+  fha helper round --long    The same, with the whole daily part
+
+Every 15 minutes it takes up the records you changed by hand and reads new
+pages and pictures ahead. Once a day it brings the index up to date, checks
+the whole archive, and refreshes the photo catalog and your private preview if
+you have them. It does that after 1 a.m., when no other fha command has run
+for ten minutes and, on Windows, nobody has touched the computer for as long.
+It waits while a drive with your documents or photos is not connected.
+
+It never changes a record, and nothing needs it: without the helper every
+command gives the same answer, only later. When you start something, the
+helper stops and you go first. What it did is in .cache/helper/log.txt.
+```
+
+| Argument | What it does |
+|---|---|
+| `[{on,off,status,round}]` | `on` sets it up, `off` takes it away, `round` does a round now, `status` says how it is going (the default) |
+| `--long` | With `round`: do the whole daily part now, whatever the time |
+| `--root` `PATH` | Archive root |
 
 ## `fha reconcile`
 

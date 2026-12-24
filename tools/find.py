@@ -85,6 +85,7 @@ import sys
 import textwrap
 import unicodedata
 from itertools import islice
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -99,8 +100,6 @@ from _lib import (
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
-    EVENTS_DIR,
-    TEXT_SEARCH_SUFFIXES,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
     Result,
@@ -117,7 +116,6 @@ from _lib import (
     read_text_exact,
     safe_load_yaml,
     file_entry_carries_text,
-    files_carry_searchable_text,
     format_edtf_error,
     id_type_of,
     is_valid_edtf,
@@ -132,16 +130,12 @@ from _lib import (
     index_merge_survivors,
     merged_source_holder,
     normalize_place_text,
-    PageTextCache,
-    is_markup_text_file,
-    read_searchable_text,
-    place_page_files,
+    is_place_page_file,
     place_page_id,
-    place_page_search_text,
     read_places_registry,
     open_index_db,
     print_index_pending_note,
-    path_to_alias,
+    path_to_alias_mapper,
     PHOTO_EXTENSIONS,
     photoindex_status,
     read_record,
@@ -149,11 +143,10 @@ from _lib import (
     resolve_path,
     resolve_root_arg,
     source_copy_groups,
+    sources_with_searchable_text,
     transcript_text_is_unchecked,
-    unsaved_image_checker_for_index,
     unreadable_dir_recorder,
     walk_files,
-    walk_documents,
     read_set_aside,
     set_aside_words,
     SET_ASIDE_DIR,
@@ -180,6 +173,14 @@ from _lib import (
     yaml_list_link_text,
     person_alias_mirror,
     person_restricted_names,
+)
+from word_list import (
+    WordList,
+    place_files,
+    place_list_name,
+    read_place_words,
+    searched_folders,
+    searched_name,
 )
 
 configure_utf8_stdout()
@@ -212,6 +213,7 @@ configure_utf8_stdout()
 #                                 (_as_written: a word such a table reads as two)
 #    _match_context            - a short line of words around a text match
 #    _find_text                - FTS (when index fresh), then the words of the files themselves
+#                                 (word_list.py says which of them to open)
 #
 #  --related: neighborhood queries over the relational index
 #    (opened via _lib.open_index_db with the full relational table set - see
@@ -259,6 +261,8 @@ configure_utf8_stdout()
 #    _sounds_like_candidates:     every active person and every name the index holds
 #    _record_public_names:        the names of one person that may be shown
 #    _match_name:                 does one name sound like every query word?
+#    close_names:                 the same question for many names at once (`fha claim new --from-file`)
+#    close_to_each_other:         and among those names themselves
 #    _sounds_like_years:          "born about 1840, died 1923" from own accepted vitals
 #    run_find_sounds_like:        the engine: ranked, grouped people in a Result
 #    _sounds_like_code_line:      one query word's D-M and census Soundex codes
@@ -1062,8 +1066,9 @@ def _count_sources_without_text(
     answer. `unreadable` is for the CLI text search, which also reads the
     documents folder and so sees a family tree export (`.ged`); `not_in_index`
     is for a search that reads only the index (`fha find --json`, the
-    workbench), which never holds a tree export (#316). Both come from one pass
-    so neither surface pays twice.
+    workbench), which never holds a tree export (#316). Both come from one
+    pass, and an index-only search needs both: its note says how many of the
+    sources it counts another search would read, which is the difference.
 
     A source whose files are all scans, photographs, PDFs or recordings puts
     nothing into the archive as text. A text search over it returns nothing and
@@ -1072,10 +1077,13 @@ def _count_sources_without_text(
     about the corpus (#46). Counting them is what lets the search say which of
     the two it just did.
 
-    Answered entirely from the index, because this runs on EVERY text search:
-    one pass over `source_files` (a handful of rows per source) and one over
+    No file is opened for it, because this runs on EVERY text search: one pass
+    over `source_files` (a handful of rows per source) and one over
     `transcripts_fts`'s key column (one row per transcript companion), never a
-    walk of the photo or document roots. The transcripts_fts pass is belt and
+    walk of the photo or document roots. One question is not in the index: did
+    the capture of a saved page fail to save the record's image? Its site data
+    says so, and `_lib.sources_with_searchable_text` keeps the answer, so that
+    only new or changed data is opened. The transcripts_fts pass is belt and
     braces - `fha index` only ever fills that table from the same roles the
     first pass reads - but it means a source the index found text in is never
     reported as mute, whatever wrote the row.
@@ -1105,10 +1113,10 @@ def _count_sources_without_text(
                 with_index_text.add(sid)
         # The source-level rule lint and metrics share: a .ged counts, and so
         # does a source whose files are only saved web pages.
-        image_unsaved = unsaved_image_checker_for_index(conn)
-        with_text = {sid for sid, entries in on_disk.items()
-                     if files_carry_searchable_text(entries, image_unsaved)}
-        for row in conn.execute('SELECT DISTINCT source_id FROM transcripts_fts'):
+        with_text = sources_with_searchable_text(conn, on_disk)
+        # Asked of the table under the full-text one, where a lookup (index.py)
+        # holds the ids: the full-text table reads every transcript to say them.
+        for row in conn.execute('SELECT DISTINCT c0 FROM transcripts_fts_content'):
             if row[0]:
                 with_text.add(row[0])
                 with_index_text.add(row[0])
@@ -1351,13 +1359,9 @@ def _indexed_transcript_paths(conn: sqlite3.Connection | None) -> set[str]:
         return set()
     try:
         return {row[0] for row in conn.execute(
-            'SELECT DISTINCT path FROM transcripts_fts') if row[0]}
+            'SELECT DISTINCT c1 FROM transcripts_fts_content') if row[0]}
     except sqlite3.Error:
         return set()   # old-schema or damaged index: the search still runs
-
-
-# More unread saved pages than this and the search says it is reading them.
-_FIRST_READ_NOTE_AT = 20
 
 
 def _match_context(text: str, start: int, end: int) -> str:
@@ -1445,20 +1449,6 @@ def _find_text(
         except Exception:
             pass   # FTS tables absent (index built without note content) - fall through
 
-    # Then the files of all record directories.
-    # The documents root is read for every plain-text kind a source can hold
-    # (_lib.TEXT_SEARCH_SUFFIXES): transcripts, a family tree exported as a
-    # GEDCOM, a captured page's saved copy and a site's data (#316). Without
-    # that, a name that appears only in the tree export comes back "not found"
-    # with no hint that the tree was never read.
-    # Resolve the documents root via fha.yaml 'roots:' so external asset roots work.
-    doc_root_raw = (fha_config or {}).get('roots', {}).get('documents')
-    if doc_root_raw:
-        doc_root_p = Path(str(doc_root_raw))
-        docs_root = doc_root_p if doc_root_p.is_absolute() else archive_root / doc_root_p
-    else:
-        docs_root = archive_root / 'documents'
-
     typed = _Typed(query)
 
     def words_around(text: str) -> str | None:
@@ -1466,115 +1456,69 @@ def _find_text(
         place = typed.find(text)
         return _match_context(text, *place) if place else None
 
-    scan_dirs = [
-        (archive_root / 'sources', ('*.md',)),
-        (archive_root / 'people',  ('*.md',)),
-        (archive_root / EVENTS_DIR, ('*.md',)),   # "Hartley-Cole wedding": FTS rejects the hyphen
-        (archive_root / 'notes',   ('*.md',)),
-        (docs_root,               tuple(f'*{s}' for s in sorted(TEXT_SEARCH_SUFFIXES))),
-    ]
-    # Same error seam as the id scan: this pass IS the answer when the index is
-    # absent, and a folder that will not list turns "no results" into a wrong
-    # answer the human has no way to question.
+    # Then the files themselves. The list of the words in each file
+    # (word_list.py) says which files cannot hold what was typed; the others,
+    # and those that are new or changed, are opened and looked through.
+    # Marks alone are not in the list: then every file is opened.
+    words = WordList(archive_root, typed.plain if typed.read is fold_typed else '')
+
+    # A folder that will not list turns "no results" into a wrong answer the
+    # human has no way to question, so it is reported (as in the id scan).
     text_unreadable: list[Path] = []
-    text_on_error = unreadable_dir_recorder(text_unreadable)
-    page_cache: PageTextCache | None = None   # opened on the first saved page
-    for scan_dir, globs in scan_dirs:
-        if not scan_dir.is_dir():
-            continue
-        suffixes = tuple(g.lstrip('*').lower() for g in globs)
-        # The documents root without its `_set-aside/` folder (SPEC §12.1).
-        walk = walk_documents if scan_dir == docs_root else walk_files
-        files = sorted(
-            f for f in walk(scan_dir, on_error=text_on_error)
-            if f.name.lower().endswith(suffixes)
-        )
-        pages = [f for f in files if is_markup_text_file(f)]
-        if pages:
-            if page_cache is None:
-                page_cache = PageTextCache(archive_root)
-            unread = sum(1 for f in pages if not page_cache.is_fresh(f))
-            if unread > _FIRST_READ_NOTE_AT:
-                # Say so before the wait, so a long first search does not
-                # look like a hang. `fha index` normally does this reading.
-                print(f'Reading {unread} saved web pages for the first time; '
-                      'later searches are fast.', file=sys.stderr, flush=True)
-        for p in files:
-            # `rel` is the line printed, and for a record or note it is also
-            # the name notes_fts keys it by (`str(relative_to)`, this
-            # platform's slashes). A documents-root file prints with forward
-            # slashes, like the transcript hits above, or as its absolute
-            # path when the documents root is on another drive.
-            if scan_dir == docs_root:
-                try:
-                    rel = p.relative_to(archive_root).as_posix()
-                except ValueError:
-                    rel = str(p)
-            else:
-                rel = str(p.relative_to(archive_root))
-            if rel in seen_paths:
+    alias_of = path_to_alias_mapper('documents', fha_config or {}, archive_root)
+    for _folder, in_documents, files in searched_folders(
+            archive_root, fha_config, on_error=unreadable_dir_recorder(text_unreadable)):
+        named = ((p, searched_name(p, archive_root, in_documents), state) for p, state in files)
+        for p, rel, text in words.look_through(
+                (file for file in named if file[1] not in seen_paths),
+                words.read_words):
+            context = words_around(text)
+            if context is None or rel in seen_paths:
                 continue
-            try:
-                # A saved page is read by what it shows and a site's data by
-                # its values (_lib.read_searchable_text), so a search never
-                # matches a tag, a script or a field name. A page's text comes
-                # from the page cache, so it is parsed once, not every search.
-                if is_markup_text_file(p):
-                    if page_cache is None:
-                        page_cache = PageTextCache(archive_root)
-                    text = page_cache.text(p)
-                else:
-                    text = read_searchable_text(p)
-                context = words_around(text)
-                if context is not None:
-                    # The index keys a transcript by its alias-form path
-                    # ('documents/charts/…', forward slashes) whichever drive
-                    # the documents root is on. path_to_alias gives that name,
-                    # so a transcript the full-text pass above already listed
-                    # is not listed a second time under its disk path, and an
-                    # archive whose documents live on another drive gets the
-                    # same marker as one that keeps them inside.
-                    key = rel
-                    if scan_dir == docs_root:
-                        key = path_to_alias(
-                            p, 'documents', fha_config or {}, archive_root)
-                        if key in seen_paths:
-                            continue
-                    # The transcript's own text is already in hand from the read
-                    # above, so deciding the marker state costs nothing extra.
-                    unchecked = (
-                        key in transcript_paths
-                        and transcript_text_is_unchecked(text))
-                    hits.append((rel, context, unchecked))
-                    seen_paths.update((rel, key))
-            except OSError:
-                pass
-    if page_cache is not None:
-        page_cache.close()
+            # The index keys a transcript by its alias-form path
+            # ('documents/charts/…', forward slashes) whichever drive the
+            # documents root is on. alias_of gives that name, so a
+            # transcript the full-text pass above already listed is not listed
+            # a second time under its disk path, and an archive whose
+            # documents live on another drive gets the same marker as one that
+            # keeps them inside.
+            key = rel
+            if in_documents:
+                key = alias_of(p)
+                if key in seen_paths:
+                    continue
+            # The transcript's own text is already in hand from the read
+            # above, so deciding the marker state costs nothing extra.
+            unchecked = key in transcript_paths and transcript_text_is_unchecked(text)
+            hits.append((rel, context, unchecked))
+            seen_paths.update((rel, key))
 
     # Place pages (SPEC §15): the owner's own words about Fairview, never the
     # lists the tools keep on the page, so a name that is only in a list is
     # not a hit here. Each hit says which place the page is for.
+    page_ids: dict[str, str] = {}
+    listed = place_files(archive_root)
+    place_names = {p: str(p.relative_to(archive_root)) for p, _state in listed}
+    for p, rel in place_names.items():
+        if rel in seen_paths and is_place_page_file(p):
+            page_ids[rel] = place_page_id(p)
+    for p, _name, text in words.look_through(
+            ((p, place_list_name(p), state) for p, state in listed
+             if place_names[p] not in seen_paths),
+            read_place_words):
+        context = words_around(text)
+        if context is not None:
+            hits.append((place_names[p], context, False))
+            seen_paths.add(place_names[p])
+            page_ids[place_names[p]] = place_page_id(p)
+    words.close()
     page_places: dict[str, str] = {}
-    pages = place_page_files(archive_root)
-    if pages:
+    if page_ids:
         registry_rows, _problem = read_places_registry(archive_root)
-        place_names = {normalize_id(str(r.get('id', ''))): str(r.get('name') or '').strip()
-                       for r in registry_rows}
-        for p in pages:
-            rel = str(p.relative_to(archive_root))
-            lid = place_page_id(p)
-            page_places[rel] = place_names.get(lid) or fmt_id_display(lid)
-            if rel in seen_paths:
-                continue
-            try:
-                text = place_page_search_text(p.read_text(encoding='utf-8', errors='ignore'))
-            except OSError:
-                continue
-            context = words_around(text)
-            if context is not None:
-                hits.append((rel, context, False))
-                seen_paths.add(rel)
+        registered = {normalize_id(str(r.get('id', ''))): str(r.get('name') or '').strip()
+                      for r in registry_rows}
+        page_places = {rel: registered.get(lid) or fmt_id_display(lid)
+                       for rel, lid in page_ids.items()}
 
     # places/places.yaml is the record store for places (TOOLING) but isn't a
     # directory of .md files like the scan_dirs above, so it needs its own pass.
@@ -3262,7 +3206,13 @@ def run_find_json(
     verbatim - the sentence already opens with its own "Note:" and is the
     identical text the human search prints, and running it through the
     message-level prefixes would emit "NOTE: Note: …".
+
+    `data['cut_at']` is `limit` when more matched than the list holds, else
+    None. The search is asked for one hit more than wanted, which tells the two
+    apart without counting every match. A list cut short in silence reads as
+    the whole answer, and the record wanted may be the one left out.
     """
+    limit = max(0, limit)
     conn = open_index_db(archive_root, _SEARCH_REQUIRED_TABLES)
     if conn is None:
         # open_index_db already printed the plain ERROR/WARNING to stderr -
@@ -3270,7 +3220,8 @@ def run_find_json(
         return Result(ok=False, exit_code=EXIT_FAILURE)
     try:
         try:
-            results = _ranked_search(conn, query, kinds, limit)
+            found = _ranked_search(conn, query, kinds, limit + 1 if limit else 0)
+            results = found[:limit]
             coverage_note = _searchable_text_note(
                 conn, found_something=bool(results), index_only=True)
         except sqlite3.OperationalError:
@@ -3283,7 +3234,8 @@ def run_find_json(
     finally:
         conn.close()
     return Result(ok=True, exit_code=EXIT_CLEAN,
-                  data={'results': results, 'coverage_note': coverage_note})
+                  data={'results': results, 'coverage_note': coverage_note,
+                        'cut_at': limit if len(found) > limit else None})
 
 
 def _cmd_find_json(result: Result) -> int:
@@ -3313,11 +3265,19 @@ def _cmd_find_json(result: Result) -> int:
     trailer on the JSON, and only when there is something to caveat: an
     archive whose sources all hold text emits nothing on stderr at all,
     because a warning that always fires is a warning nobody reads.
+
+    A list cut at `--limit` says so on stderr too, as `--sounds-like --json`
+    does, for the same reason: the array has no room for it.
     """
     if 'results' in result.data:
         note = result.data.get('coverage_note')
         if note:
             print(note, file=sys.stderr)
+        cut_at = result.data.get('cut_at')
+        if cut_at:
+            print(f'NOTE: the list stops at {cut_at} and more match. Add --limit '
+                  f'{max(500, cut_at * 2)}, or use more exact words, to see the rest.',
+                  file=sys.stderr)
         print(json.dumps(result.data['results']))
         return result.exit_code
     for m in result.messages:
@@ -3559,6 +3519,16 @@ def _stem_display(stem: str) -> str:
     return ' '.join(w[:1].upper() + w[1:] for w in re.sub(r'_+', ' ', stem).split())
 
 
+def _name_units(name: str) -> list[tuple[str, str]]:
+    """The words of a name to compare, as (as written, as one word): each word
+    longer than an initial, and each surname prefix with the word after it (Van
+    Deusen as Vandeusen, O Brien as OBrien, Van der Meer as Vandermeer;
+    `_prefix_spans`)."""
+    words = name_sound_words(name)
+    units = [(w, w) for w in words if len(w) > 1]
+    return units + [(' '.join(words[i:end]), ''.join(words[i:end])) for i, end in _prefix_spans(words)]
+
+
 def _match_name(name: str, terms: list[dict],
                 word_codes: dict[str, set[str]]) -> tuple[list[str], int] | None:
     """Does this one name sound like every query word? Returns (the name's
@@ -3566,12 +3536,9 @@ def _match_name(name: str, terms: list[dict],
     word's exact spelling), or None. A query word takes the name word with
     its own spelling when there is one, else the first that shares a code.
 
-    A surname prefix and the word after it also count as one word (Van
-    Deusen as Vandeusen, O Brien as OBrien, Van der Meer as Vandermeer;
-    `_prefix_spans`), shown as written."""
-    words = name_sound_words(name)
-    units = [(w, w) for w in words if len(w) > 1]
-    units += [(' '.join(words[i:end]), ''.join(words[i:end])) for i, end in _prefix_spans(words)]
+    A surname prefix and the word after it also count as one word
+    (`_name_units`), shown as written."""
+    units = _name_units(name)
     matched: list[str] = []
     exact = 0
     for term in terms:
@@ -3744,6 +3711,118 @@ def run_find_sounds_like(archive_root: Path, fha_config: dict, query: str,
             f'No one in the archive has a name that sounds like "{query.strip()}". '
             'Names are compared as written in the Latin or Cyrillic alphabet.')
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
+
+
+def _readings_of(names: Iterable[str]) -> dict[str, list[list[dict]]]:
+    """The ways to read each name (`_sounds_like_readings`), without the names
+    that cannot be compared: initials alone, another script, a placeholder."""
+    asked: dict[str, list[list[dict]]] = {}
+    for name in dict.fromkeys(names):
+        terms, refusal = _sounds_like_terms(name)
+        if not refusal and not is_placeholder_name(name):
+            asked[name] = _sounds_like_readings(name, terms)
+    return asked
+
+
+def _sound_matches(asked: dict[str, list[list[dict]]], names_of: dict[str, list[str]],
+                   word_codes: dict[str, set[str]]) -> Iterator[tuple[str, list[tuple[int, str]]]]:
+    """For each name asked about, who sounds like it: (words spelled the same,
+    who). `names_of` holds everybody's names. `word_codes` is filled here.
+
+    Going through everybody again for each name would cost names times people.
+    So everybody's names are gone through once, and each of their words noted
+    under its sound codes and its spelling. A name then looks only at those
+    who have its rarest word."""
+    having: dict[str, set[str]] = {}            # a sound code or a spelling -> who has such a word
+    for who, names in names_of.items():
+        for written in names:
+            for _shown, word in _name_units(written):
+                if word not in word_codes:
+                    word_codes[word] = name_sound_codes(word)
+                for key in (*word_codes[word], _fold_word(word)):
+                    having.setdefault(key, set()).add(who)
+
+    def who_may_match(terms: list[dict]) -> set[str]:
+        sets = sorted(([having[key] for key in {*term['codes'], _fold_word(term['word'])} if key in having]
+                       for term in terms), key=lambda found: sum(map(len, found)))
+        if not sets:
+            return set()
+        return {who for who in set().union(*sets[0])
+                if all(any(who in found for found in more) for more in sets[1:])}
+
+    for name, readings in asked.items():
+        matches = []
+        for who in set().union(*map(who_may_match, readings)):
+            best = _best_sound_match(names_of[who], readings, word_codes)
+            if best is not None:
+                matches.append((best[1], who))
+        yield name, matches
+
+
+def close_to_each_other(names: dict[str, str]) -> dict[str, set[str]]:
+    """Which of these names sound alike, by the comparison of `close_names`:
+    `{key: the keys of the others}` for `names` as `{key: name}`. A longer name
+    is not found by asking for it ("Orrin Bartholomew Kemp" is not what
+    "Orrin Kemp" says), only by asking for the shorter one, so a pair counts
+    whichever of the two finds the other."""
+    out: dict[str, set[str]] = {}
+    keys: dict[str, list[str]] = {}
+    for key, name in names.items():
+        keys.setdefault(name, []).append(key)
+    asked = _readings_of(names.values())
+    for name, matches in _sound_matches(asked, {key: [name] for key, name in names.items()}, {}):
+        for key in keys[name]:
+            for _exact, other in matches:
+                if other != key:
+                    out.setdefault(key, set()).add(other)
+                    out.setdefault(other, set()).add(key)
+    return out
+
+
+def close_names(archive_root: Path, conn: sqlite3.Connection, names: list[str],
+                limit: int) -> dict[str, dict]:
+    """`fha find --sounds-like` for many names at once: `{name: {'people':
+    [{'id', 'name', 'years', 'written'}], 'more'}}`, best first, without the
+    names nobody sounds like. `more` says that there are others beyond `limit`.
+    A name that cannot be compared (initials alone, another script) has no
+    entry. `conn` is an open index with `_SOUNDS_LIKE_REQUIRED_TABLES`.
+
+    The names in the index are gone through once (`_sound_matches`), and only
+    the records of the people a name lists are read. As there, the index only
+    says whose record to read, and the names shown are the public ones in it."""
+    asked = _readings_of(names)
+    if not asked:
+        return {}
+    was, conn.row_factory = conn.row_factory, sqlite3.Row
+    try:
+        people = _sounds_like_candidates(conn)
+        word_codes: dict[str, set[str]] = {}
+        records: dict[str, tuple[str, list[str]] | None] = {}
+        out: dict[str, dict] = {}
+        names_of = {pid: person['names'] for pid, person in people.items()}
+        for name, matches in _sound_matches(asked, names_of, word_codes):
+            readings = asked[name]
+            kept: list[dict] = []
+            for _exact, _name, pid in sorted(
+                    (-exact, str(people[pid]['name']).lower(), pid) for exact, pid in matches):
+                if pid not in records:
+                    records[pid] = _record_public_names(archive_root, people[pid])
+                label, public = records[pid] or ('', [])
+                best = _best_sound_match(public, readings, word_codes)
+                if best is not None:
+                    kept.append({'id': pid, 'name': label, 'written': '' if best[2] == label else best[2]})
+                if len(kept) > limit:
+                    break
+            if kept:
+                out[name] = {'people': kept[:limit], 'more': len(kept) > limit}
+        listed = list(dict.fromkeys(p['id'] for found in out.values() for p in found['people']))
+        years = _sounds_like_years(conn, listed)
+        for found in out.values():
+            for person in found['people']:
+                person['years'] = years.get(person['id'], '')
+        return out
+    finally:
+        conn.row_factory = was
 
 
 def _sounds_like_code_line(term: dict) -> str:

@@ -169,7 +169,7 @@ Everything not yet proved climbs one ladder, written in one place, the question 
 - **One ladder instead of five mechanisms.** Open questions, separate hypothesis records, a "needs review" status, accepted-but-low claims and guessed tree edges are the same idea. Spread across five places, a reader would have to learn five things. One entry that grows as the research does is one thing to learn.
 - **An `h-` id never becomes a `c-` id.** IDs are typed for life. Settling a working answer creates a new claim from the source that proves it. Both records stay, and the claim may point back at the working answer.
 - **Who can answer a question is a field on the question.** A question only a living relative can settle carries `ask:` with her name, and how much it matters carries `priority:`. A separate follow-up list for the next call drifts away from the questions it copies; a field on each entry is found with one search and closes when the question does. The human sets both, as he sets `share:`, because whom to ask and what matters most are his judgement, and neither is shared because `ask:` often names someone living.
-- **Gaps a tool can compute are never written as questions.** "No birth date" or "no parents" is shown fresh by `fha report` every time. A written copy would only go stale. A question is written down only when a person asks it or two claims conflict.
+- **Gaps a tool can compute are never written as questions.** "No birth date" or "no parents" is worked out by the tools and shown by `fha report`. A written copy would only go stale. A question is written down only when a person asks it or two claims conflict.
 - **A birth year worked out from relatives stops at 1935 and rests on accepted facts only.** The report's loose-ends section can say "her husband was born in 1840 and her eldest child in 1871, so she was probably born between 1832 and 1848" and hand over the `fha person estimate` command, but a guessed birth year for someone who may be alive is the kind of detail the privacy rules keep close, so no range ending after 1935 is offered, and nobody marked `living: true`. A relative's birth counts only from an accepted claim, never a suggested claim or a provisional estimate (which may be a guess this same report offered), so a guess is never built on another guess. A relative's vague date stays a span, so "born 1840/1860" never reads as "born in 1850"; a baptism counts only as "born by then", because an adult baptism says little of age. A brother or sister with a different recorded father or mother is left out, since a half-sister from a second marriage can be twenty years younger, and the person's own records cap the range: a woman who died in 1866 was born by 1866. Relatives that disagree give no range at all; that is a lint question, not a guess to offer.
 
 **Rejected.** A separate `needs-review` status (a dated `suggested` claim says the same thing). A "possible" or "uncertain" status. Hypotheses as a separate kind of record apart from questions.
@@ -280,6 +280,8 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 ---
 
 ## 7. Ideas turned down: fixity checksums, privacy tiers, source-debt IDs
+
+**The report reads a kept check.** *The rule:* `fha report` and `fha doctor` show what the last whole check found, with its age, and leave out what it said about records changed since. An archive that is checked in seconds is checked each time. *Why:* a report that takes hours is not opened in the morning, and most records have not changed since yesterday. *Rejected:* checking only the changed records again, because the checks weigh records against each other and need them all read; showing the old findings with a warning, because a gap he closed an hour ago would still be on his list; and starting the check in the background when the report asks, because he would read the report before the check is done.
 
 **Fixity checksums in the archive.** *The rule:* the archive does not store a checksum for every file, and the linter does not check for silent corruption. *Why:* detecting bit rot or silent file changes is a preservation concern, and it belongs to the backup strategy, outside the archive format. An optional checksum check in `fha doctor` could be added later without making checksums part of the research model. Checksums are used in one place: `fha update-tools` compares them to tell which tool files the owner has customized, so an update never overwrites the owner's changes.
 
@@ -903,7 +905,105 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
 - **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
 
-## 46. An undo is kept by watching the files, and stops at a later edit
+---
+
+## 46. The index keeps a list of the names each file uses
+
+**The rule.** While a file is read into the index, every name and id it asks about is noted, whether it leads to a record or not. When a name comes to mean someone else (Margaret Cole is renamed, or a second Thomas Hartley is added), the quick update asks that list which files to read again.
+
+**Why.** On a hard disk, opening a file for the first time takes up to a twentieth of a second, so looking through 100,000 files for one name takes most of an hour. A list made from the questions themselves cannot miss a way of typing a name: it does not look for names in the text, it notes what the reader asked. A name that leads nowhere is kept too, because the next new person may be the one it means.
+
+**Rejected.**
+
+- **Searching the archive's full text.** The search table holds the prose, not the fields and claims where most names are, and indexing the whole of every file a second time would add far more to the index than the names do.
+- **One list for both uses.** A source must be read again whole, while a note only has its links checked. Two small tables say which is which without a column to explain.
+- **A fallback that opens every file when the list is missing.** The list is part of the index's schema, so an index without it is an old one, and the full rebuild it gets reads every file anyway.
+
+---
+
+## 47. The index is rebuilt after an update only when its own code changed
+
+**The rule.** The tools work out from their own source which code decides the rows of the search index, and a hash of that code is stored in the index. After an update of the tools the index is kept while the hash is the same (TOOLING §2).
+
+**Why.** A full rebuild of a large archive takes from minutes to most of an hour, and most updates change the site, the views or a command. The answer is worked out when the tools are packed, so no command waits for it, and it holds only for the very files it was made from, so an edited or half-updated tool still means a rebuild.
+
+**Rejected.**
+
+- **A number a developer raises when the rows change.** The day it is forgotten, an old index answers with old rules, and one of those rules says who is private.
+- **Moving the index's code into a file of its own.** The same functions serve every tool, and a file kept pure by habit is a rule somebody has to remember.
+- **Keeping the answer in `manifest.json`.** An installed archive has the tools and no manifest. A file beside the tools arrives with them.
+- **Following the code while it runs, to list what it calls.** A run sees only what one archive needs. It is the test of the list, not the list.
+
+---
+
+## 48. A search asks the folders which files have changed, not each file
+
+**The rule.** A text search compares the size and time of every file with those it kept, and takes both from the listing of the folder (TOOLING §4a). Only a link, or a name the folder does not list as written, is asked about by itself.
+
+**Why.** On a Windows PC with a hard disk, asking for 100,000 files one by one takes a quarter to half a minute, at every search, while the listing that finds new files already carries the answer. The index and the other kept lists read it there too.
+
+**Rejected.**
+
+- **Asking about each file that may be out of date.** Windows can give the old size and time while another program has the file open for writing, and for a file with two names. The listing does not say which files those are, so all of them would have to be asked. The first kind puts itself right when the program closes the file.
+- **Trusting the index's last run.** A letter corrected a minute ago would not be found until the next `fha index`.
+
+---
+
+## 49. A new id is checked against the index, a given id against the files
+
+**The rule.** A random new id is checked against the search index alone. An id somebody hands over, and the file a fact stands in, are settled by a file: the index says which one to open, and when the id is not in it every folder is looked through.
+
+**Why.** On a hard disk with 100,000 sources, looking through every folder keeps the owner waiting for each new person and each accepted fact. There are 32 to the power of ten ids, about 1.1 x 10^15. With 600,000 facts one new fact in about two billion draws an id in use, and the index knows nearly all of those, so an index that is a little behind changes nothing the owner could ever meet. `fha lint` reports two records with one id. A handed-over id has no such odds: it may have been filed a moment ago from the same preview. The place of a fact steers a write, and a claim can be moved to another source by hand at any time, so the file has the last word.
+
+**Rejected.**
+
+- **The walk for every id.** It is exact, and it makes each new record slower as the archive grows, to rule out something that does not happen.
+- **A second list of ids on disk.** It would have to be kept right beside the index, and the index already holds the ids.
+- **Believing a current index that a given id is free.** The index does not read a record that was set aside, a note in the inbox, a text file among the documents or fha.yaml, and an id in any of them is in use. Finding out that the index is current also lists every record folder, as the walk does.
+
+---
+
+## 50. What goes round the whole archive happens at night
+
+**The rule.** One nightly job, which the helper runs (§51), goes round the whole archive. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
+
+**Why.** On a hard disk, listing 100,000 folders takes about half an hour, and "What should I work on?" is asked every morning. A correction typed into a transcript by hand can wait a night, as long as the report says from when its answer is. Two days let one night with the computer off pass unnoticed.
+
+A drive that is not plugged in says nothing about the files on it. The index keeps what it had from there, because losing the words of every transcript for a loose cable is worse than an answer that is a few days old, and the job and the report both name the drive.
+
+**Rejected.**
+
+- **Counting the report's own look, or a full rebuild's.** Somebody without the nightly job would then see his correction one day and not the next, for no reason he could tell. Without the job the report looks each time.
+- **Choosing the thirtieth by the date.** A computer that is off every Sunday would never reach the same files. The rounds done are counted instead.
+- **Cutting the list of files into thirty pieces.** Every new file would move others from one piece to the next, and some would be passed over. A checksum of its path keeps each file where it is.
+- **Running it when the report asks.** That is the wait this takes away.
+- **Counting the end of a round, without when its parts were read.** A job that runs once a week ends a round every 210 days, and the reminder about a full rebuild would keep silent for records that nobody has read again in half a year.
+- **Keeping rows in a full rebuild too.** A full rebuild is what the files say and nothing else, so that an index can always be thrown away. The nightly job waits with one until the drive is back.
+
+---
+
+## 51. One helper may work ahead, and nothing needs it
+
+**The rule.** `fha helper on` puts one entry in the computer's own scheduler. Every 15 minutes it starts a short round, and once a day a long one, and each round ends when its work is done. It writes only what can be made again, it stops within about two seconds when anyone wants the archive, and every command gives the same answer without it (TOOLING §13g).
+
+**Why.** In an archive of 100,000 sources on a hard disk, a command first has to look for what changed, and the owner sits waiting for that. The same looking costs nobody anything while he is asleep or reading. Setting up a nightly task by hand took nine steps, so few would do it. One entry that does several things is one thing to turn on, to look at and to turn off.
+
+Because nothing depends on it, a helper that stopped working weeks ago is no danger: the answers stay right and only come later. That is why the report speaks of it only after a week.
+
+**Rejected.**
+
+- **A program that stays in memory.** It holds memory all day, has to be started again after a crash or an update of the tools, and can hang without anyone noticing. A round that ends starts fresh every time, and the scheduler, which every computer has, does the waiting.
+- **A watcher on the folders.** Windows drops notices when many files change at once, a network or USB drive may send none, and what changed while the watcher was off is never told. A look at the times of the files finds everything, so the look would have to stay beside the watcher.
+- **One task per chore.** Five entries are five things to set up, to check and to remember on the next computer, and they would have to be kept from running over each other.
+- **Letting the owner's command wait its turn.** The helper would then cost him the time it is meant to save. Its work is always cheaper to do again than his minute.
+- **Trying again at every round after a stop.** The check and the photo scan begin anew each time, so on a day of steady work the computer would be busy without end and nothing would get done.
+- **Doing the long work without the drive that is away.** The day would count as done, with a check that calls every file there missing.
+- **Ending it straight from the command that wants the archive.** An assistant often runs under an account that may write in the archive but may not end another program. A note in `.cache/` works for both.
+- **Turning it on at install.** It changes his computer, not only his archive, so it is his to ask for.
+
+---
+
+## 52. An undo is kept by watching the files, and stops at a later edit
 
 **The rule.** `fha undo` puts back every file a command changed, or none (SPEC §5 rule 6). No tool reports what it writes. While a command runs, Python announces each file that is about to be written, copied, renamed or deleted, and the undo history keeps what was there. When a file has been changed since, the undo stops before its first write, names the file and says where the earlier text is.
 
@@ -917,7 +1017,9 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Taking back the files that are unchanged and leaving the rest.** Half of a merge or a rename taken back is a worse archive than either whole.
 - **Working around the later edit.** `fha set-aside --undo` does that for the one change whose files are known. For any change at all it would have to guess which lines are his.
 
-## 47. A long command lets others in between two things, and a file that two changed by turns is settled by hand
+---
+
+## 53. A long command lets others in between two things, and a file that two changed by turns is settled by hand
 
 **The rule.** One command at a time changes the archive. A long one (a filing of many scans, an ingest, a refresh of every page) gives whoever waits a turn every five seconds, when one thing is finished and the next is not looked at yet, and also while it only looks, asks or updates the index. When the long one changed a file, the other changed it too and then the long one again, `fha undo` takes neither of the two back, and names the file.
 
@@ -928,4 +1030,4 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Letting others write at any moment.** The long one reads a record, somebody changes it, and the long one writes the old text back. The turn is there to prevent that.
 - **A turn after every scan.** Whoever waits needs a fifth of a second to notice that the archive is free. After every scan that makes a filing a quarter longer, and once in five seconds it is hardly felt.
 - **A change of its own for every scan.** He filed them with one yes, and would have to take them back forty times.
-- **An undo that takes the two apart, line by line.** It would have to guess which lines are whose, as with an edit made later (§46).
+- **An undo that takes the two apart, line by line.** It would have to guess which lines are whose, as with an edit made later (§52).

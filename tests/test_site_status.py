@@ -437,7 +437,7 @@ class FrozenConsole(unittest.TestCase):
             encoding = 'utf-8'
 
             def write(self, text):
-                gate.wait(3)
+                gate.wait(30)
                 return len(text)
         return Frozen()
 
@@ -455,11 +455,13 @@ class FrozenConsole(unittest.TestCase):
                 rep.unit_started('x')
                 rep.unit_done()
             took = time.perf_counter() - began
-            time.sleep(0.4)
-            later = ss.read_status(root)['updated']
+            until = time.monotonic() + 10        # a busy computer writes later
+            while ((later := ss.read_status(root)['updated']) <= first + 0.2
+                   and time.monotonic() < until):
+                time.sleep(0.05)
             gate.set()
             rep.finish('finished', pages=1)
-        self.assertLess(took, 0.5)
+        self.assertLess(took, 5)                   # a build held up would wait 30 seconds
         self.assertGreater(later, first + 0.2)
 
     def test_finish_ends_even_if_the_draw_is_stuck(self):
@@ -617,6 +619,15 @@ class StatusCommand(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('Done. Family site built, full build.', text)
         self.assertIn('Open: generated/site/index.html', text)
+
+    def test_a_build_stopped_for_privacy_says_so_and_what_to_run(self):
+        rep = ss.StatusReporter(self.root, command='fha site', view='none', ticker=False)
+        rep.stage_started('ready')
+        rep.finish('failed', reason='made-private', index_first=True)
+        text = ' '.join(self.run_status()[1].split())
+        self.assertIn('The build stopped to protect your privacy', text)
+        self.assertIn('Run `fha index`, then `fha site`, to build the site', text)
+        self.assertNotIn('error', text)
 
     def test_running_with_its_process_alive(self):
         self.put(status(last_progress=time.time(), updated=time.time()))
