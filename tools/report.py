@@ -207,6 +207,8 @@ from _lib import (
     question_priority,
     question_state,
     strip_link_wrapper,
+    photoindex_status,
+    prepare_place_registry,
     read_places_registry,
     read_record,
     is_working_copy,
@@ -1340,7 +1342,7 @@ def _photo_scan_notes(data: dict) -> list[str]:
 
 def _section_photo_triage(
     archive_root: Path, fha_config: dict, scan_error: str | None = None,
-    scan_notes: list[str] | None = None,
+    scan_notes: list[str] | None = None, photo_status: str | None = None,
 ) -> list[str]:
     if is_working_copy(archive_root):
         return [
@@ -1370,7 +1372,7 @@ def _section_photo_triage(
             f'Note: photo scan failed this session ({scan_error}) - triage '
             'results below may be stale; run `fha photoindex` once the issue is fixed.'
         )
-    result = photoindex.run_triage(archive_root, fha_config, top=10)
+    result = photoindex.run_triage(archive_root, fha_config, top=10, status=photo_status)
     if result['status'] in ('absent', 'unreadable', 'old-schema'):
         state = 'out of date' if result['status'] == 'old-schema' else result['status']
         return lines + [
@@ -1555,7 +1557,9 @@ def _place_bulk_lines(matches: list[dict]) -> list[str]:
     return lines
 
 
-def _fetch_place_candidates(archive_root: Path, fha_config: dict) -> tuple[dict | None, str | None]:
+def _fetch_place_candidates(
+    archive_root: Path, fha_config: dict, photo_status: str | None = None,
+) -> tuple[dict | None, str | None]:
     """
     The one `places.run_candidates()` call a report run makes (TOOLING
     §10), shared by both `_section_place_candidates` (§6b's own listing)
@@ -1584,7 +1588,7 @@ def _fetch_place_candidates(archive_root: Path, fha_config: dict) -> tuple[dict 
         return None, ('`fha places` could not be loaded (tools/places.py missing or damaged) - '
                        'section skipped. Run `fha update-tools` to restore it.')
     try:
-        result = _places_tool.run_candidates(archive_root, fha_config)
+        result = _places_tool.run_candidates(archive_root, fha_config, photo_status=photo_status)
     except AttributeError:
         return None, ('`fha places` is out of date (no candidates engine) - section skipped. '
                        'Run `fha update-tools` to refresh the tools.')
@@ -1596,6 +1600,7 @@ def _section_place_candidates(
     candidates: dict | None,
     error: str | None,
     places_registry: tuple[list[dict], str | None] | None = None,
+    prepared: list[dict] | None = None,
 ) -> list[str]:
     """
     Renders `_fetch_place_candidates`'s result.
@@ -1666,7 +1671,10 @@ def _section_place_candidates(
 
     if places_registry is None:
         places_registry = read_places_registry(archive_root)
-    matches = [match_place_text_to_registry(archive_root, g['label'], registry=places_registry)
+    if prepared is None:
+        prepared = prepare_place_registry(places_registry[0])
+    matches = [match_place_text_to_registry(archive_root, g['label'], registry=places_registry,
+                                            prepared=prepared)
                for g in place_text_groups]
     lines: list[str] = [f'- {line}' for line in _place_bulk_lines(matches)]
     for g, m in zip(place_text_groups, matches):
@@ -2778,12 +2786,16 @@ def run_report(
         duplicates = possible_duplicate_people(
             conn, ctx, set(load_not_same_person(archive_root)))
 
+        # Whether the photo catalog is current, asked once for the place
+        # candidates and the photo triage: finding out walks every photo.
+        photo_status = photoindex_status(archive_root, fha_config)[0]
         # One `places.run_candidates()` fetch, shared by §6b's own listing
         # and the oversight-threshold escalation below it never re-derives
         # (Codex review, PR #142 finding 2 - two independent fetches used to
         # run the whole GPS photo-cluster pass, and any stale-photo-index
         # warning, twice per report).
-        place_candidates, place_candidates_error = _fetch_place_candidates(archive_root, fha_config)
+        place_candidates, place_candidates_error = _fetch_place_candidates(
+            archive_root, fha_config, photo_status)
         # One `places/places.yaml` read, shared by every place-text cluster
         # line this report renders - §6b's own listing (every unlinked
         # cluster) and the escalation banner below it (the oversized ones) -
@@ -2794,6 +2806,7 @@ def run_report(
         # 2 - applied to the registry read this section also repeated once
         # per cluster).
         places_registry = read_places_registry(archive_root)
+        places_prepared = prepare_place_registry(places_registry[0])
 
         # One walk of the direct line, read by §3b and §7b.
         direct_line = _direct_line_positions(conn, fha_config)
@@ -2814,9 +2827,10 @@ def run_report(
             'records-to-get': _section_records_to_get(conn, archive_root),
             'questions-to-ask': _section_questions_to_ask(conn, archive_root),
             'photo-triage': _section_photo_triage(
-                archive_root, fha_config, photo_scan_error, photo_scan_notes),
+                archive_root, fha_config, photo_scan_error, photo_scan_notes, photo_status),
             'place-candidates': _section_place_candidates(
-                archive_root, place_candidates, place_candidates_error, places_registry),
+                archive_root, place_candidates, place_candidates_error, places_registry,
+                places_prepared),
             'event-candidates': _section_event_candidates(conn, archive_root),
             'hypotheses': _section_hypotheses(conn, archive_root, direct_line),
             'promotion-candidates': _section_promotion_candidates(
@@ -2834,7 +2848,8 @@ def run_report(
         # so it never again claims "no place registered" for one that does
         # (Codex review, PR #142 finding 1).
         place_escalation_matches = [
-            match_place_text_to_registry(archive_root, g['label'], registry=places_registry)
+            match_place_text_to_registry(archive_root, g['label'], registry=places_registry,
+                                         prepared=places_prepared)
             for g in place_escalations
         ]
         place_escalation_lines = [
