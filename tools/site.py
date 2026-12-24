@@ -11250,7 +11250,9 @@ class _SiteBuilder:
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
         # is one of a record that was set aside: those records, the photos
-        # they list, and the photos the records with pages here list.
+        # they list, the photos each MANIFEST.md keeps home (None when that
+        # list cannot be read), and the photos the records with pages here
+        # list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
@@ -11273,7 +11275,6 @@ class _SiteBuilder:
         # way, each read once per build (a quick build or the workbench makes
         # a new builder, so none of this outlives the index it was read from).
         self._survivors_cache: dict[str, str] | None = None
-        self._claim_source_cache: dict[str, str] | None = None
         self._source_file_rows_cache: list | None = None
         self._sources_by_lower_path: dict[str, list] | None = None
         self._photo_rows_by_source: dict[str, list] | None = None
@@ -11544,17 +11545,14 @@ class _SiteBuilder:
         # never lists, links or labels the living people it names.
         self._kept_home: set[str] = set()
         # The withheld claims that are a hidden person's own birth or
-        # baptism (`_hidden_birth_claims`): their record's date shows as a
-        # year, and no fact on it gives that day (SPEC §21).
-        self._hidden_births: set[str] = set()
+        # baptism (`_decide_privacy`), each with its record: the record's
+        # date shows as a year, and no fact on it gives that day (SPEC §21).
+        self._hidden_births: dict[str, str] = {}
         # Who a shared build withholds, as the `fha_person_redacted` filter
         # reads it, and the claims whose dates `_year_only_facts` cut: kept
         # for `fha site --both`, which watches both (`_watch_both_sites`).
         self._redacted_ids: set[str] = set()
         self._cut_claim_ids: set[str] = set()
-        # Who else each record names, outside `people:` and its claims'
-        # `persons:` (`_source_extra_named_pids`).
-        self._source_extra_named: dict[str, set[str]] = {}
         self.restricted_claims: set[str] = set()         # claim ids withheld
         # A family recording plays on the shared site only when SPEC §19
         # allows it: sid -> {'speakers': [pid], 'recording_ok': bool,
@@ -11923,35 +11921,18 @@ class _SiteBuilder:
             restricted_ids = set(self.restricted_persons) | {
                 pid for pid, row in self.person_meta.items()
                 if any(r['id'] in self.restricted_persons for r in self._merge_chain(row))}
-            people: dict[str, list] = {}
-            for row in self.conn.execute(
-                    'SELECT claim_id, person_id, role FROM claim_persons '
-                    'ORDER BY claim_id, position'):
-                people.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
             # A person `roles:` names whom `persons:` leaves out (lint's W133)
             # is still named by the claim, so the verdict counts them too.
-            for cid_, pid_, role_ in self._claim_role_people():
-                people.setdefault(cid_, []).append((pid_, role_))
-
-            # Everyone a record names, in its `people:`, in a claim, or
-            # elsewhere (`_source_extra_named_pids`). One that names a
-            # restricted person (deceased but carrying `restricted:
-            # by-request`), or a merged duplicate of one, is hard-restricted.
-            # The person's page is suppressed by _person_is_redacted; the
-            # source's facts must follow suit so they don't leak through a
-            # relative's timeline.
-            self._source_extra_named = self._source_extra_named_pids()
-            claim_source = self._claim_sources()
-            for sid_, pids_ in itertools.chain(
-                    self._source_extra_named.items(),
-                    ((r[0], (r[1],)) for r in self.conn.execute(
-                        'SELECT source_id, person_id FROM source_people')),
-                    ((claim_source[cid_], [pid_ for pid_, _role in rows])
-                     for cid_, rows in people.items() if cid_ in claim_source)):
-                if not restricted_ids.isdisjoint(pids_):
-                    self.restricted_person_sources.add(sid_)
-                if not (restricted_ids.isdisjoint(pids_) and redacted_ids.isdisjoint(pids_)):
-                    source_living.add(sid_)
+            people: dict[str, list] = {}
+            for cid, pid, role in itertools.chain(self.conn.execute(
+                    'SELECT claim_id, person_id, role FROM claim_persons ORDER BY claim_id, position'),
+                    self._claim_role_people()):
+                people.setdefault(cid, []).append((pid, role))
+            # Everyone each record names, in its `people:`, in a claim, or
+            # elsewhere (`_source_extra_named_pids`).
+            named = self._source_extra_named_pids()
+            for sid, pid in self.conn.execute('SELECT source_id, person_id FROM source_people'):
+                named.setdefault(sid, set()).add(pid)
 
             # A child's birth stays on the shared site when her godmother is
             # still alive, and a census stays on a dead father's page when
@@ -11961,53 +11942,58 @@ class _SiteBuilder:
             # (`_lib.claim_people_verdict`, SPEC §21) and handed to SQL as
             # `fha_claim_withheld(id)` for the claim filters
             # (`_NO_REDACTED_PERSON_SQL`).
-            types = dict(self.conn.execute('SELECT id, type FROM claims').fetchall())
-            negated = {r[0] for r in self.conn.execute(
-                'SELECT id FROM claims WHERE COALESCE(negated, 0) = 1')}
-            accepted = dict(self.conn.execute(
-                "SELECT id, source_id FROM claims WHERE status = 'accepted'").fetchall())
             told: dict[str, list[str]] = {}
-            for cid, rows in people.items():
+            for cid, sid, ctype, accepted, negated in self.conn.execute(
+                    "SELECT id, source_id, type, status = 'accepted', negated FROM claims"):
+                pairs = claim_role_pairs(people.get(cid, ()))
+                named.setdefault(sid, set()).update(pid for pid, _role in pairs)
                 verdict = claim_people_verdict(
-                    types.get(cid), claim_role_pairs(rows), withheld=redacted_ids.__contains__,
-                    restricted=restricted_ids.__contains__, negated=cid in negated)
+                    ctype, pairs, withheld=redacted_ids.__contains__,
+                    restricted=restricted_ids.__contains__, negated=bool(negated))
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
-                if (accepted.get(cid) in source_living
-                        and normalize_id(str(cid)) not in self.restricted_claims):
-                    told.setdefault(accepted[cid], []).append(verdict)
-            self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
+                # Who a birth is about is the privacy reading: the `child`,
+                # and, failing closed, anyone it names with no role, so an
+                # older birth naming the baby and her father with no `roles:`
+                # still counts.
+                if (verdict == CLAIM_WITHHELD and str(ctype or '').lower() in ('birth', 'baptism')
+                        and not redacted_ids.isdisjoint(claim_subjects(ctype, pairs))):
+                    self._hidden_births[cid] = sid
+                if pairs and accepted and normalize_id(str(cid)) not in self.restricted_claims:
+                    told.setdefault(sid, []).append(verdict)
 
-            # The source of a kept claim gets its page and its citation, like
-            # any other (`_lib.record_keeps_its_page`). The page may show the
-            # record's own text and scan, which can print the living people's
-            # names, but never lists, links or labels them
-            # (`build_source_page` names only the people `_shown_claim_people`
-            # allows). The photo catalog's living-tag check cannot stand guard
-            # over a photograph, since it fails open when there is no catalog.
-            for sid_, verdicts in told.items():
-                if sid_ not in self.restricted_person_sources and record_keeps_its_page(
-                        self.source_meta.get(sid_, {}).get('source_type'), verdicts,
-                        lambda: creative_work_is_picture(self._creative_work_form(sid_), [
+            # A record that names a restricted person (deceased but carrying
+            # `restricted: by-request`), or a merged duplicate of one, is
+            # hard-restricted: the person's page is suppressed by
+            # _person_is_redacted, and the record's facts must follow suit so
+            # they don't leak through a relative's timeline. The record of a
+            # kept claim gets its page and its citation, like any other
+            # (`_lib.record_keeps_its_page`). The page may show the record's
+            # own text and scan, which can print the living people's names,
+            # but never lists, links or labels them (`build_source_page`
+            # names only the people `_shown_claim_people` allows). The photo
+            # catalog's living-tag check cannot stand guard over a
+            # photograph, since it fails open when there is no catalog.
+            for sid, pids in named.items():
+                if not restricted_ids.isdisjoint(pids):
+                    self.restricted_person_sources.add(sid)
+                elif not redacted_ids.isdisjoint(pids):
+                    keeps = record_keeps_its_page(
+                        self.source_meta.get(sid, {}).get('source_type'), told.get(sid, ()),
+                        lambda: creative_work_is_picture(self._creative_work_form(sid), [
                             r[0] for r in self.conn.execute(
-                                'SELECT path FROM source_files WHERE source_id = ?', (sid_,))])):
-                    self._sources_naming_living.add(sid_)
-                    source_living.discard(sid_)
+                                'SELECT path FROM source_files WHERE source_id = ?', (sid,))]))
+                    (self._sources_naming_living if keeps else source_living).add(sid)
         verdicts = self._claim_verdicts
         self.conn.create_function('fha_claim_withheld', 1,
                                   lambda cid: verdicts.get(cid) == CLAIM_WITHHELD,
                                   deterministic=True)
 
-        for sid, row in self.source_meta.items():
-            if self.linked or not self._source_is_redacted(row):
-                # Standalone: also exclude sources naming a living person,
-                # unless they carry a record kept above.
-                if not self.linked and sid in source_living:
-                    continue
+        for sid in self.source_meta:
+            if self.linked or not (self._source_hard_restricted(sid) or sid in source_living):
                 self.source_pages.add(sid)
         if not self.linked:
-            self._kept_home = {sid for sid in self._sources_naming_living
-                               if sid in self.source_pages}
+            self._kept_home = self._sources_naming_living & self.source_pages
             self._year_only_kept_dates()
             self._warn_held_photos()
 
@@ -12029,14 +12015,6 @@ class _SiteBuilder:
             self._survivors_cache = index_merge_survivors(self.conn)
         return self._survivors_cache
 
-    def _claim_sources(self) -> dict[str, str]:
-        """{claim id: source id} for every claim that has a source, read once
-        per build (`prepare` asks three times)."""
-        if self._claim_source_cache is None:
-            self._claim_source_cache = dict(self.conn.execute(
-                'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL').fetchall())
-        return self._claim_source_cache
-
     def _source_file_rows(self) -> list:
         """(source id, path) of every file a source lists, in the index's
         order, read once per build."""
@@ -12047,22 +12025,16 @@ class _SiteBuilder:
 
     def _source_extra_named_pids(self) -> dict[str, set[str]]:
         """{source id: person ids} for the people a record names outside
-        `people:` and its claims' `persons:`: a claim's `roles:` alone, the
-        `speakers:` of its recordings, and the face tags on its pictures in
-        the photo catalog (SPEC §21: a record naming a living person anywhere
-        names them). Merges followed to the survivor's id too."""
+        `people:` and its claims: the `speakers:` of its recordings, and the
+        face tags on its pictures in the photo catalog (SPEC §21: a record
+        naming a living person anywhere names them)."""
         out: dict[str, set[str]] = {}
 
         def add(sid: str, pid) -> None:
             pid = normalize_id(str(pid or ''))
             if pid and sid in self.source_meta:
-                out.setdefault(sid, set()).update({pid, self._merge_survivor(pid)}
-                                                  if pid in self.person_meta else {pid})
+                out.setdefault(sid, set()).add(pid)
 
-        claim_source = self._claim_sources()
-        for cid, pid, _role in self._claim_role_people():
-            if cid in claim_source:
-                add(claim_source[cid], pid)
         for sid in self._recording_source_ids():
             rec = self._recording_record(sid)
             if rec is not None:
@@ -12107,22 +12079,6 @@ class _SiteBuilder:
                     rec = None
             cache[sid] = rec
         return cache[sid]
-
-    def _hidden_birth_claims(self, people: dict, types: dict, hidden: set[str]) -> set[str]:
-        """The withheld claims that are a living, unknown or restricted
-        person's own birth or baptism, SPEC §21's list. Who a birth is about
-        is the privacy reading (`_lib.claim_subjects`): the `child`, and,
-        failing closed, anyone it names with no role, so an older birth
-        naming the baby and her father with no `roles:` still counts."""
-        out: set[str] = set()
-        for cid, rows in people.items():
-            if (str(types.get(cid) or '').lower() not in ('birth', 'baptism')
-                    or self._claim_verdicts.get(cid) != CLAIM_WITHHELD):
-                continue
-            if any(pid in hidden for pid in claim_subjects(types.get(cid),
-                                                           claim_role_pairs(rows))):
-                out.add(cid)
-        return out
 
     def _own_dated_vital(self, cid: str, ctype) -> bool:
         """Is this a vital claim that says whose own day it is, so it keeps
@@ -12218,9 +12174,7 @@ class _SiteBuilder:
         (SPEC §21). Its sort key starts the year, so its place among the
         year's records says nothing of the day. Its own words and scan are
         the record's, not the site's, and show as written."""
-        sids = {sid for cid, sid in self._claim_sources().items()
-                if cid in self._hidden_births}
-        for sid in sorted(sids & self.source_pages):
+        for sid in sorted(self.source_pages.intersection(self._hidden_births.values())):
             row = self.source_meta[sid]
             if not row['date_edtf'] and not row['date_min']:
                 continue
