@@ -330,6 +330,7 @@ from _lib import (
     write_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import ask_helper_to_step_aside  # before a write in the catalog without that lock
 
 configure_utf8_stdout()
 
@@ -4013,6 +4014,7 @@ def apply_tag_person(
 
     tagged: list[str] = []
     failed: list[tuple[str, str]] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -4252,6 +4254,7 @@ def apply_untag_person(
     untagged: list[str] = []
     failed: list[tuple[str, str]] = []
     still: list[str] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -4670,6 +4673,7 @@ def run_set_summary(
 
     written: list[str] = []
     preserved_human: list[str] = []
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
@@ -6541,6 +6545,7 @@ def apply_publish(
     written: list[str] = []
     failed: list[tuple[str, str]] = []
     abs_by_path: dict[str, Path] = {}
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
     try:
         try:
