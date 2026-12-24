@@ -470,7 +470,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "a0fce2732a79caa34d1f957c96bea8b79167ca9ee3e50775533575214baf76fd",
+      "sha256": "02d8c7d3baab4e818b56cce323848fa3bde74e0e0460efdbdd876206ad28cff3",
       "spec_version": "2.96",
       "src": "browser-companion/manifest.json"
     },

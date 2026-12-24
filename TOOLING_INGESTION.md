@@ -302,7 +302,7 @@ One gesture opens a side panel over the record page; nothing is written yet. The
 
 ### 5.4 Permissions
 
-The companion's own [`manifest.json`](browser-companion/manifest.json) is the reference. It asks for `activeTab` and `scripting` (read the page when the human invokes the panel), `downloads` (write the bundle), `storage` (preferences), `sidePanel` (the panel itself), the optional `nativeMessaging` (only when the human turns on §5.7), and `<all_urls>` host access (re-reading a page after the tab navigates, reading the tab's address for the staleness warning, and the site readers' requests to the record's own site).
+The companion's own [`manifest.json`](browser-companion/manifest.json) is the reference. It asks for `activeTab` and `scripting` (read the page when the human invokes the panel), `downloads` (write the bundle), `storage` (preferences and the batch queues), `unlimitedStorage` (a queue of some ten thousand records passes Chrome's 10 MB default), `sidePanel` (the panel itself), the optional `nativeMessaging` (only when the human turns on §5.7), and `<all_urls>` host access (re-reading a page after the tab navigates, reading the tab's address for the staleness warning, and the site readers' requests to the record's own site).
 
 ### 5.5 Pre-fill and site readers
 
