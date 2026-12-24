@@ -68,6 +68,11 @@ class BatchBase(Base):
         self.assertIsNone(process._RUN)
         return int(rc), out.getvalue(), err.getvalue()
 
+    @property
+    def root(self):
+        """How each command that is printed ends, as he types a `--root` here."""
+        return f' --root {_lib.shell_quote(str(self.archive))}`'
+
     def tree(self):
         return sorted(p.relative_to(self.archive).as_posix() for p in self.archive.rglob('*')
                       if p.is_file() and '.cache' not in p.parts)
@@ -208,7 +213,7 @@ class OnePreviewOneYes(BatchBase):
         self.file('inbox/elm.txt', b'ash')                  # the same file twice
         _rc, out, _err = self.run_cli('inbox/*')
         for command in ('process inbox/farm.png --type photo --dest', f'process {QUOTE}inbox/loose/*{QUOTE}',
-                        'process inbox/elm.txt', 'photoindex`'):
+                        'process inbox/elm.txt', 'photoindex' + self.root):
             self.assertIn(f'`{FHA} {command}', out)
         self.assertNotIn('`fha ', out)
 
@@ -550,13 +555,13 @@ class Doubles(BatchBase):
         self.file('inbox/again.txt', b'the lodge letter')
         said = self.advice('inbox/farm.png')
         self.assertIn('which you already have. The copy you have has no source yet', said)
-        self.assertIn(f'`{FHA} process photos/1880/farm.png`', said)
+        self.assertIn(f'`{FHA} process photos/1880/farm.png' + self.root, said)
         self.assertNotIn('process inbox', said)
-        self.assertIn(f'`{FHA} process documents/letter/lodge.txt`', self.advice('inbox/again.txt'))
+        self.assertIn(f'`{FHA} process documents/letter/lodge.txt' + self.root, self.advice('inbox/again.txt'))
         rc, _out, err = self.run_cli('photos/1880/farm.png')
         self.assertEqual((rc, self.record()['meta']['files'][0]['file']), (EXIT_CLEAN, 'photos/1880/farm.png'), err)
         # Now that it has one, the only other way is a second source.
-        self.assertIn(f'`{FHA} process inbox/farm.png`', self.advice('inbox/farm.png'))
+        self.assertIn(f'`{FHA} process inbox/farm.png' + self.root, self.advice('inbox/farm.png'))
 
     def test_the_copies_he_has_are_read_together(self):
         for n in range(1, 4):
@@ -567,7 +572,7 @@ class Doubles(BatchBase):
         self.assertEqual([len(read) for read in self.reads], [3, 3])
         with mock.patch.object(process, '_read_many_keywords', side_effect=process.ExiftoolUnavailableError('gone')), \
                 mock.patch.object(process, '_run_exiftool_read_keywords', REAL_READER):
-            self.assertIn(f'`{FHA} process inbox/farm1.png`', self.advice('inbox/farm1.png'))
+            self.assertIn(f'`{FHA} process inbox/farm1.png' + self.root, self.advice('inbox/farm1.png'))
 
     def test_a_double_with_notes_of_its_own_says_so(self):
         self.file('documents/letter/lodge.txt', b'the lodge letter')
@@ -665,12 +670,12 @@ class Doubles(BatchBase):
                         f'{QUOTE}inbox/loose/*{QUOTE} --date 1901',
                         f'{QUOTE}inbox/mixed/*{QUOTE} --date 1901 --dest Trip --variants one',
                         'inbox/b/farm.png inbox/b/farm-back.png --type photo --date 1901 --dest b --variants one'):
-            self.assertIn(f'`{FHA} process {command}`', out)
+            self.assertIn(f'`{FHA} process {command}' + self.root, out)
         for name in ('a/will.txt', 'b/will.txt'):
             self.file(f'inbox/{name}', b'the will')
         _rc, out, _err = self.run_cli('inbox/a/will.txt', 'inbox/b/will.txt', '--type', 'other', '--date', '1901',
                                       '--variants', 'one', '--dry-run')
-        self.assertIn(f'`{FHA} process inbox/b/will.txt --type other --date 1901`', out)
+        self.assertIn(f'`{FHA} process inbox/b/will.txt --type other --date 1901' + self.root, out)
 
     def test_two_letters_of_one_name_are_both_filed(self):
         self.file('inbox/a/page.txt', b'one')
@@ -727,7 +732,7 @@ class FiledWhereTheyAre(BatchBase):
             self.catalog('photos/Trip/lake.png', 'photos/Trip/farm.png')
             rc, out, err = self.run_cli('inbox/*', 'photos/Trip/*', 'documents/letter/lodge.txt')
             self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 7), out + err)
-            left = out.split('Left where it is')[1].split('Worth knowing')[0]
+            left = out.split('Left where it is')[1].split('Worth knowing')[0].replace(self.root, '`')
             tree = [re.sub(r's-[0-9a-z]{10}', 's-', p.relative_to(self.archive).as_posix())
                     for name in ('photos', 'documents', 'inbox', 'sources')
                     for p in (self.archive / name).rglob('*') if p.is_file()]
@@ -826,7 +831,7 @@ class FoldersThatJoinOneSource(BatchBase):
         rc, out, _err = self.run_cli('inbox/*')
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
         self.assertIn('File its photos into another folder of your photo library: '
-                      f'`{FHA} process {_lib.shell_quote("inbox/reunion 2")} --dest 1880s`', out)
+                      f'`{FHA} process {_lib.shell_quote("inbox/reunion 2")} --dest 1880s' + self.root, out)
         self.assertEqual(self.run_cli('inbox/reunion 2', '--dest', '1880s')[0], EXIT_CLEAN)
         self.assertEqual((self.archive / 'photos/1880s/table.png').read_bytes(), _png(2))
 

@@ -415,8 +415,8 @@ class NotFiledAgain(LostBase):
         self.photo('inbox/deed/one.pdf', OTHER)
         self.photo('inbox/barn.jpg', data=b'barn'), self.file(f'inbox/mill_{OTHER}.pdf', b'mill')
         said = self.refused('photos/Trip/*', 'documents/land-record/*', 'inbox/*', '--yes')
-        self.assertEqual(sorted(self.commands(said)), sorted([
-            [FARM], [DEED, '--type', 'land-record'], ['inbox/deed'], ['inbox/barn.jpg'], [f'inbox/mill_{OTHER}.pdf']]))
+        self.assertEqual(sorted(self.commands(said)), sorted([*words, '--root', str(self.archive)] for words in (
+            [FARM], [DEED, '--type', 'land-record'], ['inbox/deed'], ['inbox/barn.jpg'], [f'inbox/mill_{OTHER}.pdf'])))
         self.assertEqual(said.count('no source has that id'), 5)
 
     def test_a_folder_with_the_ids_of_two(self) -> None:
