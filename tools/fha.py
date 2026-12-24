@@ -33,7 +33,7 @@ COMMANDS = (
     'gedcom', 'wikitree', 'process', 'capture', 'convert-mining', 'claim', 'confirm',
     'person', 'source', 'event', 'story', 'site', 'serve', 'install', 'update-tools',
     'working-copy',
-    'normalize-links', 'backup', 'reconcile', 'media', 'reorganize', 'set-aside',
+    'normalize-links', 'backup', 'reconcile', 'media', 'reorganize', 'set-aside', 'helper',
 )
 
 # Each tool module and the command name(s) its register() adds, in the order
@@ -78,6 +78,7 @@ TOOL_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('working_copy', ('working-copy',)),
     ('normalize_links', ('normalize-links',)),
     ('backup', ('backup',)),
+    ('helper', ('helper',)),
     ('reconcile', ('reconcile',)),
     ('media', ('media',)),
     ('reorganize', ('reorganize',)),

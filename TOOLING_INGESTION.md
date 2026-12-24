@@ -8,7 +8,7 @@ This document defines one thing first and everything else after it: **what a sou
 
 It is one of three sibling design docs: [`TOOLING.md`](TOOLING.md) (core tools), **this doc** (ingestion) and [`TOOLING_INTERFACE.md`](TOOLING_INTERFACE.md) (workbench + skills). The build order for all three is TOOLING.md §15. How the browser companion reads particular sites is in [`browser-companion/README.md`](browser-companion/README.md); the companion does not need to be rebuildable from this document, only to produce the shape it defines.
 
-TOOLING.md's operating rule applies here too: **tools have no daemons, watchers, or schedulers.** Freshness is refresh-on-use. Capture stages material; nothing sweeps it automatically; a human (or a workbench skill) runs the next step.
+TOOLING.md's operating rule applies here too: **nothing has to run in the background.** Freshness is refresh-on-use. Capture stages material; nothing sweeps it automatically, and the optional helper (TOOLING §13g) never touches the staging folder or the inbox; a human (or a workbench skill) runs the next step.
 
 Intake is everything before `fha process`: getting material into the inbox as a source stub, the first step of SPEC §4's path from file to fact. A source passes through three states:
 
