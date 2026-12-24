@@ -38,7 +38,7 @@ Move a file up a level only when you have a reason to. The tools don't remind yo
 
 ### I have thousands of downloads waiting. How do I bring them in?
 
-In batches. `fha capture --ingest` takes a few hundred captures in one go, and it stays as quick when your archive has grown large. Then file them, up to about 100 in one command (`fha process "inbox/*"`). You read one list and say yes once, and a longer list is one nobody reads to the end.
+In batches. `fha capture --ingest` takes a few hundred captures in one go, and it stays as quick when your archive has grown large. Then file them, up to about 100 in one command. `fha process "inbox/*"` takes everything in the inbox, and `fha process "inbox/a*"` only what begins with an a. You read one list and say yes once, and a longer list is one nobody reads to the end.
 
 There is no need to run `fha index` in between. Each of those commands brings the search index up to date itself when it ends. After a batch, save the archive in Git, so that you have one point to go back to, and let the whole check (`fha lint`) run in the evening.
 
