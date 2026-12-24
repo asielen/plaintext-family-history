@@ -55,6 +55,7 @@ import os
 import re
 import shlex
 import sqlite3
+import stat
 import sys
 import tempfile
 import time
@@ -92,6 +93,7 @@ from _lib import (
     EXIT_WARNINGS,
     ID_RE,
     INDEX_SCHEMA_VERSION,
+    PICTURE_SUFFIXES,
     person_public_variants,
     TEXT_COMPANION_ROLES,
     TRANSCRIPT_TEXT_SUFFIXES,
@@ -127,6 +129,8 @@ from _lib import (
     relationship_claim_parties,
     role_meaning,
     parse_filename,
+    kept_fingerprint,
+    fingerprint_of_today,
     place_marker_text,
     place_kind_text,
     person_file_kind,
@@ -210,6 +214,8 @@ configure_utf8_stdout()
 #                              superseded_by:/hypothesis:) → normalized id | None
 #                              (composes _lib.optional_scalar + normalize_id)
 #    _merge_survivors        - persons table → {merged P-id: survivor} (SPEC §9)
+#    _FiledFiles             - size, time and picture fingerprint kept of a filed file
+#    fill_fingerprints       - reads the pictures that have none yet, a minute at a time
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
@@ -367,7 +373,11 @@ CREATE TABLE IF NOT EXISTS source_files(
                           -- the `files:` entry carries no `date:` of its own
   exists_on_disk INTEGER,
   in_inventory INTEGER,
-  is_primary INTEGER DEFAULT 0  -- 1 on the source's main file (SPEC §14)
+  is_primary INTEGER DEFAULT 0,  -- 1 on the source's main file (SPEC §14)
+  size INTEGER,          -- the file as it was when its record was read, for
+  mtime_ns INTEGER,      -- `_lib.HeldFiles`; NULL when it was not there
+  fingerprint TEXT       -- `_lib.picture_fingerprint` of a picture; '' when it
+                          -- has none, NULL while nobody has read it (`_FiledFiles`)
 );
 
 -- claims: extracted assertions from sources, with date/place/search fields.
@@ -1690,6 +1700,111 @@ def _merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     return index_merge_survivors(conn)
 
 
+# The pictures one quick update reads for their fingerprint. A batch filed or a
+# record saved is far below it; a thousand records copied in at once are not
+# read here, but later (`fill_fingerprints`).
+_PICTURES_PER_UPDATE = 200
+# How long a full `fha index`, or the nightly one, goes on reading pictures
+# that have no fingerprint yet, once the index is done.
+_FILL_SECONDS = 60.0
+
+
+class _FiledFiles:
+    """The size, time and picture fingerprint the index keeps of a filed file.
+
+    `_lib.HeldFiles` picks by them where to look for a copy. A fingerprint
+    means reading the whole picture, so it is taken over from the row the index
+    had for that source's file while size and time are the same, whatever the
+    file is called now. A quick update reads the pictures that are new or
+    changed (`read`: how many at most). A full rebuild reads none: with no
+    index to take from, it would open every picture there is."""
+
+    def __init__(self, conn: sqlite3.Connection | None = None, sids=None, *, read: int = 0) -> None:
+        self._read = read
+        self._had: dict[tuple, str | None] = {}
+        if conn is None:
+            return
+        columns = 'SELECT source_id, size, mtime_ns, fingerprint FROM source_files'
+        rows = conn.execute(columns) if sids is None else _in_chunks(
+            conn, columns + ' WHERE source_id IN ({})', set(sids))
+        for sid, size, mtime_ns, fingerprint in rows:
+            fingerprint = fingerprint_of_today(fingerprint)
+            if fingerprint is not None or (sid, size, mtime_ns) not in self._had:
+                self._had[sid, size, mtime_ns] = fingerprint
+
+    @classmethod
+    def of_index(cls, db_path: Path) -> _FiledFiles:
+        """Everything the index at `db_path` keeps; nothing when it cannot be read or is older."""
+        if db_path.is_file():
+            try:
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    return cls(conn)
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                pass
+        return cls()
+
+    def facts(self, sid: str, path: Path, seen: os.stat_result | None) -> tuple:
+        """(size, mtime_ns, fingerprint) for the file's row."""
+        if seen is None or not stat.S_ISREG(seen.st_mode):
+            return None, None, None
+        key = sid, seen.st_size, seen.st_mtime_ns
+        fingerprint = self._had.get(key)
+        if key not in self._had and self._read and path.suffix.lower() in PICTURE_SUFFIXES:
+            self._read -= 1
+            fingerprint = kept_fingerprint(path)
+        return seen.st_size, seen.st_mtime_ns, fingerprint
+
+
+def fill_fingerprints(archive_root: Path, fha_config: dict) -> int:
+    """Read filed pictures that have no fingerprint in the index yet, for
+    `_FILL_SECONDS` at most, and return how many. What is left waits for the
+    next run; meanwhile `_lib.HeldFiles` reads such a picture when its size
+    fits. Run after the index is done, never inside a build or an update. What
+    was read is saved every few seconds, so stopping it loses next to nothing,
+    and no other command waits on the index meanwhile."""
+    until = time.monotonic() + _FILL_SECONDS
+    done = 0
+    try:
+        conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
+        try:
+            rows = [row for row in conn.execute(
+                'SELECT rowid, path, size, mtime_ns FROM source_files '
+                'WHERE fingerprint IS NULL AND size IS NOT NULL ORDER BY path')
+                if os.path.splitext(row[1])[1].lower() in PICTURE_SUFFIXES]
+            read: list[tuple] = []
+
+            def save() -> None:
+                with conn:
+                    conn.executemany('UPDATE source_files SET fingerprint = ? WHERE rowid = ? AND path = ? '
+                                     'AND size = ? AND mtime_ns = ?', read)
+                read.clear()
+
+            save_at = time.monotonic() + 5
+            for rowid, alias, size, mtime_ns in rows:
+                if time.monotonic() > until:
+                    break
+                path = resolve_path(alias, fha_config, archive_root)
+                if _stat_key(path) != [mtime_ns, size]:
+                    continue            # not the file the index saw: the next update's to read
+                fingerprint = kept_fingerprint(path)
+                if fingerprint is None:
+                    continue
+                read.append((fingerprint, rowid, alias, size, mtime_ns))
+                done += 1
+                if time.monotonic() > save_at:
+                    save()
+                    save_at = time.monotonic() + 5
+            save()
+        finally:
+            conn.close()
+    except (sqlite3.Error, KeyboardInterrupt):
+        pass        # the index itself is done, and works without these
+    return done
+
+
 def _index_source(
     conn: sqlite3.Connection,
     path: Path,
@@ -1705,10 +1820,12 @@ def _index_source(
     rec_stat: tuple[int, int] | None = None,
     texts: dict[Path, str] | None = None,
     taken: list[tuple[int, str]] | None = None,
+    filed: _FiledFiles | None = None,
 ) -> None:
     """Index one source markdown file.
 
-    `taken` is a quick update's: see `_note_if_taken`.
+    `taken` is a quick update's: see `_note_if_taken`. `filed` has what the
+    index kept of the source's files until now.
 
     `texts`, when given, keeps the file's text for the full build's citation
     scan (`_index_citations`), so it is not opened a second time.
@@ -1936,15 +2053,21 @@ def _index_source(
         resolved = resolve_path(file_path, fha_config, archive_root)
         # In working-copy mode assets are assumed present on the main machine;
         # store NULL rather than 0 so callers know "unknown" vs "absent".
-        exists = None if is_working_copy(archive_root) else (1 if resolved.exists() else 0)
+        try:
+            seen = None if is_working_copy(archive_root) else os.stat(resolved)
+            exists = None if seen is None else 1
+        except (OSError, ValueError):
+            seen, exists = None, 0
 
         conn.execute(
             '''INSERT INTO source_files
                (source_id, path, role, copy, derived, original_filename,
-                date_edtf, exists_on_disk, in_inventory, is_primary)
-               VALUES (?,?,?,?,?,?,?,?,1,?)''',
+                date_edtf, exists_on_disk, in_inventory, is_primary,
+                size, mtime_ns, fingerprint)
+               VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)''',
             (sid, file_path, role, copy_letter, derived, orig_name,
-             file_date_edtf, exists, is_main),
+             file_date_edtf, exists, is_main,
+             *(filed or _FiledFiles()).facts(sid, resolved, seen)),
         )
 
         # Text companion (role: transcript / transcription / extracted-text):
@@ -2995,6 +3118,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
+    filed = _FiledFiles.of_index(db_path)      # before the tables are emptied
     conn = _get_db(cache_dir, start_over=True)
     try:
         with conn:
@@ -3050,7 +3174,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
                                   survivors=survivors, text_stats=text_stats,
-                                  on_text_warning=text_warning, texts=record_texts)
+                                  on_text_warning=text_warning, texts=record_texts,
+                                  filed=filed)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -3373,6 +3498,7 @@ def upsert_source(
                 conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
                              (source_path,))
             conn.execute('DELETE FROM sources WHERE id=?', (sid,))
+            filed = _FiledFiles(conn, [sid], read=_PICTURES_PER_UPDATE)
             conn.execute('DELETE FROM source_files WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_people WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_places WHERE source_id=?', (sid,))
@@ -3407,7 +3533,7 @@ def upsert_source(
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
                           recorder, rec=rec, rec_stat=rec_stat,
-                          survivors=_merge_survivors(conn),
+                          survivors=_merge_survivors(conn), filed=filed,
                           # A transcript warning is one string, not a parse
                           # error's four arguments: it only marks the index.
                           on_text_warning=lambda _warning: warned.append(True))
@@ -3923,15 +4049,16 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
     changed_sids: set[str] = set()
     try:
         source_paths = dict(conn.execute('SELECT id, path FROM sources'))
-        for sid, file_path, role, on_disk in conn.execute(
-                'SELECT source_id, path, role, exists_on_disk FROM source_files'):
+        for sid, file_path, role, on_disk, size, mtime_ns in conn.execute(
+                'SELECT source_id, path, role, exists_on_disk, size, mtime_ns FROM source_files'):
             if _is_text_companion(file_path, role):
                 key = f'{sid}\n{file_path}'
                 texts_now[key] = files.stat_key(file_path)
                 if key not in texts or texts[key] != texts_now[key]:
                     changed_sids.add(sid)
             if (check_disk and sid not in changed_sids
-                    and (1 if files.exists(file_path) else 0) != on_disk):
+                    and ((1 if files.exists(file_path) else 0) != on_disk
+                         or (size is not None and files.stat_key(file_path) != [mtime_ns, size]))):
                 changed_sids.add(sid)
     except sqlite3.Error:
         return None
@@ -4988,8 +5115,9 @@ def _apply_targeted(
         manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
     kin_people = _kin_people(conn, by_kind['source'] + referrers)
-    names_before.update(_names_of(
-        conn, _record_ids(conn, 'sources', by_kind['source'] + referrers)))
+    source_ids = _record_ids(conn, 'sources', by_kind['source'] + referrers)
+    names_before.update(_names_of(conn, source_ids))
+    filed = _FiledFiles(conn, source_ids, read=_PICTURES_PER_UPDATE)
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
@@ -5002,7 +5130,7 @@ def _apply_targeted(
         _index_source(conn, path, root, fha_config, links, on_parse_error,
                       on_decode_error, survivors=new_survivors,
                       text_stats=text_stats, on_text_warning=text_warning_for(rel),
-                      taken=taken)
+                      taken=taken, filed=filed)
         if taken:
             raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
     kin_people |= _kin_people(conn, by_kind['source'] + referrers)
@@ -5593,8 +5721,13 @@ def _run_index(args: argparse.Namespace) -> int:
             what = ('the list of what was waiting was damaged' if damaged else
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
+            fill_fingerprints(archive_root, fha_config)
             return result.exit_code
         args.changed = True
+        code = _run_targeted(args, archive_root, fha_config)
+        if not getattr(args, 'dry_run', False):
+            fill_fingerprints(archive_root, fha_config)
+        return code
     if (getattr(args, 'ids', None) or getattr(args, 'changed', False)
             or (getattr(args, 'source', None) and getattr(args, 'dry_run', False))):
         return _run_targeted(args, archive_root, fha_config)
@@ -5666,7 +5799,8 @@ def _run_index(args: argparse.Namespace) -> int:
         for m in result.messages:
             print(f'WARNING: {m.text}', file=sys.stderr)
         if not getattr(args, 'verbose', False):
-            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}')
+            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}', flush=True)
+        fill_fingerprints(archive_root, fha_config)
         return result.exit_code
 
     return EXIT_CLEAN

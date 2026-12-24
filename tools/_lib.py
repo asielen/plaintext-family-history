@@ -4652,7 +4652,9 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 27: names_in_sources and names_in_links, the names and ids each file uses, so
 # a renamed person is found in the files that name them without opening every
 # file. A v26 index has neither, and an empty list would read as "nobody uses
-# this name"; bump to force the rebuild that fills them.
+# this name"; bump to force the rebuild that fills them. Also source_files.size,
+# mtime_ns and fingerprint, so a batch of new files is compared with the filed
+# ones without opening every source's folder (`HeldFiles`).
 INDEX_SCHEMA_VERSION = 27
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
@@ -40471,6 +40473,25 @@ def picture_fingerprint(path: Path) -> str | None:
     else:
         return None
     return f'{scheme}:{digest}' if digest else None
+
+
+def kept_fingerprint(path: Path) -> str | None:
+    """`picture_fingerprint` as the index keeps it (`source_files.fingerprint`):
+    '' for a file that has none, None for one that cannot be read now."""
+    fingerprint = picture_fingerprint(path)
+    if fingerprint is None:
+        try:
+            with open(path, 'rb') as fh:
+                fh.read(1)
+        except OSError:
+            return None
+    return fingerprint or ''
+
+
+def fingerprint_of_today(kept: str | None) -> str | None:
+    """A kept fingerprint, or None when an older rule made it, which reads as
+    not known yet."""
+    return kept if not kept or kept.split(':')[0] in (JPEG_PICTURE_SCHEME, PNG_PICTURE_SCHEME) else None
 
 
 def picture_data_hash(path: Path) -> str | None:

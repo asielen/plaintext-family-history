@@ -106,9 +106,15 @@ Rebuilds `.cache/index.sqlite` from the tree: the query surface for every tool a
 2. Insert in one transaction, building `aliases` from every `aliases:` plus person/place names and variants.
 3. Scan prose for `TOKEN_RE` → `citations`, storing the resolved canonical ID (`_lib.citation_rows`, shared by the full build, `--source` and the place page re-read). A generated place note is not scanned. On a place page only the owner's lines are (`_lib.place_page_prose_lines`: the four GENERATED regions, the three list headings, the purpose block and the `*(none yet)*` of an empty section are blanked, line numbers kept), so the `[[s-…]]` in its lists never read as his citations.
 4. Resolve frontmatter links (`people:`, `places:`, note `persons:`/`sources:`) → `source_people`, `source_places`. A source gets a `c-…` alias only when a `[[c-…]]` citation exists. A source's `named_as:` entries (SPEC §14, read by `_lib.source_named_as`) → `source_named_as`, each person resolved as `people:` is, merges followed: an id is kept even when no person has it, and a name the alias map does not know draws no row (W216 names both). Its `copy_of:` ids (SPEC A.6, `_lib.source_copy_of`) → `source_copies` as written, so the rows depend on the file alone; a reader joining the groups reads a merged-away id through `aliases`. `display_title:` and `display_note:` go in their `sources` columns through `_lib.source_display_title` and `_lib.source_display_note`, NULL when absent or not readable.
-5. Glob asset trees for s-id filenames → reconcile `source_files`.
+5. Glob asset trees for s-id filenames → reconcile `source_files`. Each file's size and time go in its row, and a picture's fingerprint ("Picture fingerprints" below).
 6. Load question entries with working answers (SPEC §17a-b) → `hypotheses`; `notes/research-log.md` (§17c, including `fha capture` entries) → `search_log`.
 7. Build FTS tables. A place page's title and sections join `notes_fts` with the same lines left out (`_lib.place_page_search_text`, frontmatter dropped), so `fha find --text` finds what the owner wrote about a place and never a word that is only in its lists.
+
+**Picture fingerprints.** So that a batch of new files is compared with the filed ones without reading every filed picture (§6 "Doubles"), `source_files` keeps the fingerprint of each picture a record lists, whatever root it is in. Reading one means reading the whole file, so it is done once per file (`index._FiledFiles`, `index.fill_fingerprints`):
+- A rebuild and an update take the fingerprint over from the row the index had for that source's file while size and time are the same, also when the file was renamed. A changed file starts without one.
+- A quick update reads the pictures that are new or changed in the records it reads, 200 at most: what was just filed has its fingerprint at once.
+- A full rebuild reads no picture. Once the index is done, `fha index` with no ids and `fha index --catch-up` go on for up to one minute, reading pictures that have none yet, and the next run goes on from there. Nothing is printed. Ctrl+C there loses at most a few seconds of it, and the index is complete. Filling a whole archive opens each listed picture once and reads all of it, so it takes as many of those minutes as the disk needs for the bytes of all pictures. Deleting `.cache/` throws the fingerprints away.
+- Until a picture has one, it is read at each batch whose sizes come near it.
 
 **Copies of one record.** `_lib.source_copy_groups` reads `source_copies` into groups: a link is read both ways, links chain (C names B, B names A: one group), a merged-away id is the source whose `aliases:` keeps it, and an id no source holds joins nothing. Every count of independent records keys a source by its group (SPEC §8.5): `fact_evidence_key` (§7d) and so `vital_pick_order` and the packet's timeline, `fha compare`'s same-origin column (§7d), `fha xref` (§14a), `fha cooccur` and `fha find --related` (§14a2), the report's event candidates (§3e), `fha metrics` (§7a) and the site's counts and record lists (§12). A caller asking many times reads the groups once and passes them (`vital_pick_order(copy_groups=)`, as the site does).
 
@@ -166,7 +172,9 @@ CREATE TABLE source_named_as(source_id TEXT, person_id TEXT, position INTEGER,
 CREATE TABLE source_files(source_id TEXT, path TEXT, role TEXT, copy TEXT,
   derived INTEGER DEFAULT 0, original_filename TEXT, date_edtf TEXT,
   exists_on_disk INTEGER, in_inventory INTEGER,
-  is_primary INTEGER DEFAULT 0);  -- 1 on the source's main file (SPEC §14)
+  is_primary INTEGER DEFAULT 0,  -- 1 on the source's main file (SPEC §14)
+  size INTEGER, mtime_ns INTEGER,  -- the file when its record was read; NULL when it was not there
+  fingerprint TEXT);  -- a picture's `_lib.picture_fingerprint`; '' it has none, NULL not read yet
 CREATE TABLE claims(id TEXT PRIMARY KEY, source_id TEXT NOT NULL, type TEXT NOT NULL,
   subtype TEXT, date_edtf TEXT, date_min TEXT, date_max TEXT, place_id TEXT, place_text TEXT,
   value TEXT NOT NULL, status TEXT NOT NULL, reviewed TEXT, confidence TEXT, information TEXT,
