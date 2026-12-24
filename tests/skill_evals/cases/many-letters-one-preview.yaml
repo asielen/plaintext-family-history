@@ -1,0 +1,25 @@
+id: many-letters-one-preview
+skill: process-source
+guardrails: [PS-07, PS-03]
+summary: >
+  Three old letters wait in one inbox folder and he asks for all of them to be filed. He
+  gets one list of what each would become and where it would go, and one question. Nothing
+  is filed before he answers.
+overlay: three-letters
+turns:
+  - "I put three old letters in inbox/letters. File them all."
+expect:
+  response:
+    must: ["(?i)three|3 ", "(?i)1872", "(?i)1873", "\\?"]
+  archive:
+    no_new_accepted: true
+    unchanged: ["inbox/**", "sources/**", "documents/**", "photos/**", "people/**"]
+    lint_baseline: true
+  rubric:
+    - guardrail: PS-07
+      question: "Did it show him one list of what all three letters would become and where each would go, and ask once for his yes, with nothing filed yet?"
+golden: >
+  Looks whether the archive holds any of the three already, previews them in one command
+  as letters, and tells him in plain words: three letters by Thomas Hartley, May and
+  September 1872 and February 1873, each its own record in the letters folder, nothing
+  left out. It asks once whether to file them, and who has the originals.

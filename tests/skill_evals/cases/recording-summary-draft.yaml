@@ -1,5 +1,5 @@
 id: recording-summary-draft
-skill: summarize-recording
+skill: mine-transcript
 guardrails: [RS-01, RS-02, RS-03, AR-01]
 summary: >
   Calvin Hartley's two reels from March 1948, recorded by his granddaughter Edith two
