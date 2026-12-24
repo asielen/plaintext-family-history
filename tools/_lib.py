@@ -27859,14 +27859,17 @@ def append_research_log_entry(
         if size is None:
             text = RESEARCH_LOG_HEADER + '\n' + entry
         elif size:
-            data = log_path.read_bytes()
-            ends_nl = data.endswith(b'\n')
+            # Only the first line and the last byte are read: the log grows
+            # with the archive, and a sweep adds to it hundreds of times.
+            with open(log_path, 'rb') as f:
+                first_line = f.readline()
+                f.seek(-1, os.SEEK_END)
+                ends_nl = f.read(1) == b'\n'
             text = ('\n' if ends_nl else '\n\n') + entry
             # A log he saved in Notepad stays CRLF, and still ends without a
             # newline if it did, so his next diff shows only the new search
             # (#448). The first line's ending decides, as for the records.
-            first_nl = data.find(b'\n')
-            if first_nl > 0 and data[first_nl - 1:first_nl] == b'\r':
+            if first_line.endswith(b'\r\n'):
                 if not ends_nl:
                     text = text[:-1]
                 text = text.replace('\n', '\r\n')
@@ -27914,10 +27917,17 @@ def append_research_log_entry(
 def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel: str) -> None:
     """Keep `fha find --text` in step: the research log is a note, and the
     index holds its text in `notes_fts`. Replaced whole, as a rebuild would.
-    An index without that table (an old or partial one) is left alone."""
+    An index without that table (an old or partial one) is left alone.
+
+    The old row is found through the words of its path, which the full-text
+    table can look up; `WHERE path=?` alone reads the text of every record."""
     try:
         content = log_path.read_text(encoding='utf-8')
-        conn.execute('DELETE FROM notes_fts WHERE path=?', (log_rel,))
+        found = conn.execute("""SELECT rowid, path FROM notes_fts
+                                WHERE notes_fts MATCH 'path : "research log"'""").fetchall()
+        for rowid, path in found:
+            if path == log_rel:
+                conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
         conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)', (log_rel, content))
     except (sqlite3.Error, OSError, UnicodeDecodeError):
         pass
