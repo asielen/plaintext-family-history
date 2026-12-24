@@ -14669,15 +14669,16 @@ class MergedDuplicateClaimTests(_Base):
         self.assertTrue(lars, res['messages'])
         self.assertIn('quistold__test_p-eeeeeeeeee.md', lars[0])
 
-    def test_an_id_the_index_does_not_hold_is_treated_as_before(self):
-        # A claim naming an id that is in no record is a dangling reference
-        # (lint's job), not a merge: no crash, and nothing new withheld.
+    def test_an_id_the_index_does_not_hold_counts_as_living(self):
+        # A claim about an id that is in no record is held back like one about
+        # a living person (SPEC §21): nobody can say whether they are alive.
         self.conn.execute("UPDATE claim_persons SET person_id = 'p-yyyyyyyyyy' "
                           "WHERE person_id = ?", (self.DUP,))
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
         grandpa = self._read(f'persons/{self.GRANDPA}.html')
-        self.assertIn(self.SECRET, grandpa, res['messages'])
+        self.assertNotIn(self.SECRET, grandpa, res['messages'])
+        self.assertIn('p-yyyyyyyyyy', res['messages'][-1])
 
 
 class MergedDuplicateNameTests(_Base):

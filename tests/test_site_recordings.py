@@ -247,9 +247,12 @@ class SharedSiteTests(_Base):
         self.source(speakers=(GRANDPA, 'p-9999999999'))
         res = self.build()
         self.assert_withheld()
-        hits = [m for m in res['messages'] if 'p-9999999999' in m]
+        hits = [m for m in res['messages'] if 'lists speaker p-9999999999' in m]
         self.assertEqual(len(hits), 1, res['messages'])
         self.assertIn('fha find', hits[0])
+        # The build's last line lists the number too, with every other that
+        # has no record.
+        self.assertIn('p-9999999999 (in interview_s-aaaaaaaaaa.md)', res['messages'][-1])
 
     def test_a_merged_record_marked_living_holds_the_recording_back(self):
         self.person(OLDID, 'Walt Hartley', living='true', extra=f'merged_into: {GRANDPA}\n')
