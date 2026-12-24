@@ -39726,7 +39726,8 @@ def _site_payload(
             # pass's own functions on a connection that is being read.
             again = open_index_db(archive_root, _REQUIRED_TABLES, strict=False)
             if again is not None:
-                conn.close()
+                if conn is not look_conn:
+                    conn.close()
                 conn = again
                 if workbench:
                     _hold_index_still(conn)
@@ -39749,6 +39750,7 @@ def _site_payload(
     # What the last look of a shared build is held against: how things stand
     # now, and from here on what the build reads in files saved meanwhile.
     last_look = not (linked or dry_run)
+    look_conn = conn if last_look else None     # stays open for it, whatever a second pass uses
     started = site_changes.privacy_start(conn) if last_look else {}
     reads = site_changes.keep_reads(archive_root, inputs, started) if last_look else None
     try:
@@ -40098,6 +40100,8 @@ def _site_payload(
         writer.close()
         builder.close()
         conn.close()
+        if look_conn is not None:
+            look_conn.close()
         for twin, twin_conn, spare in twins:
             twin.close()
             twin_conn.close()

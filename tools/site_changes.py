@@ -495,17 +495,24 @@ def privacy_start(conn) -> dict:
     index as a shared build begins, before the owner's edits can update it.
     The index holds every record's prose, so no file is opened. That prose is
     copied to a table of this connection's own, which sqlite keeps in a
-    temporary file: an archive of 100,000 records takes no memory for it.
+    temporary file: an archive of 100,000 records takes no memory for it. So
+    `conn` has to stay open until the last look, also when the build itself
+    goes on with another connection.
 
-    {'events': {file: id}, 'claims': {source id: its claims' ids}, 'drafts':
-    the ids of the claims that are drafts, 'names': {person id: the names on
-    the record}} and, kept while the build runs, 'versions' {file: its text
+    {'prose': what gives the prose of a file, 'events': {file: id}, 'claims':
+    {source id: its claims' ids}, 'drafts': the ids of the claims that are
+    drafts, 'names': {person id: the names on the record}} and, kept while
+    the build runs, 'versions' {file: its text
     each time the build or a look read it after a save}, 'saved' {file: the
     save last looked at} and 'look_at', when to look next."""
     conn.execute('DROP TABLE IF EXISTS temp.prose_at_start')
     conn.execute("CREATE TEMP TABLE prose_at_start AS "
                  "SELECT replace(path, '\\', '/') AS path, content FROM notes_fts")
     conn.execute('CREATE INDEX temp.prose_at_start_path ON prose_at_start(path)')
+
+    def prose(rel: str) -> list[str]:
+        return [text for (text,) in conn.execute(
+            'SELECT content FROM temp.prose_at_start WHERE path = ?', (rel,))]
     claims: dict[str, set[str]] = {}
     drafts: set[str] = set()
     for cid, sid, status in conn.execute('SELECT id, source_id, status FROM claims'):
@@ -518,7 +525,8 @@ def privacy_start(conn) -> dict:
             "SELECT alias, canonical_id FROM aliases WHERE kind IN ('stem', 'name', 'variant') "
             "AND canonical_id LIKE 'p-%'"):
         names.setdefault(pid, set()).add(same_name_key(name))
-    return {'events': {str(rel).replace('\\', '/'): eid
+    return {'prose': prose,
+            'events': {str(rel).replace('\\', '/'): eid
                        for rel, eid in conn.execute('SELECT path, id FROM events')},
             'claims': claims, 'drafts': drafts, 'names': names, 'versions': {}, 'saved': {},
             'look_at': time.monotonic() + LOOK_EVERY}
@@ -652,7 +660,7 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
             who, prose = rel, rid in builder.place_pages or rel.startswith(_NOTES_SHOWN)
             why = 'was taken away' if prose and path is None and rid else None
         if prose and not why and path is not None:
-            why = _newly_fenced(builder.conn, rel, path, start)
+            why = _newly_fenced(rel, path, start)
         if why:
             found.append(f'{who} {why}')
     return found
@@ -662,7 +670,7 @@ _UNREADABLE = 'can no longer be read'
 _NOT_UTF8 = f'{_UNREADABLE} (open it and save it again as UTF-8 text)'
 
 
-def _newly_fenced(conn, rel: str, path: Path, start: dict) -> str | None:
+def _newly_fenced(rel: str, path: Path, start: dict) -> str | None:
     """Has the owner put words that were public into a private fence?
 
     The file as it is now is held against its prose when the build began, and
@@ -677,8 +685,7 @@ def _newly_fenced(conn, rel: str, path: Path, start: dict) -> str | None:
         return _NOT_UTF8
     except OSError:
         return _UNREADABLE
-    began = _split_private([text for (text,) in conn.execute(
-        'SELECT content FROM temp.prose_at_start WHERE path = ?', (rel,))])
+    began = _split_private(start['prose'](rel))
     if (whole[0] - prose[0] - began[0] or _went_private(began, prose)
             or any(_went_private(_split_private([text]), whole)
                    for text in start['versions'].get(rel, ()))):
