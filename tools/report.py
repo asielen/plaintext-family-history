@@ -2521,7 +2521,8 @@ def _render_report(
     document folders were last looked through, when that was not for this
     report, and stands under it, then `put_right_note`: how many files the
     nightly job put right in the index, said once. `closing_note` is the last line: that the
-    index has not been rebuilt in full for long (`index_rebuild_reminder`).
+    index has not been rebuilt in full for long (`index_rebuild_reminder`), or
+    that the helper is on and does not get its work done (`helper.trouble`).
 
     `archive_notes` are the refresh's own warnings (build_index's
     malformed-coords messages, an orphaning `roots:` change, and a record
@@ -2829,7 +2830,9 @@ def run_report(
         documents_note = '' if documents_seen is None else (
             'Transcripts and attached files were last looked through '
             f'{last_check.when_text(documents_seen)}. To look again now: `fha report --live`.')
-        closing_note = index_rebuild_reminder(archive_root)
+        import helper
+        closing_note = '\n\n'.join(filter(None, (index_rebuild_reminder(archive_root),
+                                                 helper.trouble(archive_root))))
         put_right = index_rounds(archive_root).get('put_right', 0)
         put_right_note = index_put_right_text(put_right) if put_right else ''
         full_md = _render_report(generated, bodies, section_filter=None,

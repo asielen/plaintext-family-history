@@ -2485,6 +2485,11 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
         lines.append(f'  {reminder.replace("`fha index`", f"`{index_cmd}`")}')
         checks.append({'id': 'index_rebuild', 'status': 'info', 'detail': reminder,
                        'next_step': index_cmd})
+    # Only said as well: nothing needs the helper, on or off.
+    import helper
+    helper_said = helper.doctor_line(archive_root)
+    lines.append(f'helper: {helper_said}')
+    checks.append({'id': 'helper', 'status': 'info', 'detail': helper_said, 'next_step': None})
 
     photo_status, photo_delta = _photoindex_freshness(archive_root, fha_config)
     photo_path = archive_root / '.cache' / 'photos.sqlite'
