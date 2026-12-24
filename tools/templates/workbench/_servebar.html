@@ -1,6 +1,6 @@
-{# The one piece of chrome serve adds to every page (contract SS4). Counts are
-   baked at render time - correct under refresh-on-use (serve rebuilds the
-   snapshot after any write, so the next page load carries fresh counts). The
+{# The one piece of chrome serve adds to every page (contract SS4). The port and
+   the two counts are empty in a page `fha site` writes: serve.py's `_fill_page`
+   puts them in as it sends the page and finds them by this wording. The
    search box drives GET /api/find; the reload control re-reads the index and
    re-renders. `root_prefix` keeps every link correct from any page depth. #}
 <div class="wb-bar" role="status">

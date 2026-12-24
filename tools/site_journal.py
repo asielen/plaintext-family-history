@@ -83,6 +83,7 @@ import os
 import re
 import shutil
 import stat
+import time
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -132,6 +133,46 @@ def staging_dir(out_dir: Path) -> Path | None:
     if not out_dir.name or out_dir.parent == out_dir:
         return None
     return out_dir.with_name(out_dir.name + STAGING_SUFFIX)
+
+
+def copy_site(archive_root: Path, src: Path, dest: Path, leave: tuple = ()) -> None:
+    """Make the site folder `dest` what `src` is, its build record included,
+    so a quick build of `dest` starts from the pages in `src`. Only files
+    whose size or time differ are copied, with their times: after one quick
+    build that is the few it wrote. The names in `leave` are not copied. The
+    record goes first and comes back last, so a copy that stops half way
+    leaves a folder the next build does not trust. OSError when a file could
+    not be copied or deleted."""
+    import site_changes
+    forget(archive_root, dest)
+    have, want = site_changes.scan_outputs(dest), site_changes.scan_outputs(src)
+    for name in leave:
+        want.pop(name, None)
+    for rel in have.keys() - want.keys():
+        _patiently(os.unlink, dest / rel)
+    for rel, sig in want.items():
+        if have.get(rel) != sig:
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            _patiently(shutil.copy2, src / rel, dest / rel)
+    record = journal_path(archive_root, src)
+    if record.is_file():
+        shutil.copy2(record, journal_path(archive_root, dest))
+
+
+def _patiently(act, *paths) -> None:
+    """`act(*paths)`, tried for a few seconds: on Windows a file that a
+    browser or a virus scanner has open for a moment cannot be replaced or
+    deleted until it is let go."""
+    for wait in (0.1, 0.3, 1, 2, None):
+        try:
+            act(*paths)
+            return
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def file_sig(path: str | Path) -> list[int] | None:

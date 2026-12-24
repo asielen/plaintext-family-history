@@ -345,9 +345,7 @@ class PrintWorkbenchTests(unittest.TestCase):
         with contextlib.redirect_stdout(quiet['stdout']), contextlib.redirect_stderr(quiet['stderr']):
             index_mod.build_index(root, {})
             cls.out = tmp / 'wb'
-            cls.res = site.run_site(root, cls.out, linked=True, workbench=True,
-                                    workbench_context={'port': 8765, 'csrf_token': '0' * 32,
-                                                       'review_count': 0, 'inbox_count': 0})
+            cls.res = site.run_site(root, cls.out, linked=True, workbench=True)
         cls.hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
 
     @classmethod
