@@ -2564,10 +2564,15 @@ class PlaceReader:
     A registered place is read by its whole path (`_registered_place_parts`)
     and by each path its `history:` records, a written-out one by its words.
     Reads `places` (id, name, hierarchy, within) and, when the index has
-    them, `place_names` and `place_history`."""
+    them, `place_names` and `place_history`.
+
+    Weighing the records of one fact also asks which source a derivative
+    was made from, and that is read from the source's own file: `obtained`
+    remembers it, so a batch opens each such file once."""
 
     def __init__(self, conn: Any):
         self.conn = conn
+        self.obtained = _index_source_obtained(conn)
         self._chains: dict[str, list[str]] = {}
         self._paths: dict[str, list[tuple[str, ...]]] = {}
         self._history: dict[str, list[tuple[str, ...]]] | None = None
@@ -3204,8 +3209,8 @@ def vital_pick_order(conn: Any, rows: Any,
     `person_id`; each person's facts are weighed apart. Weigh exactly the
     rows the caller will pick from, so a withheld record never tips the
     pick. `obtained` reads the source a derivative was made from (its s-id
-    -> the original's s-id or ''); by default it reads the derivative's
-    record file. `copy_groups` is `source_copy_groups(conn)` when the
+    -> the original's s-id or ''); by default `places` reads the
+    derivative's record file. `copy_groups` is `source_copy_groups(conn)` when the
     caller has it already (a site build asks once per person), and `places`
     its `PlaceReader`; by default each is read from the index.
 
@@ -3214,7 +3219,8 @@ def vital_pick_order(conn: Any, rows: Any,
     """
     rows = list(rows)
     recs = _vital_support_records(conn, rows)
-    reader = obtained or _index_source_obtained(conn)
+    places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
     couples: dict[str, frozenset] = {}
     groups: dict[tuple[str, Any], dict[str, dict]] = {}
     for r in rows:
@@ -3239,7 +3245,6 @@ def vital_pick_order(conn: Any, rows: Any,
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
     # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
     fill_copy_groups(conn, recs.values(), copy_groups)
-    places = places or PlaceReader(conn)
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
@@ -21748,16 +21753,30 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
     wedding's record, or the story on the family home's page, pointing at a
     file that is gone (SPEC §18)."""
     root = Path(archive_root)
-    out: list[Path] = []
-    for sub in LINK_RECORD_DIRS:
-        base = root / sub
-        if not base.is_dir():
+    return [p for p in _link_record_candidates(root)
+            if not is_generated_file(p)] + place_page_files(root)
+
+
+def _link_record_candidates(root: Path) -> list[Path]:
+    """The `.md` files `link_record_files` chooses from, generated ones too."""
+    return [path for sub in LINK_RECORD_DIRS if (root / sub).is_dir()
+            for path in sorted((root / sub).rglob('*.md')) if not is_template_file(path)]
+
+
+def link_record_texts(archive_root: str | Path) -> Iterator[tuple[Path, str]]:
+    """(file, its text) for each of `link_record_files`, each record opened
+    once: the text that says whether a tool wrote the file is the text handed
+    on. A file that cannot be read as UTF-8 is left out; lint names it."""
+    root = Path(archive_root)
+    candidates = _link_record_candidates(root)
+    for n, path in enumerate(candidates + place_page_files(root)):
+        try:
+            text = read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
             continue
-        for path in sorted(base.rglob('*.md')):
-            if is_template_file(path) or is_generated_file(path):
-                continue
-            out.append(path)
-    return out + place_page_files(root)
+        if n < len(candidates) and is_generated_text(text):
+            continue
+        yield path, text
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
@@ -31863,7 +31882,13 @@ def kin_graph(conn: sqlite3.Connection,
     subtype, source_id and status (the last three from the backing claim; None
     when the claim is not in the index). Each pair from a half-sibling claim
     is asked too, as a row with rel 'sibling'. Works whatever the
-    connection's row_factory is."""
+    connection's row_factory is.
+
+    Reads every person and every tie in the index, so a run that asks about
+    many people builds one and passes it along (`kin=`). It is a copy, right
+    only until the `persons`, `relationships`, `claims` or `claim_persons`
+    rows change: keep it for one run over one unchanged index, and never on
+    anything that outlives the run (`fha serve` answers for days)."""
     def _dicts(cur) -> list[dict]:
         cols = [d[0] for d in cur.description]
         # A dict-like row (a caller's own row_factory) gives its keys when
@@ -37178,9 +37203,8 @@ def family_life_events(
     the rule `fha relate` uses); a caller building many pages passes one
     built once with the same edge test, else one is built here.
     `obtained` reads the source a derivative record was made from, for
-    weighing the records of one fact (`vital_pick_order`); a caller
-    building many pages passes one that caches, else one is made here and
-    reads each source once per call. `family` is `close_family`'s answer for
+    weighing the records of one fact (`vital_pick_order`); by default
+    `places` reads each such source once. `family` is `close_family`'s answer for
     the person under the same tests, when the caller already has it.
     `places` holds the records' places against each other; a caller building
     many pages passes one, so the registry is read once.
@@ -37234,8 +37258,8 @@ def family_life_events(
             out.append(r)
         return out
 
-    reader = obtained or _index_source_obtained(conn)
     places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
 
     # A dated record he accepted is picked over a parked one, however exact
     # the parked date: in his private preview the birth he accepted must not
