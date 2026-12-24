@@ -336,7 +336,7 @@ class SkillShapeTest(unittest.TestCase):
 
     def test_the_skeleton_sections_are_present(self):
         for heading in ('## When this runs', '## The contract for this skill',
-                        '## Flow', '## Guardrails', '## Done when'):
+                        '## Flow', '## Guardrails'):
             self.assertIn(heading, self.text,
                           'SKILL.md is missing the %r section (_STANDARD.md §10)'
                           % heading)

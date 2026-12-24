@@ -91,6 +91,20 @@ class MarkedFactTests(_IdBase):
         self.assertIn(MARK, self.key_facts(html))
         self.assertNotIn('1761', self.header(html))
 
+    def test_a_question_asked_before_a_merge_still_marks_the_death(self):
+        # The record or the person it names was merged into another since.
+        joined, twin = 's-5555555555', 'p-5555555555'
+        self.conn.execute('INSERT INTO aliases VALUES (?, ?, ?)', (joined, DEATH_S, 'stem'))
+        self.person(twin, 'Thos Hartley')
+        self.conn.execute("UPDATE persons SET status = 'merged', merged_into = ? WHERE id = ?", (ME, twin))
+        for refs in ([ME, joined], [twin, DEATH_S]):
+            with self.subTest(refs=refs):
+                self.questions(q('Was the Thomas Hartley who died in 1761 our Thomas?', refs=refs))
+                self.build()
+                html = self.person_page()
+                self.assertIn(MARK, self.key_facts(html))
+                self.assertNotIn('1761', self.header(html))
+
     def test_closed_question_renders_as_today(self):
         self.questions(q('Was the Thomas Hartley who died in 1761 our Thomas?',
                          refs=[ME, DEATH_S], status='closed (not pursuing)'))
@@ -265,6 +279,18 @@ class WhatTheMarkSaysTests(_IdBase):
         self.assertIn(self.HEADING, facts)
         self.assertIn('questions.html#question-1', facts)
         self.assertNotIn('SECRETCONTEXT', facts)
+
+    def test_a_shared_question_stays_shared_once_its_record_was_merged(self):
+        joined = 's-5555555555'
+        self.conn.execute('INSERT INTO aliases VALUES (?, ?, ?)', (joined, DEATH_S, 'stem'))
+        self.config('site:\n  questions_page: true\n')
+        for heading in (self.HEADING, f'Is the Thomas of [[{joined}|the tree page]] ours?'):
+            with self.subTest(heading=heading):
+                self.questions(q(heading, refs=[ME, joined], share='family'))
+                self.build()
+                page = self.page('questions.html')
+                self.assertIn(re.split(r' \[\[', heading)[0], page)
+                self.assertIn(f'sources/{DEATH_S}.html', page)
 
     def test_shared_question_without_a_questions_page_is_a_plain_mark(self):
         self.questions(q(self.HEADING, refs=[ME, DEATH_S], share='family'))

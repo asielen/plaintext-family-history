@@ -1,13 +1,7 @@
 ---
 name: photo-context
 description: >
-  Run only when the human explicitly asks about a photo's story or caption: "what do we
-  know about this photo?", "add context to this photo", "caption these", "update this
-  photo's caption with what we now know". Gathers what the archive knows (who's in it and
-  how they're related, the event, the place's history), drafts a better summary, and, only
-  after the human approves the exact text, writes it as an AI-marked caption via
-  `fha photoindex set-summary`. Human-written captions are never overwritten, only added to.
-  Never runs automatically, never in bulk.
+  "What do we know about this photo?", "tell the story of this picture", "write a caption for it". Gathers what the records say about one photo and drafts a caption, saved only on his yes. Naming the people in it is find-photos.
 ---
 
 # photo-context
@@ -92,11 +86,3 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
 - **Never** touch a human-caption field (`Caption-Abstract` / `XMP-dc:Description`). The verb enforces this; the skill promises it.
 - **Working-copy mode:** the write verb refuses there (the photo files live on the main computer). Say so plainly rather than retrying.
 - A drafted caption keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- "What do we know about this photo?" gathers via `photoindex find` + `fha relate` + `fha find --related` (and `fha find e-…` when the photo's source is on an event) and answers with **zero writes**.
-- "Add context to this photo" shows a drafted caption verbatim. Whatever the human approves, edited or not, is the exact text both the `--dry-run` preview and the live write use.
-- The written comment is AI-marked, and any existing human comment text survives byte-for-byte above the AI block.
-- The AI pass lands on the photo's source record when one exists, `fha index --source s-…` is rerun, and `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
-- Declining at the human-approval step, or at the tool's own `[y/N]` prompt, ends the session with nothing written anywhere.

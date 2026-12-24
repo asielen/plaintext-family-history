@@ -1,0 +1,75 @@
+# Is this already in the archive?
+
+Read this when an item might be a record the archive already holds: the search in step 0 found something close, or the item is a photo, a screenshot or a clipping **of** a record. Two source records for one piece of paper make one piece of evidence look like two that agree.
+
+## Look for it
+
+Filing one file compares it with nothing, and filing many at once leaves out only an exact copy of a file already here. Neither notices a different picture of the same paper, so look by what is printed on it:
+
+| The item | Look for |
+|---|---|
+| a newspaper piece | the paper's name and the date, then a phrase from it |
+| a census page | the year, the place, the roll or sheet, and the head of the household |
+| a certificate | its number, and the person with the year |
+| a register entry | the church or office, and the book, page or entry number |
+| a gravestone | the person and the cemetery |
+| an index entry | the person and year, for the record it indexes |
+
+```
+fha find --text "Plains Junction"            # one short phrase at a time
+fha find "Thomas Hartley"
+fha photoindex find --text "obituary"        # one that was filed as a family photo
+```
+
+Then open both pictures and look at them side by side. A title is not enough to decide on.
+
+## Are they the same paper?
+
+Ask whether both pictures show **the same sheet, or the same line of the same sheet**.
+
+**The same piece of evidence:**
+- the same article, in the same paper, on the same day, however it was clipped, photographed or printed out;
+- the same census sheet, from any website, and a household that runs over onto the next page;
+- the same certificate or the same register entry, one of them a phone photo of the other;
+- an index entry for a document the archive already has;
+- a photo of a gravestone and an online memorial for that grave.
+
+**One record, held twice.** Two sources that count as one:
+- a county's copy and a state's copy of one certificate;
+- a certificate written out from a register, and the entry in the register;
+- the document itself, where the archive has only an index entry or an abstract of it.
+
+**Two pieces of evidence, kept apart:**
+- one story printed in two papers, or in one paper on two days;
+- two census years, or two photos of one person.
+
+Only these last may back each other up with `corroborates:`, and not when one was copied from the other.
+
+**Not sure?** Then they stay apart. Tell him what you compared and the one thing that would settle it, such as the page number cut off the clipping.
+
+## If the archive holds it already
+
+Show him both, say why they are the same, and ask. Nothing below happens without his yes.
+
+- **The new item is not filed yet.** Attach it to the source that is there, so the record has both pictures:
+  ```
+  fha process <s-id> --more <the new file> record:photographed --dry-run
+  fha process <s-id> --more <the new file> record:photographed
+  ```
+  The word after the colon says which copy it is.
+- **Both are filed already.** Fold one into the other. Keep the record's own capture (the full scan, with its citation), and fold in the photo of it:
+  ```
+  fha source merge <keep> <fold in> --dry-run
+  fha source merge <keep> <fold in>
+  ```
+  It refuses when the two hold accepted facts about different people. That is a sign they are not the same paper, or that one was put on the wrong person: stop and show him.
+- **It is another copy, held on its own** (the state's, where the archive has the county's). File it as a source of its own that names the first in its frontmatter, `copy_of: s-…` (SPEC A.6). Draft only what it says that the first does not.
+- **It is the document itself, and the archive has only the index entry** (the certificate he sent for has come). File it as a source of its own and draft from it in full. The index entry names it, `obtained: s-…` under its `original:`, and it leaves his list of records to get ([`questions.md`](questions.md)).
+
+In the last two, the two sources are one piece of evidence, and their claims never back each other up.
+
+Afterwards, look for anything one picture shows that the other does not (a margin note, the back, a line cut off) and add it to the transcript or `## Notes`. Claims that now say the same thing twice from one record are his to settle in `review-claims`.
+
+## If it is a picture of a record the archive does not hold
+
+File the picture as the source, with the record's own kind for its type. Its notes say it is a photo of the record. If the record itself could be had (the paper's archive, the county clerk), offer to put it on his list of records to get.
