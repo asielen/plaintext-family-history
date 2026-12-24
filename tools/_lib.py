@@ -43649,7 +43649,8 @@ def _index_rebuilt(archive_root: str | Path) -> dict:
     if not db_path.is_file():
         return {}
     try:
-        conn = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
+        # Not opened read-only: that leaves two empty files beside the index.
+        conn = sqlite3.connect(str(db_path))
         try:
             row = conn.execute('SELECT value FROM meta WHERE key=?', (INDEX_REBUILT_KEY,)).fetchone()
         finally:

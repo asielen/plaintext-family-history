@@ -4359,15 +4359,17 @@ def _rebuild_would_lose(archive_root: Path, fha_config: dict) -> list[str]:
     rebuild now would leave out: the nightly job waits with one until they are
     back. Asked of each root, and of each record folder that did not open."""
     reach = _Reach(archive_root, fha_config)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return []        # no index to lose anything from
     try:
-        conn = sqlite3.connect(sqlite_readonly_uri(archive_root / '.cache' / 'index.sqlite'),
-                               uri=True)
+        conn = sqlite3.connect(str(db_path))
         try:
             reach.look_at_roots(conn)
         finally:
             conn.close()
     except sqlite3.Error:
-        return []        # no index to lose anything from
+        return []
     names = reach.held
     _header, waiting = pending_rebuild_read(
         pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))

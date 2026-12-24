@@ -694,6 +694,11 @@ class RebuildReminderTests(ArchiveCase):
         self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
 
 
+    def test_asking_for_the_date_leaves_no_files_behind(self) -> None:
+        before = {p.name for p in (self.root / '.cache').iterdir()}
+        self.assertIn('rebuilt', _lib.index_rounds(self.root))
+        self.assertEqual({p.name for p in (self.root / '.cache').iterdir()}, before)
+
     def test_the_date_outlives_the_notes_of_the_rounds(self) -> None:
         self.rebuilt(75.5)
         notes = self.root / '.cache' / 'index_rounds.json'
