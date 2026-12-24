@@ -268,6 +268,7 @@ from _lib import (
     claim_subjects,
     resolve_claim_persons_with_roles,
     PERSON_OTHER_NAME_FIELDS,
+    name_items,
     person_other_name_entries,
     PARKED_CLAIM_SQL,
     # _AI_DRAFT_MARK_RE is _lib-private on purpose (the marker grammar has ONE
@@ -512,6 +513,13 @@ class _LeftOut:
             return any(self.names_one(v) for v in value.values())
         return RESTRICTED_PERSON_LABEL in self.anonymize(str(value))
 
+    def names_person(self, value: Any) -> bool:
+        """`names_one` for a field that names people. A plain name there
+        (`Calvin Hartley`) is read as a link to him is, so one that two people
+        go by counts as naming the one the packet leaves out."""
+        return self.names_one(value) or any(
+            self.names_one(f'[[{ref}]]') for ref in link_field_refs(value))
+
 
 # What a claim kept without a left-out relative keeps (`_left_out_claim`):
 # its structured fields only. Every free-text field can name him.
@@ -548,14 +556,30 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     persons = claim.get('persons')
     persons = persons if isinstance(persons, list) else ([] if persons is None else [persons])
     roles = claim.get('roles')
-    named = (left.names_one(persons) or left.names_one(roles)
-             or left.names_one(claim.get('value')) or left.names_one(claim.get('notes')))
+    role_refs = [w for who in (roles.values() if isinstance(roles, dict) else (roles,))
+                 for w in (who if isinstance(who, list) else [who])]
+    pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
+    # A name that stands once under `roles:` tells the part of the one person of
+    # that name `persons:` links, when he has none yet: it is then not a
+    # namesake who is left out (`_lib.open_name_people`).
+    linked = [str(left.names.get(pid) or '').strip().lower() for pid, _role in pairs]
+    given = [ref.strip().lower() for ref in link_field_refs(role_refs)]
+    his_part = {name for (pid, role), name in zip(pairs, linked)
+                if role is None and linked.count(name) == given.count(name) == 1
+                and not left.names_one(pid)}
+    role_refs = [w for w in role_refs
+                 if not {r.strip().lower() for r in link_field_refs([w])} & his_part]
+    in_people = left.names_person(persons) or left.names_person(role_refs)
+    named = (in_people or left.names_one(claim.get('value'))
+             or left.names_one(claim.get('notes')))
     if not named:
         return 'keep', None
-    pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
     hidden = {pid for pid, _role in pairs if left.names_one(pid)}
-    in_people = left.names_one(persons) or left.names_one(roles)
     if in_people and not hidden:
+        return 'withhold', None
+    # Named beside him by a name two people go by: which part is his is not known.
+    if any(left.names_person([ref]) and not resolve_typed_ref(ref, left.alias_map, want='P')
+           for ref in link_field_refs(persons) + link_field_refs(role_refs)):
         return 'withhold', None
     verdict = claim_people_verdict(claim.get('type'), pairs,
                                    withheld=lambda p: p in hidden,
@@ -568,15 +592,15 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     new = {k: v for k, v in claim.items() if k in _UNWORDED_CLAIM_KEYS}
     if str(new.get('subtype') or '').strip().lower() not in CLAIM_SUBTYPE_WORDS:
         new.pop('subtype', None)
-    new['persons'] = [p for p in persons if not left.names_one(p)]
+    new['persons'] = [p for p in persons if not left.names_person([p])]
     if isinstance(roles, dict):
         kept_roles: dict = {}
         for role, who in roles.items():
             if isinstance(who, list):
-                who = [w for w in who if not left.names_one(w)]
+                who = [w for w in who if not left.names_person([w])]
                 if who:
                     kept_roles[role] = who
-            elif not left.names_one(who):
+            elif not left.names_person(who):
                 kept_roles[role] = who
         if kept_roles:
             new['roles'] = kept_roles
@@ -1503,7 +1527,7 @@ class _WithheldLinkNames:
                 meta = {}
             # Every name the record carries, birth and married names too.
             values = [v for _f, v, _m in person_other_name_entries(meta)]
-            values += [raw for raw in (meta.get('aliases') or []) if not isinstance(raw, dict)]
+            values += [raw for raw in name_items(meta.get('aliases')) if not isinstance(raw, dict)]
             for value in values:
                 text = ' '.join(str(value or '').split())
                 if text and not id_type_of(text):
@@ -2704,13 +2728,12 @@ def _source_copy_plan(
         except Exception:
             plan[row['id']] = 'unsafe'
             continue
-        if rec['parse_errors']:
+        # A loose entry among the claims (`claims` in `field_errors`) may be
+        # a private one whose marker cannot be read.
+        if rec['parse_errors'] or 'claims' in dict(rec['field_errors']):
             plan[row['id']] = 'unsafe'
             continue
         for claim in rec['claims']:
-            if not isinstance(claim, dict):
-                plan[row['id']] = 'unsafe'
-                break
             if not _restricted_included(
                 claim.get('restricted'),
                 include_restricted=include_restricted, include_dna=include_dna,
@@ -3233,7 +3256,9 @@ def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | 
         return text
 
     def left(item) -> bool:
-        return RESTRICTED_PERSON_LABEL in anonymize(str(item))
+        # A plain name is read as a link to that person (`_LeftOut.names_person`).
+        return any(RESTRICTED_PERSON_LABEL in anonymize(said)
+                   for said in (str(item), *(f'[[{ref}]]' for ref in link_field_refs(item))))
 
     meta = parse_frontmatter_strict(text)
     people = meta.get('people') if isinstance(meta, dict) else None

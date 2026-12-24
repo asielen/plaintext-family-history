@@ -237,7 +237,10 @@ from _lib import (
     merge_aliases_into_frontmatter,
     person_alias_mirror,
     person_restricted_names,
+    name_items,
     person_other_name_entries,
+    parse_place_coords,
+    publication_marker,
     same_name_key,
     person_name_key,
     is_placeholder_name,
@@ -493,6 +496,7 @@ configure_utf8_stdout()
 #                                  that is now a page of its own
 #    _check_hand_edited_regions  - W201: a GENERATED region changed by hand since
 #                                  the tools last wrote it (the refresh rewrites it)
+#    _check_config_shapes        - E010: a setting in fha.yaml that holds the wrong kind of thing
 #    _check_site_settings        - W206: a `site:` setting in fha.yaml the build does not read
 #    _check_site_hide            - W207: a record's `site: hide:` the build cannot use
 #    _check_own_style_rules      - W208: a rule in the owner's own CSS that matches nothing
@@ -1729,13 +1733,15 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     # lint must never crash on a bad archive.
     places_path = archive_root / 'places' / 'places.yaml'
     try:
-        places_rows, places_error = read_places_registry(archive_root)
+        place_problems: list[str] = []
+        places_rows, places_error = read_places_registry(archive_root, place_problems)
     except Exception as e:
         findings.append(Finding('E', 'E010', places_path, f'places.yaml could not be read: {e}'))
         places_rows, places_error = [], None
     else:
         if places_error is not None:
             findings.append(Finding('E', 'E010', places_path, places_error))
+        findings.extend(Finding('E', 'E010', places_path, p) for p in place_problems)
     if places_rows and places_path.is_file():
         # W157 needs the raw lines: the parsed names have already lost the
         # text after a ` #`. The file read fine just above.
@@ -1754,10 +1760,13 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             within = normalize_id(strip_link_wrapper(str(place.get('within') or '')))
             if within:
                 registry.place_within[pid] = within
-            alts = place.get('alt_names')
-            for name in [place.get('name')] + (alts if isinstance(alts, list) else []):
+            for name in [place.get('name')] + name_items(place.get('alt_names')):
                 if isinstance(name, str) and name.strip():
                     registry.place_names.setdefault(name.strip().lower(), set()).add(pid)
+            coord_problem = parse_place_coords(place)[2]
+            if coord_problem:
+                findings.append(Finding('W', 'W109', places_path,
+                                        coord_problem.removeprefix('places/places.yaml: ')))
 
     # `walk_files`/read recorders, not rglob + bare read_text: lint's whole
     # product is the sentence "your archive matches the spec", and either
@@ -1980,7 +1989,7 @@ def _process_person_file(path: Path, registry: Registry,
     meta = rec['meta']
 
     # Parse errors → E010
-    for code, msg in rec['parse_errors']:
+    for code, msg in rec['parse_errors'] + [('E010', m) for _field, m in rec['field_errors']]:
         findings.append(Finding('E', code, path, msg))
     _keep_text(registry, path, rec)
     _defer_or_run(registry, path, lambda: _check_frontmatter_text_cut_by_hash(
@@ -2123,10 +2132,12 @@ def _process_person_file(path: Path, registry: Registry,
 
     registry.all_record_ids[pid] = path
 
-    # E010: Required fields (only on profile files, not companions)
+    # E010: Required fields (only on profile files, not companions). One that
+    # is there but holds the wrong kind of thing was named above.
+    misread = dict(rec['field_errors'])
     if not is_companion:
         for field in REQUIRED_PERSON_FIELDS:
-            if field not in meta or meta[field] == '':
+            if meta.get(field) in (None, '') and field not in misread:
                 findings.append(Finding('E', 'E010', path,
                     f'Person profile missing required field: {field!r}'))
         # W141: sex outside SPEC §9's vocabulary (an old `U` included).
@@ -2583,7 +2594,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
     _keep_text(registry, path, rec)
     registry.source_file_lists.append((path, meta))   # W183/W184 ownership
 
-    for code, msg in rec['parse_errors']:
+    for code, msg in rec['parse_errors'] + [('E010', m) for _field, m in rec['field_errors']]:
         findings.append(Finding('E', code, path, msg))
 
     sid_raw = str(meta.get('id', ''))
@@ -2640,9 +2651,11 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
     registry.source_bodies[sid] = rec.get('body') or ''
     registry.all_record_ids[sid] = path
 
-    # E010: Required fields
+    # E010: Required fields. One that is there but holds the wrong kind of
+    # thing was named above.
+    misread = dict(rec['field_errors'])
     for field in REQUIRED_SOURCE_FIELDS:
-        if field not in meta or meta[field] == '':
+        if meta.get(field) in (None, '') and field not in misread:
             findings.append(Finding('E', 'E010', path,
                 f'Source record missing required field: {field!r}'))
 
@@ -2778,7 +2791,8 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
 
         # E010: Required claim fields
         for field in REQUIRED_CLAIM_FIELDS:
-            if field not in claim or claim[field] in (None, '', []):
+            if ((field not in claim or claim[field] in (None, '', []))
+                    and f'{claim.get("id")}.{field}' not in misread):
                 findings.append(Finding('E', 'E010', path,
                     f'Claim {cid} missing required field: {field!r}'))
 
@@ -5391,6 +5405,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W202: a place kind that is not on the list of place kinds
     _check_place_kinds(registry, findings)
+    _check_config_shapes(registry, findings)
     _check_site_settings(registry, findings)
     _check_site_hide(registry, findings)
     _check_own_style_rules(registry, findings)
@@ -6965,6 +6980,44 @@ def _check_home_links(registry, findings: list) -> None:
 
 # ── W206: a `site:` setting the site build does not read (SPEC §12.4) ───────
 
+# What fha.yaml settings hold (SPEC §12.4): settings under them, a list, or
+# one value. A `site:` part that takes several forms (`hero:`) is not here.
+_CONFIG_GROUPS = ('backup', 'biography', 'promotion', 'site', 'views')
+_CONFIG_LISTS = ('photos_ignore', 'inbox_triage_dirs', 'intake_defaults', 'site.albums')
+_CONFIG_VALUES = (
+    'root_person', 'originals_backup', 'capture_staging', 'browser_extensions',
+    'photos_filing_folder', 'backup.path', 'biography.style', 'promotion.claims_threshold',
+    'views.completeness_line',
+    *(f'site.{name}' for name in (
+        'archive_name', 'home_person', 'home_pedigree_generations', 'featured_person',
+        'ancestry_tree', 'base_path', 'fan_degrees', 'fan_generations', 'picture_workers',
+        'completeness_rings', 'calendar', 'search', 'questions_page', 'contact_email',
+        'surname_pages', 'timeline_record_pictures', 'whats_new', 'statistics', 'photos')))
+
+
+def _check_config_shapes(registry, findings: list) -> None:
+    """E010: a setting in fha.yaml that holds the wrong kind of thing
+    (`site: The Hartleys`), which every tool passes over as if it were not
+    there. `roots:` is checked where the file is read
+    (`load_fha_yaml`), since nothing can run without it."""
+    path = registry.archive_root / 'fha.yaml'
+    for wanted, names, fits in (
+            ('settings of its own, on indented lines under it', _CONFIG_GROUPS,
+             lambda v: isinstance(v, dict)),
+            ('a list, one `- ` line for each', _CONFIG_LISTS,
+             lambda v: not isinstance(v, (dict, bool))),   # one word is a list of one
+            ('one value on the same line', _CONFIG_VALUES,
+             lambda v: not isinstance(v, (list, dict)))):
+        for name in names:
+            group, _dot, key = name.rpartition('.')
+            holder = registry.fha_config.get(group) if group else registry.fha_config
+            value = holder.get(key) if isinstance(holder, dict) else None
+            if value is not None and not fits(value):
+                findings.append(Finding('E', 'E010', path,
+                    f'`{name.replace(".", ": ")}:` in fha.yaml should have {wanted}, but does not, '
+                    'so the tools cannot use it. The comments in fha.yaml show how it is written.'))
+
+
 def _check_site_settings(registry, findings: list) -> None:
     """W206: a name under `site:` in fha.yaml (or under `site: hero:`) that the
     site build never reads, with the nearest real name when there is one. A
@@ -7264,7 +7317,7 @@ def _related_has_page(registry: Registry, target: str, pages, private: set[str],
                 continue
             if meta is None:
                 owner = next((p for p, m in registry.person_meta.items() if isinstance(m, dict)
-                              and target in {normalize_id(str(a)) for a in (m.get('aliases') or [])
+                              and target in {normalize_id(str(a)) for a in name_items(m.get('aliases'))
                                              if _id_like(str(a))}), None)
                 if owner and owner not in seen:
                     pid = owner
@@ -7360,8 +7413,7 @@ def _source_kept_off(meta) -> bool:
         return True
     if str(meta.get('source_type') or '').lower() == 'dna':
         return True
-    rights = meta.get('rights')
-    return isinstance(rights, dict) and rights.get('publication_ok') in (False, 'false', 'no')
+    return publication_marker(meta) is False
 
 
 def _check_hand_picked_related(registry: Registry, findings: list[Finding],
@@ -7401,10 +7453,10 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         for pid, meta in registry.person_meta.items():
             if not isinstance(meta, dict):
                 continue
-            for tag in meta.get('face_tags') or []:
+            for tag in name_items(meta.get('face_tags')):
                 if isinstance(tag, str) and tag.strip():
                     tags.setdefault(tag.strip(), set()).add(pid)
-            spelled = [meta.get('name')] + list(meta.get('name_variants') or [])
+            spelled = [meta.get('name')] + name_items(meta.get('name_variants'))
             for v in spelled:
                 v = v.get('value') if isinstance(v, dict) else v
                 if isinstance(v, str) and v.strip():
