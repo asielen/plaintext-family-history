@@ -37,6 +37,7 @@ import _lib  # noqa: E402
 import doctor  # noqa: E402
 import index as index_mod  # noqa: E402
 import photoindex  # noqa: E402
+import places  # noqa: E402
 import report  # noqa: E402
 
 CFG = {'roots': {'photos': 'photos', 'documents': 'documents'}}
@@ -107,11 +108,13 @@ class _Archives(unittest.TestCase):
 
 class PlacesPreparedOnceTests(_Archives):
     def _prepared(self, name: str, texts: int) -> int:
-        root = self.archive(name, places_n=5, texts=texts)
+        # The first name has so many claims that the report's banner looks it up too.
+        root = self.archive(name, places_n=5, texts=texts, claims_of_first=20)
         spy = mock.Mock(wraps=_lib.prepare_place_registry)
         with mock.patch.object(_lib, 'prepare_place_registry', spy), \
                 mock.patch.object(report, 'prepare_place_registry', spy):
             result = _quiet(report.run_report, root, CFG, full=True)
+        self.assertEqual(len(result['place_escalations']), 1)
         self.assertEqual('\n'.join(result['sections']['place-candidates']).count(
             'fha confirm place'), texts)
         return spy.call_count
@@ -392,6 +395,96 @@ class PhotoTimesFromTheListingTests(_Archives):
         (away / 'far.jpg').write_bytes(b'x')
         entered = [f for f, _d, _e in _lib._walk_file_entries(photos)]
         self.assertEqual(sorted(entered), sorted([str(photos), str(photos / 'album')]))
+
+
+class PhotoCatalogAskedOnceTests(_Archives):
+    def test_a_report_checks_the_photo_catalog_once(self) -> None:
+        for name, photos in (('small', 3), ('large', 30)):
+            root = self.archive(name, photos=photos)
+            with mock.patch.object(_lib, '_walk_file_entries',
+                                   wraps=_lib._walk_file_entries) as spy:
+                result = _quiet(report.run_report, root, CFG, full=True)
+            self.assertEqual(spy.call_count, 1)
+            self.assertIn('photos/album/hartley-00000.jpg',
+                          '\n'.join(result['sections']['photo-triage']))
+
+
+# ── Photos far from every known place ────────────────────────────────────────
+
+def _plain_clusters(points, known, threshold):
+    """`places._gps_clusters` with every pair of points measured."""
+    near = places._GPS_CLUSTER_RADIUS_M
+    remaining = [p for p in points if not any(
+        places._haversine_meters(p[1], p[2], *k) <= near for k in known)]
+    out = []
+    while remaining:
+        seed = remaining.pop(0)
+        cluster, rest = [seed], []
+        for p in remaining:
+            close = places._haversine_meters(seed[1], seed[2], p[1], p[2]) <= near
+            (cluster if close else rest).append(p)
+        remaining = rest
+        if len(cluster) >= threshold:
+            out.append({'paths': sorted(p[0] for p in cluster), 'photo_count': len(cluster),
+                        'lat': sum(p[1] for p in cluster) / len(cluster),
+                        'lon': sum(p[2] for p in cluster) / len(cluster)})
+    out.sort(key=lambda c: -c['photo_count'])
+    return out
+
+
+class PhotoClusterTests(_Archives):
+    def _clusters(self, points, known, threshold=3):
+        root = self.base / 'gps'
+        shutil.rmtree(root, ignore_errors=True)
+        (root / '.cache').mkdir(parents=True)
+        conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
+        conn.execute('CREATE TABLE photos(path TEXT, group_id TEXT, gps_lat REAL, gps_lon REAL, '
+                     'is_primary INTEGER)')
+        conn.executemany('INSERT INTO photos VALUES (?,?,?,?,1)',
+                         [(p, p, lat, lon) for p, lat, lon in points])
+        conn.commit()
+        conn.close()
+        return places._gps_clusters(root, CFG, known, threshold, 'fresh')
+
+    def _measured(self, towns: int) -> int:
+        points = [(f'photos/{t:04d}-{i}.jpg', 30 + t * .01, -95.6)
+                  for t in range(towns) for i in range(4)]
+        known = [(30 + t * .01, -90.0) for t in range(towns)]
+        with mock.patch.object(places, '_haversine_meters',
+                               wraps=places._haversine_meters) as spy:
+            self.assertEqual(len(self._clusters(points, known)), towns)
+        return spy.call_count
+
+    def test_ten_times_the_photos_and_places_is_ten_times_the_measuring(self) -> None:
+        self.assertEqual(self._measured(100), 10 * self._measured(10))
+
+    def test_a_latitude_that_does_not_exist_is_measured_against_everything(self) -> None:
+        # A mistyped 400 comes out, once measured, as the same spot as 40.
+        points = [(f'photos/{i}.jpg', 40.0, -95.6) for i in range(3)]
+        self.assertEqual(self._clusters(points, [(400.0, -95.6)]), [])
+        self.assertEqual(len(self._clusters(points, [(41.0, -95.6)])), 1)
+
+    def test_the_clusters_are_those_of_measuring_every_pair(self) -> None:
+        rnd = random.Random(1895)
+        found = 0
+        for _ in range(150):
+            # Towns a few hundred metres apart at most, at the equator, the
+            # poles, the date line and at latitudes nobody can stand on.
+            lat0 = rnd.choice([39.8, 0.0, -0.001, 89.9995, -89.9995, 90.5, 200.0])
+            lon0 = rnd.choice([-95.6, 0.0, 179.9995, -180.0])
+            size = rnd.choice([.001, .003, .01])
+
+            def spot():
+                return lat0 + rnd.uniform(-size, size), lon0 + rnd.uniform(-size, size)
+
+            points = [(f'photos/{i:03d}.jpg', *spot()) for i in range(rnd.randint(0, 40))]
+            points += [(f'photos/again-{p[0][7:]}', *p[1:]) for p in points[:5]]
+            points.sort()
+            known = [spot() for _ in range(rnd.randint(0, 4))]
+            want = _plain_clusters(points, known, 3)
+            self.assertEqual(self._clusters(points, known), want)
+            found += len(want)
+        self.assertGreater(found, 100)
 
 
 # ── Back scans ───────────────────────────────────────────────────────────────

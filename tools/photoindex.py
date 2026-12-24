@@ -1649,6 +1649,7 @@ def _query_photoindex(
     fha_config: dict,
     empty_payload: dict,
     query,
+    status: str | None = None,
 ) -> Result:
     """
     Run a read-only query against an existing photos.sqlite with shared cache handling.
@@ -1663,8 +1664,11 @@ def _query_photoindex(
     dict-style access (_lib.py), so callers keep reading `result['status']` /
     `result['candidates']` unchanged.  The `_cmd_*` layer derives the process exit
     code from the status, so this read helper leaves exit_code at its clean default.
+
+    `status` is `photoindex_status`'s answer when the caller already has it:
+    finding it walks the whole photo library.
     """
-    status, _lag = photoindex_status(archive_root, fha_config)
+    status = status or photoindex_status(archive_root, fha_config)[0]
     # An absent/unreadable index is a failure the CLI maps to EXIT_FAILURE; set
     # the same code here so headless callers returning Result.exit_code don't
     # read a missing/corrupt photos.sqlite as success.
@@ -2879,6 +2883,7 @@ def run_triage(
     top: int = 10,
     under: str | None = None,
     not_under: str | None = None,
+    status: str | None = None,
 ) -> Result:
     """
     Rank unprocessed photo groups (no `source_id`) by evidence signals
@@ -2892,7 +2897,8 @@ def run_triage(
     with the same any-variant group semantics and the same matcher
     (`_under_subtree`) as `find`: a mixed library's bulk-export folders would
     otherwise drown the few scanned ancestor photos that are triage's actual
-    subject.
+    subject. `status` is `photoindex_status`'s answer when the caller already
+    has it.
     """
     if top < 1:
         raise ValueError('--top must be a positive integer')
@@ -2923,7 +2929,7 @@ def run_triage(
         scored.sort(key=lambda c: (-c['score'], c['path']))
         return {'candidates': scored[:top]}
 
-    return _query_photoindex(archive_root, fha_config, {'candidates': []}, query)
+    return _query_photoindex(archive_root, fha_config, {'candidates': []}, query, status)
 
 
 # ── Report (fha photoindex report) ──────────────────────────────────
