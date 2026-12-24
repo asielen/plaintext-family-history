@@ -75,6 +75,7 @@
  "test_index_targeted.py": 44.8,
  "test_index_update_cost.py": 17.7,
  "test_kinship.py": 2.8,
+ "test_last_check.py": 11.0,
  "test_lib_duplicates.py": 3.4,
  "test_lib_edtf_humanize.py": 0.0,
  "test_lib_export_privacy.py": 0.4,
