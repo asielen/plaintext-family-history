@@ -56,7 +56,6 @@ import contextlib
 import errno
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -133,11 +132,15 @@ from _lib import (
     is_working_copy,
     keep_person_names,
     link_field_refs,
+    name_items,
+    publication_marker,
+    readable_place,
     load_fha_yaml,
     normalize_id,
     note_unsaved_images,
     parse_question_blocks,
     optional_scalar,
+    parse_place_coords,
     source_copy_of,
     source_display_note,
     source_needs_details,
@@ -236,8 +239,6 @@ configure_utf8_stdout()
 #
 #  Indexers (one per record type)
 #    (claim-block refs resolve via _lib.resolve_typed_ref - K4 shared home)
-#    _coerce_coord           - one coords entry → float | None
-#    _parse_place_coords     - hand-edited coords: → (lat, lon, warning)
 #    _index_places           - places.yaml → places, place_names, place_history
 #    _index_person           - one person .md → persons + person_files
 #                              + hypotheses + search_log (research files)
@@ -845,6 +846,17 @@ _LOST_PERSON = (
 )
 
 
+_LOST_VALUE = 'one value in this record could not be used; the rest of it is in the index'
+
+
+def _report_field_errors(path: Path, field_errors, on_parse_error, code: str = 'E010') -> None:
+    """Tell the build's recorder of each value `read_record` left out of a
+    record it did read (`files: 1`), under the code lint gives it."""
+    if on_parse_error is not None:
+        for _field, detail in field_errors:
+            on_parse_error(path, code, detail, _LOST_VALUE)
+
+
 def _parse_error_recorder(
     collected: list[tuple[str, str, str]], archive_root: Path,
 ):
@@ -1308,69 +1320,6 @@ def _resolve_link_field(value: object, alias_map: dict[str, str] | None) -> list
     return out
 
 
-def _coerce_coord(value: object) -> float | None:
-    """One coordinate value → float, or None when it isn't numeric.
-
-    Accepts int/float and numeric strings (a hand-editor may quote a number);
-    bools are excluded because YAML `true` is an int subclass and would silently
-    become latitude 1.0."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
-    return None
-
-
-def _parse_place_coords(place: dict) -> tuple[float | None, float | None, str | None]:
-    """Validate one place's `coords:` field → (lat, lon, warning_or_None).
-
-    places.yaml is hand-edited, so every malformed shape a human can produce
-    must degrade to NULL coordinates plus one plain warning instead of killing
-    the whole index build (the old `len(None)` TypeError) or silently storing
-    corrupt values (a string `39.8, -95.6` used to index as lat='3', lon='9').
-    Valid: a list/tuple whose first two entries are numeric (int/float or a
-    numeric string). An absent `coords:` key is normal and silent; a present
-    key with anything else gets the warning naming the place and the shape."""
-    if 'coords' not in place:
-        return (None, None, None)
-    raw = place.get('coords')
-    # Name the place the way the human knows it (its name), with the id as
-    # the precise locator when both exist.
-    name = str(place.get('name') or '').strip()
-    pid = str(place.get('id') or '').strip()
-    if name and pid:
-        label = f'{name} ({pid})'
-    else:
-        label = name or pid or 'an unnamed place'
-    if isinstance(raw, (list, tuple)) and len(raw) >= 2:
-        lat = _coerce_coord(raw[0])
-        lon = _coerce_coord(raw[1])
-        if lat is not None and lon is not None:
-            # Numeric, but is it a real point on Earth? A missing decimal
-            # (`398` for `39.8`), a transposed lat/lon, or a nan/inf all parse
-            # to a float yet index a pin off the globe. Range-check so those
-            # degrade to a warning + NULL coords, not a silent bad coordinate.
-            if (math.isfinite(lat) and math.isfinite(lon)
-                    and -90 <= lat <= 90 and -180 <= lon <= 180):
-                return (lat, lon, None)
-            return (None, None,
-                    f'places/places.yaml: {label} has coords: {raw!r}, which is '
-                    f'out of range - latitude must be -90..90 and longitude '
-                    f'-180..180 (a missing decimal or swapped pair is the usual '
-                    f'cause). The place was indexed without map coordinates; fix '
-                    f'the line and re-run `fha index`.')
-    return (None, None,
-            f'places/places.yaml: {label} has coords: {raw!r}, which is not a '
-            f'coordinate pair - write it as coords: [39.8, -95.6] (latitude, '
-            f'longitude). The place was indexed without map coordinates; fix '
-            f'the line and re-run `fha index`.')
-
-
 def _index_places(conn: sqlite3.Connection, archive_root: Path,
                   printed: list | None = None) -> list[str]:
     """Index places/places.yaml → places tables. Returns warning lines.
@@ -1409,17 +1358,21 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path,
     for place in places:
         if not isinstance(place, dict):
             continue
+        place, problems = readable_place(place)
+        warnings.extend(f'places/places.yaml: {problem} Then run `fha index` again.'
+                        for problem in problems)
         pid = normalize_id(str(place.get('id', '')))
         if not pid:
             continue
-        lat, lon, coord_warning = _parse_place_coords(place)
+        lat, lon, coord_warning = parse_place_coords(place)
         if coord_warning:
             warnings.append(coord_warning)
         notes_text = str(place.get('notes') or '').strip()
         conn.execute(
             'INSERT OR REPLACE INTO places(id, name, hierarchy, within, lat, lon, notes, '
             'restricted, kind) VALUES (?,?,?,?,?,?,?,?,?)',
-            (pid, place.get('name'), place.get('hierarchy'), place.get('within'),
+            (pid, optional_scalar(place.get('name')), optional_scalar(place.get('hierarchy')),
+             optional_scalar(place.get('within')),
              lat, lon, notes_text or None, place_marker_text(place.get('restricted')),
              place_kind_text(place.get('kind'))),
         )
@@ -1436,7 +1389,7 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path,
                 'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                 ('places/places.yaml', notes_text),
             )
-        alt_names = [str(a) for a in (place.get('alt_names') or [])]
+        alt_names = [str(a) for a in name_items(place.get('alt_names'))]
         for alt in alt_names:
             conn.execute('INSERT INTO place_names(place_id, alt_name) VALUES (?,?)', (pid, alt))
         # Register the place's name + alt_names as aliases so a hand-typed
@@ -1459,7 +1412,7 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path,
                 mn, mx = edtf_bounds(period) if period else ('', '')
                 conn.execute(
                     'INSERT INTO place_history(place_id, period_edtf, date_min, date_max, hierarchy) VALUES (?,?,?,?,?)',
-                    (pid, period, mn, mx, h.get('hierarchy')),
+                    (pid, period, mn, mx, optional_scalar(h.get('hierarchy'))),
                 )
 
     return warnings
@@ -1801,6 +1754,7 @@ def _index_person(
         lost = _LOST_PERSON_FIELDS if pid else _LOST_PERSON
         for code, detail in rec['parse_errors']:
             on_parse_error(path, code, detail, lost)
+    _report_field_errors(path, rec['field_errors'], on_parse_error)
 
     if not pid:
         return
@@ -1892,11 +1846,11 @@ def _index_person(
         # restricted in `name_at_birth:` stays out even where `name_variants:`
         # repeats it unmarked (SPEC §9, the rule `aliases:` follows too).
         all_variants: list[str] = []
-        for _v in (meta.get('name_variants') or []):
+        for _v in name_items(meta.get('name_variants')):
             if isinstance(_v, dict):
                 _val = _v.get('value')
                 if _val:
-                    all_variants.append(_val)
+                    all_variants.append(str(_val))
             else:
                 all_variants.append(str(_v))
         for v in person_public_variants(meta):
@@ -1948,11 +1902,11 @@ def _index_person(
         else:
             _insert_record_aliases(
                 conn, pid,
-                stems=tuple(str(a) for a in (meta.get('aliases') or [])),
+                stems=tuple(str(a) for a in name_items(meta.get('aliases'))),
                 names=(name,) if name and name != 'unknown' else (),
                 variants=tuple(all_variants) + tuple(extra_alias_names),
             )
-        for t in (meta.get('face_tags') or []):
+        for t in name_items(meta.get('face_tags')):
             conn.execute('INSERT INTO person_face_tags(person_id, tag) VALUES (?,?)', (pid, str(t)))
         ext_ids = meta.get('external_ids') or {}
         if isinstance(ext_ids, dict):
@@ -2529,12 +2483,13 @@ def _index_source(
         lost = _LOST_CLAIMS if sid.startswith('s-') else _LOST_SOURCE
         for code, detail in rec['parse_errors']:
             on_parse_error(path, code, detail, lost)
+    _report_field_errors(path, rec['field_errors'], on_parse_error)
 
     if not sid or not sid.startswith('s-'):
         return
 
-    title = str(meta.get('title', ''))
-    source_type = str(meta.get('source_type', ''))
+    title = optional_scalar(meta.get('title')) or ''
+    source_type = optional_scalar(meta.get('source_type')) or ''
     # source_date: is written on nearly every source but is not itself
     # required (an undated artifact is legitimate), and a bare `source_date:`
     # line parses as YAML null the same as any other optional field - so this
@@ -2554,11 +2509,8 @@ def _index_source(
     # absent (publishable by default). The redaction predicate consumers share
     # is COALESCE(publication_ok, 1) = 0 (gedcom, wikitree, site), which only
     # fires on a stored 0 - so a false MUST be stored as 0, not folded to NULL.
-    pub_ok = meta.get('rights', {})
-    if isinstance(pub_ok, dict) and 'publication_ok' in pub_ok:
-        pub_ok = 1 if pub_ok.get('publication_ok') in (True, 'true') else 0
-    else:
-        pub_ok = None
+    pub_ok = publication_marker(meta)
+    pub_ok = None if pub_ok is None else int(pub_ok)
 
     original = source_original(meta)
     _note_if_taken(conn, taken, 0, f'two source records share the id {sid}',
@@ -2602,7 +2554,7 @@ def _index_source(
     # resolves) plus any hand-typed `aliases:` stems (`grandmas-album`).
     _insert_record_aliases(
         conn, sid,
-        stems=tuple(str(a) for a in (meta.get('aliases') or [])),
+        stems=tuple(str(a) for a in name_items(meta.get('aliases'))),
     )
 
     # People listed on the source - the human graph surface (frontmatter
@@ -2838,12 +2790,12 @@ def _index_source(
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (
                 cid, sid,
-                str(claim.get('type', '')),
+                optional_scalar(claim.get('type')) or '',
                 subtype,
                 claim_date, cmn, cmx,
                 place_id_raw,
                 place_text,
-                str(claim.get('value', '')),
+                optional_scalar(claim.get('value')) or '',
                 claim_status(claim),
                 reviewed,
                 confidence,
@@ -3134,6 +3086,7 @@ def _index_events(
             if on_parse_error is not None and event.reason != 'the file is not saved as UTF-8 text':
                 on_parse_error(event.path, 'W175', event.reason, _LOST_EVENT)
             continue
+        _report_field_errors(event.path, event.field_errors, on_parse_error, code='W175')
         eid = event.id
         if id_type_of(eid) != 'E' or eid in seen:
             continue   # no usable e-id, or a second file with the same one: lint W175
@@ -3158,7 +3111,7 @@ def _index_events(
              event.created, event.story or None, rel),
         )
         _insert_record_aliases(
-            conn, eid, stems=tuple(str(a) for a in (event.meta.get('aliases') or [])
+            conn, eid, stems=tuple(str(a) for a in name_items(event.meta.get('aliases'))
                                    if not isinstance(a, (list, dict))))
 
         people: dict[str, tuple[str, int]] = {}

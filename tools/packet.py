@@ -265,6 +265,7 @@ from _lib import (
     claim_subjects,
     resolve_claim_persons_with_roles,
     PERSON_OTHER_NAME_FIELDS,
+    name_items,
     person_other_name_entries,
     PARKED_CLAIM_SQL,
     # _AI_DRAFT_MARK_RE is _lib-private on purpose (the marker grammar has ONE
@@ -1489,7 +1490,7 @@ class _WithheldLinkNames:
                 meta = {}
             # Every name the record carries, birth and married names too.
             values = [v for _f, v, _m in person_other_name_entries(meta)]
-            values += [raw for raw in (meta.get('aliases') or []) if not isinstance(raw, dict)]
+            values += [raw for raw in name_items(meta.get('aliases')) if not isinstance(raw, dict)]
             for value in values:
                 text = ' '.join(str(value or '').split())
                 if text and not id_type_of(text):
@@ -2654,13 +2655,12 @@ def _source_copy_plan(
         except Exception:
             plan[row['id']] = 'unsafe'
             continue
-        if rec['parse_errors']:
+        # A loose entry among the claims (`claims` in `field_errors`) may be
+        # a private one whose marker cannot be read.
+        if rec['parse_errors'] or 'claims' in dict(rec['field_errors']):
             plan[row['id']] = 'unsafe'
             continue
         for claim in rec['claims']:
-            if not isinstance(claim, dict):
-                plan[row['id']] = 'unsafe'
-                break
             if not _restricted_included(
                 claim.get('restricted'),
                 include_restricted=include_restricted, include_dna=include_dna,

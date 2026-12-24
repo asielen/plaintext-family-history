@@ -1,0 +1,201 @@
+"""
+test_misshapen_fields.py - one badly typed value never stops a command.
+
+`files: 1`, `title: [Letter]`, `aliases: 1912` or half an emoji pasted from a
+web page is one slip in one record. Every command goes on with the rest of the
+archive, reads that value as not there, and names the file; `fha lint` says
+what is wrong with it. A value about privacy that cannot be read keeps the
+record home (SPEC §19).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import _lib  # noqa: E402
+import doctor  # noqa: E402
+import find  # noqa: E402
+import index  # noqa: E402
+import lint  # noqa: E402
+import report  # noqa: E402
+
+CENSUS = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
+NOTES = 'sources/other/hartley-family-notes_s-fa1234567b.md'
+LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+SUSAN = 'people/connections/cole__susan_p-s5a8g87at3.md'
+WEDDING = 'events/hartley-cole-wedding_e-5h4rq3mh5j.md'
+REUNION = 'events/bradford-hartley-reunion_e-ghwvgcn0g7.md'
+PLACES = 'places/places.yaml'
+
+# (file, text in example-archive, what a slip made of it, a word lint must say)
+SLIPS = [
+    (CENSUS, 'title: 1880 U.S. Census - Hartley household, Fairview, Kansas', 'title: [Census]', '`title:`'),
+    (CENSUS, '- value: Hartley household residing in Fairview, Kansas (1880)',
+     '- Zebra\n- value: [torn]', 'c-a63ebf9152: `value:`'),
+    (LODGE, 'files:\n  - file:', 'files: 1\nold_files:\n  - file:', '`files:`'),
+    (LODGE, 'people:\n  -', 'people:\n  - 1912\n  -', '`people:`'),
+    (NOTES, 'title: ', 'title: "Hartley \\ud83d notes"\nold_title: ', 'on line 3'),
+    (SUSAN, 'name: Susan Cole', 'name: Susan Cole\nface_tags: 1912\nname_variants: 5', ''),
+    (WEDDING, 'title: Hartley-Cole wedding', 'title: {Hartley: Cole}', '`title:`'),
+    (REUNION, 'aliases:\n  - e-ghwvgcn0g7', 'aliases: 1955', ''),
+    (PLACES, 'alt_names: [Fairview City]', 'alt_names: 1858', ''),
+    (PLACES, 'name: 88 Elm St', 'name: [88 Elm St]', '`name:`'),
+    (PLACES, 'hierarchy: Easton, Washington County, New York, USA',
+     'hierarchy: 99999999999999999999999', ''),
+]
+
+
+class OneSlipTests(unittest.TestCase):
+    """A copy of example-archive with a slip in seven files, indexed and linted."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name) / 'archive'
+        shutil.copytree(ROOT / 'example-archive', cls.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        for rel, old, new, _said in SLIPS:
+            path = cls.root / rel
+            text = path.read_text(encoding='utf-8')
+            assert old in text, (rel, old)
+            path.write_text(text.replace(old, new, 1), encoding='utf-8')
+        cls.index_code, cls.index_out = cls.run_tool(index)
+        cls.lint_out = cls.run_tool(lint)[1]
+
+    @classmethod
+    def run_tool(cls, tool, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                code = tool._standalone_main([*args, '--root', str(cls.root)])
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue()
+
+    def rows(self, sql: str) -> list[tuple]:
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        self.addCleanup(conn.close)
+        return conn.execute(sql).fetchall()
+
+    def test_the_index_holds_everything_but_the_broken_values(self) -> None:
+        self.assertIn(self.index_code, (0, 1), self.index_out)
+        self.assertEqual(self.rows("SELECT title FROM sources WHERE id = 's-4f5f215e60'"), [('',)])
+        self.assertEqual(self.rows("SELECT value, status FROM claims WHERE id = 'c-a63ebf9152'"),
+                         [('', 'accepted')])
+        self.assertEqual(self.rows("SELECT name FROM persons WHERE id = 'p-s5a8g87at3'"),
+                         [('Susan Cole',)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM sources")[0][0],
+                         len(list((self.root / 'sources').rglob('*_s-*.md'))) - 1)
+        self.assertEqual(self.rows("SELECT id FROM places WHERE name IS NULL"), [('l-n97978c2y1',)])
+
+    def test_a_single_number_is_one_name_not_its_digits(self) -> None:
+        self.assertEqual(self.rows("SELECT tag FROM person_face_tags WHERE "
+                                   "person_id = 'p-s5a8g87at3'"), [('1912',)])
+        self.assertEqual(self.rows("SELECT alias FROM aliases WHERE length(alias) = 1"
+                                   " AND alias != '5'"), [])
+
+    def test_the_index_names_each_file_that_lost_something(self) -> None:
+        for name in {Path(rel).name for rel, _o, _n, said in SLIPS if said}:
+            self.assertIn(name, self.index_out)
+
+    def test_lint_names_each_file_and_field(self) -> None:
+        lines = self.lint_out.splitlines()
+        for rel, _old, new, said in SLIPS:
+            if said:
+                with self.subTest(rel=rel, slip=new):
+                    self.assertTrue([line for line in lines if rel in line and said in line],
+                                    self.lint_out)
+
+    def test_a_value_named_once_is_not_also_called_missing(self) -> None:
+        self.assertNotIn("missing required field: 'title'", self.lint_out)
+        self.assertNotIn("missing required field: 'value'", self.lint_out)
+        self.assertNotIn('has no `title:`', self.lint_out)
+
+    def test_the_other_commands_finish(self) -> None:
+        for tool, args in ((report, []), (doctor, []), (find, ['--text', 'Fairview']),
+                           (find, ['s-4f5f215e60']), (index, ['--changed'])):
+            with self.subTest(tool=tool.__name__, args=args):
+                code, out = self.run_tool(tool, *args)
+                self.assertIn(code, (0, 1, 2), out)
+                self.assertNotIn('object is not', out)
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def load(self, text: str) -> dict:
+        (self.root / 'fha.yaml').write_text(text, encoding='utf-8')
+        return _lib.load_fha_yaml(self.root, strict=True)
+
+    def test_folders_nobody_can_read_are_refused_by_name(self) -> None:
+        # Read as not set, every photo and document would look lost.
+        for text in ('roots: 1\n', 'roots: [photos]\n', 'roots:\n  photos: [a, b]\n'):
+            with self.subTest(text=text), self.assertRaisesRegex(_lib.FhaConfigError, 'fha.yaml.*roots'):
+                self.load(text)
+
+    def test_a_blank_folder_is_one_not_set(self) -> None:
+        for text in ('roots:\n', 'roots:\n  photos:\n'):
+            with self.subTest(text=text):
+                self.assertEqual(_lib.resolve_path('photos/a.jpg', self.load(text), self.root),
+                                 self.root / 'photos' / 'a.jpg')
+
+    def test_lint_names_a_setting_of_the_wrong_kind(self) -> None:
+        self.load('site: The Hartleys\nbackup:\n  path: [a]\nphotos_ignore: Phone\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            lint._standalone_main(['--root', str(self.root)])
+        found = [line for line in out.getvalue().splitlines() if 'E010 fha.yaml' in line]
+        self.assertEqual(len(found), 2, out.getvalue())
+
+
+class YamlTests(unittest.TestCase):
+    def test_a_code_that_is_no_character_is_a_yaml_error_with_its_line(self) -> None:
+        for text in ('a: 1\nb: "x\\ud83dy"\n', 'a: 1\nb: "\\UFFFFFFFF"\n', 'a: 1\nb: !!int about 40\n'):
+            for c_loader in (getattr(yaml, 'CSafeLoader', None), None):
+                with self.subTest(text=text, c=bool(c_loader)), \
+                        unittest.mock.patch.object(yaml, 'CSafeLoader', c_loader, create=True), \
+                        self.assertRaises(yaml.YAMLError) as caught:
+                    _lib.safe_load_yaml(text)
+                self.assertEqual(caught.exception.problem_mark.line, 1)
+
+
+class CarefulAnswerTests(unittest.TestCase):
+    def test_only_a_plain_true_lets_a_source_out(self) -> None:
+        for rights, wanted in ((None, None), ({'holder': 'x'}, None),
+                               ({'publication_ok': True}, True), ({'publication_ok': 'true'}, True),
+                               ({'publication_ok': 1}, False), ({'publication_ok': None}, False),
+                               ({'publication_ok': ['true']}, False), ('false', False),
+                               (['publication_ok'], False), (0, False)):
+            with self.subTest(rights=rights):
+                self.assertIs(_lib.publication_marker({'rights': rights}), wanted)
+
+    def test_what_is_no_name(self) -> None:
+        for value, bad in (('Thomas Hartley', 0), ('[[p-de957bcda1]]', 0), ([['p-de957bcda1']], 0),
+                           (None, 0), ([None, ''], 0), (1, 1), ('true', 1), (['1871-03-02'], 1),
+                           ([{'Thomas Hartley': 'farmer'}], 1)):
+            with self.subTest(value=value):
+                self.assertEqual(len(_lib.unreadable_names(value)), bad)
+
+    def test_an_empty_line_in_a_list_is_nobody(self) -> None:
+        self.assertEqual(_lib.link_field_refs(['Thomas Hartley', None]), ['Thomas Hartley'])
+
+
+if __name__ == '__main__':
+    unittest.main()

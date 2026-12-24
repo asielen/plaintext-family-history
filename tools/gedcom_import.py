@@ -143,6 +143,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    name_items,
     LIVING_CUTOFF_YEARS,          # the age past which an import marks someone not living
     PHOTO_EXTENSIONS,
     render_person_body_scaffold,  # the full §16 profile body every new person record gets
@@ -1605,7 +1606,7 @@ def _scan_existing_persons(archive_root: Path) -> list[dict]:
         if not name:
             continue
         variants = []
-        for v in (meta.get('name_variants') or []):
+        for v in name_items(meta.get('name_variants')):
             if isinstance(v, dict):
                 v = v.get('value')
             if v:

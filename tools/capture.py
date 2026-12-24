@@ -124,6 +124,7 @@ from urllib.parse import parse_qs, urlparse, urlsplit
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    name_items,
     ResearchLogSweep,
     EXIT_CLEAN,
     BARE_FILE_BODY,
@@ -2790,7 +2791,7 @@ def _person_name_facts(md: Path) -> tuple[list[str], bool]:
         return [], False
     meta = rec.get('meta') or {}
     candidates = [str(meta['name'])] if meta.get('name') else []
-    for alias in (meta.get('aliases') or []):
+    for alias in name_items(meta.get('aliases')):
         alias = str(alias)
         if not re.match(r'^[PSLC]-[A-Za-z0-9]+$', alias):  # skip id aliases
             candidates.append(alias)

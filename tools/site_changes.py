@@ -191,7 +191,7 @@ from _lib import (
     person_file_kind, person_other_name_entries, person_restricted_names, place_marker_withholds,
     place_page_search_text, private_fence_spans, public_events, read_event, read_narrative,
     read_places_registry, read_record, read_restriction_marker, read_text_exact,
-    record_freshness_snapshot, record_manifest_is_stale, recording_ok_marked, same_name_key,
+    record_freshness_snapshot, record_manifest_is_stale, publication_marker, recording_ok_marked, same_name_key,
 )
 import site_css
 import site_journal
@@ -754,8 +754,7 @@ def _source_now_private(builder, sid: str, path: Path | None, start: dict) -> st
     meta = rec['meta']
     if place_marker_withholds(marker) or str(meta.get('source_type')).strip().lower() == 'dna':
         return 'is now restricted'
-    rights = meta.get('rights')
-    if isinstance(rights, dict) and rights.get('publication_ok', 'true') not in (True, 'true'):
+    if publication_marker(meta) is False:
         return 'is now marked not for publication'
     if (builder.recordings.get(sid) or {}).get('public') and not recording_ok_marked(meta):
         return 'has a recording that may no longer be shared'

@@ -338,6 +338,7 @@ from _lib import (
     open_photo_catalog,
     parse_media_filename,
     picture_shown,
+    publication_marker,
     PYPDF_REQUIREMENT,
     pip_command,
     read_keyword_row,
@@ -2748,10 +2749,8 @@ def _privacy_markers(meta: dict) -> dict[str, str]:
         out['restricted'] = restricted
     if str(meta.get('source_type') or '').strip().lower() == 'dna':
         out['source_type'] = 'dna'
-    rights = meta.get('rights')
-    if isinstance(rights, dict) and rights.get('publication_ok') is not None:
-        if str(rights.get('publication_ok')).strip().lower() in ('false', 'no', '0'):
-            out['rights: publication_ok'] = 'false'
+    if publication_marker(meta) is False:
+        out['rights: publication_ok'] = 'false'
     return out
 
 

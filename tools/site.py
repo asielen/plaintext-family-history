@@ -597,6 +597,8 @@ from _lib import (
     living_carried_to_survivors,
     RECORDING_SUFFIXES,
     copy_recording_without_tags,
+    publication_marker,
+    unreadable_names,
     recording_ok_marked,
     recording_verdict,
     restricted_with_survivors,
@@ -15700,6 +15702,8 @@ class _SiteBuilder:
         items = value if isinstance(value, list) else ([value] if value else [])
         out: list[tuple[str, str, str]] = []
         for item in items:
+            if item is None or unreadable_names([item]):
+                continue
             text = (yaml_list_link_text(item) if isinstance(item, list) else str(item)).strip()
             wrapped = re.fullmatch(r'\[\[(.*?)\]\]', text, re.S)
             inner = wrapped.group(1) if wrapped else text
@@ -26463,9 +26467,7 @@ class _SiteBuilder:
             return False
         meta = rec['meta']
         kind = str(meta.get('source_type') or '').strip().lower()
-        rights = meta.get('rights')
-        if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
-                and rights.get('publication_ok', True) not in (True, 'true')):
+        if rec['parse_errors'] or kind == 'dna' or publication_marker(meta) is False:
             return False
         named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers'))]
         had_page = False
