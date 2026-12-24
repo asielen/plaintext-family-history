@@ -138,6 +138,7 @@
   }
 
   function closeModal() {
+    if (overlay && overlay.firstChild._busy) return;   /* see setBusy */
     if (overlay) {
       overlay.remove();
       overlay = null;
@@ -186,6 +187,7 @@
     var tpl = document.getElementById(tplId || btn.getAttribute('data-wb-open'));
     if (!tpl) return null;
     if (overlay) closeModal();   /* no stacking */
+    if (overlay) return null;    /* that one still waits for an answer */
     openerBtn = btn;
     overlay = document.createElement('div');
     overlay.className = 'wb-overlay';
@@ -545,21 +547,15 @@
         '<h3>' + (dryRun ? (ok ? 'Preview' : 'Cannot apply yet') : (ok ? 'Done' : 'Nothing was written')) + '</h3>' +
         explain + dupHtml + warnHtml + diffHtml +
         cliBlock(result) +
-        '<div class="wb-modal-foot">' +
+        /* data-wb-apply-label lets a verb name its own apply action
+           ('Rebuild' for publish). */
         (dryRun
-          /* No Back on a direct modal - its step 0 is an empty shell, so Back
-             would land on a blank dead-end (wireframe: single-step modals
-             foot Cancel + Apply only). data-wb-apply-label lets a verb name
-             its own apply action ('Rebuild' for publish). */
-          ? ((modal.hasAttribute('data-wb-direct') ? '' :
-              '<button type="button" class="btn" data-wb-back>&larr; Back</button>') +
-             '<button type="button" class="btn" data-wb-close>Cancel</button>' +
+          ? footer(modal, 'Cancel',
              (ok ? '<button type="button" class="btn btn-primary" data-wb-apply-run>'
                    + esc(modal.getAttribute('data-wb-apply-label') || 'Apply') + '</button>' : '') +
              (dupOffer ? '<button type="button" class="btn btn-primary" data-wb-force-run>'
                    + 'Create a separate record anyway</button>' : ''))
-          : ('<button type="button" class="btn btn-primary" data-wb-close>' + (ok ? 'Done' : 'Close') + '</button>')) +
-        '</div>';
+          : ok ? DONE : notDone(modal, 'data-wb-apply-run'));
       showStep(modal, host);
       if (!dryRun && ok) {
         var hasWarning = (result.messages || []).some(function (m) { return m.level === 'warning'; });
@@ -568,8 +564,29 @@
       }
     }).catch(function (e) {
       setBusy(modal, false);
-      showError(modal, (e && e.wbServerText && e.message) || 'Could not reach fha serve - is it still running?');
+      showError(modal, (e && e.wbServerText && e.message) || 'Could not reach fha serve - is it still running?',
+                dryRun ? 'data-wb-preview' : 'data-wb-apply-run');
     });
+  }
+
+  /* The foot of a result. No Back on a direct modal - its step 0 is an empty
+     shell, so Back would land on a blank dead-end (wireframe: single-step
+     modals foot Cancel + Apply only). */
+  function footer(modal, leave, more) {
+    return '<div class="wb-modal-foot">' +
+      (modal.hasAttribute('data-wb-direct') ? '' :
+        '<button type="button" class="btn" data-wb-back>&larr; Back</button>') +
+      '<button type="button" class="btn" data-wb-close>' + leave + '</button>' + (more || '') + '</div>';
+  }
+  var DONE = '<div class="wb-modal-foot"><button type="button" class="btn btn-primary" data-wb-close>Done</button></div>';
+
+  /* And of something that was not done. What he typed is still in the form:
+     he can go back to it, or try once more as it is (`again` is what the
+     button that did it carries). */
+  function notDone(modal, again) {
+    return (modal.hasAttribute('data-wb-direct') ? '' :
+        '<p class="wb-preview-explain">What you typed is still here.</p>') +
+      footer(modal, 'Close', again && '<button type="button" class="btn btn-primary" ' + again + '>Try again</button>');
   }
 
   function runPreview(modal) { runVerb(modal, true); }
@@ -584,14 +601,36 @@
     }
     return host;
   }
+  /* Until the answer to a request is there the buttons are grey and the
+     dialog stays open: closed, it would take what he typed with it, and nobody
+     would see how it ended. An answer can be long in coming while another fha
+     command works in the archive; then a line above the buttons says so. */
   function setBusy(modal, busy) {
+    var mine = modal._busy = busy ? {} : null;
     $all('button', modal).forEach(function (b) { b.disabled = busy; });
+    var line = modal.querySelector('.wb-waiting');
+    if (line) line.remove();
+    if (!busy) return;
+    line = document.createElement('div');
+    line.className = 'wb-warn-callout wb-waiting';
+    line.setAttribute('role', 'status');
+    line.hidden = true;
+    line.appendChild(document.createElement('p'));
+    var foot = $all('.wb-modal-foot', modal).filter(function (f) { return f.offsetParent; })[0];
+    if (foot) foot.parentNode.insertBefore(line, foot);
+    else modal.appendChild(line);
+    setTimeout(function ask() {
+      if (modal._busy !== mine) return;
+      fetch('/api/waiting').then(function (r) { return r.json(); }).then(function (j) {
+        line.firstChild.textContent = j.text || '';
+        line.hidden = !j.text;
+      }).catch(function () {}).then(function () { setTimeout(ask, 2000); });
+    }, 1500);
   }
-  function showError(modal, msg) {
+  function showError(modal, msg, again) {
     var host = ensurePreviewStep(modal);
     host.innerHTML = '<p class="wb-kicker">Error</p><h3>Something went wrong</h3>' +
-      '<pre class="wb-diff"><span class="del">' + esc(msg) + '</span></pre>' +
-      '<div class="wb-modal-foot"><button type="button" class="btn btn-primary" data-wb-close>Close</button></div>';
+      '<pre class="wb-diff"><span class="del">' + esc(msg) + '</span></pre>' + notDone(modal, again);
     showStep(modal, host);
   }
 
@@ -1079,7 +1118,7 @@
           host.innerHTML = '<p class="wb-kicker">' + (ok ? 'In the inbox' : 'Not added') + '</p>' +
             '<h3>' + (ok ? 'Added' : 'Upload refused') + '</h3>' +
             '<pre class="wb-diff">' + renderMessages(result) + '</pre>' +
-            '<div class="wb-modal-foot"><button type="button" class="btn btn-primary" data-wb-close>Done</button></div>';
+            (ok ? DONE : notDone(modal, 'data-wb-upload-apply'));
           showStep(modal, host);
           if (ok) {
             var hasWarning = (result.messages || []).some(function (m) { return m.level === 'warning'; });
@@ -1088,7 +1127,8 @@
           }
         }).catch(function (e) {
           setBusy(modal, false);
-          showError(modal, (e && e.wbServerText && e.message) || 'Upload failed - is fha serve still running?');
+          showError(modal, (e && e.wbServerText && e.message) || 'Upload failed - is fha serve still running?',
+                    'data-wb-upload-apply');
         });
     });
   }

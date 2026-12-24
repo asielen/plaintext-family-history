@@ -61,6 +61,8 @@ Code map:
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
   _asked_on_the_page        - a claim refused with a question this page has no
                               field for: the whole command to run instead
+  _turn_for                 - the archive and the mutation lock for one action,
+                              and the line that says what it waits for
   run_api_pickfile          - /api/pickfile: native OS file-picker, returns the
                               chosen path only (a browser page cannot read one)
   _reindex_after            - post-write reindex policy (upsert vs full)
@@ -310,6 +312,9 @@ class ServeState:
         self.port = port
         self.csrf_token = secrets.token_hex(16)
         self.lock = threading.Lock()
+        # What each thread that he waits for is itself kept waiting by, for
+        # the page to say (`_turn_for`, /api/waiting).
+        self.waiting: dict[int, str] = {}
         self.site_mod = _load_site_module()
         # Two folders the pages are built into in turn (see `snapshot_dir`):
         # a rebuild writes into the one not being shown, so the pages already
@@ -2907,6 +2912,24 @@ def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
     _index_catch_up(state, getattr(result, 'changed', None) or [])
 
 
+@contextlib.contextmanager
+def _turn_for(state: ServeState, words: list[str], line: str):
+    """The archive and `state.lock` for one thing he asks for on a page. Yields
+    as `turns.my_turn` does: None, or what to tell him when another command
+    has the archive for too long. While it waits he can look at pages, and
+    `state.waiting` has a line for him that says what for."""
+    me, then = threading.get_ident(), 'What you asked for is done right after that.'
+    state.waiting[me] = f'The workbench is still bringing the search index up to date. {then}'
+    try:
+        with turns.my_turn(words, archive_root=state.archive_root, command=line, at_most=turns.A_MINUTE,
+                           along_with=state.lock,
+                           tell=lambda who: state.waiting.update({me: f'{who} {then}'})) as refused:
+            del state.waiting[me]
+            yield refused
+    finally:
+        state.waiting.pop(me, None)
+
+
 def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tuple[int, dict]:
     """Execute one /api/run request. Returns (http_status, payload). The whole
     mutate -> reindex -> invalidate sequence is under the global lock so a
@@ -2925,10 +2948,8 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                      'messages': [{'level': 'error', 'text': err, 'next_step': None}],
                      'changed': [], 'data': {}, 'cli_echo': ''}
 
-    # Waiting comes before `state.lock`: he can look at pages meanwhile.
-    with (turns.my_turn([verb, '--dry-run'] if dry_run else [verb], archive_root=state.archive_root,
-                        command=spec.get('line') or spec['echo'](kw), at_most=turns.A_MINUTE) as refused,
-          state.lock):
+    with _turn_for(state, [verb, '--dry-run'] if dry_run else [verb],
+                   spec.get('line') or spec['echo'](kw)) as refused:
         if refused:
             return 200, {**_msg_payload(False, refused), 'cli_echo': spec['echo'](kw)}
         kept = None
@@ -3172,9 +3193,8 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
         return os.path.splitext(dest_name)[0] + '.notes.md'
 
     line = f'Put {base} in the inbox (in the workbench)'
-    with (turns.my_turn(['upload'], archive_root=state.archive_root, command=line,
-                        at_most=turns.A_MINUTE) as refused,
-          state.lock,
+    with (_turn_for(state, ['upload'], line) as refused,
+          contextlib.nullcontext() if refused else
           undo_mod.recording(['upload'], archive_root=state.archive_root, line=line)):
         if refused:
             return 200, _msg_payload(False, refused)
@@ -3529,6 +3549,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if path == '/api/find':
                 self._handle_find(parse_qs(parsed.query))
+                return
+            if path == '/api/waiting':
+                self._send_json(200, {'text': (list(self.state.waiting.values()) or [''])[-1]})
                 return
             if path.startswith('/root/'):
                 self._handle_root_asset(path)

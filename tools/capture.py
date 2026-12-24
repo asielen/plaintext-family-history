@@ -135,6 +135,8 @@ from _lib import (
     jpeg_filing_note,
     SEARCH_LOG_DDL,
     append_research_log_entry,
+    between_two_parts,
+    let_others_in,
     SOURCE_CLASS_VALUES,
     EXIT_ERRORS,
     EXIT_FAILURE,
@@ -2166,7 +2168,8 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
     cannot be taken is named, with the reason, and stays where it is.
 
     Returns the tally: `taken`, `duplicate`, `left`, `park_failed`, `changed`
-    and one entry per file in `files`.
+    and one entry per file in `files`, and as `refused` why it stopped before
+    the last one (`_lib.between_two_parts`).
     """
     tally: dict = {'taken': 0, 'duplicate': 0, 'left': 0, 'park_failed': 0, 'changed': [], 'files': []}
     prefix = '[dry-run] ' if dry_run else ''
@@ -2181,16 +2184,23 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
     held = HeldFiles(archive_root, fha_config, staging)
     try:
         for path in loose:
-            if path in changing:
-                leave(path, 'it is still being copied or saved. Re-run `fha capture --ingest` when that has finished')
-                continue
-            why = _why_not_loose(path)
+            let_others_in()                 # it only looks, which can take a minute the first time
+            why = ('it is still being copied or saved. Re-run `fha capture --ingest` when that has finished'
+                   if path in changing else _why_not_loose(path))
+            try:
+                size = path.stat().st_size
+                copy = None if why else held.find(path, size)
+            except Exception as e:  # noqa: BLE001 - as below
+                why = why or f'{e}'
+            if refused := between_two_parts():
+                tally['refused'] = refused
+                break
+            if not path.exists():
+                continue                    # another sweep has brought it in meanwhile
             if why:
                 leave(path, why)
                 continue
             try:
-                size = path.stat().st_size
-                copy = held.find(path, size)
                 if copy is not None and same_place(path, copy):
                     leave(path, f'it is the very file your archive holds at {_rel(copy, archive_root)}, reached '
                                 'through a link, so there is nothing to bring in. Leave it where it is')
@@ -2274,7 +2284,8 @@ def run_ingest(
     own (`_ingest_loose_files`).
     On success the bundle is parked in `.ingested/`. The sweep is idempotent
     (a name already parked is skipped) and resilient (a malformed bundle is
-    reported and left in place, never aborting its siblings).
+    reported and left in place, never aborting its siblings). Other commands
+    have a turn between two of them.
     """
     staging = _resolve_staging_dir(staging_dir, fha_config)
     if not staging.is_dir():
@@ -2316,8 +2327,12 @@ def run_ingest(
     failed = 0
     park_failed = 0
     not_filed = 0
+    reached, refused = 0, None
 
     for bundle in bundles:
+        if refused := between_two_parts():
+            break
+        reached += 1
         name = bundle.name
         if (ingested_dir / name).exists():
             print(f'Skipping {name} - already ingested (in {_INGESTED_DIRNAME}/).')
@@ -2466,12 +2481,16 @@ def run_ingest(
                          'status': 'ingested' if parked_ok else 'ingested-not-parked',
                          'stub': result.data.get('stub')})
 
-    if loose:
+    if loose and not refused:
         loose_tally = _ingest_loose_files(archive_root, fha_config, staging, loose, dry_run=dry_run)
+        refused = loose_tally.get('refused')
     changed.extend(loose_tally.get('changed', []))
+    if refused:
+        print(f'WARNING: it stopped there, and what it had not come to is still in {staging}. {refused} '
+              'Then run the same command again.', file=sys.stderr)
 
     verb = 'Would ingest' if dry_run else 'Ingested'
-    summary = f'{verb} {len(bundles) - skipped - failed - not_filed} bundle(s)'
+    summary = f'{verb} {reached - skipped - failed - not_filed} bundle(s)'
     if loose_tally.get('taken'):
         summary += f', {loose_tally["taken"]} loose file(s)'
     if loose_tally.get('duplicate'):
@@ -2489,7 +2508,7 @@ def run_ingest(
         summary += f', {failed} left in place (see warnings)'
     print(summary + '.')
 
-    needs_a_look = not_filed or loose_tally.get('duplicate') or loose_tally.get('left')
+    needs_a_look = refused or not_filed or loose_tally.get('duplicate') or loose_tally.get('left')
     return Result(
         exit_code=(EXIT_ERRORS if failed or park_failed or loose_tally.get('park_failed')
                    else EXIT_WARNINGS if needs_a_look else EXIT_CLEAN),

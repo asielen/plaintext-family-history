@@ -7,21 +7,31 @@ of the two edits, while both said it was saved: each had read the record before
 the other wrote it. With a few assistants at work in one archive that happens
 sooner or later. So a command that writes has the archive to itself from its
 first look at the records until it ends. The next one says in a line who it
-waits for, and starts by itself when that one is done. In a big archive that
-can take minutes, so it says once a minute that it still waits.
+waits for, and starts by itself when that one is done. That can take minutes,
+so it says once a minute that it still waits, and how to stop the other one
+should that hang.
 
 WHO NEVER WAITS. A command that only reads, a preview, `fha index` and a site
 build (`writes` tells them apart). Those that read or rebuild the whole archive
-have a lock of their own among themselves, `_lib.heavy_run_lock`. A command
-that has to wait for one of those lets others have their turn meanwhile.
+have a lock of their own among themselves, `_lib.heavy_run_lock`.
 
-A QUESTION keeps the turn: what he says yes to must still be true when he
-answers. So the command that waits says what the other one is asking. Nobody
-may be there to answer, so when the question has been open for a minute it
-stops, having changed nothing, and says so.
+A LONG COMMAND LETS OTHERS IN, or a note would wait ten minutes for a filing of
+300 scans (`_lib.let_others_in`, `have_turn_back`, `between_two_parts`): while
+it only looks, asks, waits for a long run or updates the index, and every few
+seconds between two of the things it does. It looks at each thing again just
+before it does it, so it never writes over what somebody did meanwhile. What
+`fha undo` makes of a file that two commands changed by turns is in undo.py
+(`_Item.shared`).
+
+A QUESTION otherwise keeps the turn: what he says yes to must still be true
+when he answers. So the command that waits says what the other one is asking.
+Nobody may be there to answer, so when the question has been open for a minute
+it stops, and says so.
 
 A BUTTON in the workbench waits no longer than a minute for anybody, or it
-would seem to hang.
+would seem to hang. Meanwhile the page says who it waits for (`tell`). It has a
+lock of its own to take along with the turn, and never holds one of the two
+while it waits for the other (`along_with`).
 
 THE LOCK is a byte of `.cache/writing.lock` that the computer itself keeps
 locked for the process that holds it. It is let go the moment that process
@@ -42,6 +52,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import datetime
 import json
 import math
 import os
@@ -59,6 +70,7 @@ configure_utf8_stdout()
 
 A_MINUTE = 60
 _LOOK_AGAIN_SECONDS = 0.1
+_A_FEW_SECONDS = 5                            # how long the others wait for a long command, or little more
 _LOCKED_BYTE = 1 << 30                        # far past the text in the file, which others read
 
 
@@ -147,14 +159,19 @@ def writes(words: list[str]) -> bool:
 
 class _Turn:
     """The lock of one archive, held by this command or not. This one waits
-    `at_most` so many seconds for another that is at work."""
+    `at_most` so many seconds for another that is at work, and `tell`s him so."""
 
-    def __init__(self, archive_root: Path, command: str, at_most: float = math.inf) -> None:
+    def __init__(self, archive_root: Path, command: str, at_most: float = math.inf, *,
+                 along_with=None, tell=None) -> None:
         self.path = archive_root / '.cache' / 'writing.lock'
-        self.at_most = at_most
-        self.thread = threading.get_ident()
+        self.at_most, self.along_with = at_most, along_with
+        self.tell = tell or (lambda line: print(line, file=sys.stderr, flush=True))
+        self.here = False                     # it is this one's turn now
+        self.since: float | None = None       # when the others last had time to have theirs
+        self.left = 0.0                       # and when it let them in, the last time
         self.fd = -1
-        self.info = {'command': _short(command, 300), 'asks': None}
+        self.info = {'command': _short(command, 300), 'pid': os.getpid(), 'asks': None,
+                     'started': datetime.datetime.now().isoformat(timespec='seconds')}
         self.other: dict | None = None        # the same about the command that holds it
         self._made_folder = False
         self._no_file_since: float | None = None
@@ -239,59 +256,98 @@ class _Turn:
             with contextlib.suppress(OSError):
                 self.path.parent.rmdir()      # only when nothing else is in it
 
-    @contextlib.contextmanager
-    def for_others(self):
-        """Let others have a turn while this command waits for a long run
-        (`_lib.heavy_run_lock`). It looks at the records after that wait, or
-        looks again, so it cannot write over what they did."""
-        if threading.get_ident() != self.thread:
-            yield                             # not the one whose turn it is
-            return
+    def let_others_in(self) -> bool:
+        """`_lib.let_others_in`."""
+        if not self.here:
+            return False
+        if _lib.others_watcher is not None:   # before anybody can change what this one has written
+            _lib.others_watcher()
+        self.here, self.left = False, time.monotonic()
         self.let_go()
-        yield
-        refused = self.wait()
-        if refused:
-            raise _lib.HeavyRunBusy(refused)
+        return True
 
-    def wait(self) -> str | None:
-        """Wait for the lock. Returns None once it is taken, or what to tell
-        him when it is not."""
+    def have_it_back(self) -> str | None:
+        """`_lib.have_turn_back`."""
+        return None if self.here else self.wait()
+
+    def between_two_parts(self, stopping) -> str | None:
+        """`_lib.between_two_parts`."""
+        if time.monotonic() - self.since >= _A_FEW_SECONDS:
+            self.let_others_in()
+            time.sleep(2 * _LOOK_AGAIN_SECONDS)     # whoever waits looks more often than that
+        return None if self.here else self.wait(stopping)
+
+    def wait(self, stopping=None) -> str | None:
+        """Wait until it is this command's turn. Returns None when it is, or
+        what to tell him when it will not be. `stopping` comes with a command
+        that has done a part of its work (`_lib.between_two_parts`)."""
+        again, part_done = self.since is not None, stopping is not None
+        at_most = math.inf if again and not self.at_most else self.at_most     # (`--no-wait` is for the start)
+        nothing, then = ('', '') if part_done else ('Nothing was changed. ', ' Then try again.')
         began, minutes, told = time.monotonic(), 0, None
         try:
-            while not self.take():
+            while not (self.take() if again else self._take_both()):
                 waited, other = time.monotonic() - began, self.other or {}
                 asks = other.get('asks') is not None
-                if asks and self.at_most and time.time() - other.get('asked', 0) >= A_MINUTE:
-                    return (f'Nothing was changed. A{self._busy()}, and has had none for over a minute. '
-                            'Answer it in its window, or close that window. Then run this again.')
-                if waited >= self.at_most:
-                    return ('Nothing was changed. ' + ('After a minute a' if self.at_most else 'A')
-                            + f'{self._busy()}. Try again when that is done.')
-                if self.other is not None and (told is None or asks and not told):
+                if part_done and stopping():
+                    return 'It was stopped.'
+                if asks and at_most and time.time() - other.get('asked', 0) >= A_MINUTE:
+                    return (f'{nothing}A{self._busy()} Nobody has answered for over a minute. Answer it in '
+                            f'its window, or close that window.{then}')
+                if waited >= at_most:
+                    return (f'{nothing}{"After a minute a" if at_most else "A"}{self._busy()} '
+                            'Try again when that is done.')
+                if self.other is not None and (told is None or asks and not told) and (
+                        waited >= _A_FEW_SECONDS or not part_done):       # (a short one that was let in)
                     told = asks
-                    self._say(f'A{self._busy()}. This one starts by itself when that is done.'
-                              + (' Press Ctrl+C to stop waiting.' if self.at_most == math.inf else ''))
+                    self.tell(f'A{self._busy()}' + (
+                        f' This one {"goes on" if again else "starts"} by itself when that is done. '
+                        'Press Ctrl+C to stop waiting.' if at_most == math.inf else ''))
                 elif waited // A_MINUTE > minutes:
                     minutes = int(waited // A_MINUTE)
-                    self._say(f'Still waiting after {minutes} minute{"s" if minutes > 1 else ""}: '
-                              f'a{self._busy()}.')
+                    self.tell(f'Still waiting after {minutes} minute{"s" if minutes > 1 else ""}. '
+                              f'A{self._busy()}{self._if_it_hangs()}')
                 time.sleep(_LOOK_AGAIN_SECONDS)
         except KeyboardInterrupt:
+            if again:
+                raise                         # the command says itself what it has done so far
             return _lib.HEAVY_RUN_STOPPED_TEXT
+        self.here, now = True, time.monotonic()
+        if not again or now - self.left >= 2 * _LOOK_AGAIN_SECONDS:
+            self.since = now                  # (a shorter while they do not even notice)
         return None
 
-    @staticmethod
-    def _say(line: str) -> None:
-        print(line, file=sys.stderr, flush=True)
+    def _take_both(self) -> bool:
+        """The lock, and the one that goes `along_with` it, or neither. While
+        it waits for that one it does not hold the turn, and the other way
+        round, or everybody would wait along with it."""
+        if self.along_with is None:
+            return self.take()
+        self.along_with.acquire()
+        taken = False
+        try:
+            taken = self.take()
+            return taken
+        finally:
+            if not taken:
+                self.along_with.release()
 
     def _busy(self) -> str:
-        """What the other command is at, but for the first letter and the full stop."""
+        """What the other command is at, which one it is and since when: a
+        sentence, but for its first letter."""
         other = self.other or {}
         command, asks = other.get('command'), other.get('asks')
-        return ('nother fha command' + (f' (`{_short(command, 90)}`)' if command else '')
-                + (' is still working in this archive' if asks is None else
-                   f' is waiting for an answer to "{_short(asks, 90)}"' if asks else
-                   ' is waiting for an answer'))
+        return ('nother fha command is ' + ('still working in this archive' if asks is None else
+                                            f'waiting for an answer to "{_short(asks, 90)}"' if asks else
+                                            'waiting for an answer')
+                + (f': {_lib._heavy_run_holder_text({**other, "command": _short(command, 90)})}.'
+                   if command else '.'))
+
+    def _if_it_hangs(self) -> str:
+        """How he can end the other command."""
+        pid = (self.other or {}).get('pid')
+        stop = 'taskkill /F /T /PID' if os.name == 'nt' else 'kill'
+        return f' If it hangs, press Ctrl+C in its window, or run `{stop} {pid}`.' if pid else ''
 
 
 def _short(text: str, length: int) -> str:
@@ -299,49 +355,51 @@ def _short(text: str, length: int) -> str:
     return text if len(text) <= length else text[:length - 1].rstrip() + '…'
 
 
-_turns: dict[str, _Turn] = {}                 # the ones this process has now
+_mine = threading.local()                     # `.turns`: the ones this thread has, each under its archive
 
 
 @contextlib.contextmanager
 def my_turn(words, *, archive_root: str | Path | None = None, command: str = '',
-            at_most: float = math.inf):
+            at_most: float = math.inf, along_with=None, tell=None):
     """Have the archive for one writing command, for a `with` block. `words` is
     the command as typed, without `fha`; `command` is what to call it for
     whoever waits, when that is not what was typed. It waits `at_most` so many
-    seconds while another command works.
+    seconds while another command works. `along_with` is a lock of the program's
+    own to have for the block as well, and `tell` takes the lines that say who
+    it waits for, in place of the terminal.
 
     Yields None when it may go ahead, or what to tell him when it is not to
-    have its turn: then it must do nothing. A command that only reads goes
-    ahead at once."""
+    have its turn: then it must do nothing (and has neither lock). A command
+    that only reads goes ahead at once."""
     words = [str(w) for w in words]
-    if not writes(words) or (archive_root is None and verb_in(words) in _OWN_TURNS):
-        yield None
-        return
-    root = Path(archive_root) if archive_root else archive_in(words)
-    if root is None:                          # the command says so itself
-        yield None
-        return
-    key = os.path.normcase(os.path.abspath(root))
-    if key in _turns and _turns[key].thread == threading.get_ident():
-        yield None                            # inside another command, which has the turn
+    root = None
+    if writes(words) and (archive_root is not None or verb_in(words) not in _OWN_TURNS):
+        root = Path(archive_root) if archive_root else archive_in(words)      # none: the command says so
+    key = os.path.normcase(os.path.abspath(root)) if root else None
+    mine = _mine.__dict__.setdefault('turns', {})
+    if key is None or key in mine:            # (inside another command, which has the turn)
+        with along_with or contextlib.nullcontext():
+            yield None
         return
     turn = _Turn(root, command or ' '.join(['fha', *(shell_quote(w) for w in words)]),
-                 0 if '--no-wait' in words else at_most)
+                 0 if '--no-wait' in words else at_most, along_with=along_with, tell=tell)
     refused = turn.wait()
     if refused:
         turn.let_go()
         yield refused
         return
-    _turns[key] = turn
+    mine[key] = turn
+    before, _lib._this_turn.now = getattr(_lib._this_turn, 'now', None), turn
     ask, builtins.input = builtins.input, _noting_questions(turn, builtins.input)
-    before, _lib.while_waiting_for_a_long_run = _lib.while_waiting_for_a_long_run, turn.for_others
     try:
         yield None
     finally:
         builtins.input = ask
-        _lib.while_waiting_for_a_long_run = before
-        del _turns[key]
+        _lib._this_turn.now = before
+        del mine[key]
         turn.let_go()
+        if along_with is not None:
+            along_with.release()
 
 
 def _noting_questions(turn: _Turn, ask):

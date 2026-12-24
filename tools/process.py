@@ -288,6 +288,9 @@ from _lib import (
     exiftool_apart,
     exiftool_tmp_of,
     find_archive_root,
+    between_two_parts,
+    let_others_in,
+    have_turn_back,
     half_written,
     leftover_words,
     lost_source_words,
@@ -8095,17 +8098,22 @@ def process_batch(args: argparse.Namespace) -> int:
 
     try:
         try:
+            let_others_in()                 # until he has said yes, this only looks
             items, skipped = _batch_items(args, archive_root, fha_config, source_type)
             if files := sum(len(item.files) for item in items):
                 print(f'Looking at {files} {"file" if files == 1 else "files"} and comparing '
                       f'{"it" if files == 1 else "them"} with your archive...', flush=True)
             _RUN = _BatchRun(archive_root, fha_config, people)
             answer, ready, told = _preview_and_ask(args, items, skipped, archive_root, fha_config)
+            if answer is not None:
+                return answer
+            if refused := have_turn_back():
+                print(refused, file=sys.stderr)
+                return EXIT_FAILURE
         except KeyboardInterrupt:
             print('\nStopped. Nothing was filed.')
             return EXIT_WARNINGS
-        return answer if answer is not None else _file_batch(
-            args, ready, skipped, told, archive_root, fha_config)
+        return _file_batch(args, ready, skipped, told, archive_root, fha_config)
     finally:
         _RUN = None
 
@@ -8358,15 +8366,16 @@ def _undo_first(args: argparse.Namespace) -> str:
 def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list[tuple[str, str]],
                 told: set[str], archive_root: Path, fha_config: dict) -> int:
     """File the items one after another, update the index once, and say which
-    were filed and which were not."""
+    were filed and which were not. Other commands have a turn in between, so
+    each item is looked at again just before it is filed."""
     filed: list[_BatchItem] = []
     failed: list[tuple[str, str]] = []
     altered: list[tuple[str, str]] = []
-    worst, reached, unsafe, kept = EXIT_CLEAN, 0, False, False
+    worst, reached, unsafe, kept, refused = EXIT_CLEAN, 0, False, False, None
     print()
     with _finish_the_item_first() as stopping:
         for number, item in enumerate(ready, 1):
-            if stopping() or unsafe:
+            if stopping() or unsafe or (refused := between_two_parts(stopping)) or stopping():
                 break
             reached = number
             if (what := item.changed()) is not None:
@@ -8388,8 +8397,12 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             failed.append((item.name, item.why))
             print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {_to_paste(item.why)}')
         _flush_backup_messages(_RUN.backup, wait=False)
+        let_others_in()
         if filed:
             print_index_after_write(archive_root, 'fha process')
+        if refused and not stopping():
+            print(f'\nThe filing stopped before {ready[reached].name}. {refused} Then file the rest, '
+                  'which are named below.')
 
     waiting = ready[reached:]
     print(f'\nFiled {len(filed)} of {len(ready)}.')
