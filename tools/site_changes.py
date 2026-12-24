@@ -456,7 +456,9 @@ def record_reach(builder) -> dict:
         units_of[rel] = f'{rid[:1].lower()}:{rid}'
     cited: dict[str, set[str]] = {}
     for token, rel in conn.execute(
-            "SELECT DISTINCT token, path FROM citations WHERE kind IN ('P', 'S', 'L', 'E')"):
+            # Nearly every row is wanted: read in order, not through a lookup.
+            "SELECT DISTINCT token, path FROM citations NOT INDEXED "
+            "WHERE kind IN ('P', 'S', 'L', 'E')"):
         rel = str(rel or '').replace('\\', '/')
         unit = units_of.get(rel)
         if unit is None and rel.startswith('places/'):

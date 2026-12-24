@@ -717,7 +717,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
 #                                 means "last changed": a rewrite differing only there is skipped
-#    notes_fts_rowids_by_path, delete_notes_fts_path - drop one file's search rows by rowid
+#    fts_rowids, delete_fts_rows - find or drop one file's search rows by row id
 #
 #  Restricted places (SPEC §15): no page, link or pin for a private address
 #    place_marker_text         - a registry `restricted:` value as the index keeps it
@@ -4791,7 +4791,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # index has none of them, so bump to force the rebuild.
 # 26: a full rebuild is one step. A v25 index whose rebuild was cut short holds
 # nothing and reads as up to date, so nobody was found; bump so it is rebuilt.
-INDEX_SCHEMA_VERSION = 26
+# 27: names_in_sources and names_in_links, the names and ids each file uses, so
+# a renamed person is found in the files that name them without opening every
+# file. A v26 index has neither, and an empty list would read as "nobody uses
+# this name"; bump to force the rebuild that fills them.
+INDEX_SCHEMA_VERSION = 27
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -12227,8 +12231,10 @@ def parse_filename(path: str | Path) -> dict | None:
     frontmatter - a rename planner, a path-shaped lookup - has to treat
     `is_companion` as the hint it is.
     """
-    name = Path(path).stem          # filename without extension
-    ext = Path(path).suffix.lower()
+    # As text, with no Path made: a walk asks this of every name in the archive,
+    # and two Path objects a name were half of the work.
+    name, ext = os.path.splitext(os.path.basename(os.fspath(path)))
+    ext = ext.lower()
 
     # Look for a trailing ID: -{10 crockford chars} after the last underscore
     id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
@@ -15357,6 +15363,14 @@ def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
                 is_link = False
             if not is_link:
                 stack.append((entry.path, f'{rel}{entry.name}/'))
+
+
+def _entry_order(item: tuple[str, os.DirEntry]) -> list[str]:
+    """A sort key for the pairs `_scan_entries` and `_scan_md_entries` yield:
+    the order `sorted` puts their paths in as Path objects (folder by folder,
+    letter case ignored on Windows), at a third of the time."""
+    path = item[1].path
+    return (path.lower() if os.name == 'nt' else path).split(os.sep)
 
 
 def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
@@ -21102,10 +21116,11 @@ class LinkWriter:
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
-            for path in sorted(walk_files(base, suffix='.md')):
+            for _folder, entry in sorted(_scan_md_entries(base), key=_entry_order):
+                path = Path(entry.path)
                 if is_template_file(path):
                     continue
-                parsed = parse_filename(path)
+                parsed = parse_filename(entry.name)
                 if not parsed or parsed.get('id_type') != kind:
                     continue
                 rid = parsed['id_str']
@@ -21120,7 +21135,7 @@ class LinkWriter:
                         continue
                     if person_file_kind(path, meta) != 'profile':
                         continue
-                stems[rid] = path.stem
+                stems[rid] = os.path.splitext(entry.name)[0]
                 self._paths[rid] = path
         return stems
 
@@ -23356,10 +23371,12 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     # Only the records that carry a pointer are read, and then only the ids
     # they point at: every gate calls this, some once per person, and an
     # archive holds thousands of people but few merges.
-    rows = conn.execute(
-        "SELECT id, status, merged_into FROM persons "
-        "WHERE merged_into IS NOT NULL AND merged_into != ''").fetchall()
-    pointers = {r[0]: t for r in rows if (t := merge_pointer(r[1], r[2]))}
+    # Sorted here, into the order the records were read: asking SQLite for that
+    # order makes it read every person instead of using its lookup.
+    rows = sorted(conn.execute(
+        "SELECT rowid, id, status, merged_into FROM persons "
+        "WHERE merged_into IS NOT NULL AND merged_into != ''"), key=lambda r: r[0])
+    pointers = {r[1]: t for r in rows if (t := merge_pointer(r[2], r[3]))}
     if not pointers:
         return {}
     targets = sorted(set(pointers.values()))
@@ -28788,19 +28805,13 @@ class ResearchLogSweep:
 
 def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel: str) -> None:
     """Keep `fha find --text` in step: the research log is a note, and the
-    index holds its text in `notes_fts`. Replaced whole, as a rebuild would.
-    An index without that table (an old or partial one) is left alone.
-
-    The old row is found through the words of its path, which the full-text
-    table can look up; `WHERE path=?` alone reads the text of every record."""
+    index holds its text in `notes_fts` and its links. Replaced whole, as a rebuild would.
+    An index without that table (an old or partial one) is left alone."""
     try:
         content = log_path.read_text(encoding='utf-8')
-        found = conn.execute("""SELECT rowid, path FROM notes_fts
-                                WHERE notes_fts MATCH 'path : "research log"'""").fetchall()
-        for rowid, path in found:
-            if path == log_rel:
-                conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
+        delete_fts_rows(conn, 'notes_fts', log_rel)
         conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)', (log_rel, content))
+        resync_file_links(conn, log_rel, content.splitlines())
     except (sqlite3.Error, OSError, UnicodeDecodeError):
         pass
 
@@ -29434,7 +29445,7 @@ def _claim_scan_paths(sources_dir: Path) -> list[tuple[Path, str, os.DirEntry]]:
     return sorted(
         ((Path(entry.path), rel, entry) for rel, entry in _scan_entries(
             os.fspath(sources_dir), lambda name: os.path.normcase(name).endswith('.md'))),
-        key=lambda item: item[0])
+        key=lambda item: _entry_order(item[1:]))
 
 
 class ClaimTable:
@@ -39595,37 +39606,30 @@ def _index_tables_with_path_column(conn: sqlite3.Connection) -> list[str]:
     return out
 
 
-def notes_fts_rowids_by_path(conn: sqlite3.Connection) -> dict[str, list[int]]:
-    """Every `notes_fts` row id, grouped by the file path it holds text for.
+def fts_rowids(conn: sqlite3.Connection, table: str, value: str,
+               column: int = 0) -> list[int]:
+    """The rows of a full-text table (`notes_fts`, `transcripts_fts`) whose
+    column number `column` is exactly `value`: one file's text, or one source's
+    transcripts.
 
-    `notes_fts` is an FTS5 table, and FTS5 keeps no index on an ordinary
-    column, so `DELETE ... WHERE path=?` reads the whole table, text and all,
-    every time. On a large archive that one statement, run once per profile,
-    was most of a several-minute `fha views refresh`. Reading the ids once and
-    deleting by rowid (which FTS5 does index) turns each delete into a lookup.
-    Pass the result to `delete_notes_fts_path` for each file.
-
-    The caller must already hold the write lock (`BEGIN IMMEDIATE` inside its
-    `with conn:` block) before calling this. Otherwise an `fha index` rebuild
-    in another process, the workbench beside the CLI for one, can renumber
-    the rows between this read and the deletes, and a stale id would delete
-    another file's search text."""
-    out: dict[str, list[int]] = {}
-    for rowid, path in conn.execute('SELECT rowid, path FROM notes_fts'):
-        out.setdefault(path, []).append(rowid)
-    return out
+    A full-text table keeps no index on an ordinary column, so `WHERE path=?`
+    on it reads the text of every record in the archive. FTS5 keeps the same
+    rows, under the same row ids, in the plain table `<table>_content` with the
+    columns named c0, c1, ..., and `fha index` puts a lookup on the ones asked
+    here (`index._DDL`)."""
+    return [row[0] for row in conn.execute(
+        f'SELECT id FROM {table}_content WHERE c{column}=?', (value,))]
 
 
-def delete_notes_fts_path(
-    conn: sqlite3.Connection, rowids: dict[str, list[int]], rel: str,
-) -> None:
-    """Delete one file's `notes_fts` rows, found by exact path in `rowids`
-    (from `notes_fts_rowids_by_path`), and forget them there so a second call
-    for the same path in one pass deletes nothing twice. A caller that then
-    inserts the file's new text records the new row id with
-    `rowids.setdefault(rel, []).append(cursor.lastrowid)`."""
-    for rowid in rowids.pop(rel, ()):
-        conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
+def delete_fts_rows(conn: sqlite3.Connection, table: str, value: str) -> None:
+    """Delete the rows of a full-text table whose first column is `value`: a
+    file's search text (`notes_fts`) or a source's transcripts
+    (`transcripts_fts`). See `fts_rowids`.
+
+    The caller already holds the write lock, so no `fha index` in another
+    window can renumber the rows between the look and the delete."""
+    for rowid in fts_rowids(conn, table, value):
+        conn.execute(f'DELETE FROM {table} WHERE rowid=?', (rowid,))
 
 
 def relocate_person_in_index(
@@ -39690,8 +39694,16 @@ def relocate_person_in_index(
                 if old_rel == new_rel:
                     continue
                 for table in tables:
-                    conn.execute(
-                        f'UPDATE "{table}" SET path=? WHERE path=?', (new_rel, old_rel))
+                    if table in ('notes_fts', 'transcripts_fts'):
+                        column = 0 if table == 'notes_fts' else 1
+                        for rowid in fts_rowids(conn, table, old_rel, column):
+                            conn.execute(f'UPDATE {table} SET path=? WHERE rowid=?',
+                                         (new_rel, rowid))
+                        continue
+                    # OR REPLACE: a file deleted by hand from the new place may
+                    # have left its rows there, and some tables allow one each.
+                    conn.execute(f'UPDATE OR REPLACE "{table}" SET path=? WHERE path=?',
+                                 (new_rel, old_rel))
                 manifest_updates[Path(old).relative_to(archive_root).as_posix()] = None
                 try:
                     manifest_updates[Path(new).relative_to(archive_root).as_posix()] = (
@@ -39709,10 +39721,11 @@ def relocate_person_in_index(
                     body = read_record(new_research).get('body') or ''
                 except Exception:
                     body = ''
-                delete_notes_fts_path(conn, notes_fts_rowids_by_path(conn), rel)
+                delete_fts_rows(conn, 'notes_fts', rel)
                 if body.strip():
                     conn.execute(
                         'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, body))
+                resync_file_links(conn, rel, _link_lines(Path(new_research)))
                 # A freshly scaffolded research companion is a new real file
                 # the manifest has never seen either - same treatment as a
                 # move's new path, just with no old key to retire.
@@ -39838,7 +39851,10 @@ def sync_generated_view_rows(
 
     targets_written = [r for r in (_written_row(p) for p in written) if r]
     targets_removed = [r for r in (_companion_row(p) for p in removed) if r]
-    if not targets_written and not targets_removed:
+    # The links of any `.md` file count, a couple folder's list included.
+    linked = {rel: path for rel, path in (
+        (_linked_file(archive_root, path), Path(path)) for path in (*removed, *written)) if rel}
+    if not targets_written and not targets_removed and not linked:
         return 'indexed'
 
     try:
@@ -39846,23 +39862,21 @@ def sync_generated_view_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
                 for rel, _pid, _kind in targets_removed:
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
                 for row in targets_written:
                     rel = row['rel']
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every regeneration.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if row['body'].strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, row['body']))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     if row['is_person_record']:
                         # Her `person_files` row says 'profile' and must keep
                         # saying it: person_files is keyed by (person_id, kind,
@@ -39874,6 +39888,8 @@ def sync_generated_view_rows(
                         'INSERT OR REPLACE INTO person_files'
                         '(person_id, kind, path, generated) VALUES (?,?,?,?)',
                         (row['person_id'], row['kind'], rel, row['generated']))
+                for rel, path in linked.items():
+                    resync_file_links(conn, rel, _link_lines(path))
         finally:
             conn.close()
     except sqlite3.Error:
@@ -39911,7 +39927,8 @@ def resync_person_profile_rows(
     a person record's free-text body did, and that is exactly what
     `notes_fts` holds.
 
-    Deliberately narrow: only `notes_fts` is touched. `person_files` needs no
+    Deliberately narrow: only what the index holds of the file's words, links
+    and privacy facts is touched. `person_files` needs no
     update (the profile's path and kind never change - only its body did),
     and `persons` holds structured frontmatter fields this edit never
     touches. Returns 'indexed', 'index_absent' (no usable index to update -
@@ -39944,16 +39961,19 @@ def resync_person_profile_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
+                stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                                     (TOOLS_FINGERPRINT_KEY,)).fetchone()
+                ours = stamp is not None and stamp[0] == tools_fingerprint()
                 for path in paths:
                     try:
                         rel = str(path.relative_to(archive_root))
                     except ValueError:
                         continue   # an external/unresolvable path - nothing to key on
+                    stat_key = privacy_stat_key(path)   # before the read
                     try:
-                        body = read_record(path).get('body') or ''
+                        rec = read_record(path)
                     except Exception:
                         # A profile can be years old and was never guaranteed
                         # UTF-8-clean the way a file this process just wrote
@@ -39971,15 +39991,25 @@ def resync_person_profile_rows(
                         # this profile from full-text search.
                         had_read_error = True
                         continue
+                    body = rec.get('body') or ''
+                    # The privacy facts carry the file's time and size, so they
+                    # go stale with any edit. A new row is written only into an
+                    # index these tools built: the readers trust such an index
+                    # to hold no row worked out by another version.
+                    conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path = ?', (rel,))
+                    row = record_privacy_row(rel, path, stat_key=stat_key, rec=rec) if ours else None
+                    if row is not None:
+                        conn.execute(
+                            f'INSERT INTO {RECORD_PRIVACY_TABLE} VALUES (?,?,?,?,?,?,?)', row)
+                    resync_file_links(conn, rel, _link_lines(path))
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every refresh.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if body.strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, body))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     try:
                         resynced_mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
@@ -40021,6 +40051,57 @@ def resolve_map_from_aliases(
     return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
 
 
+class AliasLookup:
+    """What a name or id means, asked of the index one name at a time.
+
+    `.get` answers as `resolve_map_from_aliases(conn, record_types)` would,
+    clashes and all, for a caller that needs the few names one file uses and
+    not the hundred thousand of the archive. The on-demand claim aliases are
+    left out: they hold bare claim ids, which no reader looks up by name, and a
+    full build registers them after everything else is read. An answer is kept,
+    so ask again with a new one after the names have changed."""
+
+    def __init__(self, conn: sqlite3.Connection,
+                 record_types: tuple[str, ...] | None = None) -> None:
+        self._conn = conn
+        self._record_types = record_types
+        self._answers: dict[str, str | None] = {}
+
+    def get(self, alias: str, default: str | None = None) -> str | None:
+        if alias not in self._answers:
+            ids = {row[0] for row in self._conn.execute(
+                "SELECT canonical_id FROM aliases WHERE alias = ? AND kind != 'claim'", (alias,))
+                if self._record_types is None or id_type_of(row[0]) in self._record_types}
+            self._answers[alias] = ids.pop() if len(ids) == 1 else None
+        found = self._answers[alias]
+        return default if found is None else found
+
+
+class NotingNames:
+    """A name map that adds each name it is asked for to `asked`, found or not.
+
+    What the index holds of a file follows from the file's words and from what
+    these answers were. So the names asked while a file was read are exactly
+    the names whose change of meaning must send the update back to it, however
+    they were typed: `[[Thomas Hartley]]`, `Thomas Hartley` or an id."""
+
+    def __init__(self, answers, asked: set[str]) -> None:
+        self._answers = answers or {}
+        self._asked = asked
+
+    def get(self, name: str, default: str | None = None) -> str | None:
+        self._asked.add(name)
+        return self._answers.get(name, default)
+
+
+def replace_link_names(conn: sqlite3.Connection, rel: str, names: Iterable[str]) -> None:
+    """Keep in `names_in_links` the names the file at `rel` (an index path)
+    links to, in place of the ones kept before."""
+    conn.execute('DELETE FROM names_in_links WHERE path = ?', (rel,))
+    conn.executemany('INSERT INTO names_in_links(name, path) VALUES (?,?)',
+                     [(name, rel) for name in sorted(names)])
+
+
 def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                   ) -> list[tuple[str, str, int]]:
     """(canonical id, kind letter, line number) for every citation in `lines`,
@@ -40044,6 +40125,56 @@ def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                 if resolved:
                     rows.append((resolved, resolved[0].upper(), lineno))
     return rows
+
+
+def resync_file_links(conn: sqlite3.Connection, rel: str, lines: Iterable[str]) -> None:
+    """Put the links in one file's `lines` into the index in place of the ones
+    it had (`rel` is the index's own path; no lines for a file that is gone):
+    its `citations`, its `names_in_links`, and the on-demand alias of each fact
+    it cites or no longer cites.
+
+    Every writer that changes a file's rows beside `fha index` calls this. The
+    quick update reads only the files a change concerns, so a link left out
+    here stays out until the next full rebuild."""
+    sql = "SELECT DISTINCT token FROM citations WHERE path = ? AND kind = 'C'"
+    claims = {row[0] for row in conn.execute(sql, (rel,))}
+    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+    asked: set[str] = set()
+    rows = citation_rows(list(lines), NotingNames(AliasLookup(conn), asked))
+    replace_link_names(conn, rel, asked)
+    conn.executemany('INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
+                     [(token, kind, rel, lineno) for token, kind, lineno in rows])
+    claims |= {token for token, kind, _lineno in rows if kind == 'C'}
+    for cid in sorted(claims):
+        conn.execute("DELETE FROM aliases WHERE alias = ? AND kind = 'claim'", (cid,))
+        conn.execute(
+            "INSERT INTO aliases(alias, canonical_id, kind) "
+            "SELECT id, LOWER(TRIM(source_id)), 'claim' FROM claims "
+            "WHERE id = ? AND TRIM(COALESCE(source_id, '')) != '' "
+            "AND EXISTS (SELECT 1 FROM citations WHERE token = ? AND kind = 'C')", (cid, cid))
+
+
+def _linked_file(archive_root: Path, path: str | Path) -> str | None:
+    """A file's path as the index stores it, when the index reads the links of
+    a file there (`index._index_citations`); None for any other."""
+    path = Path(path)
+    try:
+        rel = path.relative_to(archive_root)
+    except ValueError:
+        return None
+    if (path.suffix.lower() != '.md' or is_template_file(path)
+            or rel.parts[0] in ('out', SET_ASIDE_DIR)
+            or '.cache' in rel.parts or DOCUMENTS_SET_ASIDE_DIR in rel.parts):
+        return None
+    return str(rel)
+
+
+def _link_lines(path: Path) -> list[str]:
+    """A file's lines as the index's link scan reads them; none when it is gone."""
+    try:
+        return path.read_text(encoding='utf-8', errors='ignore').splitlines()
+    except OSError:
+        return []
 
 
 def resync_place_page_rows(
@@ -40090,16 +40221,14 @@ def resync_place_page_rows(
         try:
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
-                alias_map = resolve_map_from_aliases(conn)
                 for path in removed:
                     try:
                         rel = str(path.relative_to(archive_root))
                     except ValueError:
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
-                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    delete_fts_rows(conn, 'notes_fts', rel)
+                    resync_file_links(conn, rel, ())
                     mtimes[Path(rel).as_posix()] = None
                 for path in paths:
                     try:
@@ -40108,33 +40237,18 @@ def resync_place_page_rows(
                     except (ValueError, OSError, UnicodeDecodeError):
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
-                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
-                    if not is_place_page(path, text):
+                    delete_fts_rows(conn, 'notes_fts', rel)
+                    page = is_place_page(path, text)
+                    resync_file_links(conn, rel, place_page_prose_lines(text) if page else ())
+                    if not page:
                         # No longer a page (its `aliases:` lost the ID): its
                         # rows go, and the manifest forgets it.
                         mtimes[Path(rel).as_posix()] = None
                         continue
                     search = place_page_search_text(text)
                     if search:
-                        cur = conn.execute(
-                            'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
-                    rows = citation_rows(place_page_prose_lines(text), alias_map)
-                    conn.executemany(
-                        'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
-                        [(t, k, rel, n) for t, k, n in rows])
-                    # A claim he cites on the page opens its source, as after
-                    # a full build (index `_register_cited_claim_aliases`):
-                    # one alias row per cited claim, added once.
-                    for cid in sorted({t for t, k, _n in rows if k == 'C'}):
                         conn.execute(
-                            "INSERT INTO aliases(alias, canonical_id, kind) "
-                            "SELECT ?, LOWER(TRIM(source_id)), 'claim' FROM claims "
-                            "WHERE id = ? AND TRIM(COALESCE(source_id, '')) != '' "
-                            "AND NOT EXISTS (SELECT 1 FROM aliases "
-                            "WHERE alias = ? AND kind = 'claim')",
-                            (cid, cid, cid))
+                            'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
                     try:
                         mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
