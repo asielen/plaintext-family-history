@@ -26481,12 +26481,14 @@ class GeneratedRegionStamps:
     def __init__(self, archive_root: Path) -> None:
         self.archive_root = Path(archive_root)
         self.path = self.archive_root / '.cache' / GENERATED_REGION_STAMPS_NAME
-        self._stamps = self._load()
+        self._stamps = self.read(self.path)
         self._updates: dict[str, dict[str, str]] = {}
 
-    def _load(self) -> dict[str, dict[str, str]]:
+    @staticmethod
+    def read(path: str | Path) -> dict[str, dict[str, str]]:
+        """What such a cache file says; nothing when it cannot be read."""
         try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
+            data = json.loads(Path(path).read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return {}
         files = data.get('files') if isinstance(data, dict) else None
@@ -26550,20 +26552,18 @@ class GeneratedRegionStamps:
                 self._stamps.setdefault(key, {})[name] = fp
                 self._updates.setdefault(key, {})[name] = fp
 
-    def forget(self, paths: Iterable[str | Path]) -> None:
-        """Drop what is remembered of these files: `fha undo` has put their
-        earlier lines back, and those are not a hand edit."""
-        known = self._load()
-        gone = {key for path in paths if (key := self._key(Path(path))) in known}
-        if gone:
-            self._write({key: v for key, v in known.items() if key not in gone})
+    def put_back(self, earlier: dict[str, dict[str, str]]) -> None:
+        """Know again what the tools had written in these files before:
+        `fha undo` has put their earlier lines back."""
+        if earlier:
+            self._write({k: v for k, v in (self.read(self.path) | earlier).items() if v})
 
     def save(self) -> None:
         """Write this run's stamps into the cache file, on top of whatever
         another run wrote there meanwhile."""
         if not self._updates:
             return
-        merged = self._load()
+        merged = self.read(self.path)
         for key, regions in self._updates.items():
             merged.setdefault(key, {}).update(regions)
         self._write(merged)

@@ -101,6 +101,7 @@ from _lib import (  # noqa: E402
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    GENERATED_REGION_STAMPS_NAME,
     ID_RE,
     GeneratedRegionStamps,
     Result,
@@ -466,6 +467,7 @@ class _Change:
         self._moved: dict[tuple, tuple] = {}  # that place -> where the command has moved the file itself
         self._noted: dict[tuple, set[str]] = {}    # and what was in it when exiftool began on it, or on a copy
         self._beside: dict[int, _Item] = {}   # a file that exiftool was to make -> the photo it was to go over
+        self.stamps: dict[str, dict] = {}     # what fha had last written in the lists of its records
         self.path: Path | None = None         # its log
         self.is_undo = False                  # what an undo did, not a command
 
@@ -1101,6 +1103,8 @@ class _Recorder(_Change):
     def _on_rename(self, source: str, path: str, me: int) -> None:
         a_name, b_name = self.places.name_of(source), self.places.name_of(path)
         if not (isinstance(a_name, tuple) or isinstance(b_name, tuple)) or not self.covered:
+            if self.covered and os.path.basename(path) == GENERATED_REGION_STAMPS_NAME:
+                self._on_stamps(path, source)
             self._covers(path, me)
             return
         if not isinstance(a_name, tuple) and self.places.full(source) in self._made:
@@ -1120,6 +1124,18 @@ class _Recorder(_Change):
             if item.holds is None and item.edits is None:
                 self._look_again(item)
         self._begin(_Step('rename', pairs), me, sync=any(self._was_there(item) for item, _b in pairs))
+
+    def _on_stamps(self, path: str, new: str) -> None:
+        """`_lib.GeneratedRegionStamps` is about to be saved. Note what it said
+        of the records of this change: with their earlier text goes what fha
+        had last written there, or a line of his own in a list would not be
+        known as his any more."""
+        was, now = map(GeneratedRegionStamps.read, (path, new))
+        gone = {k: was.get(k, {}) for k in was.keys() | now.keys()
+                if was.get(k) != now.get(k) and self.key('', k) in self.by_key}
+        if gone:
+            self.stamps = gone | self.stamps
+            self._note({'stamps': gone})
 
     def _on_remove(self, path: str, me: int) -> None:
         name = self.places.name_of(path)
@@ -1312,7 +1328,7 @@ class _Recorder(_Change):
         with self._ours():
             self.places, self.items, self.by_key = begun.places, begun.items, begun.by_key
             self.log, self.path = begun.go_on(), begun.path
-            self._steps = begun.last_step
+            self._steps, self.stamps = begun.last_step, begun.stamps
             self._told = {i.n for i in self.items}
             # How all of them are now. (No step has the number 0.)
             self._note({'done': 0, 'now': [[i.n, i.now, i.holds, i.edits] for i in self.items]})
@@ -2245,6 +2261,8 @@ class _Kept(_Change):
             item.now, item.sha, item.spelled = tuple(now), entry['sha'], entry['spelled']
         elif 'ids' in entry:
             self.ids.update(rid.lower() for rid in entry['ids'])
+        elif 'stamps' in entry:
+            self.stamps = entry['stamps'] | self.stamps
         elif 'finishing' in entry:
             self.finishing = entry['finishing']
         elif 'step' in entry:
@@ -3079,6 +3097,7 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
             except OSError as e:
                 if _look(path) != _NONE:
                     stayed.append(_stays(plan.change, path, e=None if _names_in(path) else e))
+    GeneratedRegionStamps(plan.change.places.archive_root).put_back(plan.change.stamps)
     name = plan.change.places.shown
     return [f'{name(path)} is left as it is, because it was '
             f'{"changed" if _look(path) != _NONE else "deleted"} after the undo was cut off.'
@@ -3901,9 +3920,6 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     for item in [*changed, *change.dated()]:
         if item.base != 'outside':
             result.note_changed(item.path)
-    # The lists fha writes into a record are what they were, so what it last
-    # wrote there is no longer known. Better that than "you changed this by hand".
-    GeneratedRegionStamps(history.archive_root).forget([i.path for i in changed])
     part = change.head.get('part') or {}
     left = [i.shown for i in changed if i.was == _NONE and _look(i.path)[0] == 'file']
     if redo:

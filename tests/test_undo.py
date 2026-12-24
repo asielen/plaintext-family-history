@@ -248,6 +248,22 @@ class TestAfterwards(Undo):
             self.assertNotIn('changed by hand', self.fha(words))
         self.assertNotIn(died, self.text(JAMES_RECORD))
 
+    def test_a_line_of_his_own_in_a_list_is_still_known_as_his(self):
+        """He typed it in a list that fha makes. A refresh wrote over it, and
+        said so, and he took that back. The next one must say so again."""
+        self.fha('views refresh')
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD).replace(
+            '<!-- GENERATED-END', '- HIS OWN LINE\n<!-- GENERATED-END', 1))
+        self.fha('index')
+        self.fha(SEX)                         # which leaves the list alone
+        self.fha('undo --yes', gives=0)
+        self.assertIn('changed by hand', self.fha('views refresh'))
+        for words, his in (('undo --yes', True), ('undo --redo --yes', False), ('undo --yes', True)):
+            with self.subTest(words):
+                self.fha(words, gives=0)
+                self.assertEqual(('HIS OWN LINE' in self.text(THOMAS_RECORD),
+                                  'changed by hand' in self.fha('lint')), (his, his))
+
     def test_a_photo_he_took_back_from_the_family_site(self):
         """It gets the date back that the photo catalog has for it. The catalog
         reads it again all the same, and is not used until then."""
