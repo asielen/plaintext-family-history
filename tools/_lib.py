@@ -4823,7 +4823,7 @@ _HEAVY_RUN_GUARD = threading.Lock()
 
 # One command at a time writes in an archive (turns.py). This thread's turn is
 # `.now`. A command that has none, because it only reads, lets nobody in and
-# waits for nobody: for that one these three do nothing.
+# waits for nobody: for that one these do nothing.
 _this_turn = threading.local()
 
 
@@ -4851,6 +4851,13 @@ def between_two_parts(stopping: Callable[[], bool] = lambda: False) -> str | Non
     Returns as `have_turn_back` does."""
     turn = getattr(_this_turn, 'now', None)
     return turn.between_two_parts(stopping) if turn is not None else None
+
+
+def turns_had() -> int:
+    """How many turns this command has had so far. What it read from the
+    records in an earlier one may be another by now."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.count if turn is not None else 0
 
 
 class HeavyRunBusy(Exception):

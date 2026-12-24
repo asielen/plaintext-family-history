@@ -169,6 +169,7 @@ class _Turn:
         self.here = False                     # it is this one's turn now
         self.since: float | None = None       # when the others last had time to have theirs
         self.left = 0.0                       # and when it let them in, the last time
+        self.count = 0                        # how many turns it has had
         self.fd = -1
         self.info = {'command': _short(command, 300), 'pid': os.getpid(), 'asks': None,
                      'started': datetime.datetime.now().isoformat(timespec='seconds')}
@@ -313,6 +314,7 @@ class _Turn:
                 raise                         # the command says itself what it has done so far
             return _lib.HEAVY_RUN_STOPPED_TEXT
         self.here, now = True, time.monotonic()
+        self.count += 1
         if not again or now - self.left >= 2 * _LOOK_AGAIN_SECONDS:
             self.since = now                  # (a shorter while they do not even notice)
         return None

@@ -291,6 +291,7 @@ from _lib import (
     between_two_parts,
     let_others_in,
     have_turn_back,
+    turns_had,
     half_written,
     leftover_words,
     lost_source_words,
@@ -7618,6 +7619,7 @@ _NOT_HIS_KINDS = frozenset({'.ini', '.xmp', '.aae'})
 class _BatchRun:
     """What a batch reads once and every item of it uses.
 
+    `names` and `links` are read again when others had a turn (`names_now`).
     `keywords` holds what exiftool read in each file, with the file's size and
     time: an entry counts only while both still match, so a file changed since
     is read again, by itself. `ids` is every ID in the archive plus the ones
@@ -7625,9 +7627,8 @@ class _BatchRun:
     """
 
     def __init__(self, archive_root: Path, fha_config: dict, people: list[str]) -> None:
-        self.people = people
-        self.names = record_display_names(archive_root, people)
-        self.links = link_writer(archive_root, fha_config)
+        self.archive_root, self.fha_config, self.people = archive_root, fha_config, people
+        self.read_names()
         self.backup = OriginalBackup(archive_root, fha_config)
         self.ids = scan_ids_in_tree(archive_root)
         self.previewed: set[str] = set()
@@ -7635,6 +7636,19 @@ class _BatchRun:
         self.no_exiftool: str | None = None
         self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
+
+    def read_names(self) -> None:
+        """Those of `people`, and the file names that links are written with."""
+        self.turn = turns_had()
+        self.names = record_display_names(self.archive_root, self.people)
+        self.links = link_writer(self.archive_root, self.fha_config)
+
+    def names_now(self) -> _BatchRun:
+        """It, with the names as they are now: somebody may have corrected one
+        while others had a turn."""
+        if self.turn != turns_had():
+            self.read_names()
+        return self
 
     def remember(self, path: Path, values: list[str]) -> None:
         with contextlib.suppress(OSError):
@@ -7670,11 +7684,11 @@ def _taken_in_batch(dest: Path) -> bool:
 
 
 def _people_names(archive_root: Path, people: list[str] | None) -> dict[str, str]:
-    return _RUN.names if _RUN is not None else record_display_names(archive_root, people or [])
+    return _RUN.names_now().names if _RUN is not None else record_display_names(archive_root, people or [])
 
 
 def _links_for(archive_root: Path, fha_config: dict) -> LinkWriter:
-    return _RUN.links if _RUN is not None else link_writer(archive_root, fha_config)
+    return _RUN.names_now().links if _RUN is not None else link_writer(archive_root, fha_config)
 
 
 def _read_many_keywords(paths: list[Path]) -> dict[Path, list[str]]:
