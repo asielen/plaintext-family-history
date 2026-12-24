@@ -333,7 +333,7 @@ with undo_log.recording(['process', 'inbox'], archive_root=sys.argv[3]):
 
         def undo_when_he_names(rid: str) -> str:
             his = self.root / 'people' / 'c.md'
-            his.write_text(f'Seen: {rid}\n', encoding='utf-8')
+            his.write_text(f'---\nid: p-c123456789\n---\nSeen: {rid}\n', encoding='utf-8')
             os.utime(his, (time.time() + 60,) * 2)
             return self.undo(answer='n')
         for name in LETTERS[:2]:              # that is a matter for the change before this one
