@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -184,6 +185,37 @@ class SameNoteTests(SiteDataCase):
                 self.assertEqual(self.unread('--text', 'Hartley'), unread)
                 self.assertEqual(self.unread('Thomas Hartley'), unread)
 
+    def test_the_same_size_or_the_same_time_is_still_a_change(self) -> None:
+        self.write_source(1, SAVED)
+        self.run_index()
+        path = self.data_file(1)
+        saved, before = path.read_text(encoding='utf-8'), path.stat()
+        failed = saved.replace('true', 'false')
+        self.assertEqual(self.unread('--text', 'Hartley'), 0)
+        path.write_text(failed, encoding='utf-8')                  # another size, the same time
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(self.unread('--text', 'Hartley'), 1)
+        path.write_text(saved + ' ', encoding='utf-8')             # another time, the same size
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns - 10**9))
+        self.assertEqual(path.stat().st_size, len(failed))
+        self.assertEqual(self.unread('--text', 'Hartley'), 0)
+
+    def test_data_saved_while_it_is_being_read(self) -> None:
+        self.write_source(1, FAILED)
+        self.run_index()
+        read = Path.read_bytes
+        self.write_data(1, {'photos': [{'title': 'A longer title for the headstone'}]})
+
+        def saved_after(path):
+            raw = read(path)
+            if path == self.data_file(1):
+                self.write_data(1, SAVED)
+            return raw
+
+        with mock.patch.object(Path, 'read_bytes', saved_after):
+            self.find('--json', 'Hartley')
+        self.assertEqual(self.unread('--text', 'Hartley'), 0)
+
     def test_json_names_the_pages_another_search_reads(self) -> None:
         # The index holds no page, so --json counts each one as unread, and
         # says how many `--text` would read: those whose picture was saved.
@@ -249,6 +281,16 @@ class SameNoteTests(SiteDataCase):
         with contextlib.closing(sqlite3.connect(self.cache())) as conn:
             kept = [Path(p).name for p, in conn.execute('SELECT path FROM unsaved_images')]
         self.assertEqual(kept, [self.data_file(2).name])   # a full rebuild drops the other
+
+    def test_nothing_kept_is_dropped_while_the_drive_with_the_documents_is_away(self) -> None:
+        self.archive(6)
+        documents, away = self.root / 'documents', self.root / 'unplugged'
+        documents.rename(away)
+        self.run_index()
+        away.rename(documents)
+        with contextlib.closing(sqlite3.connect(self.cache())) as conn:
+            for table in ('unsaved_images', 'page_text'):
+                self.assertEqual(conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0], 6)
 
     def cache(self) -> Path:
         return self.root / '.cache' / 'page-text.sqlite'

@@ -182,6 +182,54 @@ class ChangedFilesTests(WordListCase):
         os.utime(self.record, ns=(st.st_atime_ns, st.st_mtime_ns))
         self.assertIn(self.record.name, self.search('Marsh'))
 
+    def test_a_file_saved_while_it_is_being_read(self) -> None:
+        """Its size and time are from before the reading, so that the next
+        search sees it has changed."""
+        page = self.root / 'documents/census/census-2-webpage_s-0000000002.html'
+        for path, module, reader in ((self.record, word_list, 'read_searchable_text'),
+                                     (page, _lib, 'read_searchable_text'),
+                                     (self.root / PLACE, word_list, 'place_page_search_text')):
+            with self.subTest(path.name):
+                text = path.read_text(encoding='utf-8')
+                path.write_text(text + 'Ellen Marsh\n', encoding='utf-8')
+                read = getattr(module, reader)
+                name = path.name
+
+                def saved_after(what):
+                    words = read(what)
+                    if 'Ellen Marsh' in words and path.name == name:
+                        path.write_text(text + 'Tobias Lindgren\n', encoding='utf-8')
+                    return words
+
+                with mock.patch.object(module, reader, saved_after):
+                    self.search('Quenby')
+                self.assertIn('Lindgren', path.read_text(encoding='utf-8'))
+                self.assertIn(path.name, self.search('Lindgren'))
+                path.write_text(text, encoding='utf-8')
+
+    def test_the_files_of_a_drive_that_is_away_stay_on_the_list(self) -> None:
+        documents, away = self.root / 'documents', self.root / 'unplugged'
+        self.run_index()
+        documents.rename(away)
+        self.run_index()
+        with contextlib.closing(sqlite3.connect(self.list_file)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM files WHERE name LIKE 'documents%'"
+                                          ).fetchone()[0], 5 * 2)
+        away.rename(documents)
+        self.assertEqual([n for n in self.opened('Quenby') if 'transcript' in n], [])
+
+    def test_the_files_of_a_folder_that_will_not_open_stay_on_the_list(self) -> None:
+        scandir = os.scandir
+
+        def shut(path='.'):
+            if Path(path).parts[-2:] == ('documents', 'census'):
+                raise PermissionError(13, 'no', str(path))
+            return scandir(path)
+
+        with mock.patch.object(os, 'scandir', shut):
+            word_list.fill_word_list(self.root, {})
+        self.assertEqual(self.opened('Quenby'), [])
+
     def test_a_renamed_or_deleted_file(self) -> None:
         self.record.rename(self.record.with_name('moved_s-0000000001.md'))
         (self.root / 'sources/census/census-3_s-0000000003.md').unlink()
@@ -215,6 +263,13 @@ class NoListTests(WordListCase):
         self.search('Quenby')
         for words in ('Ng', 'ü', "'", '’’’', '"', 'r'):
             self.assertEqual(self.search(words), self.search_without_list(words), words)
+
+    def test_marks_alone_find_the_files_that_have_them(self) -> None:
+        # The list holds words with their marks taken out, so it cannot answer.
+        self.write('notes/marks.md', 'The label says \'\'\'Gramps\'\'\' and “““Nana”””\n')
+        self.search('Quenby')
+        for marks in ("'''", '“““', '”””'):
+            self.assertIn('marks.md', self.search(marks), marks)
 
     def test_a_locked_or_unwritable_list(self) -> None:
         self.archive(3)
