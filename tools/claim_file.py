@@ -22,8 +22,9 @@ HOW A RUN GOES, in `run_claims_from_file`:
      `person.run_new` and a fact by `claim.run_claim_new`, the functions behind
      the two single commands, so checks, defaults and texts are theirs. A
      record with a mistake waits as a whole.
-  4. Look for people whose names are close to the new ones (`close_names`).
-     Nobody waits for that: it is said, for the reader to judge.
+  4. Look for people whose names are close to the new ones, in the archive and
+     among the new ones themselves (`close_names`). Nobody waits for that: it
+     is said, for the reader to judge.
   5. Note the new ids in the file, as `id:` on each person and fact.
   6. Write each record (`_write`): its new people, then the source.
 
@@ -61,7 +62,7 @@ from _lib import (
     reapply_newline, record_display_names, result_fail, safe_load_yaml, scan_ids_in_tree, shell_flag,
     unreadable_people_note, walk_files, write_text_exact_atomic,
 )
-from find import close_names
+from find import close_names, close_to_each_other
 from person import NewPeople, run_new
 
 # The keys of the file: the flags of the single commands, with `_` for a dash.
@@ -406,8 +407,9 @@ class _Drafts:
         return pid
 
     def close_names(self) -> str | None:
-        """Say who in the archive has a name close to a new person's ("Thomas
-        E. Hartley" beside "Thomas Hartley"), by the comparison of `fha find
+        """Say whose name is close to a new person's ("Thomas E. Hartley"
+        beside "Thomas Hartley"): somebody in the archive, or another new
+        person of this file. The comparison is that of `fha find
         --sounds-like`. The same name is caught in `person`; a close one is
         often somebody else, so it holds nothing back. Returns what is to be
         said when the index cannot tell."""
@@ -420,9 +422,10 @@ class _Drafts:
                 self.root, conn, [person['name'] for _r, person in new], _CLOSE_NAMES)
         except sqlite3.Error:
             close = None
+        self.close_among(new)
         if close is None:
-            return ('There is no search index to read, so nobody looked for people whose names are close to the '
-                    'new ones. Run `fha index`, then `fha find --sounds-like` with a name you want to check.')
+            return ('There is no search index to read, so the new names were not compared with those in the '
+                    'archive. Run `fha index`, then `fha find --sounds-like` with a name you want to check.')
         for record, person in new:
             name, found = person['name'], close.get(person['name'], {'people': [], 'more': False})
             for other in found['people']:
@@ -438,6 +441,23 @@ class _Drafts:
         return None if current else (
             'The search index is older than some records, so people added or renamed since then are missing '
             'from the check for close names.')
+
+    def close_among(self, new: list[tuple[_Record, dict]]) -> None:
+        """The new people of this file whose names are close to each other. Each
+        two are named once, on the line of the one that comes later."""
+        alike = close_to_each_other({person['id']: person['name'] for _r, person in new})
+        place = {person['id']: n for n, (_r, person) in enumerate(new)}
+        for n, (record, person) in enumerate(new):
+            earlier = sorted(place[pid] for pid in alike.get(person['id'], ()) if place[pid] < n)
+            for other in [new[at][1] for at in earlier[:_CLOSE_NAMES]]:
+                known = ', '.join([other['id'], f'line {_line_now(other["line"])}', *(
+                    f'{word} {other[key]}' for key, word in (('birth', 'born'), ('death', 'died')) if other.get(key))])
+                record.notes.append((person['line'], 'warning', (
+                    f'the new {person["name"]} has a name close to {other["name"]} ({known}), who is new in '
+                    'this file too. Nothing was held back.')))
+            if len(earlier) > _CLOSE_NAMES:
+                record.notes.append((person['line'], 'warning', (
+                    f'more new people of this file have a name close to {person["name"]}.')))
 
     def people_of(self, record: _Record, value: yaml.Node, labels: dict[str, str | None]) -> list[str]:
         """The p-ids of a list, or of one value with commas as the flags take
@@ -596,10 +616,13 @@ def _count_lines_again(records: list[_Record], noted: list[tuple[yaml.Node, str]
     def now(line: int) -> int:
         return line + sum(at < line for at in added)
 
+    def named(text: str) -> str:
+        return re.sub('\0(\\d+)\0', lambda m: str(now(int(m[1]))), text)
+
     for r in records:
         r.line = now(r.line)
-        r.why = [(now(line), re.sub('\0(\\d+)\0', lambda m: str(now(int(m[1]))), why)) for line, why in r.why]
-        r.notes = [(now(line), level, said) for line, level, said in r.notes]
+        r.why = [(now(line), named(why)) for line, why in r.why]
+        r.notes = [(now(line), level, named(said)) for line, level, said in r.notes]
         for fact in r.facts:
             fact['line'] = now(fact['line'])
 

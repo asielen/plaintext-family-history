@@ -85,6 +85,7 @@ import sys
 import textwrap
 import unicodedata
 from itertools import islice
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -260,6 +261,7 @@ configure_utf8_stdout()
 #    _record_public_names:        the names of one person that may be shown
 #    _match_name:                 does one name sound like every query word?
 #    close_names:                 the same question for many names at once (`fha claim new --from-file`)
+#    close_to_each_other:         and among those names themselves
 #    _sounds_like_years:          "born about 1840, died 1923" from own accepted vitals
 #    run_find_sounds_like:        the engine: ranked, grouped people in a Result
 #    _sounds_like_code_line:      one query word's D-M and census Soundex codes
@@ -3754,6 +3756,72 @@ def run_find_sounds_like(archive_root: Path, fha_config: dict, query: str,
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
 
 
+def _readings_of(names: Iterable[str]) -> dict[str, list[list[dict]]]:
+    """The ways to read each name (`_sounds_like_readings`), without the names
+    that cannot be compared: initials alone, another script, a placeholder."""
+    asked: dict[str, list[list[dict]]] = {}
+    for name in dict.fromkeys(names):
+        terms, refusal = _sounds_like_terms(name)
+        if not refusal and not is_placeholder_name(name):
+            asked[name] = _sounds_like_readings(name, terms)
+    return asked
+
+
+def _sound_matches(asked: dict[str, list[list[dict]]], names_of: dict[str, list[str]],
+                   word_codes: dict[str, set[str]]) -> Iterator[tuple[str, list[tuple[int, str]]]]:
+    """For each name asked about, who sounds like it: (words spelled the same,
+    who). `names_of` holds everybody's names. `word_codes` is filled here.
+
+    Going through everybody again for each name would cost names times people.
+    So everybody's names are gone through once, and each of their words noted
+    under its sound codes and its spelling. A name then looks only at those
+    who have its rarest word."""
+    having: dict[str, set[str]] = {}            # a sound code or a spelling -> who has such a word
+    for who, names in names_of.items():
+        for written in names:
+            for _shown, word in _name_units(written):
+                if word not in word_codes:
+                    word_codes[word] = name_sound_codes(word)
+                for key in (*word_codes[word], _fold_word(word)):
+                    having.setdefault(key, set()).add(who)
+
+    def who_may_match(terms: list[dict]) -> set[str]:
+        sets = sorted(([having[key] for key in {*term['codes'], _fold_word(term['word'])} if key in having]
+                       for term in terms), key=lambda found: sum(map(len, found)))
+        if not sets:
+            return set()
+        return {who for who in set().union(*sets[0])
+                if all(any(who in found for found in more) for more in sets[1:])}
+
+    for name, readings in asked.items():
+        matches = []
+        for who in set().union(*map(who_may_match, readings)):
+            best = _best_sound_match(names_of[who], readings, word_codes)
+            if best is not None:
+                matches.append((best[1], who))
+        yield name, matches
+
+
+def close_to_each_other(names: dict[str, str]) -> dict[str, set[str]]:
+    """Which of these names sound alike, by the comparison of `close_names`:
+    `{key: the keys of the others}` for `names` as `{key: name}`. A longer name
+    is not found by asking for it ("Orrin Bartholomew Kemp" is not what
+    "Orrin Kemp" says), only by asking for the shorter one, so a pair counts
+    whichever of the two finds the other."""
+    out: dict[str, set[str]] = {}
+    keys: dict[str, list[str]] = {}
+    for key, name in names.items():
+        keys.setdefault(name, []).append(key)
+    asked = _readings_of(names.values())
+    for name, matches in _sound_matches(asked, {key: [name] for key, name in names.items()}, {}):
+        for key in keys[name]:
+            for _exact, other in matches:
+                if other != key:
+                    out.setdefault(key, set()).add(other)
+                    out.setdefault(other, set()).add(key)
+    return out
+
+
 def close_names(archive_root: Path, conn: sqlite3.Connection, names: list[str],
                 limit: int) -> dict[str, dict]:
     """`fha find --sounds-like` for many names at once: `{name: {'people':
@@ -3762,50 +3830,24 @@ def close_names(archive_root: Path, conn: sqlite3.Connection, names: list[str],
     A name that cannot be compared (initials alone, another script) has no
     entry. `conn` is an open index with `_SOUNDS_LIKE_REQUIRED_TABLES`.
 
-    Going through everybody again for each name would cost names times people.
-    So the names in the index are gone through once, and each of their words
-    noted under its sound codes and its spelling. A name then looks only at
-    the people who have its rarest word, and of those reads the records of the
-    ones it lists. As there, the index only says whose record to read, and
-    the names shown are the public ones in it."""
-    asked: dict[str, list[list[dict]]] = {}
-    for name in dict.fromkeys(names):
-        terms, refusal = _sounds_like_terms(name)
-        if not refusal and not is_placeholder_name(name):
-            asked[name] = _sounds_like_readings(name, terms)
+    The names in the index are gone through once (`_sound_matches`), and only
+    the records of the people a name lists are read. As there, the index only
+    says whose record to read, and the names shown are the public ones in it."""
+    asked = _readings_of(names)
     if not asked:
         return {}
     was, conn.row_factory = conn.row_factory, sqlite3.Row
     try:
         people = _sounds_like_candidates(conn)
         word_codes: dict[str, set[str]] = {}
-        having: dict[str, set[str]] = {}        # a sound code or a spelling -> who has such a word
-        for pid, person in people.items():
-            for written in person['names']:
-                for _shown, word in _name_units(written):
-                    if word not in word_codes:
-                        word_codes[word] = name_sound_codes(word)
-                    for key in (*word_codes[word], _fold_word(word)):
-                        having.setdefault(key, set()).add(pid)
-
-        def who_may_match(terms: list[dict]) -> set[str]:
-            sets = sorted(([having[key] for key in {*term['codes'], _fold_word(term['word'])} if key in having]
-                           for term in terms), key=lambda found: sum(map(len, found)))
-            if not sets:
-                return set()
-            return {pid for pid in set().union(*sets[0])
-                    if all(any(pid in found for found in more) for more in sets[1:])}
-
         records: dict[str, tuple[str, list[str]] | None] = {}
         out: dict[str, dict] = {}
-        for name, readings in asked.items():
-            ranked = []
-            for pid in set().union(*map(who_may_match, readings)):
-                best = _best_sound_match(people[pid]['names'], readings, word_codes)
-                if best is not None:
-                    ranked.append((-best[1], str(people[pid]['name']).lower(), pid))
+        names_of = {pid: person['names'] for pid, person in people.items()}
+        for name, matches in _sound_matches(asked, names_of, word_codes):
+            readings = asked[name]
             kept: list[dict] = []
-            for _exact, _name, pid in sorted(ranked):
+            for _exact, _name, pid in sorted(
+                    (-exact, str(people[pid]['name']).lower(), pid) for exact, pid in matches):
                 if pid not in records:
                     records[pid] = _record_public_names(archive_root, people[pid])
                 label, public = records[pid] or ('', [])

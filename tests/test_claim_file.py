@@ -528,6 +528,73 @@ class CloseNamesTests(_Case):
         self.assertEqual((rc, len(lines)), (0, claim_file._CLOSE_NAMES + 1))
         self.assertIn('find --sounds-like Hartley', lines[-1])
 
+    KEMPS = f"""\
+- source: {NOTICE}
+  new_people:
+    clerk:
+      name: Orrin B. Kemp
+      birth: about 1850
+    cousin:
+      name: Orin Bartholomew Kemp
+    wife:
+      name: Nell Penrose
+  facts:
+    - {{type: residence, value: They lived here, persons: [clerk, cousin, wife]}}
+- source: {CENSUS}
+  new_people:
+    clerk:
+      name: Orrin Kemp
+    son:
+      name: Thomas E. Hartley
+  facts:
+    - {{type: residence, value: He lived here, persons: [clerk, son]}}
+"""
+    KEMP_LINES = [
+        'the new Orin Bartholomew Kemp has a name close to Orrin B. Kemp (p-…, line {}, born about 1850), who is '
+        'new in this file too. Nothing was held back.',
+        'the new Orrin Kemp has a name close to Orrin B. Kemp (p-…, line {}, born about 1850), who is new in this '
+        'file too. Nothing was held back.',
+        'the new Orrin Kemp has a name close to Orin Bartholomew Kemp (p-…, line {}), who is new in this file too. '
+        'Nothing was held back.',
+        f'the new Thomas E. Hartley has a name close to Thomas Edward Hartley ({THOMAS}, born about 1840), who is '
+        'in the archive. Nothing was held back.']
+
+    def kemps(self, said: str) -> list[str]:
+        """The lines about close names, without the ids drawn for this run."""
+        return [re.sub(rf'(?!{THOMAS})p-[0-9a-z]{{10}}', 'p-…', line.split(': ', 1)[1])
+                for line in said.splitlines() if ' close to ' in line]
+
+    def test_two_new_people_of_close_names_are_said(self) -> None:
+        """Each two once, whichever name is the longer, and with the line where
+        the other stands: in the preview, and as the file is after the run."""
+        path = self.drafts(self.KEMPS)
+        for more, lines in ((['--dry-run'], (4, 4, 7)), ([], (4, 4, 8))):
+            rc, said = self.run_file(path, *more)
+            self.assertEqual(rc, 0, said)
+            first, second, third, fourth = self.KEMP_LINES
+            self.assertEqual(self.kemps(said), [
+                first.format(lines[0]), second.format(lines[1]), third.format(lines[2]), fourth])
+        typed = path.read_text(encoding='utf-8').splitlines()
+        self.assertEqual([typed[n - 1].split(':')[0].strip() for n in (4, 8)], ['id', 'id'])
+        self.assertEqual(len(list((self.root / 'people' / 'stubs').glob('kemp__or*'))), 3)
+
+    def test_two_new_people_are_compared_without_an_index_too(self) -> None:
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        _rc, said = self.run_file(self.drafts(self.KEMPS), '--dry-run')
+        self.assertEqual(len(self.kemps(said)), 3, said)
+        self.assertIn('There is no search index to read', said)
+
+    def test_many_new_people_of_one_name_list_a_few(self) -> None:
+        people = {f'child{n}': {'name': f'{given} Kemp'} for n, given in enumerate(
+            ('Alma', 'Berta', 'Clyde', 'Della', 'Edwin', 'Flora', 'Grover'))}
+        people['father'] = {'name': 'Kemp'}
+        rc, said = self.run_file(self.drafts(json.dumps([{
+            'source': NOTICE, 'new_people': people,
+            'facts': [{'type': 'residence', 'value': 'x', 'persons': [*people]}]}])), '--dry-run')
+        lines = [line for line in self.kemps(said) if 'in the archive' not in line]
+        self.assertEqual((rc, len(lines)), (0, claim_file._CLOSE_NAMES + 1), said)
+        self.assertEqual(lines[-1], 'more new people of this file have a name close to Kemp.')
+
     def test_a_private_name_is_not_shown(self) -> None:
         path = _lib.find_person_record_path(self.root, AMY)
         text = path.read_text(encoding='utf-8')
