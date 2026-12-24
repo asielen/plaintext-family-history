@@ -1762,7 +1762,7 @@ class DismissNotSamePersonTests(unittest.TestCase):
         before = self.path.read_bytes()
         r = confirm.run_undismiss(self.root, person_a=NSP_A, person_b=NSP_B, not_same_person=True)
         self.assertEqual(r.exit_code, EXIT_WARNINGS)
-        self.assertIn(f'run: fha confirm undismiss {NSP_A} {NSP_B}', self._texts(r))
+        self.assertIn(f'run: {confirm.fha_launcher()} confirm undismiss {NSP_A} {NSP_B}', self._texts(r))
         self.assertNotIn(f'{NSP_B} --not-same-person', self._texts(r))
         r = confirm.run_undismiss(self.root, person_a=NSP_C, person_b=NSP_D)
         self.assertEqual(r.exit_code, EXIT_WARNINGS)

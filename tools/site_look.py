@@ -38,8 +38,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _lib import (
-    EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, read_text_exact, resolve_root_arg,
-    shell_quote, write_text_exact_atomic,
+    EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, fha_launcher, read_text_exact, resolve_root_arg,
+    shell_quote, to_undo, write_text_exact_atomic,
 )
 import site_css
 
@@ -437,7 +437,7 @@ def custom_css_path() -> Path:
 
 
 def _quoted(verb: str, name: str = '', value: str | None = None, dark: str | None = None) -> str:
-    cmd = 'fha site look'
+    cmd = f'{fha_launcher()} site look'
     if verb == 'reset':
         return f'{cmd} --reset' + (f' {name}' if name else '')
     cmd += f' {name} {shell_quote(value)}'
@@ -501,13 +501,13 @@ def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: b
         out.append('Dark screens keep their own dark colour, so this changes the light page only. '
                    f'To set a dark one too, add `--dark VALUE`.')
     if old_l is None:
-        out.append('To undo: ' + _quoted('reset', dial.name))
+        out.append(to_undo(_quoted('reset', dial.name)))
     elif dark_value is not None and old_d is None:
         # Setting a dial again cannot take a dark value away, so undo in two steps.
-        out.append('To undo, run these two: ' + _quoted('reset', dial.name) + ' and then '
-                   + _quoted('set', dial.name, old_l))
+        out.append(to_undo(_quoted('reset', dial.name) + ' and then ' + _quoted('set', dial.name, old_l),
+                           'To undo, run these two'))
     else:
-        out.append('To undo: ' + _quoted('set', dial.name, old_l, old_d))
+        out.append(to_undo(_quoted('set', dial.name, old_l, old_d)))
     out.extend(cautions)
     out.extend(contrast_cautions(new_light, new_dark))
     if dry_run:
@@ -553,7 +553,7 @@ def reset(name: str | None, *, dry_run: bool = False) -> list[str]:
         else:
             undo.append(f'{d.name} had only a dark value, {dark[d.name]}; set it again with '
                         '`--dark` and a light value')
-    out.append('To put back: ' + '; '.join(undo))
+    out.append(to_undo('; '.join(undo), 'To put back'))
     if dry_run:
         out.append('(dry run: custom.css was not changed.)')
         return out

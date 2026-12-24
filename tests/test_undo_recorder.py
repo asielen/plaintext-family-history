@@ -14,6 +14,7 @@ import ast
 import contextlib
 import errno
 import hashlib
+import io
 import mmap
 import os
 import random
@@ -203,17 +204,29 @@ class TestWhatIsKept(SmallArchive):
                          {'fha install', 'fha update-tools --yes', 'fha capture --ing --all'})
 
     def test_the_line_a_command_ends_with(self):
-        """`To undo: fha undo 2` names this change, and is not there when
-        there is nothing it could take back."""
-        lines = []
-        for room in (None, None, 0):
-            with (contextlib.nullcontext() if room is None else
-                  mock.patch.object(undo, '_free_at', return_value=room), self.command()):
-                self.assertEqual(_lib.undo_line(), '')      # nothing is written yet
-                (self.root / 'people' / 'a.md').write_text(f'{len(lines)}\n', encoding='utf-8')
-                lines.append(_lib.undo_line().partition(' undo ')[2])
-        self.assertEqual(lines, ['1', '2', ''])
-        self.assertEqual(_lib.undo_line(), '')              # `python tools/source.py`
+        """`To undo: fha undo 1` has the number of this change, so it is right
+        whatever comes after it, or came in between."""
+        def says(*words: str, do=lambda: None) -> str:
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said), undo.recording(words, archive_root=self.root):
+                (self.root / 'people' / 'a.md').write_text(' '.join(words) + str(self.numbers()), encoding='utf-8')
+                do()
+            return said.getvalue()
+
+        def another() -> None:                # as while a long one lets it in
+            with (mock.patch.object(undo, '_recorder', None), mock.patch.object(_lib, 'way_back_named', True),
+                  self.command('note')):
+                (self.root / 'people' / 'b.md').write_text('two', encoding='utf-8')
+        line = f'To undo: {_lib.fha_launcher()} undo '
+        self.assertEqual(says('person', 'note', do=another), f'{line}1\n')
+        self.assertEqual(says('person', 'note'), f'{line}3\n')
+        self.assertEqual(says('views', 'brackets'), f'{line}4\n')
+        for words in (('views', 'refresh'), ('lint', '--fix-ids', '--json'), ('normalize-links', '--quiet')):
+            self.assertEqual(says(*words), '', words)       # lists fha makes, or a program reads it
+        self.assertEqual(says('person', 'tag', do=lambda: _lib.to_undo('fha person tag')), '')
+        self.assertEqual(says('person', 'note'), f'{line}9\n')      # that was only for that one
+        with mock.patch.object(undo, '_free_at', return_value=0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(says('person', 'note'), '')    # it cannot be taken back
 
     def test_a_temporary_file_comes_first(self):
         """Python then tries out the folder for them, and whoever asks for that

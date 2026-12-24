@@ -486,8 +486,8 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
                 redo.append(twin)
         else:
             lost.append(n)
-    undo = None
-    if redo:
+    undo = None                               # `fha undo` then, as fha.py says at the end
+    if redo and not (show and lost):
         undo = ' '.join([fha_launcher(), 'site', 'hide' if show else 'unhide',
                          shell_quote(shown), *(shell_quote(n) for n in redo)])
     if show and lost:

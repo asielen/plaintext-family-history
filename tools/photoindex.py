@@ -322,6 +322,7 @@ from _lib import (
     select_variation_primary,
     sqlite_cache_schema_status,
     sqlite_readonly_uri,
+    to_undo,
     unreadable_dir_hold_mtimes,
     update_path_manifest,
     variant_role as _variant_role,
@@ -6302,8 +6303,8 @@ def _cmd_untag_person(args: argparse.Namespace) -> int:
         print(f"  {path} is still found for {plan['person_id']}: a face name on the photo, "
               "the person's face_tags: line, or another copy of the same photo still "
               'ties them. Those are not changed by this command.')
-    print(f"To undo: {fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
-          + ' '.join(shell_quote(p) for p in result['untagged']))
+    print(to_undo(f"{fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
+                  + ' '.join(shell_quote(p) for p in result['untagged'])))
     print("Lightroom's own catalog may write the keyword back on its next metadata save, "
           'so take it off there too.')
     print('The shared site you built earlier still shows the tag. Run `fha site --full` before '

@@ -651,6 +651,14 @@ class Changes(unittest.TestCase):
         if not row.ready or row.exiftool and not EXIFTOOL:
             self.skipTest('something it needs is not on this computer')
 
+    def assert_he_hears_how(self, words: str, said: str) -> None:
+        """One line says how to take it back, as he has to type it. After lists
+        that fha makes there is none: nobody wants only those back."""
+        ways = re.findall(r'\bTo (?:undo|put (?:it )?(?:all )?back)\b[^:\n]*: .+', said)
+        lists = words.startswith('views ') and not words.startswith('views brackets')
+        self.assertEqual(len(ways), 0 if lists else 1, f'fha {words} says: {said}')
+        self.assertNotRegex(' '.join(ways), r'(?<![\w`\\/])fha ', f'fha {words}')
+
     def take_back(self, row: Row) -> None:
         self.skip_if_it_cannot_run(row)
         try:
@@ -664,6 +672,8 @@ class Changes(unittest.TestCase):
             after = tree(self.archive)
             self.assertTrue(differences(before, after),
                             f'fha {words} changed nothing (exit code {code}): {said}')
+            if row.args is None:
+                self.assert_he_hears_how(words, said)
             again = row.setup is None and row.during is None    # may the next row use this copy?
             for undo, wanted in (('undo --yes', before), ('undo --redo --yes', after),
                                  *([('undo --yes', before)] if again else [])):

@@ -306,7 +306,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 writes into this file; this is one of many parts
 #    where_whole               - and what it can tell: where a photo that exiftool
 #                                 stopped in is whole
-#    undo_line                 - "To undo: fha undo 412", for a command that ends with it
+#    to_undo                   - "To undo: ...", for a command that another one takes back
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
 #  Record parsing
@@ -8859,16 +8859,16 @@ def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
     return part_watcher(name, of, files)
 
 
-# And what `fha undo` calls the change this command is making.
-change_number: Callable[[], int | None] | None = None
+way_back_named = False                        # whether this command has said how to undo it (`to_undo`)
 
 
-def undo_line() -> str:
-    """`To undo: fha undo 412`, for a command that has written something no
-    other command puts back whole. Empty when nothing remembers it: a tool
-    started by itself, or a drive with no room left."""
-    number = change_number() if change_number else None
-    return f'To undo: {fha_launcher()} undo {number}' if number else ''
+def to_undo(command: str, lead: str = 'To undo') -> str:
+    """`To undo: .\\fha person tag ...`, for a command that another one takes
+    back whole. (Every other one ends with `To undo: .\\fha undo 412`, which
+    undo.py adds.) `command` is as he types it, so `fha_launcher()` begins it."""
+    global way_back_named
+    way_back_named = True
+    return f'{lead}: {command}'
 
 
 # How many files one exiftool run reads: enough that its start-up no longer
@@ -11015,7 +11015,7 @@ def edit_frontmatter_field(
     result.note_changed(path)
     result.add('info', f'{label} {noun} changed: {edit.old} -> {edit.new}.', path=path)
     if edit.undo:
-        result.add('info', f'To undo: {edit.undo}')
+        result.add('info', to_undo(edit.undo))
     return result
 
 

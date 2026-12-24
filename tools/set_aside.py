@@ -223,6 +223,7 @@ from _lib import (  # noqa: E402
     resolve_path,
     set_aside_manifest_block,
     shell_quote,
+    to_undo,
     write_text_exact_atomic,
     _family_word,
     _find_claims_block,
@@ -5249,8 +5250,8 @@ def _print_plan(data: dict) -> None:
             out.append(f'  {missing} was not on disk, so there was nothing to move.')
         out.append(f"Done. Every move and every change is listed in {data['manifest']}"
                    + ('' if alone else ', with the claims that left, word for word')
-                   + f'. To put it all back: {fha_launcher()} set-aside --undo '
-                     f"{data['folder'].split('/', 1)[1]}")
+                   + '. ' + to_undo(f"{fha_launcher()} set-aside --undo {data['folder'].split('/', 1)[1]}",
+                                    'To put it all back'))
         if data.get('site_folders'):
             out.append(f"The family site drops {'it' if one else 'them'} at its next build (`fha "
                        'site`); a full build (`fha site --full`) is due before you share it.')

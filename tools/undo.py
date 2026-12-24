@@ -707,7 +707,8 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
     command says that it went wrong (an exception says so by itself); if it
     then left something changed, he is told how to put that back. `quiet` keeps
     that line, or the one for a change too big to keep, for the caller to show,
-    in `.notice`."""
+    in `.notice`. A command he typed that changed something and has not said
+    how to undo it (`_lib.to_undo`) ends with a line that does."""
     global _recorder
     words = [str(w) for w in words]
     verb = turns.verb_in(words)
@@ -722,6 +723,8 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
             w == '--host' or (len(w) > 2 and '--ingest'.startswith(w.split('=', 1)[0]))
             for w in words)))
         recorder = _Recorder(words, archive_root=archive_root, line=line, covered=covered)
+        _lib.way_back_named = quiet or bool(line) or _writes_lists(words) or any(
+            w == '--quiet' or w.split('=', 1)[0] == '--json' for w in words)
         try:
             with _listen(recorder):
                 yield recorder
@@ -732,6 +735,14 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
             recorder.finish()
             if recorder.notice and not quiet:
                 print(recorder.notice, file=sys.stderr, flush=True)
+            elif recorder.ended and not recorder.failed and not _lib.way_back_named:
+                with contextlib.suppress(OSError):     # (a pipe that nobody reads any more)
+                    print(f'To undo: {fha_launcher()} undo {recorder.log.number}', flush=True)
+
+
+def _writes_lists(words: list[str]) -> bool:
+    """Whether a command only writes the lists again that fha makes itself."""
+    return words[:1] == ['views'] and 'brackets' not in words
 
 
 @contextlib.contextmanager
@@ -747,7 +758,7 @@ def _listen(recorder: '_Recorder'):
         _listening = True
     watchers = {'outside_write_watcher': recorder.outside_write, 'where_whole': recorder.where_whole,
                 'part_watcher': recorder.one_part, 'minted_watcher': recorder.minted,
-                'others_watcher': recorder.others, 'change_number': recorder.number}
+                'others_watcher': recorder.others}
     before = {name: getattr(_lib, name) for name in watchers}
     vars(_lib).update(watchers)
     _recorder = recorder
@@ -1022,11 +1033,6 @@ class _Recorder(_Change):
                 self._give_up(f'something went wrong while its earlier files were kept ({e})')
             if self._inner is not None:
                 self._inner.others()
-
-    def number(self) -> int | None:
-        """The number of this change, once the command has written something
-        that can be put back (`_lib.undo_line`)."""
-        return self.log.number if self.log is not None and not self.stub else None
 
     def _handle(self, event: str, args: tuple, me: int) -> None:
         if self._off:
@@ -3915,7 +3921,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         return result_fail(result, 'refused', str(_unread(e) if isinstance(e, OSError) else e),
                            exit_code=EXIT_ERRORS)
     before = None
-    if entry['words'][:1] == ['views'] and 'brackets' not in entry['words'] and not redo:
+    if _writes_lists(entry['words']) and not redo:
         before = history.glance(history.last(before=n) or 0)
     result.data.update(
         number=n, redo=redo, line=entry['line'], when=_when(entry['at']),

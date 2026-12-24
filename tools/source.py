@@ -298,7 +298,6 @@ from _lib import (
     private_fence_spans,
     private_fence_tokens,
     take_undo_copy,
-    undo_line,
     without_retired_sid,
     yaml_inline,
     append_file_entry_to_record,
@@ -4239,8 +4238,6 @@ def run_source_set(
         result.add('info', f'{label} {line}')
     for line in moving:
         result.add('info', f'Moved {line}')
-    if line := undo_line():
-        result.add('info', line)
     result.add('info', 'Run `fha index` so lists and search follow.', next_step='fha index')
     return result
 

@@ -345,7 +345,6 @@ from _lib import (
     duplicate_name_problems,
     duplicate_person_name_message,
     find_people_by_name,
-    undo_line,
     unreadable_people_note,
     parse_filename,
     couple_folder_dirs,
@@ -4874,8 +4873,6 @@ def run_unrelate(
                            'is not changed. If the guess is ruled out, say so there.')
     if dry_run:
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
-    elif line := undo_line():
-        result.add('info', line)
     result.data['status'] = 'dry-run' if dry_run else 'ok'
     return result
 

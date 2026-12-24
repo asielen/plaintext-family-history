@@ -285,6 +285,7 @@ from _lib import (
     scan_ids_in_tree,
     fha_launcher,
     shell_quote,
+    to_undo,
     scan_person_record_ids,
     yaml_inline,
     safe_load_yaml,
@@ -1300,8 +1301,8 @@ def run_dismiss(
         dry_text = (f'[dry-run] Would note {da} and {db} as two different people '
                     f'({total} pair(s) noted in all). No file written.')
         done_text = (f'Noted: {da} and {db} are two different people. fha report will '
-                     'stop listing them as a possible duplicate. To undo: '
-                     f'fha confirm undismiss {da} {db} --not-same-person')
+                     'stop listing them as a possible duplicate. '
+                     + to_undo(f'{fha_launcher()} confirm undismiss {da} {db} --not-same-person'))
     else:
         already = key in seen
         total = len(pairs) + (0 if already else 1)
@@ -1309,7 +1310,7 @@ def run_dismiss(
         dry_text = (f'[dry-run] Would dismiss {da} <-> {db} '
                     f'({total} pair(s) total). No file written.')
         done_text = (f'Dismissed {da} <-> {db}. `fha cooccur` will no longer propose '
-                     f'this pair. To undo: fha confirm undismiss {da} {db}')
+                     f'this pair. ' + to_undo(f'{fha_launcher()} confirm undismiss {da} {db}'))
     result.data['total'] = total
 
     if already:
@@ -1383,11 +1384,11 @@ def run_undismiss(
         if not_same_person and in_pairs:
             text = (f'{da} and {db} are not noted as two different people. They are in '
                     'the list of pairs you asked to stop suggesting as a connection; '
-                    f'to undo that, run: fha confirm undismiss {da} {db}')
+                    f'to undo that, run: {fha_launcher()} confirm undismiss {da} {db}')
         elif in_not_same:
             text = (f'{da} and {db} are not in the list of pairs you asked to stop '
                     'suggesting. They are noted as two different people; to undo '
-                    f'that, run: fha confirm undismiss {da} {db} --not-same-person')
+                    f'that, run: {fha_launcher()} confirm undismiss {da} {db} --not-same-person')
         else:
             text = (f'{da} and {db} are not remembered in either list. Run '
                     'fha confirm undismiss --list to see what is.')
@@ -1843,8 +1844,8 @@ def _event_dismissal(archive_root: Path, key: str, result: Result, *, undo: bool
             result.add('info', f'{key} is already set aside as not one event. Nothing to do.')
             return result
         data[NOT_AN_EVENT_KEY] = entries + [{'candidate': key, 'date': _today()}]
-        done = (f'Set aside {key}: fha report will stop offering it as an event. To undo: '
-                f'fha confirm event {key} --undismiss')
+        done = (f'Set aside {key}: fha report will stop offering it as an event. '
+                + to_undo(f'{fha_launcher()} confirm event {key} --undismiss'))
     if dry_run:
         result.data['status'] = 'ok'
         result.add('info', f'[dry-run] Would write {path.name}: {done} No file written.')
@@ -2111,7 +2112,7 @@ def run_edit_discovery(
         if ids:
             undo_bits += ['--refs', shell_quote(','.join(ids))]
         done = (f'Took entry {number} out of {path.name}. Entries after it moved up by one. '
-                f'It read, word for word:\n{removed}\nTo undo: {" ".join(undo_bits)}. That '
+                f'It read, word for word:\n{removed}\n{to_undo(" ".join(undo_bits))}. That '
                 'adds the date, the words and the ID links back as a new entry at the end of '
                 'the log; links written as names ([[Name]]), the old position and any '
                 'indented lines under it do not come back, so paste the line above if you '
@@ -2139,7 +2140,7 @@ def run_edit_discovery(
         if refs and old_trail:
             undo_bits += ['--refs', shell_quote(','.join(_ids_in(old_trail)))]
         done = (f'Changed entry {number} of {path.name}: {old_line} -> {new_first}'
-                f'{"" if new_first.endswith(".") else "."} To undo: {" ".join(undo_bits)}')
+                f'{"" if new_first.endswith(".") else "."} {to_undo(" ".join(undo_bits))}')
         if refs and not old_trail:
             done = done.replace(' To undo:', ' The old entry had no links. To undo:')
     new_text = '\n'.join(new_lines)

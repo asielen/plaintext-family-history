@@ -76,6 +76,7 @@ from _lib import (  # noqa: E402
     shell_quote,
     slugify,
     strip_unaccepted_drafts,
+    to_undo,
     unaccepted_draft_spans,
     write_text_exact_atomic,
     yaml_inline,
@@ -463,7 +464,7 @@ def run_story_new(archive_root: Path, *, title: str, name: str | None = None,
     result.add('info', f'Started the story {slug!r}: {path}', path=path)
     result.add('info', 'It is not on the shared site yet. To share it, say so on purpose '
                f'with `{_cmd("story", "set", slug, "--share", "true")}`.')
-    result.add('info', f'To undo: delete {path} (nothing else was written).')
+    result.add('info', to_undo(f'delete {path} (nothing else was written).'))
     return result
 
 

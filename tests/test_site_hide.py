@@ -438,11 +438,12 @@ class VerbTests(_Copy):
         self.assertNotEqual(code, 0)
         self.assertEqual(self.text(THOMAS_FILE), before)
 
-    def test_taking_out_a_name_hide_would_refuse_prints_no_runnable_undo(self) -> None:
-        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [lifemap, timeline]\n')
-        code, out = _run(self.root, 'unhide', THOMAS, 'lifemap')
+    def test_a_name_hide_would_refuse_is_left_to_fha_undo(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [lifemap, timeline, stories]\n')
+        code, out = _run(self.root, 'unhide', THOMAS, 'lifemap', 'stories')
         self.assertEqual(code, 0, out)
-        self.assertNotIn('To undo', out)
+        self.assertIn(' undo 1\n', out)       # `fha site hide` would put back only one of the two
+        self.assertNotIn(' site hide ', out)
         self.assertIn('Taken out: lifemap', out)
         code, out = _run(self.root, 'unhide', THOMAS, 'timeline')
         self.assertIn('To undo:', out)

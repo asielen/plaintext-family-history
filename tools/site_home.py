@@ -15,7 +15,7 @@ from pathlib import Path
 from _lib import (
     EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, Result, fha_launcher, home_moved_section_links,
     home_moved_section_message, index_after_write, read_text_exact, reapply_newline,
-    resolve_root_arg, shell_quote, write_text_exact_atomic,
+    resolve_root_arg, shell_quote, to_undo, write_text_exact_atomic,
 )
 
 HOME_REL = Path('notes') / 'home.md'
@@ -77,12 +77,12 @@ def edit_home(archive_root, text, dry_run: bool) -> Result:
 
 def _undo_line(old: str, archive_root: Path) -> str:
     if not old:
-        return ('To undo: delete notes/home.md (it did not exist before), and the site '
-                'shows its own welcome again.')
+        return to_undo('delete notes/home.md (it did not exist before), and the site '
+                       'shows its own welcome again.')
     if len(old) <= 400 and '\n' not in old.strip():
-        return f'To undo: {fha_launcher()} site home --text {shell_quote(old.strip())}'
-    return ('To undo: the words before are the lines marked "-" above. Put them back '
-            'with `fha site home --file PATH`, where PATH is a text file holding them.')
+        return to_undo(f'{fha_launcher()} site home --text {shell_quote(old.strip())}')
+    return to_undo('the words before are the lines marked "-" above. Put them back '
+                   'with `fha site home --file PATH`, where PATH is a text file holding them.')
 
 
 def cmd_home(args) -> int:

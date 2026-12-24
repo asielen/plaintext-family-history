@@ -252,6 +252,7 @@ from _lib import (
     safe_load_yaml,
     shell_quote,
     fha_launcher,
+    to_undo,
     place_kind_key,
     place_kind_text,
     place_kind_words,
@@ -3827,9 +3828,9 @@ def run_place_set(
                                  summary, dry_run, changes)
     if kind_value is not None and result.data.get('status') == 'ok':
         result.data['old_kind'] = old_kind
-        back = (shell_quote(old_kind) if old_kind else '-')
-        result.add('info', f'To undo the kind: {fha_launcher()} places set '
-                   f'{result.data["place_id"]} --kind {back}')
+        if list(changes) == ['kind']:
+            result.add('info', to_undo(f'{fha_launcher()} places set {result.data["place_id"]} --kind '
+                                       + (shell_quote(old_kind) if old_kind else '-'), 'To undo the kind'))
     return result
 
 
