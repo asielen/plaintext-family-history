@@ -498,6 +498,7 @@ from _lib import (
     creative_form_is_plural,
     creative_work_is_picture,
     record_keeps_its_page,
+    indexed_claim_verdict,
     PLACE_DERIVED,
     PlaceRestriction,
     SharedPlaceNames,
@@ -602,6 +603,9 @@ from _lib import (
     living_carried_to_survivors,
     RECORDING_SUFFIXES,
     copy_recording_without_tags,
+    publication_marker,
+    unreadable_names,
+    open_name_people,
     recording_ok_marked,
     recording_verdict,
     restricted_with_survivors,
@@ -12014,6 +12018,15 @@ class _SiteBuilder:
             named = self._source_extra_named_pids()
             for sid, pid in self.conn.execute('SELECT source_id, person_id FROM source_people'):
                 named.setdefault(sid, set()).add(pid)
+            # And whoever a name that a record leaves open can mean, when this
+            # site withholds them (`_lib.open_name_people`): a birth that names
+            # only "Calvin Hartley", when two people go by that name and one is
+            # living, may be the living one's.
+            for sid, cid, pid, role in open_name_people(self.conn):
+                if pid in redacted_ids:
+                    named.setdefault(sid, set()).add(pid)
+                    if cid:
+                        people.setdefault(cid, []).append((pid, role))
 
             # A child's birth stays on the shared site when her godmother is
             # still alive, and a census stays on a dead father's page when
@@ -15587,6 +15600,8 @@ class _SiteBuilder:
         items = value if isinstance(value, list) else ([value] if value else [])
         out: list[tuple[str, str, str]] = []
         for item in items:
+            if item is None or unreadable_names([item]):
+                continue
             text = (yaml_list_link_text(item) if isinstance(item, list) else str(item)).strip()
             wrapped = re.fullmatch(r'\[\[(.*?)\]\]', text, re.S)
             inner = wrapped.group(1) if wrapped else text
@@ -18232,32 +18247,25 @@ class _SiteBuilder:
         seen = {display_name.strip().lower()}
         alts: list[str] = []
 
-        def norm(x) -> tuple[str, bool]:
-            """(name, is_restricted). A variant may be a plain string or a
-            `{value, restricted}` mapping - e.g. a deadname carrying `restricted`."""
-            if isinstance(x, dict):
-                v = x.get('value')
-                r = str(x.get('restricted', '')).strip().lower() not in ('', 'false', 'none', '0')
-                return (str(v).strip() if v else ''), r
-            return (str(x).strip() if x else ''), False
-
-        def add(label: str, value) -> None:
-            v, item_restricted = norm(value)
+        def add(label: str, v: str, marker) -> None:
             k = v.lower()
-            if not v or k in seen:
+            if k in seen:
                 return
-            if self._withholds(lambda: same_name_key(v) in restricted or item_restricted,
+            if self._withholds(lambda: same_name_key(v) in restricted or _is_restricted_value(marker),
                                'restricted name'):
                 return          # a restricted variant (deadname) never leaves a standalone build
             seen.add(k)
             alts.append(f'{label} {v}'.strip())
 
-        add('né' if (row['sex'] or '').strip().lower() == 'm' else 'née', meta.get('name_at_birth'))
-        add('later', meta.get('married_name'))
-        for key in ('also_known_as', 'name_variants'):
-            val = meta.get(key)
-            for a in (val if isinstance(val, list) else ([val] if val else [])):
-                add('', a)
+        # Each field may be one name, a list, or `{value, restricted}` entries
+        # (a deadname): `_lib.person_other_name_entries` reads them all.
+        entries = person_other_name_entries(meta)
+        for key, label in (
+                ('name_at_birth', 'né' if (row['sex'] or '').strip().lower() == 'm' else 'née'),
+                ('married_name', 'later'), ('also_known_as', ''), ('name_variants', '')):
+            for field, name, marker in entries:
+                if field == key:
+                    add(label, name, marker)
         raw = meta.get('tags')
         tags = ([str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, list)
                 else [raw.strip()] if isinstance(raw, str) and raw.strip() else [])
@@ -26456,9 +26464,7 @@ class _SiteBuilder:
             return False
         meta = rec['meta']
         kind = str(meta.get('source_type') or '').strip().lower()
-        rights = meta.get('rights')
-        if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
-                and rights.get('publication_ok', True) not in (True, 'true')):
+        if rec['parse_errors'] or kind == 'dna' or publication_marker(meta) is False:
             return False
         files = [str(f['file']) for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])
                  if isinstance(f, dict) and f.get('file')]
@@ -31012,7 +31018,8 @@ class _SiteBuilder:
             return
         self._page_label = '404.html'
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
-        folder = str(site_cfg.get('base_path') or '').strip().strip('/')
+        folder = site_cfg.get('base_path')
+        folder = '' if isinstance(folder, (list, dict)) else str(folder or '').strip().strip('/')
         root = f'/{folder}' if folder else '/.'
         icon = self._symbol_href('page-home', self.out_dir)
         self._write_page(self.out_dir / '404.html', '404.html',
@@ -35373,12 +35380,8 @@ class _SiteBuilder:
             if row is None or not self._claim_row_is_publishable(
                     row['id'], row['source_id'], row['status']):
                 return False
-            pairs = claim_role_pairs(
-                (normalize_id(str(r['person_id'])), r['role']) for r in self.conn.execute(
-                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
-                    'ORDER BY position', (cid,)))
-            if claim_people_verdict(ev['type'], pairs, withheld=self._pid_is_redacted,
-                                    restricted=self._pid_is_restricted) == CLAIM_WITHHELD:
+            if indexed_claim_verdict(self.conn, cid, ev['type'], withheld=self._pid_is_redacted,
+                                     restricted=self._pid_is_restricted) == CLAIM_WITHHELD:
                 return False
         return True
 

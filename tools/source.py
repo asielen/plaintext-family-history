@@ -338,6 +338,7 @@ from _lib import (
     open_photo_catalog,
     parse_media_filename,
     picture_shown,
+    publication_marker,
     PYPDF_REQUIREMENT,
     pip_command,
     read_keyword_row,
@@ -2748,10 +2749,8 @@ def _privacy_markers(meta: dict) -> dict[str, str]:
         out['restricted'] = restricted
     if str(meta.get('source_type') or '').strip().lower() == 'dna':
         out['source_type'] = 'dna'
-    rights = meta.get('rights')
-    if isinstance(rights, dict) and rights.get('publication_ok') is not None:
-        if str(rights.get('publication_ok')).strip().lower() in ('false', 'no', '0'):
-            out['rights: publication_ok'] = 'false'
+    if publication_marker(meta) is False:
+        out['rights: publication_ok'] = 'false'
     return out
 
 
@@ -4214,14 +4213,14 @@ def run_source_set(
     after = parse_frontmatter_strict(new_text) or {}
     if problem is None:
         got_urls = [_one_line(e.get('url') if isinstance(e, dict) else e)
-                    for e in after.get('external_links') or []]
+                    for e in _as_list(after.get('external_links'))]
         wrong = [k for k, v in expected.items() if _one_line(after.get(k)) != (v or '')]
         if 'people' in changed and plan.after != [
-                _listed_person(e, aliases) for e in after.get('people') or []]:
+                _listed_person(e, aliases) for e in _as_list(after.get('people'))]:
             wrong.append('people')
         if 'external_links' in changed and got_urls != [u for u in urls if u not in links_out] + links_in:
             wrong.append('external_links')
-        if len(after.get('files') or []) != len(meta.get('files') or []):
+        if len(_as_list(after.get('files'))) != len(_as_list(meta.get('files'))):
             wrong.append('files')
         if wrong:
             problem = f'{", ".join(wrong)} would not read back as asked'

@@ -400,7 +400,8 @@ def _iter_source_records(archive_root: Path, result: Result, *,
                     f'{rec_path.name} has malformed YAML ({detail}).')
             continue
         meta = rec.get('meta') or {}
-        shape_error = _files_shape_error(meta.get('files'))
+        shape_error = (_files_shape_error(meta.get('files'))
+                       or next((m for f, m in rec['field_errors'] if f == 'files'), None))
         if shape_error:
             if unparseable is not None:
                 unparseable.append(f'{rec_path.name} has a malformed files: entry ({shape_error}).')

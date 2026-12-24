@@ -194,7 +194,7 @@ from _lib import (
     person_file_kind, person_other_name_entries, person_restricted_names, place_marker_withholds,
     place_page_search_text, private_fence_spans, public_events, read_event, read_narrative,
     read_places_registry, read_record, read_restriction_marker, read_text_exact,
-    record_freshness_snapshot, record_manifest_is_stale, recording_ok_marked, same_name_key,
+    record_freshness_snapshot, record_manifest_is_stale, open_name_people, publication_marker, recording_ok_marked, same_name_key,
 )
 import site_css
 import site_journal
@@ -757,8 +757,7 @@ def _source_now_private(builder, sid: str, path: Path | None, start: dict) -> st
     meta = rec['meta']
     if place_marker_withholds(marker) or str(meta.get('source_type')).strip().lower() == 'dna':
         return 'is now restricted'
-    rights = meta.get('rights')
-    if isinstance(rights, dict) and rights.get('publication_ok', 'true') not in (True, 'true'):
+    if publication_marker(meta) is False:
         return 'is now marked not for publication'
     if (builder.recordings.get(sid) or {}).get('public') and not recording_ok_marked(meta):
         return 'has a recording that may no longer be shared'
@@ -900,6 +899,9 @@ def record_reach(builder) -> dict:
             'JOIN claim_persons cp ON cp.claim_id = c.id'):
         people.setdefault(normalize_id(str(sid)), set()).add(pid)
     for sid, pid in conn.execute('SELECT source_id, person_id FROM source_people'):
+        people.setdefault(normalize_id(str(sid)), set()).add(pid)
+    # A name the record leaves open is shown or not by everyone it can mean.
+    for sid, _cid, pid, _role in open_name_people(conn):
         people.setdefault(normalize_id(str(sid)), set()).add(pid)
     # A speaker's quote and recording are on the speaker's page.
     for sid, info in builder.recordings.items():
@@ -1559,6 +1561,8 @@ def _records_of(builder, pids: set[str]) -> set[str]:
     its `people:` or as a speaker."""
     pids = _with_merged(builder, pids)
     out = {sid for pid in pids for sid in builder.speaker_sources.get(pid, ())}
+    out |= {normalize_id(str(sid)) for sid, _cid, pid, _role in open_name_people(builder.conn)
+            if pid in pids}
     marks = ','.join('?' * len(pids))
     for sql in ('SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '
                 'ON cp.claim_id = c.id WHERE cp.person_id',

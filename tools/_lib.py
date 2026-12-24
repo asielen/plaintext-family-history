@@ -770,6 +770,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_people_verdict      - shown, shown without its wording, or withheld, by
 #                                 who it names: the one rule site, gedcom, wikitree read
 #    indexed_claim_verdict     - the same for one indexed claim
+#    open_name_people          - everyone a plain name on a record can mean, for that rule
 #    claim_people_with_roles   - everyone a claim in a record names, as that rule takes them
 #    record_keeps_its_page     - may a record that names somebody living keep its page on
 #                                 the shared site (site, set-aside)
@@ -1225,7 +1226,7 @@ def public_name_variants(raw: Any) -> list[str]:
             val = v.get('value')
             if val and v.get('restricted') in (None, False, '', 'false'):
                 out.append(str(val))
-        elif v:
+        elif v and not isinstance(v, list):
             out.append(str(v))
     return out
 
@@ -3544,6 +3545,7 @@ class EventRecord:
     story: str = ''
     notes: str = ''
     body: str = ''
+    field_errors: list = dataclasses.field(default_factory=list)   # `read_record`'s
 
     @property
     def readable(self) -> bool:
@@ -3649,6 +3651,7 @@ def read_event(path: str | Path, on_decode_error=None) -> EventRecord:
 
     meta = rec['meta']
     ev.meta = meta
+    ev.field_errors = rec['field_errors']
     ev.body = rec.get('body') or ''
     ev.id = normalize_id(str(meta.get('id') or ''))
     ev.title = str(optional_scalar(meta.get('title')) or '')
@@ -3784,10 +3787,11 @@ def event_schema_problems(event: EventRecord) -> list[str]:
     or misshapen `subjects:` whatever this says."""
     if not event.readable:
         return [f'it cannot be read: {event.reason}']
-    problems: list[str] = []
+    problems = [problem.rstrip('.') for _field, problem in event.field_errors]
     meta = event.meta
     missing = [f for f in EVENT_REQUIRED_FIELDS
-               if f != 'subjects' and optional_scalar(meta.get(f)) is None]
+               if f != 'subjects' and optional_scalar(meta.get(f)) is None
+               and f not in dict(event.field_errors)]
     if missing:
         problems.append('it has no ' + ', '.join(f'`{f}:`' for f in missing)
                         + (' line' if len(missing) == 1 else ' lines'))
@@ -4860,7 +4864,10 @@ _COMPANION_SUFFIXES = tuple(
 # this name"; bump to force the rebuild that fills them. Also source_files.size,
 # mtime_ns and fingerprint, so a batch of new files is compared with the filed
 # ones without opening every source's folder (`HeldFiles`).
-INDEX_SCHEMA_VERSION = 27
+# 28: open_names, the names in `people:` and on claims that mean no one person.
+# A v27 index has none, and a shared site would read that as "no name here can
+# mean a living person"; bump to force the rebuild that fills it.
+INDEX_SCHEMA_VERSION = 28
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -5702,13 +5709,61 @@ def _timestamp_or_text(loader: Any, node: Any) -> Any:
 _FHA_LOADERS: dict = {}
 
 
+def _text_or_yaml_error(loader: Any, node: Any) -> Any:
+    """A text, refused when it holds half a character (`"\\ud83d"`, one half
+    of the pair JSON writes for an emoji). PyYAML hands it back as text, and
+    then nothing can store it: one in a title stopped the whole `fha index`,
+    naming no file. libyaml refuses the escape itself, so its loader needs no
+    check here."""
+    text = loader.construct_scalar(node)
+    if isinstance(text, str) and _HALF_CHARACTER_RE.search(text):
+        raise yaml.constructor.ConstructorError(
+            None, None, 'found a \\u code that stands for no character; '
+            'type the character itself', node.start_mark)
+    return text
+
+
+_HALF_CHARACTER_RE = re.compile('[\ud800-\udfff]')
+
+
+class _YamlErrorsOnly:
+    """Mixed into PyYAML's own parser, whose answer stands. A code no
+    character has (`"\\UFFFFFFFF"`) or a value that is not what its tag says
+    (`!!int about 40`) makes PyYAML raise a plain ValueError. Every reader
+    watches for `yaml.YAMLError` alone, so it is raised as one, with the
+    place in the text."""
+
+    def get_single_node(self):
+        try:
+            return super().get_single_node()
+        except UnicodeError:
+            raise   # the file's bytes are not UTF-8: the callers' own report
+        except (ValueError, OverflowError) as exc:
+            raise self._unreadable(self.get_mark()) from exc
+
+    def construct_object(self, node, deep=False):
+        try:
+            return super().construct_object(node, deep=deep)
+        except (ValueError, OverflowError, KeyError, AttributeError) as exc:
+            raise self._unreadable(node.start_mark) from exc
+
+    @staticmethod
+    def _unreadable(mark: Any) -> Any:
+        return yaml.constructor.ConstructorError(
+            None, None, 'found a value that cannot be read', mark)
+
+
 def _fha_loader(base: Any) -> Any:
     """`base` with `_timestamp_or_text` as its date reader. A subclass, so
     PyYAML's own SafeLoader, which other code may share, is left as it is."""
     cls = _FHA_LOADERS.get(base)
     if cls is None:
-        cls = _FHA_LOADERS[base] = type(f'_Fha{base.__name__}', (base,), {})
+        python_parser = base in (yaml.SafeLoader, yaml.BaseLoader)
+        cls = _FHA_LOADERS[base] = type(
+            f'_Fha{base.__name__}', (_YamlErrorsOnly, base) if python_parser else (base,), {})
         cls.add_constructor('tag:yaml.org,2002:timestamp', _timestamp_or_text)
+        if python_parser:
+            cls.add_constructor('tag:yaml.org,2002:str', _text_or_yaml_error)
     return cls
 
 
@@ -5772,9 +5827,11 @@ def safe_load_yaml(stream: Any) -> Any:
         (`_libyaml_first`).
 
     So a record reads to the same value, or fails with the same words, on
-    every machine, with or without libyaml. One deliberate difference from
+    every machine, with or without libyaml. Two deliberate differences from
     `yaml.safe_load`: a date that is no real day (`0001-02-29`) comes back
-    as its text instead of raising (`_timestamp_or_text`, #506). The one known case left, and
+    as its text instead of raising (`_timestamp_or_text`, #506), and a value
+    that cannot be read always raises a `yaml.YAMLError`, never another error
+    or a text nothing can store (`_YamlErrorsOnly`). The one known case left, and
     declined: a list nested more than about 500 levels deep (the exact
     depth depends on the call stack). PyYAML's parser runs out of Python
     recursion there and raises RecursionError; libyaml reads it, so the
@@ -5867,6 +5924,20 @@ def format_record_yaml_error(path: str | Path, detail: object, *, section: str) 
     )
 
 
+def _setting_with_hidden_character(value: Any, name: str = '') -> str | None:
+    """The first setting in fha.yaml holding the character `\\0`, as `roots:
+    photos`. `"D:\\0412"` in double quotes reads that way, and asking a computer
+    for such a folder raises an error that names neither the file nor the
+    setting, in every command that looks at one."""
+    if isinstance(value, str):
+        return name if '\0' in value else None
+    items = (value.items() if isinstance(value, dict) else
+             ((None, item) for item in value) if isinstance(value, list) else ())
+    return next(filter(None, (
+        _setting_with_hidden_character(item, name if key is None else f'{name}: {key}'.lstrip(': '))
+        for key, item in items)), None)
+
+
 def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
     """Load fha.yaml and return the parsed dict.
 
@@ -5898,6 +5969,23 @@ def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
                 '  documents: documents\n'
                 '  photos: photos'
             )
+        hidden = _setting_with_hidden_character(data) if strict else None
+        if hidden:
+            raise FhaConfigError(
+                f'{path.name}: `{hidden}:` holds a hidden character that no folder or file name '
+                'can have. In double quotes a backslash starts a code, so write a path with / '
+                'and no quotes, for example `photos: D:/Photos`.')
+        roots = data.get('roots')
+        if strict and roots is not None and not (isinstance(roots, dict) and not any(
+                isinstance(folder, (list, dict)) for folder in roots.values())):
+            # Read as not set, every photo and document would look lost.
+            raise FhaConfigError(
+                f'{path.name}: `roots:` should name one folder on each indented line under '
+                'it, for example:\n'
+                'roots:\n'
+                '  documents: documents\n'
+                '  photos: photos'
+            )
         return data
     except FhaConfigError:
         if strict:
@@ -5910,8 +5998,10 @@ def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
 
 
 def get_roots(fha_config: dict) -> dict[str, str]:
-    """Extract the roots mapping from fha.yaml config."""
-    return fha_config.get('roots', {})
+    """Extract the roots mapping from fha.yaml config. A blank `roots:` is one
+    the owner has not set."""
+    roots = fha_config.get('roots')
+    return roots if isinstance(roots, dict) else {}
 
 
 PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
@@ -5950,7 +6040,8 @@ def resolve_path(
     roots = get_roots(fha_config)
     archive_root = Path(archive_root)
 
-    if alias in roots:
+    # An alias with nothing after it (`photos:`) names no folder of its own.
+    if roots.get(alias) is not None:
         root_val = str(roots[alias])
         if os.path.isabs(root_val):
             base = Path(root_val)
@@ -10243,6 +10334,146 @@ def text_was_read(path: Path, text: str) -> None:
         told(path, text)
 
 
+# What a field holds (SPEC §8.4, §9, §14, §15a, §17e): one line of text, or a
+# list of entries. Fields with a rule of their own are not here: links, names
+# with a `restricted:` mark, `living:`, `restricted:`, `rights:`, and the ones
+# lint checks one by one (`ai_passes:`, `external_reviewed:`, `summary:`).
+_TEXT_FIELDS = frozenset((
+    'birth', 'birth_place', 'citation', 'created', 'date', 'death', 'death_place',
+    'gender', 'kind', 'name', 'needs_info', 'needs_info_reason', 'original_language',
+    'profile_photo', 'provenance', 'provider', 'repository', 'sex', 'source_class',
+    'source_date', 'source_type', 'status', 'subtype', 'surname', 'test_type', 'tier',
+    'title'))
+_ENTRY_LIST_FIELDS = frozenset(('files', 'merged_from', 'quotes', 'relationships'))
+_WORD_LIST_FIELDS = frozenset(('aliases', 'alt_names', 'face_tags', 'tags'))   # or one word (`name_items`)
+# What one entry of such a list looks like, for the message about a loose word in it.
+_ENTRY_EXAMPLES = {'files': 'file: documents/census/1880-census.txt',
+                   'relationships': 'to: "[[p-…|Name]]"'}
+_CLAIM_TEXT_FIELDS = frozenset((
+    'anchor', 'confidence', 'date', 'evidence', 'information', 'notes', 'place_text',
+    'reviewed', 'reviewed_by', 'status', 'subtype', 'type', 'value', 'value_org'))
+_LOOSE_ENTRY = ('{}`{}:` has an entry that is not a group of fields, so it counts as not '
+                'there. Write it as `- {}`, or delete the line.')
+
+
+def readable_fields(fields: dict, text: frozenset, entry_lists: frozenset = frozenset(),
+                    what: str = '') -> tuple[dict, list[tuple[str, str]]]:
+    """`fields` without the values no tool can read, and a (field, what is
+    wrong) line for each. `title: [Letter]` is a list to YAML and `files: 1` a
+    number: walked as they stand, the one put brackets and quotes on the family
+    site and the other stopped every command. Such a value is read as not
+    there, here once for every tool. `what` names a claim or place in the line."""
+    problems = []
+    for name, value in fields.items():
+        if name in text and isinstance(value, list) and len(value) > 1:
+            problems.append((name, (
+                f'{what}`{name}:` should be one text but reads as a list of {len(value)} entries, '
+                f'so it counts as not there. To write several lines, put `{name}: >` and the lines '
+                'under it, indented, with no `- ` before them.')))
+        elif name in text and isinstance(value, (list, dict)):
+            problems.append((name, (
+                f'{what}`{name}:` should be plain text but reads as a list or a group of '
+                'fields, so it counts as not there. If the brackets belong to the words, '
+                f'put quotes around them, for example `{name}: "[Letter]"`.')))
+        elif (name in entry_lists and value is not None and not isinstance(value, list)
+                or name in _WORD_LIST_FIELDS and isinstance(value, dict)):
+            problems.append((name, (
+                f'{what}`{name}:` should be a list but is not, so it counts as not there. '
+                'Write one entry per line under it, each starting with `- `, as in a '
+                'record that works.')))
+    if problems:
+        left_out = {name for name, _problem in problems}
+        fields = {k: v for k, v in fields.items() if k not in left_out}
+    return fields, problems
+
+
+_LETTER_RE = re.compile(r'[^\W\d_]')
+_DIGIT_RE = re.compile(r'\d')
+
+
+def unreadable_names(value: Any) -> list[Any]:
+    """The entries of a field that names people or places (`people:`, a
+    claim's `persons:`) which are no name and no link: a number, a date, a yes
+    or no, a group of fields (`- Thomas: farmer`). Lint and the index report
+    them, and they hold nothing back, like a name that nobody goes by. Marks
+    alone (`?`) say the person is unknown, as the word `Unknown` does."""
+    bad = []
+    for item in (value if isinstance(value, list) else [value]):
+        text = yaml_list_link_text(item) if isinstance(item, list) else str(item)
+        if item not in (None, '', []) and (
+                isinstance(item, dict) or text in ('true', 'false')
+                or _DIGIT_RE.search(text) and not _LETTER_RE.search(text)):
+            bad.append(item)
+    return bad
+
+
+def _name_problems(fields: dict, names: Iterable[str], what: str = '') -> list[tuple[str, str]]:
+    """A (field, what is wrong) line for each of `names` holding an entry
+    nobody can read as a name (`unreadable_names`). The value stays in the
+    record: who it might mean is the privacy readers' question."""
+    return [(name, (f'{what}`{name}:` holds something that is no name and no link '
+                    f'(`{unreadable_names(fields[name])[0]}`), so nobody can tell who or what '
+                    'it means. Write the name, or a link such as `"[[p-…|Name]]"`.'))
+            for name in names if name in fields and unreadable_names(fields[name])]
+
+
+def publication_marker(meta: dict) -> bool | None:
+    """A source's `rights: publication_ok:` (SPEC A.6): True, False (keep it
+    out of everything shared), or None when the record says nothing. A
+    `publication_ok:` that is not a plain true says False, since a value nobody
+    can read keeps the source home (SPEC §19). Words after `rights:` itself
+    (`Public domain`, `© Ancestry`) say who owns it, not whether it may be
+    shared, so they say nothing here, except a plain false or no."""
+    rights = meta.get('rights')
+    if rights is None or rights == [] or rights is True or (
+            isinstance(rights, str) and rights.strip().lower() not in ('false', 'no')) or (isinstance(rights, dict) and 'publication_ok' not in rights):
+        return None
+    # `is True`, since the number 1 equals True in Python.
+    return isinstance(rights, dict) and (rights['publication_ok'] is True
+                                         or rights['publication_ok'] == 'true')
+
+
+def _living_problem(meta: dict) -> str | None:
+    """What is wrong with a `living:` the tools can only read as `unknown`,
+    which keeps the person out of everything shared. A blank one is a required
+    field left out, which lint says."""
+    living = meta.get('living')
+    if living is None or str(living).strip().lower() in ('', 'true', 'false', 'unknown'):
+        return None
+    return (f'`living:` should be true, false or unknown but reads {str(living)!r}, so this person '
+            'counts as living and is kept out of everything you share. Write one of the three.')
+
+
+def _restricted_problem(meta: dict, what: str = '') -> str | None:
+    """What is wrong with a `restricted:` that is no one word. It restricts."""
+    if not isinstance(meta.get('restricted'), (list, dict)):
+        return None
+    return (f'{what}`restricted:` should be true, false or one word but reads as a list or a group '
+            'of fields, so it counts as restricted. Write `true` or the word on the same line.')
+
+
+def _rights_problem(meta: dict) -> str | None:
+    """What is wrong with a `rights:` that has no fields under it, or with a
+    `publication_ok:` the tools can only read as "do not share"."""
+    rights = meta.get('rights')
+    held = publication_marker(meta) is False
+    if rights in (None, '', []) or (isinstance(rights, dict) and not held):
+        return None
+    if not isinstance(rights, dict) and not held:
+        return ('`rights:` should have its fields under it (`holder:`, `publication_ok:`) but '
+                'does not, so no rule for sharing is read in it and this source can be shared. '
+                'Write the words after `holder:` on an indented line, and `publication_ok: false` '
+                'under it to keep the source home.')
+    if not isinstance(rights, dict):
+        return ('`rights:` should have its fields under it (`holder:`, `publication_ok:`) but '
+                'does not, so this source is kept out of everything you share. Write them on '
+                'their own indented lines, or delete the line.')
+    if rights['publication_ok'] is False or rights['publication_ok'] == 'false':
+        return None
+    return ('`publication_ok:` under `rights:` should be true or false but is not, so this '
+            'source is kept out of everything you share. Write `true` or `false`.')
+
+
 def read_record(path: str | Path, on_decode_error=None,
                 keep_text: dict[Path, str] | None = None) -> dict:
     """
@@ -10269,6 +10500,13 @@ def read_record(path: str | Path, on_decode_error=None,
                                     ever True when `on_decode_error` was
                                     supplied; see below.
             'parse_errors': list,   [(code, message), ...]
+            'field_errors': list,   [(field, message), ...]: values that hold
+                                    the wrong kind of thing and were left out
+                                    of `meta`/`claims` (`readable_fields`),
+                                    or that keep a record home
+                                    (`living:`, `publication_marker`). A claim's field is
+                                    `c-….value`, a loose word among the claims
+                                    `claims`. The rest of the record was read.
         }
 
     Every record read in the suite funnels through here, so this is the site
@@ -10316,6 +10554,7 @@ def read_record(path: str | Path, on_decode_error=None,
             'frontmatter': '',
             'unfenced_claims': False, 'undecodable': False,
             'parse_errors': [('E010', f'Cannot read file: {e}')],
+            'field_errors': [],
         }
     except UnicodeDecodeError:
         if on_decode_error is None:
@@ -10330,12 +10569,14 @@ def read_record(path: str | Path, on_decode_error=None,
             'frontmatter': '',
             'unfenced_claims': False, 'undecodable': True,
             'parse_errors': [],
+            'field_errors': [],
         }
     if keep_text is not None:
         keep_text[path] = text
     text_was_read(path, text)
 
     # Frontmatter
+    field_errors: list[tuple[str, str]] = []
     meta: dict = {}
     body = text
     fm_match = FRONT_RE.match(text)
@@ -10344,7 +10585,16 @@ def read_record(path: str | Path, on_decode_error=None,
             _require_yaml()
             raw_meta = safe_load_yaml(fm_match.group(1)) or {}
             if isinstance(raw_meta, dict):
-                meta = _coerce_yaml(raw_meta)
+                meta, field_errors = readable_fields(
+                    _coerce_yaml(raw_meta), _TEXT_FIELDS, _ENTRY_LIST_FIELDS)
+                field_errors += [(name, problem) for name, problem in (
+                    ('living', _living_problem(meta)), ('rights', _rights_problem(meta)),
+                    ('restricted', _restricted_problem(meta))) if problem]
+                field_errors += _name_problems(meta, ('people', 'places', 'speakers'))
+                field_errors += [(name, _LOOSE_ENTRY.format('', name, example))
+                                 for name, example in _ENTRY_EXAMPLES.items()
+                                 if not all(isinstance(e, (dict, type(None)))
+                                            for e in meta.get(name) or [])]
             else:
                 # A list or a bare value parses as YAML but holds no fields:
                 # handing it on as `meta` crashed every caller's `.get` (the
@@ -10355,7 +10605,7 @@ def read_record(path: str | Path, on_decode_error=None,
                                'single value'))
         except FhaConfigError as e:
             errors.append(('E010', str(e)))
-        except yaml.YAMLError as e:
+        except (yaml.YAMLError, RecursionError) as e:
             errors.append(('E010', f'Frontmatter YAML error: {format_record_yaml_error(path, e, section="frontmatter")}'))
         body = text[fm_match.end():]
 
@@ -10375,7 +10625,7 @@ def read_record(path: str | Path, on_decode_error=None,
                 errors.append(('E010', 'Claims block is not a YAML list'))
         except FhaConfigError as e:
             errors.append(('E010', str(e)))
-        except yaml.YAMLError as e:
+        except (yaml.YAMLError, RecursionError) as e:
             errors.append(('E010', f'Claims YAML error: {format_record_yaml_error(path, e, section="claims")}'))
 
     # Forgiving-input (boomer-durable-05): a hand-author may type claims under
@@ -10391,6 +10641,27 @@ def read_record(path: str | Path, on_decode_error=None,
         if unfenced:
             claims = [_coerce_yaml(c) for c in unfenced]
             unfenced_claims = True
+
+    # Only a claim's own fields can be read as one: a loose word in the list
+    # (`- Zebra`) is no claim.
+    if not all(isinstance(c, dict) for c in claims):
+        field_errors.append(('claims', (
+            'An entry under `## Claims` is not a group of fields (`- value: ...`), so it '
+            'counts as not there. Give it its fields, or delete the line.')))
+        claims = [c for c in claims if isinstance(c, dict)]
+    for i, claim in enumerate(claims):
+        label = f'Claim {claim.get("id") or i + 1}: '
+        claims[i], problems = readable_fields(claim, _CLAIM_TEXT_FIELDS, what=label)
+        roles = claim['roles'] if isinstance(claim.get('roles'), dict) else {}
+        problems += _name_problems(claim, ('persons',), label)
+        problems += _name_problems(roles, roles, label)
+        if _restricted_problem(claim):
+            problems.append(('restricted', _restricted_problem(claim, label)))
+        if claim.get('negated') not in (None, 'true', 'false'):
+            problems.append(('negated', (
+                f'{label}`negated:` should be true or false but is not, so the claim counts as '
+                'saying the thing did happen. Write `true` if it did not, or delete the line.')))
+        field_errors += [(f'{claim.get("id")}.{name}', problem) for name, problem in problems]
 
     # Stories section
     stories: str | None = None
@@ -10409,6 +10680,7 @@ def read_record(path: str | Path, on_decode_error=None,
         'unfenced_claims': unfenced_claims,
         'undecodable': False,
         'parse_errors': errors,
+        'field_errors': field_errors,
     }
 
 
@@ -15208,6 +15480,86 @@ def place_kind_heading(kind: str) -> str:
     return PLACE_KIND_HEADINGS.get(kind) or (kind[:1].upper() + kind[1:])
 
 
+def _coerce_coord(value: object) -> float | None:
+    """One coordinate value → float, or None when it isn't numeric.
+
+    Accepts int/float and numeric strings (a hand-editor may quote a number);
+    bools are excluded because YAML `true` is an int subclass and would silently
+    become latitude 1.0."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def parse_place_coords(place: dict) -> tuple[float | None, float | None, str | None]:
+    """Validate one place's `coords:` field → (lat, lon, warning_or_None).
+
+    places.yaml is hand-edited, so every malformed shape a human can produce
+    must degrade to NULL coordinates plus one plain warning instead of killing
+    the whole index build (the old `len(None)` TypeError) or silently storing
+    corrupt values (a string `39.8, -95.6` used to index as lat='3', lon='9').
+    Valid: a list/tuple whose first two entries are numeric (int/float or a
+    numeric string). An absent `coords:` key is normal and silent; a present
+    key with anything else gets the warning naming the place and the shape."""
+    if 'coords' not in place:
+        return (None, None, None)
+    raw = place.get('coords')
+    # Name the place the way the human knows it (its name), with the id as
+    # the precise locator when both exist.
+    name = str(place.get('name') or '').strip()
+    pid = str(place.get('id') or '').strip()
+    if name and pid:
+        label = f'{name} ({pid})'
+    else:
+        label = name or pid or 'an unnamed place'
+    if isinstance(raw, (list, tuple)) and len(raw) >= 2:
+        lat = _coerce_coord(raw[0])
+        lon = _coerce_coord(raw[1])
+        if lat is not None and lon is not None:
+            # Numeric, but is it a real point on Earth? A missing decimal
+            # (`398` for `39.8`), a transposed lat/lon, or a nan/inf all parse
+            # to a float yet index a pin off the globe. Range-check so those
+            # degrade to a warning + NULL coords, not a silent bad coordinate.
+            if (math.isfinite(lat) and math.isfinite(lon)
+                    and -90 <= lat <= 90 and -180 <= lon <= 180):
+                return (lat, lon, None)
+            return (None, None,
+                    f'places/places.yaml: {label} has coords: {raw!r}, which is '
+                    f'out of range - latitude must be -90..90 and longitude '
+                    f'-180..180 (a missing decimal or swapped pair is the usual '
+                    f'cause). The place was indexed without map coordinates; fix '
+                    f'the line and re-run `fha index`.')
+    return (None, None,
+            f'places/places.yaml: {label} has coords: {raw!r}, which is not a '
+            f'coordinate pair - write it as coords: [39.8, -95.6] (latitude, '
+            f'longitude). The place was indexed without map coordinates; fix '
+            f'the line and re-run `fha index`.')
+
+
+_PLACE_TEXT_FIELDS = frozenset(('id', 'name', 'hierarchy', 'within', 'notes'))
+_PLACE_HISTORY_FIELDS = frozenset(('period', 'hierarchy'))
+
+
+def readable_place(place: dict) -> tuple[dict, list[str]]:
+    """One `places.yaml` entry without the values no tool can read, and a
+    line for each (`readable_fields`)."""
+    label = next((f'{v}: ' for v in (place.get('name'), place.get('id'))
+                  if v and not isinstance(v, (list, dict))), 'a place: ')
+    place, problems = readable_fields(place, _PLACE_TEXT_FIELDS, frozenset(('history',)), label)
+    for entry in place.get('history') or []:
+        problems += (readable_fields(entry, _PLACE_HISTORY_FIELDS, what=f'{label}`history:` ')[1]
+                     if isinstance(entry, dict) else [('history', _LOOSE_ENTRY.format(
+                         label, 'history', '{period: 1858/1861, hierarchy: "Fairview, Kansas"}'))])
+    return place, [problem for _field, problem in problems]
+
+
 _PLACES_REGISTRY_EXAMPLE = '- id: L-0123456789\n  name: Fairview'
 
 
@@ -15242,7 +15594,8 @@ def _yaml_source_is_blank(text: str) -> bool:
     return True
 
 
-def read_places_registry(archive_root: str | Path) -> tuple[list[dict], str | None]:
+def read_places_registry(archive_root: str | Path, problems: list[str] | None = None,
+                         ) -> tuple[list[dict], str | None]:
     """
     Parse `places/places.yaml` into a plain list of place dicts (each at
     least carrying `id`; `name`/`alt_names` when the record has them).
@@ -15269,7 +15622,9 @@ def read_places_registry(archive_root: str | Path) -> tuple[list[dict], str | No
     A stray non-mapping row, or a row with no `id`, inside an otherwise
     valid list is NOT a registry-level error - the file parsed fine as a
     list of places, one entry is just junk - so those rows are quietly
-    skipped and `error` stays `None`.
+    skipped and `error` stays `None`. So is a value that holds the wrong
+    kind of thing (`name: [Fairview]`): it is left out of its row
+    (`readable_place`), and `problems`, when given, collects a line on each.
 
     Two follow-ups from PR #159's Codex review (issue #168):
 
@@ -15353,7 +15708,15 @@ def read_places_registry(archive_root: str | Path) -> tuple[list[dict], str | No
             f'only) or a YAML list of place entries, for example:\n'
             f'{_PLACES_REGISTRY_EXAMPLE}'
         )
-    return [row for row in data if isinstance(row, dict) and row.get('id')], None
+    rows = []
+    for row in data:
+        if isinstance(row, dict):
+            row, wrong = readable_place(row)
+            if problems is not None:
+                problems += wrong
+            if row.get('id'):
+                rows.append(row)
+    return rows, None
 
 
 def places_registry_edit_problem(old: str, new: str, changes: dict[str, dict] | None = None,
@@ -19825,6 +20188,8 @@ def link_field_refs(value: Any) -> list[str]:
     items = value if isinstance(value, list) else [value]
     refs: list[str] = []
     for item in items:
+        if item is None:
+            continue   # a `- ` with nothing after it, not someone called "None"
         if isinstance(item, list):
             # An unquoted `[[X]]` reached us as a YAML nested sequence; rejoin
             # its tokens and unwrap as a wikilink target.
@@ -22650,11 +23015,11 @@ def _source_alias_targets(path: Path, own_id: str) -> list[str]:
     if not _may_alias_another_source(path, own_id):
         return []
     try:
-        aliases = read_record(path)['meta'].get('aliases') or []
+        aliases = name_items(read_record(path)['meta'].get('aliases'))
     except Exception:  # noqa: BLE001 - unreadable: no aliases to follow
         return []
     out: list[str] = []
-    for alias in aliases if isinstance(aliases, list) else [aliases]:
+    for alias in aliases:
         aid = normalize_id(str(alias))
         if id_type_of(aid) == 'S' and aid != own_id:
             out.append(aid)
@@ -23672,11 +24037,11 @@ def _record_alias_strings(rec: dict) -> list[str]:
     if is_merged_meta(rec):
         return out
     # A hand-typed `aliases: 1912` reads as a number, not a list: one value.
-    for a in _alias_items(rec.get('aliases')):
+    for a in name_items(rec.get('aliases')):
         out.append(str(a))
     if rec.get('name'):
         out.append(str(rec['name']))
-    for v in _alias_items(rec.get('name_variants')):
+    for v in name_items(rec.get('name_variants')):
         # A name variant may be a plain string or a {value:, restricted: true}
         # mapping (SPEC §18 deadname). Use the value either way; str() on the
         # dict would make the literal repr an alias key, so the real prior name
@@ -23687,18 +24052,19 @@ def _record_alias_strings(rec: dict) -> list[str]:
                 out.append(str(val))
         elif v:
             out.append(str(v))
-    for v in _alias_items(rec.get('alt_names')):
+    for v in name_items(rec.get('alt_names')):
         out.append(str(v))
     return out
 
 
-def _alias_items(value: Any) -> list:
-    """A list-valued name field as a list: a hand-typed single value (a
-    string, or a bare number such as `aliases: 1912`) is one item, and an
-    empty field none."""
+def name_items(value: Any) -> list:
+    """A list-valued name field (`aliases:`, `name_variants:`, `face_tags:`,
+    a place's `alt_names:`) as a list: a hand-typed single value (a string,
+    or a bare number such as `aliases: 1912`) is one item, and an empty field
+    none. An item that is empty is dropped."""
     if value is None or value == '':
         return []
-    return list(value) if isinstance(value, list) else [value]
+    return [v for v in (value if isinstance(value, list) else [value]) if v not in (None, '')]
 
 
 def _alias_index(records: Any) -> dict[str, set[str]]:
@@ -25831,16 +26197,52 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
     return kept if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
 
 
+def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
+                     source_id: str | None = None) -> list[tuple[str, str, str, str | None]]:
+    """(source id, claim id or '', person, role) for everyone a name the
+    records leave open can mean: two people go by "Calvin Hartley", and a birth
+    claim or a source's `people:` names only him. Nothing derives from such a
+    name, but SPEC §21 holds back what a record says of a living person, and
+    nobody can tell it is not her. So whoever shares a copy counts each of
+    these people the copy withholds as named (`indexed_claim_verdict`), and
+    never says it may be one of the others. A name nobody in the archive goes
+    by gives no row. One that tells the part of somebody the claim links gives
+    his alone: `child: Calvin Hartley` beside a link to the dead Calvin means
+    him, as long as he is the one person of that name linked and has no part
+    yet. With `parent: p-…` for him beside it, the child is his son.
+
+    `claim_id` asks about one claim, `source_id` about one source and its
+    claims; without either, every one."""
+    asked = [(col, value) for col, value in (('claim_id', claim_id), ('source_id', source_id))
+             if value is not None]
+    where = ''.join(f' AND o.{col} = ?' for col, _v in asked)
+    args = [value for _col, value in asked]
+    return [(sid, cid, pid, role)
+            for sid, cid, pid, role in conn.execute(
+                'SELECT DISTINCT o.source_id, o.claim_id, a.canonical_id, o.role '
+                "FROM open_names o JOIN aliases a ON a.alias = o.name AND a.kind != 'claim' "
+                # One person of the name linked, and no part for him: 1 + 0.
+                'WHERE NOT (o.in_roles AND 1 = (SELECT count(DISTINCT p.person_id) + count(p.role) '
+                'FROM claim_persons p JOIN aliases b ON b.canonical_id = p.person_id '
+                'WHERE p.claim_id = o.claim_id AND b.alias = o.name) AND a.canonical_id NOT IN '
+                '(SELECT person_id FROM claim_persons WHERE claim_id = o.claim_id))' + where, args)
+            if id_type_of(pid) == 'P']
+
+
 def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: Any, *,
                           withheld: Callable[[str], bool],
                           restricted: Callable[[str], bool]) -> str:
     """`claim_people_verdict` for one indexed claim, its people and roles read
-    from `claim_persons` in the claim's own order (`claim_role_pairs`)."""
-    pairs = claim_role_pairs(
-        (normalize_id(str(r[0])), r[1]) for r in conn.execute(
-            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
-            (claim_id,)))
-    return claim_people_verdict(claim_type, pairs, withheld=withheld, restricted=restricted)
+    from `claim_persons` in the claim's own order (`claim_role_pairs`), then
+    whoever only `roles:` names (lint W133), with everyone withheld whom a name
+    it leaves open can mean (`open_name_people`)."""
+    rows = [(normalize_id(str(r[0])), r[1]) for table, order in (
+        ('claim_persons', 'position'), ('claim_role_people', 'person_id')) for r in conn.execute(
+        f'SELECT person_id, role FROM {table} WHERE claim_id = ? ORDER BY {order}', (claim_id,))]
+    rows += [(pid, role) for _sid, _cid, pid, role in open_name_people(conn, claim_id)
+             if withheld(pid) or restricted(pid)]
+    return claim_people_verdict(claim_type, claim_role_pairs(rows), withheld=withheld,
+                                restricted=restricted)
 
 
 # The kinds of record that can keep a page on the shared site though they name
@@ -30739,7 +31141,7 @@ def text_fields_cut_by_hash(block: str, fields: dict, *,
     try:
         # The pure-Python composer, so marks are character offsets into
         # `block` (libyaml's are not guaranteed to be).
-        root = yaml.compose(block, Loader=yaml.SafeLoader)
+        root = yaml.compose(block, Loader=_fha_loader(yaml.SafeLoader))
     except yaml.YAMLError:
         return []
     if claims and not isinstance(root, yaml.SequenceNode):
@@ -30775,7 +31177,7 @@ def scalar_line_comment(line: str) -> str:
     if yaml is None:
         return ''
     try:
-        root = yaml.compose(line, Loader=yaml.SafeLoader)
+        root = yaml.compose(line, Loader=_fha_loader(yaml.SafeLoader))
     except yaml.YAMLError:
         if "'" in line or '"' in line:
             return ''
@@ -31718,6 +32120,7 @@ def read_narrative(path: str | Path) -> dict:
             out['problems'].append(f'`{key}:` should be a list of links, one per line')
             continue
         out[key] = link_field_refs(value)
+        out['problems'] += [problem.rstrip('.') for _f, problem in _name_problems(meta, (key,))]
     return out
 
 
@@ -31779,7 +32182,7 @@ def read_household(body: str | None) -> tuple[dict | None, list[str]]:
     try:
         # Read as plain text: an enumerator's "Yes", "No" or "010" stays as
         # written, never True, False or 8.
-        data = yaml.load(block.group(1), Loader=yaml.BaseLoader)
+        data = yaml.load(block.group(1), Loader=_fha_loader(yaml.BaseLoader))
     except yaml.YAMLError as e:
         mark = getattr(e, 'problem_mark', None)
         where = f' near line {mark.line + 1} of the block' if mark is not None else ''
