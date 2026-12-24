@@ -3574,6 +3574,7 @@ class ProcessTestCase(unittest.TestCase):
                 ('letter', 'cover', ('page-1', 'page-2')),
                 ('photo', 'cover', ('page-1', 'page-2')),
                 ('photo', 'front', ('kitchen',)),
+                ('photo', 'front', ('front-crop', 'front-restored', 'kitchen')),
                 ('letter', 'Deed_Book_12_page_345', ('Deed_Book_12_page_345_transcript.txt',)),
                 ('letter', 'census-1900-page-14', ('transcript.txt',)),
                 ('letter', 'letters-1880s', ('list.txt',)),
