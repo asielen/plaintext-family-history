@@ -102,12 +102,20 @@ class TestDrafts(unittest.TestCase):
             self.assertEqual(code, gives, said.getvalue())
         return said.getvalue()
 
-    def test_the_file_may_be_mended_or_gone(self) -> None:
+    def test_the_file_may_be_mended_or_moved_or_gone(self) -> None:
         """It keeps the new ids when the run is taken back, so the same command
         gives everybody the same one again."""
-        for where, becomes in itertools.product(
-                ('../drafts.yaml', 'notes/drafts.yaml', 'drafts.yaml'),
-                (lambda _path: None, lambda path: path.write_text(noted + MORE, encoding='utf-8'), Path.unlink)):
+        def mended(path: Path) -> None:
+            path.write_text(noted + MORE, encoding='utf-8')
+
+        def filed_away(path: Path) -> None:
+            mended(path)
+            path.rename(path.with_name('done_drafts.yaml'))
+
+        def copied(path: Path) -> None:
+            shutil.copy(path, self.root / 'sources' / 'my_drafts.yaml')
+        for where, becomes in itertools.product(('../drafts.yaml', 'notes/drafts.yaml', 'drafts.yaml'),
+                                                (Path.exists, mended, Path.unlink, filed_away, copied)):
             with self.subTest(where=where, becomes=becomes.__name__):
                 self.start_again(where)
                 drafts, again = self.root / where, f'claim new --from-file {where}'
@@ -120,19 +128,64 @@ class TestDrafts(unittest.TestCase):
                 self.fha('undo --redo --yes')
                 self.assertEqual(self.look(), after)
                 self.fha('undo --yes')
+                for other in self.root.rglob('*_drafts.yaml'):
+                    other.unlink()
                 drafts.write_text(noted, encoding='utf-8')
                 self.fha(again)
                 self.assertEqual({name: what[0] for name, what in self.look().items()},
                                  {name: what[0] for name, what in after.items()})
 
-    def cut_off(self, how: str, at: int, early: bool) -> Trouble:
+    def test_a_note_that_names_the_new_ids(self) -> None:
+        """An assistant writes down what it has done. That is no reason to keep
+        it, and he hears where it says so. A story about somebody is one."""
+        self.fha('claim new --from-file ../drafts.yaml')
+        [rose] = (path.stem.rpartition('_')[2] for path in (self.root / 'people').rglob('tillman*'))
+        claims = [m for sid in (CENSUS, NOTICE) for m in re.findall(
+            r'c-\w{10}', next((self.root / 'sources').glob(f'*{sid}.md')).read_text(encoding='utf-8'))]
+        story = self.root / 'notes' / 'narratives' / 'rose.md'
+        story.parent.mkdir()
+        story.write_text(f'---\ntitle: Rose\npeople:\n  - "[[{rose}|Rose]]"\n---\n\n{claims}\n', encoding='utf-8')
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn(' cannot be taken back, because other records name what it made:\n  notes/narratives/rose.md names '
+                      f'Rose Tillman ({rose}), {", ".join(sorted(claims))}\n', said)
+        story.unlink()
+        story.parent.rmdir()
+        for notes, still in (({'handover.md': f'Made Rose Tillman ({rose}).\n'},
+                              f'notes/handover.md still names Rose Tillman ({rose}), and stays as it is.\n'),
+                             ({'handover.md': f'Made {rose} and {claims}.\n',
+                               'questions.md': f'## Q: Who was she?\n- refs: [{rose}]\n'},
+                              'notes/handover.md, notes/questions.md still name Rose Tillman '
+                              f'({rose}), {", ".join(sorted(claims))}, and stay as they are.\n')):
+            for name, text in notes.items():
+                (self.root / 'notes' / name).write_text(text, encoding='utf-8')
+            self.assertIn(f'\n  {still}', self.fha('undo --dry-run'))
+            self.assertIn(f'\n{still}', self.fha('undo --yes'))
+            for name in notes:
+                (self.root / 'notes' / name).unlink()
+            self.assertEqual(self.look(), self.before)
+            self.fha('undo --redo --yes')
+
+    def cut_off(self, how: str, at: int, early: bool, drafts: str = '../drafts.yaml') -> Trouble:
         """Have it stopped at the `at`th thing that it does to the disk."""
-        self.start_again()
+        self.start_again(drafts)
         with Trouble(how, random.Random(at), at) as trouble:
             trouble.early, trouble.in_the_log, trouble.cuts = early, False, False
             with contextlib.suppress(KeyboardInterrupt):
-                self.fha('claim new --from-file ../drafts.yaml', gives=None)
+                self.fha(f'claim new --from-file {drafts}', gives=None)
         return trouble
+
+    def test_cut_off_with_the_file_in_the_archive(self) -> None:
+        """That was written a moment ago as well. It is no part of the change,
+        so he is not told to look at it."""
+        cut = 0
+        for at in itertools.count(1):
+            if not self.cut_off('off', at, True, 'notes/drafts.yaml').came:
+                break
+            for n in undo._History(self.root).numbers:
+                done = undo.run_undo(self.root, n)
+                self.assertNotIn('drafts.yaml', ' '.join(m.text for m in done.messages))
+                cut += 1
+        self.assertGreater(cut, 5)
 
     def take_it_back(self, most: int) -> None:
         """`fha undo`, for each time that the command did something."""

@@ -54,6 +54,7 @@ from _lib import (  # noqa: E402
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    FRONT_RE,
     ID_RE,
     GeneratedRegionStamps,
     Result,
@@ -1542,15 +1543,26 @@ _ID_LINE_RE = re.compile(
     r'^[ \t]*(?:-[ \t]+)?id:[ \t]*["\']?([pscleh]-[0-9a-hjkmnp-tv-z]{10})\b', re.I | re.M)
 _NAME_LINE_RE = re.compile(r'^(?:name|title):[ \t]*["\']?(.+?)["\']?[ \t]*$', re.M)
 _RECORD_SUFFIXES = ('.md', '.yaml', '.yml')
+# What stands in a file for `fha claim new --from-file` (§3b), and in no record.
+_DRAFTS_RE = [re.compile(rf'(?:^|[{{,])[- \t]*["\']?{key}["\']?[ \t]*:', re.M) for key in ('source', 'facts')]
 
 
-def _refuse_named_since(history: _History, change: _Kept) -> None:
+def _is_drafts(text: str) -> bool:
+    """Whether this is the file of drafts that `fha claim new --from-file` works
+    from, or a copy of one, whatever its name. The new IDs are noted in it, and
+    that is no part of the change (`_lib.not_for_undo`)."""
+    return not FRONT_RE.match(text) and all(key.search(text) for key in _DRAFTS_RE)
+
+
+def _refuse_named_since(history: _History, change: _Kept) -> list[str]:
     """Stop when something the command made is named by another record now:
     taking it back would leave that record pointing at nothing.
 
     That is a record it made, by its ID, and a photo or scan it filed, by its
     place. An ID it had only begun to use counts as well: when a filing was cut
-    short, he may have written the record himself."""
+    short, he may have written the record himself. The text of a note ties
+    nothing to it, unlike the lists above the text. So that stops nobody, and
+    what to say of those notes is returned."""
     made = {rid: rid for rid in change.ids}   # id -> how he knows it
     filed: dict[str, dict[str, str]] = {}     # folder -> {a file that is new in it: its name for him}
     before = set()
@@ -1571,7 +1583,7 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
             before |= {m.lower() for m in _ID_LINE_RE.findall(_text_of(change.earlier(item)))}
     made = {rid: name for rid, name in made.items() if rid not in before}
     if not made and not filed:
-        return
+        return []
 
     def named_in(text: str) -> set[str]:
         """Which of those a record names, as he knows them."""
@@ -1579,16 +1591,16 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         return {made[rid] for m in ID_RE.finditer(text) if (rid := m.group().lower()) in made} | {
             shown for folder, files in filed.items() if folder in low
             for name, shown in files.items() if name in low}
-    newer, drafts = history.newer_than(change), _drafts_of(change)
+    newer = history.newer_than(change)
     done = change.end['end'] if change.end else change.path.stat().st_mtime
-    named = []
+    named, notes = [], {}
     for rel, path in _records_since(history.archive_root, done):
         item = change.by_key.get(change.key('', rel))
-        if item is not None and change.is_changed(item) or _fold(Path(rel).name) in drafts:
+        if item is not None and change.is_changed(item):
             continue
         text = _text_of(_read(path))
         found = named_in(text)
-        if not found or is_generated_text(text):
+        if not found or is_generated_text(text) or _is_drafts(text):
             continue
         since = [(c, other) for c in newer
                  if (other := c.by_key.get(c.key('', rel))) and c.is_changed(other)]
@@ -1599,12 +1611,17 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
             if (other.kept and 'pieces' not in other.kept and not _since_then(other.was[2], done)
                     and named_in(_text_of(c.earlier(other)))):
                 continue
+        if _fold(rel).startswith('notes/') and not ((front := FRONT_RE.match(text)) and named_in(front.group())):
+            notes[rel] = found
+            continue
         named.append((rel, sorted(found), max((c.number for c, _other in since), default=None)))
     if not named:
-        return
+        still, stay = ('names', 'stays as it is') if len(notes) == 1 else ('name', 'stay as they are')
+        return [f'{_some(list(notes))} still {still} {_some(sorted(set().union(*notes.values())))}, and {stay}.'
+                ] * bool(notes)
     out = [f'{history.named(change.number)} cannot be taken back, because other records name what it made:']
     for rel, names, _n in named[:_LONG_LIST]:
-        out.append(f'  {rel} names {", ".join(names)}')
+        out.append(f'  {rel} names {_some(names)}')
     if len(named) > _LONG_LIST:
         out.append(f'  and {_count(len(named) - _LONG_LIST, "more record")}')
     numbers: dict[int, list[str]] = {}
@@ -1617,15 +1634,6 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         out.append('Take those mentions out first, then run this again.')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
-
-
-def _drafts_of(change: _Kept) -> set[str]:
-    """The name of the file that `fha claim new --from-file` worked from. It
-    has noted the new IDs there as well, and that is no part of the change
-    (`_lib.not_for_undo`)."""
-    words = change.head['words']
-    return {_fold(Path(name).name) for name in turns.typed_after('--from-file', words)
-            if turns.verb_in(words) == 'claim'}
 
 
 def _text_of(data) -> str:
@@ -1674,6 +1682,11 @@ def _after_the_log(history: _History, change: _Kept) -> list[str]:
         item = change.by_key.get(key)
         return key in newer or item is not None and (
             change.is_changed(item) or change.as_before(item, _look(item.path)))
+
+    def is_drafts(path: str, size: int) -> bool:
+        with contextlib.suppress(OSError):    # (they stand at the start of a file, if at all)
+            return _is_drafts(_text_of(_read(path, min(size, 1 << 20))))
+        return False
     for base, top in history.places.tops.items():
         for path, st in _files_in(top, frozenset() if base else _NOT_KEPT):
             # (A copy has the date of what it was made from, and one of its own beside that. The files
@@ -1681,7 +1694,7 @@ def _after_the_log(history: _History, change: _Kept) -> list[str]:
             if any(change.head['at'] <= at / 1e9 < change.since + _JUST_AFTER and _since_then(at, change.since)
                    for at in (st.st_mtime_ns, st.st_ctime_ns)):
                 name = history.places.name_of(path)
-                if isinstance(name, tuple) and not is_known(change.key(*name)):
+                if isinstance(name, tuple) and not is_known(change.key(*name)) and not is_drafts(path, st.st_size):
                     out.append('/'.join(filter(None, name)))
     return sorted(out)
 
@@ -1950,7 +1963,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         n = _choose(history, number, redo)
         change = history.change(n)
         entry = history.glance(n)
-        plan, staying, nowhere = None, (), []
+        plan, staying, nowhere, notes = None, (), [], []
         if cut := history.cut_off(n):         # what is left to do shows once that is put right
             begun = history.change(n, cut)
             _refuse_shared(history, begun)
@@ -1969,7 +1982,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
                 undone = {log.key(i.base, i.rel) for i in log.changed() if i not in plan.nowhere}
                 staying = [i.n for i in change.items if change.key(i.base, i.rel) not in undone]
             else:
-                _refuse_named_since(history, change)
+                notes = _refuse_named_since(history, change)
     except LookupError as e:
         return result_fail(result, 'not-found', e.args[0], exit_code=EXIT_WARNINGS,
                            level='warning')
@@ -1996,7 +2009,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         what=_describe(change, redo, staying) + [
             ('Leave these out, because fha does not find them any more (one that you moved stays where it is now)',
              nowhere)] * bool(nowhere),
-        staying=[_stays(change, *it) for it in plan.staying] if plan and not redo else [],
+        staying=[_stays(change, *it) for it in plan.staying] + notes if plan and not redo else [],
         nothing_left=plan is not None and not (plan.steps or plan.staying) and all(
             step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy), nowhere=nowhere,
         passed_over=[] if redo or number else history.passed_over(entry.get('end', entry['at'])))
@@ -2093,8 +2106,8 @@ def _why(e: BaseException) -> str:
 
 def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]:
     """Take change `n` back, or make it again (`redo`). Returns what to say
-    about the folders that had to stay and of copies that were made for him, and
-    the files that are `nowhere`.
+    about the folders that had to stay, of copies that were made for him and of
+    notes that still name something, and the files that are `nowhere`.
 
     Both keep a log of their own while they work, the same way a command does:
     `.undo` and `.redo`. It says exactly how far they came, so one that stops
@@ -2102,7 +2115,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
     settled, stayed_then = _put_right_cut_off(history, n)
     if history.undone(n) != redo:
         return stayed_then, []                # that was all there was left to do
-    copied = []
+    also = []
     try:
         log = history.change(n, '.undo' if redo else '.change')
         _refuse_shared(history, log)
@@ -2113,11 +2126,11 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
         _refuse_no_room(plan)
         _refuse_open_files(plan)
         if not redo:
-            _refuse_named_since(history, log)
+            also = _refuse_named_since(history, log)
             for item, path, place in _unsure(history, log):
                 os.makedirs(_long(str(path.parent)), exist_ok=True)
                 shutil.copy2(_long(item.path), _long(str(path)))
-                copied.append(f'{item.shown} as it was until now is in {place}, in case somebody had changed it.')
+                also.append(f'{item.shown} as it was until now is in {place}, in case somebody had changed it.')
             if log.unended:
                 log.finish(cut=True)
         history.note_cut_short_since(n)
@@ -2146,7 +2159,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
         if not recorder.ended:
             raise _StoppedPartWay('\n'.join([_put_right(recorder, e), *stayed_then])) from e
     # (The other folders were wanted again, and are in use.)
-    return stayed + more + copied, [i.shown for i in plan.nowhere]
+    return stayed + more + also, [i.shown for i in plan.nowhere]
 
 
 def _put_right(recorder: _Recorder, e: BaseException) -> str:
