@@ -8787,7 +8787,7 @@ def _cmd_refile(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'process',
-        help='Process an original asset into a Source (mint + mark + scaffold)',
+        help='File a scan or photo and make its record',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

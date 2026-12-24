@@ -12369,7 +12369,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'lint',
         aliases=['check'],
-        help='Check the archive for problems and report them (alias: `fha check`)',
+        help='Check the archive for problems, and correct those you ask it to (alias: `fha check`)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -5103,8 +5103,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     pattern `fha gedcom import` uses (TOOLING §13a2)."""
     p = subs.add_parser(
         'claim',
-        help='Review claims: move status (one c-id or several) and/or correct fields '
-             '(your decision, written to the record)',
+        help='Accept, dispute or correct one or more claims (your decision, written to the record)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

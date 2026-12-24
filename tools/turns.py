@@ -115,10 +115,10 @@ _OWN_TURNS = ('serve', 'undo')
 
 def verb_in(words: list[str]) -> str:
     """The command's own word, past any `--root PATH` typed before it."""
-    return (_plain_words(words) or [''])[0]
+    return (words_in(words) or [''])[0]
 
 
-def _plain_words(words: list[str]) -> list[str]:
+def words_in(words: list[str]) -> list[str]:
     """The words that are not options, nor the path after `--root`."""
     out, skip = [], False
     for word in words:
@@ -146,7 +146,7 @@ def writes(words: list[str]) -> bool:
     """Whether a typed command may write into the archive."""
     if any(word in _SHOWS or word.startswith('--dry') for word in words):
         return False
-    plain = _plain_words(words)
+    plain = words_in(words)
     these = _READS.get(' '.join(plain[:2]), _READS.get(' '.join(plain[:1])))
     if these is None:
         return bool(plain)

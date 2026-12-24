@@ -3258,7 +3258,7 @@ into a real record. It reads only the page you already have and never logs in.
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'capture',
-        help='Capture an open web record page into an inbox source stub',
+        help='Save a web page, a scan or a photo in your inbox, to file later',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

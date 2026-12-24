@@ -4354,7 +4354,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
-    candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
+    candidates_p = deferred.add_parser('candidates', help='Find the places that claims name often and your list of places does not have yet')
     candidates_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
     candidates_p.add_argument('--threshold', type=int, default=None, metavar='N',
                                help='Minimum occurrences for a candidate cluster '
@@ -4410,7 +4410,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     geocode_p.set_defaults(func=_cmd_places_geocode)
 
     set_p = deferred.add_parser(
-        'set', help="Set a place's coordinates, kind, alt-names, or names-over-time (full replace per field)")
+        'set', help="Set a place's coordinates, kind, other names or names over time (each replaces what was there)")
     set_p.add_argument('place_id', metavar='l-id', help='The place to update.')
     set_p.add_argument('--coords', metavar='"LAT, LON"',
                        help='New coordinates, latitude first, e.g. "39.8000, -95.6000"; '

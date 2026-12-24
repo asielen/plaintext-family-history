@@ -9652,7 +9652,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── timeline ──────────────────────────────────────────────────────────────
     tl = vsubs.add_parser(
         'timeline',
-        help='Generate per-person timeline view.',
+        help="Write a person's timeline.",
         description=(
             'Generate {name}_timeline_{p-id}.md in the person\'s folder.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
@@ -9721,7 +9721,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── draft-queue ───────────────────────────────────────────────────────────
     dq = vsubs.add_parser(
         'draft-queue',
-        help='Generate per-person draft-queue (uncited-claim backlog) view.',
+        help="List the accepted claims that a person's biography does not cite yet.",
         description=(
             'Generate {name}_draft-queue_{p-id}.md in the person\'s folder.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
@@ -9793,8 +9793,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── brackets ──────────────────────────────────────────────────────────────
     br = vsubs.add_parser(
         'brackets',
-        help='Check couple-folder bracket lists, Ahnentafel placement, and '
-             'direct-line stubs (W103/W110/W119/W120).',
+        help='Check who is in the couple folders and the names on those folders, and put '
+             'that right with --fix.',
     )
     br.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     br.add_argument('--fix', action='store_true', help='Apply renames/moves after preview.')
@@ -9950,8 +9950,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── clean ─────────────────────────────────────────────────────────────────
     cl = vsubs.add_parser(
         'clean',
-        help='Delete every generated view file (companion .md + generated/views/ HTML); '
-             'they regenerate with `fha views refresh`.',
+        help='Delete every list fha wrote (timelines, draft queues, the HTML in generated/views/); '
+             '`fha views refresh` writes them again.',
         description=(
             'Delete all GENERATED-headed view files: companion .md files (timeline,\n'
             'draft-queue, and any old couple-folder sources-index.md) from the\n'
@@ -9974,7 +9974,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── refresh ───────────────────────────────────────────────────────────────
     rf = vsubs.add_parser(
         'refresh',
-        help='Regenerate all content views for every curated person, or just for '
+        help='Write the lists fha makes again for every curated person, or just for '
              'one family with --around.',
         description=(
             'Regenerate timeline and draft-queue for every curated person, and\n'

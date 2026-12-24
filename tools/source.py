@@ -3449,7 +3449,7 @@ def _add_extract_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the extract verb on a group subparser (shared by both mains)."""
     x = sub.add_parser(
         'extract',
-        help="Dump a source PDF's embedded text layer into a derived companion file.",
+        help="Save the text in a source's PDF as a file beside it.",
         description=('Reads the source\'s PDF (its primary file, or the only PDF '
                      'it lists; when a second digitization is attached as '
                      'primary:LABEL, the one without a label unless --copy '
@@ -3521,7 +3521,7 @@ def _add_clear_keyword_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the clear-keyword verb on a group subparser (shared by both mains)."""
     ck = sub.add_parser(
         'clear-keyword',
-        help="Clear or correct one embedded keyword on a source's documents-root file.",
+        help="Take one keyword out of a source's file in the documents folder, or correct it.",
         description=_CLEAR_KEYWORD_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

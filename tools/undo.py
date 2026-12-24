@@ -3650,11 +3650,10 @@ def _some(names: list[str]) -> str:
     return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
 
 
-# Said here where a command's own line of help cannot be found (it has a parser
-# of its own, or reads its second word itself) or is not in plain words.
+# Said here where a command has no line of help to show: it has a parser of its
+# own, or reads its second word itself.
 _PLAIN = {
     'claim new': 'Write down a new claim in a source record.',
-    'confirm merge': 'Make two records of one person into one.',
     'convert-mining': 'Bring an old research export into the archive.',
     'gedcom import': 'Bring a tree from another genealogy program into the archive.',
     'process refile': 'Move a filed scan or photo to the other folder.',
@@ -3664,7 +3663,6 @@ _PLAIN = {
     'site set': 'Change a setting of the family site.',
     'site unhide': 'Put a part back on a page of the family site.',
     'site unset': 'Put a setting of the family site back to what it is by itself.',
-    'views brackets': 'File people in the couple folders, or put the names on those folders right.',
 }
 
 
@@ -3672,27 +3670,18 @@ def _in_plain_words(line: str) -> str:
     """The command's own line of help: what it does, for somebody who does not
     read command lines."""
     first, *words = line.split()
-    if first != 'fha':                        # a file dropped on the workbench's inbox
-        return ''
-    try:
-        verb = turns.verb_in(words)
-        rest = words[words.index(verb):]
-        said = _PLAIN.get(' '.join(rest[:2])) or _PLAIN.get(verb)
-        if said:
-            return said
+    words = turns.words_in(words)[:2]
+    said = _PLAIN.get(' '.join(words)) or _PLAIN.get(words[0] if words else '', '')
+    if said or first != 'fha':                # (a file dropped on the workbench's inbox)
+        return said
+    with contextlib.suppress(Exception):      # the command line itself is shown in any case
         import fha                            # the dispatcher holds every command's parser
-        parser, said = fha.build_full_parser(verb), ''
-        while True:
-            sub = next((a for a in parser._actions
-                        if isinstance(a, argparse._SubParsersAction)), None)
-            word = next((w for w in rest if sub and w in sub.choices), None)
-            if word is None:
-                return said
-            said = next((c.help for c in sub._choices_actions if c.dest == word), '') or said
-            rest = rest[rest.index(word) + 1:]
+        parser = fha.build_full_parser(words[0])
+        for word in words:                    # the second one may be the name of a file
+            sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+            said = next(c.help for c in sub._choices_actions if c.dest == word)
             parser = sub.choices[word]
-    except Exception:  # noqa: BLE001 - the command line itself is shown in any case
-        return ''
+    return said
 
 
 def run_list(archive_root: str | Path, limit: int = 20) -> Result:

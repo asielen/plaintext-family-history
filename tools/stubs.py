@@ -305,7 +305,7 @@ person is never filed twice; add --force when it really is someone else."""
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'stubs',
-        help='Mint person stubs for unresolved p-id references',
+        help='Make a placeholder record for each person who is named but has none yet',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -6032,7 +6032,7 @@ def _add_new_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the new verb on a group subparser (shared by both mains)."""
     nw = sub.add_parser(
         'new',
-        help='Mint a brand-new person and write their stub record.',
+        help='Start a record for a new person.',
         description=_NEW_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6341,7 +6341,7 @@ def _add_promote_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the promote verb on a group subparser (shared by both mains)."""
     pr = sub.add_parser(
         'promote',
-        help='Graduate a stub to curated: tier flip and filing (couple folder or connections/).',
+        help='Make a full record of a placeholder, in the folder where that person belongs.',
         description=_PROMOTE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6387,7 +6387,7 @@ def _add_rename_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the rename verb on a group subparser (shared by both mains)."""
     rn = sub.add_parser(
         'rename',
-        help="Correct a person's name: frontmatter, files, and (when safe) the couple folder.",
+        help="Correct a person's name, in their record and in the names of their files.",
         description=_RENAME_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6438,7 +6438,7 @@ def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the relate verb on a group subparser (shared by both mains)."""
     rl = sub.add_parser(
         'relate',
-        help='Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.',
+        help='Write down a family tie that no source shows yet (parent, child, sibling or spouse), or remove one.',
         description=_RELATE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6494,7 +6494,7 @@ def _add_estimate_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the estimate verb on a group subparser (shared by both mains)."""
     es = sub.add_parser(
         'estimate',
-        help='Write a provisional, unsourced birth/death date and/or place estimate.',
+        help='Write down your own estimate of when or where a person was born or died.',
         description=_ESTIMATE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6533,7 +6533,7 @@ def _add_edit_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the edit verb on a group subparser (shared by both mains)."""
     ed = sub.add_parser(
         'edit',
-        help='Replace or append to a curated profile section (Biography/Stories/Research Notes).',
+        help="Replace or add to a section of a person's record (Biography, Stories or Research Notes).",
         description=_EDIT_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -151,7 +151,7 @@ The index is a disposable cache, always rebuildable from your files.
 
 ## `fha lint`
 
-Check the archive for problems and report them (alias: `fha check`)
+Check the archive for problems, and correct those you ask it to (alias: `fha check`)
 
 ```text
 Check the archive for problems and report them (a spell-check for your data).
@@ -194,7 +194,7 @@ Exit: 0 clean, 1 warnings, 2 errors, 3 tool failure.
 
 ## `fha stubs`
 
-Mint person stubs for unresolved p-id references
+Make a placeholder record for each person who is named but has none yet
 
 ```text
 Create placeholder records for people who are named but not yet filed.
@@ -264,7 +264,7 @@ These pages are generated and rebuildable; edit the records, not the pages.
 
 ### `fha views timeline`
 
-Generate per-person timeline view.
+Write a person's timeline.
 
 ```text
 Generate {name}_timeline_{p-id}.md in the person's folder.
@@ -322,7 +322,7 @@ fresh .cache/index.sqlite (run `fha index` first).
 
 ### `fha views draft-queue`
 
-Generate per-person draft-queue (uncited-claim backlog) view.
+List the accepted claims that a person's biography does not cite yet.
 
 ```text
 Generate {name}_draft-queue_{p-id}.md in the person's folder.
@@ -387,7 +387,7 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 ### `fha views brackets`
 
-Check couple-folder bracket lists, Ahnentafel placement, and direct-line stubs (W103/W110/W119/W120).
+Check who is in the couple folders and the names on those folders, and put that right with --fix.
 
 | Argument | What it does |
 |---|---|
@@ -523,7 +523,7 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 ### `fha views clean`
 
-Delete every generated view file (companion .md + generated/views/ HTML); they regenerate with `fha views refresh`.
+Delete every list fha wrote (timelines, draft queues, the HTML in generated/views/); `fha views refresh` writes them again.
 
 ```text
 Delete all GENERATED-headed view files: companion .md files (timeline,
@@ -546,7 +546,7 @@ marker. --dry-run lists what would be removed without writing.
 
 ### `fha views refresh`
 
-Regenerate all content views for every curated person, or just for one family with --around.
+Write the lists fha makes again for every curated person, or just for one family with --around.
 
 ```text
 Regenerate timeline and draft-queue for every curated person, and
@@ -964,7 +964,7 @@ Re-match moved photos by name and SOURCE: keyword; flag the rest as missing
 
 ### `fha photoindex tag-person`
 
-Write a bare p-id keyword onto matched or explicit photos
+Say who is in photos: write their p-id into them as a keyword
 
 | Argument | What it does |
 |---|---|
@@ -976,7 +976,7 @@ Write a bare p-id keyword onto matched or explicit photos
 
 ### `fha photoindex untag-person`
 
-Take a wrong p-id keyword back off a photo (the inverse of tag-person)
+Take the p-id keyword of somebody who is not in a photo off it again
 
 | Argument | What it does |
 |---|---|
@@ -1001,7 +1001,7 @@ Mark photos for the family site (PUBLISH: Family Site), with an album or a relat
 
 ### `fha photoindex set-summary`
 
-Write an AI summary into a photo's embedded comment, preserving human text
+Write an AI summary into a photo's comment, keeping what a person wrote there
 
 | Argument | What it does |
 |---|---|
@@ -1139,7 +1139,7 @@ Check places/places.yaml + claims.place_id for registry hygiene
 
 ### `fha places candidates`
 
-Detect recurring unlinked place_text and GPS clusters
+Find the places that claims name often and your list of places does not have yet
 
 | Argument | What it does |
 |---|---|
@@ -1182,7 +1182,7 @@ Match places without coordinates against GeoNames, the free world gazetteer: tow
 
 ### `fha places set`
 
-Set a place's coordinates, kind, alt-names, or names-over-time (full replace per field)
+Set a place's coordinates, kind, other names or names over time (each replaces what was there)
 
 | Argument | What it does |
 |---|---|
@@ -1328,7 +1328,7 @@ WikiTree expects. Privacy rules are enforced: restricted material is withheld.
 
 ## `fha process`
 
-Process an original asset into a Source (mint + mark + scaffold)
+File a scan or photo and make its record
 
 ```text
 File a new document or photo into the archive with a permanent ID.
@@ -1401,7 +1401,7 @@ freely and run `fha reconcile`. Preview with --dry-run first.
 
 ## `fha capture`
 
-Capture an open web record page into an inbox source stub
+Save a web page, a scan or a photo in your inbox, to file later
 
 ```text
 Clip an open web-record page into your inbox to process later.
@@ -1455,7 +1455,7 @@ mints fresh IDs and would duplicate everything, so review the plan, then apply.
 
 ## `fha claim`
 
-Review claims: move status (one c-id or several) and/or correct fields (your decision, written to the record)
+Accept, dispute or correct one or more claims (your decision, written to the record)
 
 ```text
 Record your verdict on a suggested fact.
@@ -1586,7 +1586,7 @@ previews with --dry-run first.
 
 ### `fha confirm xref`
 
-Confirm an xref pair: write corroborates/contradicts links
+Write down that two claims agree, or that they contradict each other
 
 | Argument | What it does |
 |---|---|
@@ -1598,7 +1598,7 @@ Confirm an xref pair: write corroborates/contradicts links
 
 ### `fha confirm cooccur`
 
-Confirm a co-occurrence pair: mint a relationship claim
+Write down how two people who keep showing up together are connected
 
 | Argument | What it does |
 |---|---|
@@ -1638,7 +1638,7 @@ Take a remembered pair back out, or list every one the archive remembers
 
 ### `fha confirm place`
 
-Register a place-text cluster and relink its claims
+Add a place that claims name to the list of places, and link those claims to it
 
 | Argument | What it does |
 |---|---|
@@ -1651,7 +1651,7 @@ Register a place-text cluster and relink its claims
 
 ### `fha confirm event`
 
-Promote one of the report's event candidates to an event record, or set it aside
+Make an event record of one of the report's event candidates, or set it aside
 
 | Argument | What it does |
 |---|---|
@@ -1668,7 +1668,7 @@ Promote one of the report's event candidates to an event record, or set it aside
 
 ### `fha confirm discovery`
 
-Append a dated entry to notes/discoveries.md, or list, change or remove one
+Write down a discovery in notes/discoveries.md, or list, change or remove one
 
 | Argument | What it does |
 |---|---|
@@ -1701,7 +1701,7 @@ Log a search you ran for one person in notes/research-log.md
 
 ### `fha confirm draft`
 
-Accept AI-DRAFT prose markers in a person profile, a source record, an event record, a place page or a story
+Accept what an AI drafted in the record of a person, a source or an event, on a place page or in a story
 
 | Argument | What it does |
 |---|---|
@@ -1711,7 +1711,7 @@ Accept AI-DRAFT prose markers in a person profile, a source record, an event rec
 
 ### `fha confirm merge`
 
-Enact a human-confirmed identity merge: tombstone + rename + fold + relink (SPEC §9)
+Make two records of one person into one
 
 | Argument | What it does |
 |---|---|
@@ -1764,7 +1764,7 @@ sections.
 
 ### `fha person new`
 
-Mint a brand-new person and write their stub record.
+Start a record for a new person.
 
 ```text
 Mint a brand-new person in one command.
@@ -1819,7 +1819,7 @@ means nothing is minted, and the duplicate-name check covers the whole list.
 
 ### `fha person promote`
 
-Graduate a stub to curated: tier flip and filing (couple folder or connections/).
+Make a full record of a placeholder, in the folder where that person belongs.
 
 ```text
 Graduate a stub to a curated person: tier flip and filing in one step.
@@ -1853,7 +1853,7 @@ Preview everything first with --dry-run; a failed write rolls itself back.
 
 ### `fha person rename`
 
-Correct a person's name: frontmatter, files, and (when safe) the couple folder.
+Correct a person's name, in their record and in the names of their files.
 
 ```text
 Correct a person's name everywhere it is mechanically derivable.
@@ -2064,7 +2064,7 @@ Add or remove one of the other names of a person (a nickname, a married name, th
 
 ### `fha person relate`
 
-Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.
+Write down a family tie that no source shows yet (parent, child, sibling or spouse), or remove one.
 
 ```text
 Jot an unsourced family-tie belief, always recorded as a hypothesis.
@@ -2107,7 +2107,7 @@ named instead, since that is where it is corrected.
 
 ### `fha person estimate`
 
-Write a provisional, unsourced birth/death date and/or place estimate.
+Write down your own estimate of when or where a person was born or died.
 
 ```text
 Write a provisional, unsourced birth/death estimate: a starting guess for
@@ -2140,7 +2140,7 @@ required.
 
 ### `fha person edit`
 
-Replace or append to a curated profile section (Biography/Stories/Research Notes).
+Replace or add to a section of a person's record (Biography, Stories or Research Notes).
 
 ```text
 Replace (or append to) one prose section of a curated profile.
@@ -2334,7 +2334,7 @@ note stays a hand edit to the record file. Preview first with --dry-run.
 
 ### `fha source extract`
 
-Dump a source PDF's embedded text layer into a derived companion file.
+Save the text in a source's PDF as a file beside it.
 
 ```text
 Reads the source's PDF (its primary file, or the only PDF it lists; when a second digitization is attached as primary:LABEL, the one without a label unless --copy names another) and writes the embedded text layer, page by page, into a [Page N]-labeled companion the assistant can mine like a transcript, in seconds instead of reading hundreds of pages by eye. The PDF itself is never touched. Needs the pypdf helper package (python -m pip install "pypdf>=4.0,<7.2").
@@ -2350,7 +2350,7 @@ Reads the source's PDF (its primary file, or the only PDF it lists; when a secon
 
 ### `fha source clear-keyword`
 
-Clear or correct one embedded keyword on a source's documents-root file.
+Take one keyword out of a source's file in the documents folder, or correct it.
 
 ```text
 Clear or correct one embedded keyword on a source's documents-root file.
@@ -2982,7 +2982,7 @@ Report whether working-copy mode is active.
 
 ## `fha normalize-links`
 
-Settle prose citations to the canonical [[ID]] / [[ID\|name]] form
+Write every link to a person or source in your records in the same form, [[ID\|name]]
 
 ```text
 Tidy the citations and cross-links in your prose to the archive's [[ ]] form,
@@ -3046,7 +3046,7 @@ time). To restore a backup, unzip it.
 
 ## `fha reconcile`
 
-Re-tie moved documents (and photos) to their records
+Find documents and photos you have moved, and correct their place in the records
 
 ```text
 Re-tie moved files to their records. Rearrange the documents folder any way you like, then run this: every filed document is found again by the ID in its name and its record updated. A filed photo moved within the photos folder is found again by its name and the SOURCE: keyword inside it (from the photo catalog, or read with --with-exif), and the photo catalog is reconciled too when one exists. Preview with --dry-run first.

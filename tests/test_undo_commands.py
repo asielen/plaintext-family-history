@@ -809,6 +809,14 @@ class TestNoCommandIsForgotten(unittest.TestCase):
         self.assertEqual([row.words for row in LEAVES_ALONE if turns.writes(shlex.split(row.words))],
                          ['stubs'], 'Give each of the others a line in turns._READS.')
 
+    def test_every_one_says_in_plain_words_what_it_does(self):
+        """`fha undo` shows that beside the command, for somebody who does not
+        read commands: it is the command's own line of help."""
+        ours = re.compile(r'\b(mint|stub|scaffold|frontmatter|tier|registry|cluster|companion|markers|enact|'
+                          r'traverse|unsourced|[WE]\d{3})', re.I)
+        said = {row.words: undo._in_plain_words(f'fha {row.words}') for row in self.rows if row.args is None}
+        self.assertEqual({words: line for words, line in said.items() if not line or ours.search(line)}, {})
+
     def test_nothing_is_listed_that_is_gone(self):
         commands = self.commands()
         self.assertEqual([name for name in NOT_COVERED if name.split(' --')[0] not in commands], [])

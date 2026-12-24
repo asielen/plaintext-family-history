@@ -5357,7 +5357,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
         else:
             p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
-    xref_p = subs.add_parser('xref', help='Confirm an xref pair: write corroborates/contradicts links')
+    xref_p = subs.add_parser('xref', help='Write down that two claims agree, or that they contradict each other')
     xref_p.add_argument('claim_a', metavar='c-id-a', help='First claim (e.g. c-fd0000001a).')
     xref_p.add_argument('claim_b', metavar='c-id-b', help='Second claim.')
     xref_p.add_argument('--as', dest='relation', required=True, choices=XREF_RELATIONS,
@@ -5367,7 +5367,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     root_arg(xref_p)
     xref_p.set_defaults(func=_cmd_xref)
 
-    co_p = subs.add_parser('cooccur', help='Confirm a co-occurrence pair: mint a relationship claim')
+    co_p = subs.add_parser('cooccur', help='Write down how two people who keep showing up together are connected')
     co_p.add_argument('person_a', metavar='p-id-a', help='First person.')
     co_p.add_argument('person_b', metavar='p-id-b', help='Second person.')
     co_p.add_argument('--source', metavar='s-id', required=True,
@@ -5411,7 +5411,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     root_arg(und_p)
     und_p.set_defaults(func=_cmd_undismiss)
 
-    pl_p = subs.add_parser('place', help='Register a place-text cluster and relink its claims')
+    pl_p = subs.add_parser('place', help='Add a place that claims name to the list of places, and link those claims to it')
     pl_p.add_argument('claim_ids', metavar='c-id', nargs='+', help='Claim(s) to relink to the place.')
     pl_p.add_argument('--name', metavar='NAME', help='Name for a new place (required unless --into).')
     pl_p.add_argument('--hierarchy', metavar='TEXT', help='Optional hierarchy, e.g. "Topeka, Kansas, USA".')
@@ -5422,7 +5422,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     pl_p.set_defaults(func=_cmd_place)
 
     ev_p = subs.add_parser(
-        'event', help="Promote one of the report's event candidates to an event record, "
+        'event', help="Make an event record of one of the report's event candidates, "
                       'or set it aside')
     ev_p.add_argument('candidate', metavar='c-id|YYYY-MM-DD',
                       help='The candidate as fha report prints it: a claim code or a day.')
@@ -5445,7 +5445,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     ev_p.set_defaults(func=_cmd_event)
 
     dv_p = subs.add_parser(
-        'discovery', help='Append a dated entry to notes/discoveries.md, or list, change or '
+        'discovery', help='Write down a discovery in notes/discoveries.md, or list, change or '
                           'remove one')
     dv_p.add_argument('text', metavar='TEXT', nargs='?',
                       help='What was discovered (with --edit: the new words).')
@@ -5485,8 +5485,8 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     se_p.set_defaults(func=_cmd_search)
 
     dr_p = subs.add_parser(
-        'draft', help='Accept AI-DRAFT prose markers in a person profile, a source record, '
-                      'an event record, a place page or a story')
+        'draft', help='Accept what an AI drafted in the record of a person, a source or an event, '
+                      'on a place page or in a story')
     dr_p.add_argument('person_id', metavar='p-id|s-id|e-id|l-id|story',
                       help='The person profile, source record (a proof argument), event '
                            'record or place page whose drafts to accept, or a story in '
@@ -5499,7 +5499,7 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
 
     mg_p = subs.add_parser(
         'merge',
-        help='Enact a human-confirmed identity merge: tombstone + rename + fold + relink (SPEC §9)')
+        help='Make two records of one person into one')
     mg_p.add_argument('person_merged', metavar='p-merged',
                       help='The duplicate record that becomes the tombstone.')
     mg_p.add_argument('--into', metavar='p-survivor', required=True,
