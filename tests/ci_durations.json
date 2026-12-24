@@ -121,6 +121,7 @@
  "test_packet.py": 19.4,
  "test_packet_recordings.py": 1.6,
  "test_person.py": 3.6,
+ "test_person_list.py": 2.0,
  "test_person_names.py": 0.5,
  "test_photo_freshness_paths.py": 0.6,
  "test_photo_write_cut_off.py": 0.2,

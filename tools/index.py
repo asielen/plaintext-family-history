@@ -109,6 +109,7 @@ from _lib import (
     resolve_map_from_aliases,
     is_valid_id,
     is_working_copy,
+    keep_person_names,
     link_field_refs,
     load_fha_yaml,
     normalize_id,
@@ -2960,6 +2961,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
         _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
+        # So the next new person or accepted birth opens no other record.
+        keep_person_names(archive_root)
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned

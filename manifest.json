@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.97",
-  "generated": "2026-12-24",
+  "generated": "2026-12-23",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "d6b20a63bac48f30d2ac6e65835119a9ace51a6b05ea8829795f6a2c8e2c8744",
+      "sha256": "4efac950d81f37e8c027ab43d16ebfe21e4a56064ee1f6aa189a0fb5aa89fcce",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1907,7 +1907,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "41ba03e9252539f87a96f807e8a0232f5c2ddc83eba9a9baf104d7309a325990",
+      "sha256": "25a44676812f097213fa94e63504f46d2028c0dc2dddd60b44d0d3f1652996d3",
       "spec_version": "2.97",
       "src": "tools/claim.py"
     },
@@ -1998,7 +1998,7 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "b9b7a222692b34414fc6df51879ae0ab7d68656eab9543b6b2f18fe34811eedf",
+      "sha256": "b9b8d4961f02ed6555a665056091402b6c4b62f362b3e0c9368db9f4a54dd8c3",
       "spec_version": "2.97",
       "src": "tools/index.py"
     },
@@ -2495,7 +2495,7 @@
     {
       "path": ".fha/tools/source.py",
       "category": "operating",
-      "sha256": "8a8b37c80a075db0dbd3381fde56ad07ed0cd5d6037056b3206bd66959819ea7",
+      "sha256": "1bc784f425ada8f1bdbdce206e256ab8b0bdc7eab8cf689cc08f9b3fd538d037",
       "spec_version": "2.97",
       "src": "tools/source.py"
     },
@@ -3252,7 +3252,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ab5f35caf72fafa85f45b1240c1da611b059ad0e46e35af9c2a663150644fc60",
+      "sha256": "9dcfad3df0df69168ff16bf127ac9338c1ba34755233d1a8803dd270cd2014f9",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
