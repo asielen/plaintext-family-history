@@ -499,6 +499,51 @@ class TestHeMovedThePhotoHeFiled(Since):
         self.assert_he_deleted_it()
 
 
+class TestHeSavesAFileJustThen(Since):
+    """In his editor, when `fha undo` has looked at every file and has begun to
+    put them back. It looks at each one again before it touches that."""
+
+    def assert_left_alone(self, command, his: Path) -> None:
+        """The undo stops there. What it has done before that is put back, and
+        his words are in the file."""
+        first, other = self.root / 'people' / 'a.md', self.root / 'people' / 'c.md'
+        other.write_text('Calvin\n', encoding='utf-8')
+        with self.command():
+            first.rename(first.with_name('aa.md'))
+            other.write_text('Calvin Hartley\n', encoding='utf-8')
+            command()
+        now = {}
+
+        def he_saves(_plan) -> None:
+            his.write_text('his own words', encoding='utf-8')
+            now.update(self.look())
+        with mock.patch.object(undo, '_refuse_open_files', he_saves):
+            result = undo.run_undo(self.root, 1)
+        self.assertRegex(result.messages[0].text, f'{his.name} has just changed. Nothing has been taken back: '
+                                                  'every file is as it was when you started.$')
+        self.assertEqual(self.look(), now)
+
+    def test_one_that_the_command_wrote(self):
+        self.assert_left_alone(lambda: self.census.write_text('the new text', encoding='utf-8'), self.census)
+
+    def test_one_that_it_made(self):
+        letter = self.root / 'sources' / 'letter.md'
+        self.assert_left_alone(lambda: letter.write_text('a letter', encoding='utf-8'), letter)
+
+    def test_a_new_one_with_the_name_of_one_that_it_deleted(self):
+        self.assert_left_alone(self.census.unlink, self.census)
+
+    def test_one_that_it_moved(self):
+        moved = self.census.with_name('1880.md')
+        self.assert_left_alone(lambda: self.census.rename(moved), moved)
+
+    def test_a_new_one_in_the_old_place_of_that(self):
+        self.assert_left_alone(lambda: self.census.rename(self.census.with_name('1880.md')), self.census)
+
+    def test_one_that_it_only_gave_another_date(self):
+        self.assert_left_alone(lambda: os.utime(self.census, (1e9, 1e9)), self.census)
+
+
 class TestInACopyOfTheArchive(Since):
     """He has a copy of his archive in another folder, its history included.
     The photos are on another drive, and both archives use them there."""
