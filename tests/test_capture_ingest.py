@@ -1570,6 +1570,78 @@ class StoppedSweepTests(SweepCase):
         self.assertEqual(len(self.questions(root)), 6)
         self.assert_same_as_rebuild(root)
 
+    def check_each_search_once(self, root: Path, out: str) -> None:
+        """No search is listed twice, the captures filed after the other
+        command are not called "in the index", and the index is either right
+        or reads as stale and is put right by `fha index --changed`."""
+        questions = self.questions(root)
+        self.assertEqual(len(questions), len(set(questions)), questions)
+        said = out.count('Logged the search in the index')
+        self.assertEqual(said + out.count('Logged the search in notes/research-log.md'), 5)
+        self.assertEqual(said, len(questions) - 1)     # `earlier` was there before
+        if len(questions) < 6:
+            self.assertFalse(index_is_fresh(root))
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.update_index(root, load_fha_yaml(root), changed=True)
+        self.assertEqual(self.questions(root), ['earlier'] + [f'Census page {i}' for i in range(5)])
+        self.assert_same_as_rebuild(root)
+
+    def test_a_note_saved_by_another_command_during_the_sweep(self) -> None:
+        # Updating any note reads the whole log again, and does not say so in
+        # the list of indexed files.
+        root = self.archive('a')
+
+        def save_a_note() -> None:
+            (root / 'notes' / 'discoveries.md').write_text('- A made-up find\n', encoding='utf-8')
+            index.update_index(root, load_fha_yaml(root), paths=['notes/discoveries.md'])
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 3, save_a_note)
+        self.check_each_search_once(root, out)
+
+    def test_a_rebuild_that_listed_its_files_before_the_sweep(self) -> None:
+        root = self.archive('a')
+        listed = index.record_path_manifest(root)
+
+        def rebuild() -> None:
+            with mock.patch.object(index, 'record_path_manifest', lambda _root: listed):
+                self.rebuild(root)
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 3, rebuild)
+        self.check_each_search_once(root, out)
+
+    def test_an_update_that_commits_just_as_the_sweep_ends(self) -> None:
+        # Its rows are in the index; its list of files is written a moment later.
+        root, later = self.archive('a'), []
+
+        def update() -> None:
+            with mock.patch.object(index, 'update_path_manifest', lambda *args: later.append(args)):
+                index.update_index(root, load_fha_yaml(root), changed=True)
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 5, update)
+        for args in later:
+            index.update_path_manifest(*args)
+        self.assertTrue(later)
+        self.assertTrue(index_is_fresh(root))
+        self.check_each_search_once(root, out)
+
+    def test_no_other_command_can_change_the_index_while_the_log_is_marked_as_read(self) -> None:
+        # A rebuild between the check and the mark could leave later searches
+        # out of an index that reads as up to date.
+        import _lib
+        root, write, locked = self.archive('a'), _lib.write_path_manifest, []
+
+        def write_list(*args) -> None:
+            conn = sqlite3.connect(root / '.cache' / 'index.sqlite', timeout=0)
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                locked.append(False)
+            except sqlite3.OperationalError:
+                locked.append(True)
+            finally:
+                conn.close()
+            write(*args)
+        with mock.patch.object(_lib, 'write_path_manifest', write_list):
+            self.sweep(root, self.bundles('s', range(5)))
+        self.assertEqual(locked, [True])
+        self.assert_same_as_rebuild(root)
+
     def test_an_entry_typed_during_the_sweep_keeps_the_index_stale(self) -> None:
         root = self.archive('a')
 

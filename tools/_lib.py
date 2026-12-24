@@ -27892,10 +27892,11 @@ def append_research_log_entry(
         row = (date, person_id, question, repository, collection,
                (years or None), terms, result, None, log_rel)
         try:
-            sweep.add(row, log_ok, try_first=index_later)
-            if not index_later:
-                sweep.write_index()
-            return 'index'
+            in_index = sweep.add(row, log_ok, try_first=index_later)
+            if in_index and not index_later:
+                in_index = sweep.write_index()
+            if in_index:
+                return 'index'
         except Exception as e:  # noqa: BLE001
             print(f'WARNING: could not write search_log row ({e})'
                   + (' (still logged in the research log)' if log_ok else ''),
@@ -27921,6 +27922,12 @@ class ResearchLogSweep:
     still has the log's old time, so the index reads as stale and the next
     `fha index` or `fha index --changed` reads the log again, as after an edit
     by hand.
+
+    Another command may update the index while a sweep runs, and an update that
+    touches any note reads the whole log again, our searches included. The
+    newest `search_log` row tells: when it is no longer the one from before our
+    first entry, this sweep adds nothing. The index then reads as stale until
+    `fha index --changed` adds what the other command came too early for.
     """
 
     def __init__(self, archive_root: Path) -> None:
@@ -27931,8 +27938,10 @@ class ResearchLogSweep:
         self.log_written = False             # an entry reached the file
         self.log_was_indexed = False         # nothing in the log but ours is new to the index
         self.log_mtime: float | None = None  # the log's time after our last entry
-        # What the list of indexed files said about the log at our first entry.
-        self.listed_before: tuple[bool, float | None] = (False, None)
+        # The newest search_log row before our first entry; None until it is looked up.
+        self.newest_before: tuple | None = None
+        self.db_seen: tuple = ()             # the index files' times and sizes at the last look
+        self.overtaken = False               # another command changed search_log since
 
     def __enter__(self) -> ResearchLogSweep:
         return self
@@ -27951,76 +27960,125 @@ class ResearchLogSweep:
         index stale until `fha index` replays it (#304 review)."""
         now = db_mtime(self.log_path)
         if not self.rows:
-            self.listed_before = self._listed(read_path_manifest(index_manifest_path(self.archive_root)))
-            self.log_was_indexed = self.listed_before == (True, now)
+            listed = read_path_manifest(index_manifest_path(self.archive_root))
+            self.log_was_indexed = listed is not None and listed.get(self._rel()) == now
+            try:
+                self.newest_before = self._look()
+            except sqlite3.Error:
+                self.newest_before = ()      # writing says what is wrong with the index
         elif now != self.log_mtime:
             self.log_was_indexed = False     # someone else wrote in the log since our last entry
 
-    def add(self, row: tuple, log_ok: bool, *, try_first: bool) -> None:
-        """Keep one search for the end. With `try_first` the first one is tried
-        on the index and taken back, so an index that cannot be written
-        (damaged, or locked by another program) raises here, while he can still
-        be told about this search, and not after "Logged the search in the
-        index"."""
+    def add(self, row: tuple, log_ok: bool, *, try_first: bool) -> bool:
+        """Keep one search for the end; False when the index will not get it
+        from this sweep, because another command has updated the index.
+
+        With `try_first` the first search is tried on the index and taken back,
+        so an index that cannot be written (damaged, or locked by another
+        program) raises here, while he can still be told about this search, and
+        not after "Logged the search in the index"."""
+        if self.newest_before is None:
+            return False                     # the index appeared while this entry was written
         if try_first and not self.rows:
-            self._write_rows([row], keep=False)
+            conn = sqlite3.connect(str(self.db_path))
+            try:
+                self._insert(conn, [row])
+                conn.rollback()
+            finally:
+                conn.close()
+        # The index is opened again only when its files have changed.
+        if self.rows and not self.overtaken and self._db_files() != self.db_seen:
+            try:
+                self.overtaken = self._look() != self.newest_before
+            except sqlite3.Error:
+                pass                         # said at the end, when writing fails too
         self.rows.append(row)
         self.log_written = self.log_written or log_ok
         self.log_mtime = db_mtime(self.log_path)
+        return not self.overtaken
 
-    def write_index(self) -> None:
-        """Put the kept searches in the index and mark the log as read."""
+    def write_index(self) -> bool:
+        """Put the kept searches in the index and mark the log as read. False
+        when another command has updated the index: it may have read our
+        searches in the log, and adding them would list them twice."""
         rows, self.rows = self.rows, []
-        if not rows or not self.db_path.exists():
-            return
-        manifest_path = index_manifest_path(self.archive_root)
-        listed = read_path_manifest(manifest_path)
-        if self._listed(listed) != self.listed_before:
-            # `fha index` ran meanwhile and read the log itself. Adding our
-            # rows would list searches twice. An entry it came too early for
-            # keeps the index stale, so the next update reads it.
-            return
-        self._write_rows(rows, keep=True)
-        # The research log is a freshness input (an index that has not read it
-        # is missing searches). These rows are in now, so record the log as
-        # read: otherwise every logged search would make `fha doctor` call a
-        # correct index stale. Best effort: a failure here only costs one "run
-        # fha index" suggestion.
-        if self.log_written and self.log_was_indexed and db_mtime(self.log_path) == self.log_mtime:
-            listed[self._rel()] = self.log_mtime
-            try:
-                write_path_manifest(manifest_path, listed)
-            except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
-                pass
-
-    def _write_rows(self, rows: list[tuple], *, keep: bool) -> None:
-        """Insert `rows` in `search_log`, and the log's words when it was
-        written; with `keep` False, only try the rows and take them back."""
+        if not rows or self.overtaken or not self.db_path.exists():
+            return False
         conn = sqlite3.connect(str(self.db_path))
         try:
             conn.execute(SEARCH_LOG_DDL)
-            conn.executemany(
-                """INSERT INTO search_log
-                   (date, person_id, question, repository, collection, years,
-                    terms, result, source_id, path)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""", rows)
-            if keep:
-                if self.log_written:
-                    refresh_research_log_text(conn, self.log_path, rows[0][-1])
-                conn.commit()
-            else:
-                conn.rollback()
+            conn.execute('BEGIN IMMEDIATE')  # from the check to the commit, nobody else writes
+            if self._newest(conn) != self.newest_before:
+                return False
+            self._insert(conn, rows)
+            if self.log_written:
+                refresh_research_log_text(conn, self.log_path, rows[0][-1])
+            newest = self._newest(conn)
+            conn.commit()
+            if self.log_written and self.log_was_indexed:
+                self._mark_log_read(conn, newest)
+            return True
         finally:
             conn.close()
+
+    def _mark_log_read(self, conn: sqlite3.Connection, newest: tuple) -> None:
+        """Note in the list of indexed files that the index has read the log.
+
+        The list decides whether the index is up to date, so without this every
+        logged search would make `fha doctor` call a correct index stale. It is
+        written after the rows are safely in, and with the index locked: a
+        rebuild that came between could have read the log too early for our
+        last searches. Best effort: a failure here only costs one "run fha
+        index" suggestion."""
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            manifest_path = index_manifest_path(self.archive_root)
+            listed = read_path_manifest(manifest_path)
+            if (listed is not None and self._newest(conn) == newest
+                    and db_mtime(self.log_path) == self.log_mtime):
+                listed[self._rel()] = self.log_mtime
+                write_path_manifest(manifest_path, listed)
+        except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
+            pass
+
+    @staticmethod
+    def _insert(conn: sqlite3.Connection, rows: list[tuple]) -> None:
+        conn.execute(SEARCH_LOG_DDL)
+        conn.executemany(
+            """INSERT INTO search_log
+               (date, person_id, question, repository, collection, years,
+                terms, result, source_id, path)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""", rows)
+
+    @staticmethod
+    def _newest(conn: sqlite3.Connection) -> tuple:
+        """The newest search_log row with its row number, () when there is none.
+        Reading the log again puts the log's last entry here."""
+        return conn.execute('SELECT rowid, * FROM search_log ORDER BY rowid DESC LIMIT 1').fetchone() or ()
+
+    def _look(self) -> tuple:
+        """`_newest` on a connection of its own."""
+        self.db_seen = self._db_files()
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            return self._newest(conn)
+        finally:
+            conn.close()
+
+    def _db_files(self) -> tuple:
+        """Time and size of the index file and its write-ahead log."""
+        seen = []
+        for path in (self.db_path, Path(f'{self.db_path}-wal')):
+            try:
+                st = path.stat()
+                seen.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                seen.append(None)
+        return tuple(seen)
 
     def _rel(self) -> str:
         """The log's name in the list of indexed files."""
         return _manifest_relpath(self.log_path, self.archive_root)
-
-    def _listed(self, manifest: dict[str, float] | None) -> tuple[bool, float | None]:
-        """(is there a list, the log's time in it). No list proves nothing
-        about the log, so it never equals (True, ...)."""
-        return manifest is not None, (manifest or {}).get(self._rel())
 
 
 def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel: str) -> None:
