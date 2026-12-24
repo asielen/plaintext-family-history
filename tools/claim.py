@@ -23,7 +23,7 @@ claim.py - fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8
                 [--notes TEXT] [--reviewed-by NAME] [--keep-living]
                 [--confirm-deceased] [--dry-run] [--root PATH]
 
-  fha claim new --from-file DRAFTS.yaml [--dry-run] [--json] [--root PATH]
+  fha claim new --from-file DRAFTS.yaml [--dry-run] [--json] [--no-wait] [--root PATH]
                 (many records at once: claim_file.py)
 
 Two verbs share one file because both are surgical `## Claims` block writers on
@@ -313,6 +313,7 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import difflib
@@ -342,6 +343,8 @@ from _lib import (
     role_meaning,
     role_near_miss,
     shell_flag,
+    add_no_wait_argument,          # one run of `--from-file` at a time
+    heavy_run_lock_or_refusal,
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     SEX_IMPLYING_ROLES,
@@ -4896,15 +4899,26 @@ def _cmd_claim(args: argparse.Namespace) -> int:
 
 
 def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
-    """`fha claim new --from-file`: many records at once (claim_file.py)."""
+    """`fha claim new --from-file`: many records at once (claim_file.py).
+
+    One run at a time on an archive, under the lock of the long commands, from
+    before the file is read until the index is up to date: a second run of the
+    same file then finds the ids the first one noted in it, and makes nobody
+    twice. A preview writes nothing and waits for nobody."""
     from claim_file import run_claims_from_file     # only here: one fact by itself needs none of it
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    result = run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
-                                  in_hand=SourceInHand, dry_run=args.dry_run)
-    result = index_after_write(result, archive_root, command='fha claim new', dry_run=args.dry_run,
-                               also=result.data.get('index_behind') or ())
+    turn = contextlib.nullcontext() if args.dry_run else heavy_run_lock_or_refusal(
+        archive_root, 'fha claim new --from-file', wait=not args.no_wait)
+    with turn as refused:
+        if refused:
+            result = result_fail(Result(data={'status': None, 'dry_run': False, 'records': []}), 'busy', refused)
+        else:
+            result = run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
+                                          in_hand=SourceInHand, dry_run=args.dry_run)
+            result = index_after_write(result, archive_root, command='fha claim new', dry_run=args.dry_run,
+                                       also=result.data.get('index_behind') or ())
     if args.json:
         print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
         return result.exit_code
@@ -4924,8 +4938,9 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
                                         ('--value', args.value)) if value is None]
     if missing:
         args.usage_error(f'the following arguments are required: {", ".join(missing)} (or --from-file)')
-    if args.json:
-        args.usage_error('--json goes with --from-file')
+    for flag, given in (('--json', args.json), ('--no-wait', args.no_wait)):
+        if given:
+            args.usage_error(f'{flag} goes with --from-file')
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -5075,6 +5090,7 @@ def _add_new_arguments(p: argparse.ArgumentParser) -> None:
                         'so the same command again finishes a stopped run and writes nothing twice.')
     p.add_argument('--json', action='store_true',
                    help='With --from-file: print what was done as JSON.')
+    add_no_wait_argument(p)
     p.add_argument('--source', metavar='s-id', dest='source_id',
                    help='The source this claim is cited to (e.g. s-fa1234567b).')
     p.add_argument('--type', dest='claim_type', metavar='TYPE',

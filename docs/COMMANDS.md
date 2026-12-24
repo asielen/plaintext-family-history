@@ -1573,6 +1573,7 @@ archive or in the file, is written, and a line names the other one. ai_pass
 |---|---|
 | `--from-file` `PATH` | Write the new people and facts of many records in one go, from a YAML file (above). Every fact is written as suggested. A record with a mistake waits and the others go in. The new ids are noted in the file, so the same command again finishes a stopped run and writes nothing twice. |
 | `--json` | With --from-file: print what was done as JSON. |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 | `--source` `s-id` | The source this claim is cited to (e.g. s-fa1234567b). |
 | `--type` `TYPE` | The claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--value` `TEXT` | The human-readable summary of the assertion. |

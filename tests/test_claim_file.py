@@ -19,6 +19,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -871,6 +872,99 @@ class StoppedAndRunAgainTests(_Case):
         with mock.patch.object(claim_file, 'write_text_exact_atomic', write):
             self.assertEqual(self.run_file(path)[0], 1)
         self.assertEqual(self.run_file(path)[0], 0)
+
+
+# ── One run at a time ────────────────────────────────────────────────────────
+
+# `fha claim new --from-file` in a process of its own. With 'pause' it stops
+# before its first write, says so, and goes on when its stdin closes.
+_RUN = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import _lib, claim, claim_file
+_lib.HEAVY_RUN_POLL_SECONDS = 0.05
+real = claim_file.write_text_exact_atomic
+def write(target, text):
+    claim_file.write_text_exact_atomic = real
+    print('paused', flush=True)
+    sys.stdin.read()
+    real(target, text)
+if sys.argv[4:] == ['pause']:
+    claim_file.write_text_exact_atomic = write
+sys.exit(claim._standalone_main(['new', '--from-file', sys.argv[2], '--root', sys.argv[3]]))
+"""
+# The lock in another process, until its stdin closes.
+_HOLD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import _lib
+with _lib.heavy_run_lock(sys.argv[2], 'fha claim new --from-file'):
+    print('held', flush=True)
+    sys.stdin.read()
+"""
+
+
+class OneRunAtATimeTests(_Case):
+    def start(self, script: str, *args: object) -> subprocess.Popen:
+        proc = subprocess.Popen(
+            [sys.executable, '-c', script, str(REPO / 'tools'), *map(str, args)], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
+
+        def end() -> None:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.addCleanup(end)
+        return proc
+
+    def test_the_same_file_started_twice_makes_nobody_twice(self) -> None:
+        """The second is started when the first has worked everything out and
+        is about to write. It waits, and then finds everything in."""
+        path = self.drafts(MARRIAGE)
+        first = self.start(_RUN, path, self.root, 'pause')
+        self.assertEqual(first.stdout.readline().strip(), 'paused')
+        second = self.start(_RUN, path, self.root)
+        self.assertIn('Another fha command is already working on this archive: `fha claim new --from-file`',
+                      second.stderr.readline())
+        out, err = first.communicate(timeout=60)
+        self.assertEqual(first.returncode, 0, out + err)
+        out, err = second.communicate(timeout=60)
+        self.assertEqual(second.returncode, 0, out + err)
+        self.assertIn('Everything in this file is in the archive already', out)
+        self.assertEqual(len(list(self.root.rglob('penrose__nell*'))), 1)
+        self.assertEqual(self.values(NOTICE).count('Nell Penrose lived in Fairview'), 1)
+        self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
+
+    def test_with_no_wait_the_second_run_ends_with_nothing_written(self) -> None:
+        path, before = self.drafts(MARRIAGE), self.files()
+        holder = self.start(_HOLD, self.root)
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        rc, said = self.run_file(path, '--no-wait')
+        self.assertEqual(rc, 3, said)
+        self.assertIn('already working on this archive', said)
+        self.assertIn('Nothing was done', said)
+        rc, said = self.run_file(path, '--no-wait', '--json')
+        self.assertEqual((rc, json.loads(said)['data']['status']), (3, 'busy'))
+        self.assertEqual((self.files(), path.read_text(encoding='utf-8')), (before, MARRIAGE))
+        self.assertEqual(self.run_file(path, '--dry-run')[0], 0)     # a preview waits for nobody
+        holder.communicate(timeout=60)
+        self.assertEqual(self.run_file(path, '--no-wait')[0], 0)
+
+    def test_the_lock_of_a_killed_run_is_not_in_the_way(self) -> None:
+        holder = self.start(_HOLD, self.root)
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        holder.kill()
+        holder.communicate(timeout=60)
+        self.assertTrue(_lib.heavy_run_lock_path(self.root).exists())
+        rc, said = self.run_file(self.drafts(MARRIAGE), '--no-wait')
+        self.assertEqual(rc, 0, said)
+        self.assertIn('no longer running', said)
+        self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
+
+    def test_no_wait_goes_with_a_file(self) -> None:
+        rc, said = self.fha('--source', CENSUS, '--type', 'occupation', '--value', 'x', '--no-wait')
+        self.assertEqual(rc, 2)
+        self.assertIn('--no-wait goes with --from-file', said)
 
 
 # ── Beside the owner's own edits ─────────────────────────────────────────────
