@@ -1108,7 +1108,7 @@ Transactional: a failure undoes every step in reverse order. `--dry-run` prints 
 SPEC §14 order: `id`; `aliases: [s-id, stem]` (stem keeps old `[[stem]]` links working); `title` (`--title`, else the notes' own, else the words of the file name in lower case, every letter as written: "zoë's letter łódź"); `source_type`; `source_date` (if hinted); `source_class` (`authored` for `proof-argument`, else a valid hint, else `original`); `repository` (or `unknown`); `citation` (or title); `people` (`--people`, else `[]`); `restricted: true` (hinted; always `dna`); `provenance`; `external_links`; `physical_location` (step 9); `files:`; `created`. Body: the §16a purpose block, an empty `## Claims` YAML fence, `## Notes`.
 
 - `files:` entry keys in order: `file`, `role`, `copy`, `is_primary`, `original_filename`. Pointer-only sources (§13b) omit `files:`.
-- The main file carries `is_primary: true` and the role its name spells, if any (`front`); a single document has no role. AI passes are added later as `ai_passes:` frontmatter (SPEC §14).
+- The main file carries `is_primary: true` and the role its name spells, if any (`front`); a single document has no role. In a folder it is the one the notes mark, else the plain or front photo, else the first file by name, and of a document's scans the front or the first page, never a back or an envelope beside one. AI passes are added later as `ai_passes:` frontmatter (SPEC §14).
 
 ### Type and root
 

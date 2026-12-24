@@ -12781,9 +12781,10 @@ def select_variation_primary(members: list, parsed_of) -> object:
                    key=lambda m: (parsed_of(m).is_restored, parsed_of(m).variant_id or '', m))
     # Anything of the photo's own - a back, a negative, a page, a crop -
     # beats what was kept with it: a negative stored in its envelope stays
-    # the main image, whatever the names sort to (SPEC §13).
+    # the main image, whatever the names sort to (SPEC §13). Of a document's
+    # pages the first comes first, before its back.
     own = [m for m in members if parsed_of(m).part_kind != 'attached']
-    return min(own or members)
+    return min(own or members, key=lambda m: (parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
 
 
 # The family-site photo keywords (SPEC §20 rule 9). A photo that is not a

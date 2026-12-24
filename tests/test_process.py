@@ -3525,6 +3525,21 @@ class ProcessTestCase(unittest.TestCase):
         self.assertTrue(any(path.endswith('.mp3') for path in filed))
         self.assertTrue(any(path.endswith('.md') for path in filed))
 
+    def test_a_letter_opens_with_its_front_not_its_back(self) -> None:
+        """`letter-back.jpg` sorts first. The main file is what the record's
+        page opens with, so it is the front, or the first page of several."""
+        for kind, main, others in (('letter', 'front', ('back', 'envelope')), ('will', 'page-1', ('page-2', 'page-10', 'back'))):
+            with self.subTest(kind=kind):
+                bundle = self.archive / 'inbox' / kind
+                bundle.mkdir(parents=True)
+                (bundle / 'notes.md').write_text('---\nsource_type: letter\n---\n', encoding='utf-8')
+                for name in (main, *others):
+                    (bundle / f'{kind}-{name}.jpg').write_bytes(name.encode())
+                self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
+                record = next((self.archive / 'sources' / 'letter').glob(f'{kind}*_s-*.md'))
+                files = read_record(record)['meta']['files']
+                self.assertEqual([f['original_filename'] for f in files if f.get('is_primary')], [f'{kind}-{main}.jpg'])
+
     def test_bundle_uses_role_hints_from_notes_frontmatter(self) -> None:
         bundle = self.archive / 'inbox' / 'recording-bundle'
         bundle.mkdir(parents=True)

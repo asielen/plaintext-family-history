@@ -272,6 +272,7 @@ from _lib import (
     Result,
     JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     PHOTO_FILING_FOLDER_DEFAULT,
     photo_filing_folder_setting,
     free_filing_name,
@@ -4464,15 +4465,17 @@ def process_bundle(
         raise ProcessError(f'bundle notes mark multiple primary files: {names}.')
 
     # Primary: honor an explicit stub hint, else prefer the plain photo scan,
-    # otherwise the first asset (sorted). Files joining a source keep its main
-    # file: none of them becomes one.
+    # otherwise the first asset (sorted), and of a document's scans the front
+    # or the first page: `letter-back.jpg` sorts before `letter-front.jpg`.
+    # Files joining a source keep its main file: none of them becomes one.
     photo_assets = [a for a in assets if asset_kinds[a] == 'photo']
+    scans = photo_assets or [a for a in assets if a.suffix.lower() in PICTURE_SUFFIXES]
     if attach is not None:
         primary = None
     elif hinted_primary:
         primary = hinted_primary[0]
-    elif photo_assets:
-        primary = select_variation_primary(photo_assets, lambda p: parse_media_filename(p.stem))
+    elif photo_assets or assets[0] in scans:
+        primary = select_variation_primary(scans, lambda p: parse_media_filename(p.stem))
     else:
         primary = assets[0]
 
