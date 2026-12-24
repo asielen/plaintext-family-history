@@ -604,12 +604,12 @@ class _Brief:
             return 'parent' if kind in ('birth', 'baptism') else 'named'
         return 'own'
 
-    def _misfit(self, pid: str, record: dict, part: str) -> tuple[str, list[str]]:
+    def _misfit(self, pid: str, record: dict, part: str, drafts: bool = True) -> tuple[str, list[str]]:
         """Why this person cannot be the one meant, with the claims that say
         so, or ('', []). The record is read as one more claim about them, by the
         rules `fha lint` checks dates with, and by `fha compare`'s for what
-        happens once in a life. Facts not reviewed yet count too: an
-        assistant has usually just drafted them."""
+        happens once in a life. Facts not reviewed yet count too, unless
+        `drafts` is False: an assistant has usually just drafted them."""
         date, kind = record['date'], record['kind']
         if not date:
             return '', []
@@ -625,7 +625,8 @@ class _Brief:
         new = {'id': _NEW, 'type': kind, 'status': 'accepted', 'date': date, 'persons': others, 'roles': roles}
         claims = []
         for c in self.claims_of(pid):
-            if c['type'] in _ONCE and c['date_edtf'] and c['status'] != 'disputed' and not c['negated']:
+            if c['type'] in _ONCE and c['date_edtf'] and not c['negated'] and (
+                    c['status'] == 'accepted' or drafts and c['status'] != 'disputed'):
                 roles = {}
                 for person, role in c['people']:
                     if role:
@@ -783,14 +784,12 @@ class _Brief:
         carry = [{**e, 'held': e['id'] in held} for e in ranked(found)]
         by_marriage = ranked(married)
         # The only one of exactly that name who fits, with dates that bear it out, is more than "may
-        # be", unless somebody else goes by the name too: "Thomas Hartley" on a record can be Thomas
-        # Edward Hartley. (Whoever lacks a word that was asked, "part of the name: James and Bradford",
-        # does not.) Of several, the only one tied to the place comes first and stays "may be".
+        # be", unless somebody else who goes by it may be meant: "Thomas Hartley" on a record can be
+        # Thomas Edward Hartley. Of several, the only one tied to the place comes first and stays "may be".
         exact = [e for e in carry if e['match'] == 'same name' and e['fits']]
         there = [e for e in exact if e['in_place']]
-        others = [e for e in carry + by_marriage if e['fits'] and e not in exact and
-                  not e['match'].startswith('part of the name:')]
-        first = exact if len(exact) == 1 and not others and self._dates_agree(exact[0]['id'], record, part) else []
+        first = exact if (len(exact) == 1 and self._dates_agree(exact[0]['id'], record, part) and not any(
+            self._rival(e, record, part) for e in carry + by_marriage if e is not exact[0])) else []
         if first:
             first[0]['sure'] = True
         elif len(exact) > 1 and len(there) == 1:
@@ -818,6 +817,13 @@ class _Brief:
         out['show_all'] = {'carry': by_text if rest <= holding.keys() else by_sound if rest <= heard
                            else f'{by_text} and {by_sound}', 'alike': by_sound}
         return out
+
+    def _rival(self, entry: dict, record: dict, part: str) -> bool:
+        """May this other person who goes by the name be the one meant? Yes too when only
+        a draft says they do not fit. Whoever lacks a word that was asked ("part of the
+        name: James and Bradford") does not go by the name."""
+        return not entry['match'].startswith('part of the name:') and (
+            entry['fits'] or not self._misfit(entry['id'], record, part, drafts=False)[0])
 
     def _how_alike(self, readings: list[list[dict]], best: tuple) -> str:
         """How a name that is not spelled so still matched: by a nickname or a

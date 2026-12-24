@@ -160,7 +160,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "600c9cafd81e87e6057aa3a576d7f31fe89e299e4224e89298568e04c6c2002c",
+      "sha256": "e9275da2646da1c804382d4ec63bb1a2b577bd1863b16bebfa622aa229bdc9a7",
       "spec_version": "2.99",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -502,7 +502,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "600c9cafd81e87e6057aa3a576d7f31fe89e299e4224e89298568e04c6c2002c",
+      "sha256": "e9275da2646da1c804382d4ec63bb1a2b577bd1863b16bebfa622aa229bdc9a7",
       "spec_version": "2.99"
     },
     {
@@ -1767,7 +1767,7 @@
     {
       "path": ".fha/tools/brief.py",
       "category": "operating",
-      "sha256": "6db468cd325348a6053099702a1c19d88663e1d76dcae435c651004a0d0b13d5",
+      "sha256": "068c8140880987bf6b17bf308b5bd3921653f0c80ab85897946cf509458886b3",
       "spec_version": "2.99",
       "src": "tools/brief.py"
     },
@@ -3322,7 +3322,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "8289ec9f8362af98b14b31f7fadeeb77163dc293bc34a9f186c8340c066d8d9c",
+      "sha256": "43a857f98886be4dc00de5a040be1a97fe14ce09d9a8fec6cb1044de7428ffd3",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

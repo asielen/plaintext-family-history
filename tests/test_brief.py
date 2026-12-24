@@ -834,6 +834,13 @@ class NearNamesTests(unittest.TestCase):
                     _index(root)
                     who = _ask(root, {'who': 'Mary Ogden', 'year': '1899', 'kind': 'death'})[0]['who'][0]
                     self.assertEqual([(e['id'], e['sure']) for e in who['carry'] if e['fits']], [(MARY, sure)])
+                with self.subTest(rules_a_namesake_out=status):
+                    _source(root, 5, 'Fairview burials', '', [
+                        _claim(24, 'death', 'John died', f'deceased: {FAIRVIEWER}', '1861', status=status),
+                        _claim(25, 'death', 'John Henry died', f'deceased: {JOHN_HENRY}', '1862')])
+                    _index(root)
+                    who = _ask(root, {'who': 'John Smithers', 'year': '1885', 'kind': 'census'})[0]['who'][0]
+                    self.assertEqual([(e['id'], e['sure']) for e in who['carry'] if e['fits']], [(EASTON, sure)])
 
 
 class AskedWrongTests(unittest.TestCase):
