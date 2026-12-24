@@ -501,7 +501,9 @@ class _Drafts:
             after = after[:at] + reapply_newline('\n'.join(lines) + '\n', after) + after[at:]
         problem = frontmatter_edit_problem(after, before_meta=meta, changed_keys={'ai_passes'})
         if problem:
-            raise _Mistake(node, f'the pass could not be added to `ai_passes` in the source: {problem}')
+            raise _Mistake(node, f'the pass could not be added to `ai_passes` in the source: {problem}. '
+                                 'Take `ai_pass` out here to write the facts without it, and add the pass to the '
+                                 'source by hand.')
         record.after = after
 
     def fact_lines(self, claim: dict) -> list[str]:

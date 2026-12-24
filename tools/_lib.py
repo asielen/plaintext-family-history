@@ -17089,7 +17089,9 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
     created just before the closing frontmatter `---`; an inline-list value
     (`files: [...]`) is normalized to block form with its existing items
     preserved. `entry_lines` are already indented (two spaces for the
-    `- file:` line). Moved here from process.py so `fha source extract` can
+    `- file:` line) and are moved to where the dashes of the list stand: YAML
+    reads a list with its dashes at the left margin or further in, but not one
+    whose dashes do not line up. Moved here from process.py so `fha source extract` can
     append its derived-artifact entry through the same single pathway.
     """
     lines = record_text.split('\n')
@@ -17131,10 +17133,15 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
             lines[files_idx + 1:files_idx + 1] = preserved_lines
             end += len(preserved_lines)
 
+    first = next((ln for ln in lines[files_idx + 1:end] if ln.strip() and not ln.lstrip().startswith('#')), '')
+    dash = re.match(r'( *)-(?=\s|$)', first)
+    if dash:
+        entry_lines = [dash[1] + ln[2:] for ln in entry_lines]
     block_end = end
     for i in range(files_idx + 1, end):
         stripped = lines[i]
-        if stripped and not stripped[0].isspace():
+        if stripped and not stripped[0].isspace() and not (
+                dash and not dash[1] and re.match(r'-(?=\s|$)', stripped)):
             block_end = i
             break
     return '\n'.join(lines[:block_end] + entry_lines + lines[block_end:])

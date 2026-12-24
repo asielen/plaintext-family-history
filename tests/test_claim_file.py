@@ -795,6 +795,30 @@ class WhatItSaysTests(_Case):
                 self.assertLess(list(meta).index('ai_passes'), list(meta).index('created'))
 
 
+    def test_the_pass_joins_a_list_wherever_its_dashes_stand(self) -> None:
+        source = self.source(CENSUS)
+        plain = source.read_bytes().decode('utf-8').replace('\r\n', '\n')
+        block = re.search(r'^ai_passes:\n(?:[ ].*\n)+', plain, re.M)[0]
+        was = _lib.read_record(source)['meta']['ai_passes']
+        note = '  ai_pass: {by: a-model, date: 2026-07-01, note: read twice}\n'
+        for indent in (0, 2, 4):
+            for newline in ('\n', '\r\n'):
+                for after in ('', '# his own line\n'):
+                    with self.subTest(indent=indent, newline=newline, after=after):
+                        moved = re.sub('^  ', ' ' * indent, block, flags=re.M) + after
+                        text = plain.replace(block, moved).replace('\n', newline)
+                        source.write_bytes(text.encode('utf-8'))
+                        rc, said = self.run_file(self.drafts(CENSUS_RECORD + note))
+                        self.assertEqual(rc, 0, said)
+                        now = source.read_bytes().decode('utf-8')
+                        self.assertIn(f'{newline}{" " * indent}- date: \'2026-07-01\'{newline}'
+                                      f'{" " * indent}  by: a-model', now)
+                        self.assertNotIn('\n', now.replace('\r\n', '') if newline == '\r\n' else '')
+                        passes = _lib.read_record(source)['meta']['ai_passes']
+                        self.assertEqual((passes[:-1], passes[-1]['note']), (was, 'read twice'))
+                        self.assertIn('Thomas Hartley kept bees', self.values(CENSUS))
+
+
 # ── One look, one index update ───────────────────────────────────────────────
 
 class OneLookTests(unittest.TestCase):
