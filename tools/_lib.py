@@ -23792,10 +23792,10 @@ def export_place_names(conn: sqlite3.Connection) -> SharedPlaceNames:
 # reads every record, so it keeps what those two readers read from each file
 # in `record_privacy`, and they take it from there.
 #
-# FAIL CLOSED, in four ways. No row is used unless the running tools built
-# the index (`tools_fingerprint`): a row holds what the tools of its day
-# worked out, and after `fha update-tools` a changed rule must not be
-# answered by an older one. A row is kept only for a record that read
+# FAIL CLOSED, in four ways. No row is used unless the index was built by the
+# same row-deciding code as the running tools have (`tools_fingerprint`): a
+# row holds what the tools of its day worked out, and after `fha update-tools`
+# a changed rule must not be answered by an older one. A row is kept only for a record that read
 # cleanly: one whose marker could not be read, whose frontmatter or claims
 # would not parse, or whose marker is anything but absent, true/false or a
 # word, gets no row, so the reader reads that file as it always did and says
@@ -23813,23 +23813,66 @@ RECORD_PRIVACY_TABLE = 'record_privacy'
 TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
 
 
-def tools_fingerprint() -> str:
-    """A short hash of the code that reads records into the index
-    (`index.py` and this file). A full rebuild stores it in `meta`. A
-    targeted update run by different tools rebuilds everything, because new
-    tools may read the same file into different rows (`fha update-tools`),
-    and `IndexedPrivacyFacts` trusts no `record_privacy` row the running
-    tools did not write: a row holds values worked out by the code of its
-    day (`person_restricted_names`, `read_record`'s coercion), and a newer
-    rule must not be answered by an older one."""
+# The two files whose code makes the index, and the file beside them that says
+# which part of that code decides its rows (written by `index_code.py`).
+INDEX_CODE_SOURCES = ('index.py', '_lib.py')
+INDEX_CODE_FILE = 'index_code.json'
+
+
+def code_file_hash(paths: Iterable[Path]) -> str:
+    """A short hash of some tool files, the same whether their lines end the
+    Windows way (CRLF) or not. A file that will not open counts by its name."""
     digest = hashlib.sha256()
-    here = Path(__file__).resolve().parent
-    for name in ('index.py', '_lib.py'):
+    for path in paths:
         try:
-            digest.update((here / name).read_bytes())
+            digest.update(path.read_bytes().replace(b'\r\n', b'\n'))
         except OSError:
-            digest.update(name.encode('utf-8'))
+            digest.update(path.name.encode('utf-8'))
     return digest.hexdigest()[:16]
+
+
+def fingerprint_of_tools(here: Path) -> str:
+    """A short hash of the code in a tools folder that decides what is in the
+    index. A full rebuild stores it in `meta`. A targeted update run by tools
+    with another fingerprint rebuilds everything, because they may read the same file into
+    different rows (`fha update-tools`), and `IndexedPrivacyFacts` trusts no
+    `record_privacy` row made under another fingerprint: a row holds values
+    worked out by the code of its day (`person_restricted_names`,
+    `read_record`'s coercion), and a newer rule must not be answered by an
+    older one.
+
+    Most changes to the tools touch no row, so the fingerprint covers only the
+    code that does. `index_code.py` works that out from the source, and
+    `index_code.json` keeps the answer with a hash of each file it came from.
+    The answer holds only while every one of those files is as it was. When
+    one is not (a tool edited by hand, an update cut short), or the answer is
+    missing, the fingerprint is the hash of the whole files: a doubt means a
+    rebuild, never a kept index."""
+    files = set(INDEX_CODE_SOURCES)
+    try:
+        stored = json.loads((here / INDEX_CODE_FILE).read_text(encoding='utf-8'))
+        known = dict(stored['files'])
+        files.update(known)
+        if (files == set(known) and re.fullmatch('[0-9a-f]{16}', stored['fingerprint'])
+                and all(code_file_hash([here / name]) == known[name] for name in files)):
+            return stored['fingerprint']
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass   # no answer to go by: the whole files
+    return code_file_hash(here / name for name in sorted(files))
+
+
+# Taken once, as this file loads. `fha update-tools` can put new files on the
+# disk while an older program is still at work (`fha serve` left open, a long
+# `fha index`), and that program goes on making rows by the old rules.
+_RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
+
+
+def tools_fingerprint() -> str:
+    """`fingerprint_of_tools` for the tools that are running, whatever has
+    become of their files since. Every stamp and every check uses this, so an
+    index an older program wrote is rebuilt by the next command of the new
+    tools."""
+    return _RUNNING_FINGERPRINT
 
 
 class RecordPrivacyFacts(NamedTuple):
@@ -23954,10 +23997,10 @@ class IndexedPrivacyFacts:
     """The index's `record_privacy` rows, checked against the files on disk.
 
     `get(path)` answers a record's facts only when the index was built by
-    the running tools (its `meta` fingerprint is `tools_fingerprint()`; a
-    full rebuild is the only writer of that stamp, and a targeted update
-    under other tools rebuilds in full, so an index never mixes rows of two
-    versions), the index holds a row for that path, and the file's modified
+    the rules the running tools have (its `meta` fingerprint is
+    `tools_fingerprint()`; a full rebuild is the only writer of that stamp,
+    and a targeted update under another one rebuilds in full, so an index
+    never mixes rows of two rules), the index holds a row for that path, and the file's modified
     time (to the nanosecond) and size now are exactly the ones stored,
     and the file still opens; otherwise None, and the caller reads the
     file. One `os.scandir` walk of people/ and sources/ gives every file's
@@ -23980,7 +24023,7 @@ class IndexedPrivacyFacts:
             stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
                                  (TOOLS_FINGERPRINT_KEY,)).fetchone()
             if stamp is None or stamp[0] != tools_fingerprint():
-                return   # other tools wrote these rows: every record is read
+                return   # other rules wrote these rows: every record is read
             rows = conn.execute(
                 'SELECT path, mtime_ns, size, marker, meta_marker, restricted_names, '
                 f'claim_markers FROM {RECORD_PRIVACY_TABLE}').fetchall()
