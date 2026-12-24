@@ -651,24 +651,25 @@ def main(argv: list[str] | None = None) -> int:
 
     A command that writes waits its turn, so it cannot write over what another
     one is doing (turns.py, TOOLING §1). Whatever it changes is remembered, so
-    `fha undo` can take it back (undo.py, TOOLING §3h). Without those modules
+    `fha undo` can take it back (undo_log.py, TOOLING §3h). Without those modules
     (an update that stopped half way) the command still runs, and says so.
     """
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     try:
         import turns
-        import undo
+        import undo_log
+        from _lib import EXIT_FAILURE
     except Exception as e:  # noqa: BLE001 - never let these two stop a command
         print(f'WARNING: `fha undo` will not be able to take this back ({e}).', file=sys.stderr)
         return _dispatch(argv_list)
     with turns.my_turn(argv_list) as refused:
         if refused:
             print(refused, file=sys.stderr, flush=True)
-            return undo.EXIT_FAILURE
-        with undo.recording(argv_list) as change:
+            return EXIT_FAILURE
+        with undo_log.recording(argv_list) as change:
             code = _dispatch(argv_list)
             if change is not None:
-                change.failed = code == undo.EXIT_FAILURE
+                change.failed = code == EXIT_FAILURE
             return code
 
 

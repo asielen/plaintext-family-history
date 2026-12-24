@@ -8363,7 +8363,7 @@ def _filed_apart(args: argparse.Namespace, archive_root: Path, fha_config: dict,
 
 
 # What to do when filing something failed and left it half done. The command for
-# that is the last line of all (`undo.recording`).
+# that is the last line of all (`undo_log.recording`).
 _UNDO_FIRST = 'Put it back as it was first, with the command below, then run this one again.'
 
 

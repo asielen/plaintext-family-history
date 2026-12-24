@@ -50,6 +50,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 
 FILE_NAMES = ('a.md', 'b.md', 'c.jpg', 'D.md', 'd.md', 'é.md', 'n0.md', 'n1.md', 'n2.md', 'n3.md')
 FOLDER_NAMES = ('w', 'x', 'y', 'z')
@@ -119,8 +120,8 @@ def settle_the_photo(root: Path) -> str:
         now, plan = photograph(root), undo.plan_undo(root)
         said = plan.messages[0].text if plan.messages else ''
         # (Its name is perhaps spelled as it was before the command.)
-        name = undo._fold(photo.relative_to(root).as_posix())
-        if plan.ok or not re.search(f'(\n  |written into ){re.escape(name)}', undo._fold(said)):
+        name = undo_log._fold(photo.relative_to(root).as_posix())
+        if plan.ok or not re.search(f'(\n  |written into ){re.escape(name)}', undo_log._fold(said)):
             return ' and '.join(did)
         if by_itself and not did or photograph(root) != now:
             raise AssertionError(f'{photo.name} can go back by itself, and the undo says: {said}')
@@ -199,10 +200,10 @@ class Trouble:
             path.write_bytes(data[:self.rng.randrange(len(data) + 1)])
 
     def __enter__(self) -> 'Trouble':
-        real = {name: getattr(undo._Recorder, name) for name in (
+        real = {name: getattr(undo_log._Recorder, name) for name in (
             'see', 'close', 'finish', '_go_on', '_not_put_back')}
-        write, close, sync = undo._Log._write, undo._Log.close, undo._Log.sync
-        patiently, put_right = undo._patiently, undo._put_right
+        write, close, sync = undo_log._Log._write, undo_log._Log.close, undo_log._Log.sync
+        patiently, put_right = undo_log._patiently, undo._put_right
 
         def see(recorder, event, args):
             if threading.get_ident() in recorder._inside or args and isinstance(args[0], int):
@@ -239,22 +240,22 @@ class Trouble:
             self.logs[log] = os.fstat(log.fd).st_size
 
         def outside_a_recording(func, *paths):
-            if undo._recorder is None and self.kind == 'off':
+            if undo_log._recorder is None and self.kind == 'off':
                 self.moment(lambda: patiently(func, *paths))
                 if not self.early or not self.came:
                     return
             patiently(func, *paths)
 
         self.patches = [
-            mock.patch.object(undo._Recorder, 'see', see),
-            mock.patch.object(undo._Recorder, 'close', unless_off(real['close'])),
-            mock.patch.object(undo._Recorder, 'finish', unless_off(real['finish'])),
-            mock.patch.object(undo._Recorder, '_go_on', unless_off(real['_go_on'])),
-            mock.patch.object(undo._Recorder, '_not_put_back', unless_off(real['_not_put_back'])),
-            mock.patch.object(undo._Log, '_write', write_some),
-            mock.patch.object(undo._Log, 'close', unless_off(close)),
-            mock.patch.object(undo._Log, 'sync', sync_all),
-            mock.patch.object(undo, '_patiently', outside_a_recording),
+            mock.patch.object(undo_log._Recorder, 'see', see),
+            mock.patch.object(undo_log._Recorder, 'close', unless_off(real['close'])),
+            mock.patch.object(undo_log._Recorder, 'finish', unless_off(real['finish'])),
+            mock.patch.object(undo_log._Recorder, '_go_on', unless_off(real['_go_on'])),
+            mock.patch.object(undo_log._Recorder, '_not_put_back', unless_off(real['_not_put_back'])),
+            mock.patch.object(undo_log._Log, '_write', write_some),
+            mock.patch.object(undo_log._Log, 'close', unless_off(close)),
+            mock.patch.object(undo_log._Log, 'sync', sync_all),
+            *(mock.patch.object(tool, '_patiently', outside_a_recording) for tool in (undo_log, undo)),
             mock.patch.object(undo, '_put_right', unless_off(put_right)),
             mock.patch.object(Trouble, 'now', lambda do: self.moment(do, True)),
         ]
@@ -489,7 +490,7 @@ class MadeUpCommand:
         self.say('have exiftool write', path)
         args = [f'-at={self.rng.randrange(path.stat().st_size + 1)}', f'-drop={self.rng.randrange(50)}',
                 f'-words={self.rng.randbytes(self.rng.randrange(400)).hex()}']
-        with _lib.outside_write(path), undo._recorder._ours():
+        with _lib.outside_write(path), undo_log._recorder._ours():
             made_up_exiftool([*args, str(path)])
 
 
@@ -551,7 +552,7 @@ class Round:
             things, in_parts = self.rng.choice((1, 2, 3, 5, 9)), self.rng.random() < .4
             finished, failed = {0: self.states[-1]}, False      # how everything was after so many parts
             made_up_exiftool.last = None
-            with trouble, undo.recording(['test', str(n)], archive_root=self.root,
+            with trouble, undo_log.recording(['test', str(n)], archive_root=self.root,
                                          quiet=True) as recorder:
                 time.sleep(.02)               # the clock that files are dated by is a little behind
                 while things > 0:
@@ -672,9 +673,9 @@ class Round:
         """What he is told to look at, he makes as it was. Nothing but that:
         the rest has to be right by itself."""
         self.over = self.settled = True
-        state = {undo._fold(name.removeprefix('./')): (name, it) for name, it in want.items()}
+        state = {undo_log._fold(name.removeprefix('./')): (name, it) for name, it in want.items()}
         for name in re.findall(r'^  (\S.*?)(?:  \(.*\))?$', said, re.M):
-            path, (_name, it) = self.root / name, state.get(undo._fold(name), (name, None))
+            path, (_name, it) = self.root / name, state.get(undo_log._fold(name), (name, None))
             if path.is_file():
                 path.chmod(0o666)
                 path.unlink()

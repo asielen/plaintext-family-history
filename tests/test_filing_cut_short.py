@@ -36,6 +36,7 @@ import _lib
 import doctor
 import process
 import undo
+import undo_log
 from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS
 from tests import test_undo_random
 from tests.test_atomic_record_writes import write_dies_partway
@@ -81,7 +82,7 @@ class InTheFile:
 
 def unheard():
     """Nobody hears of what another program writes."""
-    return undo._recorder._ours() if undo._recorder else contextlib.nullcontext()
+    return undo_log._recorder._ours() if undo_log._recorder else contextlib.nullcontext()
 
 
 class CutShortBase(BatchBase):
@@ -118,7 +119,7 @@ class CutShortBase(BatchBase):
     def run_cli(self, *argv):
         """`fha process`, which remembers what it changes, and what comes
         after it when it failed."""
-        with undo.recording(['process', *argv], archive_root=self.archive, quiet=True) as kept:
+        with undo_log.recording(['process', *argv], archive_root=self.archive, quiet=True) as kept:
             code, out, err = super().run_cli(*argv)
             kept.failed = code == EXIT_FAILURE
         return code, out, err + (f'{kept.notice}\n' if kept.notice else '')

@@ -429,7 +429,7 @@ class TestTheWorkbench(WithRecords):
         def recording(*args, **more):
             heard.append(self.would_wait())
             return contextlib.nullcontext(mock.Mock(notice=None))
-        with mock.patch.object(serve.undo_mod, 'recording', recording):
+        with mock.patch.object(serve.undo_log, 'recording', recording):
             self.assertEqual(act(self.archive, 'claim.review', self.REVIEW)[0], 0)
         self.assertRegex(heard[0], f'nother fha command is still working in this archive: '
                                    f'`fha claim {SUGGESTED} --status accepted')

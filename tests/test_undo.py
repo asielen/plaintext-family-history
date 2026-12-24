@@ -39,6 +39,7 @@ import fha  # noqa: E402
 import photoindex  # noqa: E402
 import serve  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 from _lib import (  # noqa: E402
     PUBLISH_KEYWORD, Result, load_fha_yaml, photoindex_status, result_fail, shell_quote,
 )
@@ -226,7 +227,7 @@ class TestHeTakesItBack(Undo):
         self.assert_as_it_was()
 
     def test_the_workbench_says_when_a_change_was_too_big_to_keep(self):
-        with mock.patch.object(undo, 'KEEP_BYTES', 10):
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 10):
             _code, said = act(self.archive, 'claim.review',
                               {'claim_id': SUGGESTED, 'status': 'accepted'})
         self.assertIn('This change cannot be taken back with `fha undo`', said)
@@ -720,7 +721,7 @@ class TestTheCommandItselfFailed(Undo):
 
 class TestMoreThanOneAtOnce(Undo):
     def test_a_command_that_is_still_running(self):
-        with undo.recording(['test'], archive_root=self.archive):
+        with undo_log.recording(['test'], archive_root=self.archive):
             self.write(CENSUS_RECORD, 'new\n')
             plan = undo.plan_undo(self.archive)
         self.assertRegex(plan.messages[0].text, 'is still running. Wait until it has finished.')

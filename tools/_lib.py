@@ -8826,7 +8826,7 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
     return keyword_values_from_row(read_keyword_row(path, command=command))
 
 
-# Set by undo.py while a command runs. `fha undo` sees every other write because
+# Set by undo_log.py while a command runs. `fha undo` sees every other write because
 # Python announces it; a program outside Python has to be announced.
 outside_write_watcher: Callable[[str | Path], Any] | None = None
 
@@ -8839,7 +8839,7 @@ def outside_write(path: str | Path):
     return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
 
 
-# Set by undo.py as well, for a command that does many separate things in a row,
+# Set by undo_log.py as well, for a command that does many separate things in a row,
 # and for the IDs a command mints.
 part_watcher: Callable[[str, int, Iterable], Any] | None = None
 minted_watcher: Callable[[list[str]], Any] | None = None
@@ -8874,7 +8874,7 @@ way_back_named = False                        # whether this command has said ho
 def to_undo(command: str, lead: str = 'To undo') -> str:
     """`To undo: .\\fha person tag ...`, for a command that another one takes
     back whole. (Every other one ends with `To undo: .\\fha undo 412`, which
-    undo.py adds.) `command` is as he types it, so `fha_launcher()` begins it."""
+    undo_log.py adds.) `command` is as he types it, so `fha_launcher()` begins it."""
     global way_back_named
     way_back_named = True
     return f'{lead}: {command}'
@@ -18466,7 +18466,7 @@ def run_undo_steps(undo: list) -> list[str]:
 
 def could_not_undo(failed: list[str], otherwise: str) -> str:
     """What a command that failed says when it could not put everything back
-    either. The way back comes below it, as the last line (`undo.recording`)."""
+    either. The way back comes below it, as the last line (`undo_log.recording`)."""
     return ('Could not undo: ' + '; '.join(failed) + '. To put that back, use the `fha undo` command below. '
             f'If it cannot, {otherwise}')
 

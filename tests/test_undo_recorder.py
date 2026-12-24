@@ -1,4 +1,4 @@
-"""What `fha undo` keeps of a command, and how: the recorder in tools/undo.py.
+"""What `fha undo` keeps of a command, and how: the recorder in tools/undo_log.py.
 
 What the owner gets: the undo is complete, whatever a command does to his
 files, and keeping it costs him next to nothing. A photo that only got a
@@ -37,6 +37,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 from test_undo_random import Trouble, photograph  # noqa: E402
 
 
@@ -72,7 +73,7 @@ class SmallArchive(unittest.TestCase):
 
     @contextlib.contextmanager
     def command(self, *words: str):
-        with undo.recording(words or ('test',), archive_root=self.root, quiet=True) as recorder:
+        with undo_log.recording(words or ('test',), archive_root=self.root, quiet=True) as recorder:
             yield recorder
 
     def numbers(self) -> list[int]:
@@ -209,13 +210,13 @@ class TestWhatIsKept(SmallArchive):
         whatever comes after it, or came in between."""
         def says(*words: str, do=lambda: None) -> str:
             said = io.StringIO()
-            with contextlib.redirect_stdout(said), undo.recording(words, archive_root=self.root):
+            with contextlib.redirect_stdout(said), undo_log.recording(words, archive_root=self.root):
                 (self.root / 'people' / 'a.md').write_text(' '.join(words) + str(self.numbers()), encoding='utf-8')
                 do()
             return said.getvalue()
 
         def another() -> None:                # as while a long one lets it in
-            with (mock.patch.object(undo, '_recorder', None), mock.patch.object(_lib, 'way_back_named', True),
+            with (mock.patch.object(undo_log, '_recorder', None), mock.patch.object(_lib, 'way_back_named', True),
                   self.command('note')):
                 (self.root / 'people' / 'b.md').write_text('two', encoding='utf-8')
         line = f'To undo: {_lib.fha_launcher()} undo '
@@ -226,15 +227,15 @@ class TestWhatIsKept(SmallArchive):
             self.assertEqual(says(*words), '', words)       # lists fha makes, or a program reads it
         self.assertEqual(says('person', 'tag', do=lambda: _lib.to_undo('fha person tag')), '')
         self.assertEqual(says('person', 'note'), f'{line}9\n')      # that was only for that one
-        with mock.patch.object(undo, '_free_at', return_value=0), contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.object(undo_log, '_free_at', return_value=0), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(says('person', 'note'), '')    # it cannot be taken back
 
     def test_a_temporary_file_comes_first(self):
         """Python then tries out the folder for them, and whoever asks for that
         folder meanwhile waits: the command must not wait for itself. Only a
         new process has not tried it out yet."""
-        script = ('import sys, tempfile; sys.path.insert(0, sys.argv[1]); import undo\n'
-                  'with undo.recording(["test"], archive_root=sys.argv[2]):\n'
+        script = ('import sys, tempfile; sys.path.insert(0, sys.argv[1]); import undo_log\n'
+                  'with undo_log.recording(["test"], archive_root=sys.argv[2]):\n'
                   '    with tempfile.TemporaryFile(): pass\n'
                   '    open(sys.argv[2] + "/people/a.md", "w").close()\n')
         subprocess.run([sys.executable, '-c', script, str(TOOLS), str(self.root)], check=True, timeout=30)
@@ -386,8 +387,8 @@ def two_drives(*tops: Path):
     other fails."""
     def apart(do):
         def rename(src, dst, **more):
-            ends = [next(n for n, top in enumerate(tops) if undo._below(
-                os.path.abspath(undo._short(os.fspath(p))), str(top))) for p in (src, dst)]
+            ends = [next(n for n, top in enumerate(tops) if undo_log._below(
+                os.path.abspath(undo_log._short(os.fspath(p))), str(top))) for p in (src, dst)]
             if ends[0] == ends[1]:
                 return do(src, dst, **more)
             sys.audit('os.rename', src, dst, -1, -1)
@@ -426,7 +427,7 @@ class TestMoves(SmallArchive):
         def note(path: str) -> None:
             seen.append((Path(path).name, self.photo.exists() and moved.exists()))
         with (two_drives(self.root, self.photos, self.elsewhere),
-              mock.patch.object(undo, '_to_the_disk', note)):
+              mock.patch.object(undo_log, '_to_the_disk', note)):
             with self.command():
                 shutil.move(self.photo, moved)
             self.assert_undone_and_redone()
@@ -611,7 +612,7 @@ class TestNames(SmallArchive):
 
     def test_the_preview_names_a_folder_that_is_only_spelled_another_way(self):
         """(On Linux that is another folder, and it has moved.)"""
-        same = undo._fold('A') == undo._fold('a')
+        same = undo_log._fold('A') == undo_log._fold('a')
         for renames, here, there in (
                 (['people PEOPLE'],
                  {'Put back the earlier name of': ['people/']},
@@ -632,20 +633,20 @@ class TestNames(SmallArchive):
         deep = self.root / 'sources'
         for part in ('Census of Cornwall and the parishes around it', 'Zażółć gęślą jaźń') * 4:
             deep = deep / part
-        os.makedirs(undo._long(str(deep)))
-        old = undo._long(str(deep / 'kept é.md'))
+        os.makedirs(undo_log._long(str(deep)))
+        old = undo_log._long(str(deep / 'kept é.md'))
         with open(old, 'w', encoding='utf-8') as fh:
             fh.write('kept')
         self.assertGreater(len(old), 260)
 
         def there() -> dict:
-            top = undo._long(str(self.root / 'sources'))
-            return {os.path.join(here, name): b''.join(undo._read(os.path.join(here, name)))
+            top = undo_log._long(str(self.root / 'sources'))
+            return {os.path.join(here, name): b''.join(undo_log._read(os.path.join(here, name)))
                     for here, _dirs, names in os.walk(top) for name in names}
         before = there()
         with self.command():
-            os.replace(old, undo._long(str(deep / 'Łódź.md')))
-            with open(undo._long(str(deep / 'new ö.md')), 'w', encoding='utf-8') as fh:
+            os.replace(old, undo_log._long(str(deep / 'Łódź.md')))
+            with open(undo_log._long(str(deep / 'new ö.md')), 'w', encoding='utf-8') as fh:
                 fh.write('new')
         self.assertNotEqual(there(), before)
         self.assertEqual(self.take_back(), '')
@@ -666,7 +667,7 @@ class TestNames(SmallArchive):
             os.symlink(self.root, link, target_is_directory=True)
         except (OSError, NotImplementedError):
             self.skipTest('links are not allowed here')
-        with undo.recording(['test'], archive_root=link, quiet=True):
+        with undo_log.recording(['test'], archive_root=link, quiet=True):
             (link / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
             (self.root / 'people' / 'a.md').rename(link / 'people' / 'b.md')
         self.assert_undone_and_redone()
@@ -684,7 +685,7 @@ class TestNames(SmallArchive):
 
 class TestNothingHereStopsHisCommand(SmallArchive):
     def test_a_change_too_big_to_keep_is_made_and_says_so_once(self):
-        with mock.patch.object(undo, 'KEEP_BYTES', 100_000):
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 100_000):
             with self.command() as kept:
                 (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
                 self.photo.unlink()
@@ -698,7 +699,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
     def test_the_change_before_one_that_is_too_big_is_named(self):
         with self.command():
             (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
-        with mock.patch.object(undo, 'KEEP_BYTES', 100_000), self.command():
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 100_000), self.command():
             self.photo.unlink()
         self.assertRegex(self.take_back(2), r'The change before it can: \S*fha undo 1')
         self.assertEqual(self.take_back(1), '')
@@ -706,7 +707,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
     def test_a_drive_with_no_room_for_the_history(self):
         def full(_log, _data):
             raise OSError(errno.ENOSPC, 'No space left on device')
-        with mock.patch.object(undo._Log, '_write', full), self.command() as kept:
+        with mock.patch.object(undo_log._Log, '_write', full), self.command() as kept:
             (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
         self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
         self.assertIn('No space left on device', kept.notice)
@@ -715,14 +716,14 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         """What room there is goes to his command: exiftool makes a whole new
         photo before that takes the place of the old one."""
         def caption() -> None:
-            with _lib.outside_write(self.photo), undo._recorder._ours():
+            with _lib.outside_write(self.photo), undo_log._recorder._ours():
                 self.photo.write_bytes(b'a caption' + picture)
         picture = self.photo.read_bytes()
         for change, needs in ((caption, 600_000), (self.photo.unlink, 300_000)):
             for room in (needs, needs - 1):
                 self.photo.write_bytes(picture)
                 self.before = self.look()
-                with (mock.patch.object(undo, '_free_at', return_value=undo._SPARE_BYTES + room),
+                with (mock.patch.object(undo_log, '_free_at', return_value=undo_log._SPARE_BYTES + room),
                       self.command() as kept):
                     change()
                 with self.subTest(change=change.__name__, room=room):
@@ -746,7 +747,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
     def test_a_mistake_in_the_recorder_itself(self):
         def broken(*_args):
             raise RuntimeError('a mistake')
-        with mock.patch.object(undo._Recorder, '_item', broken), self.command() as kept:
+        with mock.patch.object(undo_log._Recorder, '_item', broken), self.command() as kept:
             (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
         self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
         self.assertIn('a mistake', kept.notice)
@@ -754,7 +755,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
     def test_files_another_program_has_open(self):
         """A virus scanner looks at every new file, say. Their size and date
         have to do then."""
-        with mock.patch.object(undo, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
+        with mock.patch.object(undo_log, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
             with self.command() as kept:
                 (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
                 shutil.copy2(self.photo, self.photos / 'copy.jpg')
@@ -817,13 +818,13 @@ class TestACommandThatWasKilled(SmallArchive):
     SCRIPT = """
 import os, sys
 sys.path[:0] = sys.argv[1:3]
-import _lib, undo
+import _lib, undo_log
 root, photo = sys.argv[3:5]
-with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
+with undo_log.recording(['process', 'inbox/scan.pdf'], archive_root=root):
     os.rename(root + '/people', root + '/folk')
     with open(root + '/folk/b.md', 'w') as fh:
         fh.write('new')
-    with _lib.outside_write(photo), undo._recorder._ours():
+    with _lib.outside_write(photo), undo_log._recorder._ours():
         with open(photo + '_exiftool_tmp', 'wb') as fh:
             fh.write(b'half of the new one')
         os._exit(9)
@@ -897,13 +898,13 @@ class TestThePowerGoes(SmallArchive):
     def setUp(self) -> None:
         super().setUp()
         self.held = self.waits = 0            # how much of the log the disk holds; how often it was told so
-        sync = undo._Log.sync
+        sync = undo_log._Log.sync
 
         def note(log) -> None:
             sync(log)
             self.held, self.waits = os.fstat(log.fd).st_size, self.waits + 1
-        for patch in (mock.patch.object(undo._Log, 'sync', note),
-                      mock.patch.object(undo, '_HOLD_SECONDS', 10 ** 6, create=True)):
+        for patch in (mock.patch.object(undo_log._Log, 'sync', note),
+                      mock.patch.object(undo_log, '_HOLD_SECONDS', 10 ** 6)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -955,7 +956,7 @@ class TestThePowerGoes(SmallArchive):
 
     def test_not_for_long(self):
         """A command may be at it for an hour, and little of that may be lost."""
-        with mock.patch.object(undo, '_HOLD_SECONDS', 0, create=True), self.command() as recorder:
+        with mock.patch.object(undo_log, '_HOLD_SECONDS', 0), self.command() as recorder:
             for name in 'abc':
                 self.write(f'people/{name}.md', 'two')
                 self.assertEqual(self.held, recorder.log.size)
@@ -995,7 +996,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         with self.command():
             (self.root / 'people').rename(self.root / 'folk')
             (self.root / 'sources' / 'census.md').write_text('the census\n', encoding='utf-8')
-            with _lib.outside_write(self.photo), undo._recorder._ours():
+            with _lib.outside_write(self.photo), undo_log._recorder._ours():
                 self.photo.write_bytes(self.photo.read_bytes()[:-9] + b'a new keyword')
         self.after = self.look()
         moments = self.cut_off_at(10 ** 6)    # so not at all, only to count them
@@ -1163,7 +1164,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
             with self.command():
                 filed.parent.mkdir()
                 home.rename(filed)
-                with _lib.outside_write(filed), undo._recorder._ours():
+                with _lib.outside_write(filed), undo_log._recorder._ours():
                     filed.write_bytes(filed.read_bytes() + os.urandom(caption))
             moments = self.cut_off_at(10 ** 6, n)
             self.assertEqual(self.take_back(n, redo=True), '')
@@ -1193,7 +1194,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         with self.command():
             filed.parent.mkdir()
             self.photo.rename(filed)
-            with _lib.outside_write(filed), undo._recorder._ours():
+            with _lib.outside_write(filed), undo_log._recorder._ours():
                 filed.write_bytes(filed.read_bytes()[:-9] + b'a new keyword')
         self.after = self.look()
         moments = self.cut_off_at(10 ** 6, n=2)
@@ -1225,7 +1226,7 @@ class TestTheHistory(SmallArchive):
             os.utime(path, (then, then))
 
     def test_fifty_changes_stay_however_old(self):
-        with mock.patch.object(undo, 'KEEP_CHANGES', 5):
+        with mock.patch.object(undo_log, 'KEEP_CHANGES', 5):
             self.make(8)
             self.assertEqual(self.numbers(), list(range(1, 9)))     # all from today
             self.age(40)
@@ -1233,7 +1234,7 @@ class TestTheHistory(SmallArchive):
         self.assertEqual(self.numbers(), [5, 6, 7, 8, 9])
 
     def test_the_oldest_go_when_it_takes_too_much_room(self):
-        with mock.patch.object(undo, 'KEEP_BYTES', 70_000):
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 70_000):
             self.make(6, 20_000)
         self.assertEqual(self.numbers(), [4, 5, 6])
         self.assertLessEqual(self.kept_bytes(), 70_000)
@@ -1242,16 +1243,16 @@ class TestTheHistory(SmallArchive):
         """Else a file the newer one changed would be blamed on him."""
         self.make(1)
         self.make(2, 50_000)
-        with mock.patch.object(undo, 'KEEP_BYTES', 60_000):
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 60_000):
             self.make(1, 1_000)
         self.assertEqual(self.numbers(), [4])
 
     def test_the_newest_stays_whatever_its_size(self):
         self.make(1, 30_000)
         self.make(1)                          # keeps the 30,000 bytes the first one made
-        undo._tidy(self.root / '.cache' / 'undo', 2)
-        with mock.patch.object(undo, 'KEEP_BYTES', 10):
-            undo._tidy(self.root / '.cache' / 'undo', 2)
+        undo_log._tidy(self.root / '.cache' / 'undo', 2)
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 10):
+            undo_log._tidy(self.root / '.cache' / 'undo', 2)
         self.assertEqual(self.numbers(), [2])
 
     def test_one_that_is_partly_taken_back_stays_until_that_is_finished(self):
@@ -1259,8 +1260,8 @@ class TestTheHistory(SmallArchive):
         begun = self.root / '.cache' / 'undo' / '000001.undo'
         begun.write_text('{"fha":1,"words":["undo","1"],"line":"fha undo 1","at":1.0}\n',
                          encoding='utf-8')
-        with mock.patch.object(undo, 'KEEP_BYTES', 10):
-            undo._tidy(self.root / '.cache' / 'undo', 3)
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 10):
+            undo_log._tidy(self.root / '.cache' / 'undo', 3)
         self.assertEqual(self.numbers(), [1, 3])
 
     def test_one_that_is_still_at_work_stays(self):
@@ -1274,15 +1275,15 @@ class TestTheHistory(SmallArchive):
                     (self.root / 'sources' / f'{name}.md').write_text(name, encoding='utf-8')
             with _lib.one_part('three', 3):
                 (self.root / 'sources' / 'census.md').write_text('three', encoding='utf-8')
-                with recorder._ours(), mock.patch.object(undo, 'KEEP_BYTES', 10):
-                    undo._tidy(folder, 99)
+                with recorder._ours(), mock.patch.object(undo_log, 'KEEP_BYTES', 10):
+                    undo_log._tidy(folder, 99)
                 left = sorted(p.name for p in folder.iterdir())
         self.assertEqual(left, ['000002.change', '000002.open', '000003.change', '000003.open', '000003.part'])
 
     def test_a_long_one_is_not_read_through(self):
         """With assistants at work every day thousands of changes are kept, and
         a virus scanner looks at each one that is opened."""
-        opened, ends = set(), undo._ends
+        opened, ends = set(), undo_log._ends
 
         def note(path: Path) -> tuple:
             opened.add(path.name)
@@ -1291,14 +1292,14 @@ class TestTheHistory(SmallArchive):
         self.age(1)
         with self.command('person', 'new'):
             (self.root / 'people' / 'new.md').write_text('id: p-2b3c4d5e6f\n', encoding='utf-8')
-        with mock.patch.object(undo, '_ends', note):
+        with mock.patch.object(undo_log, '_ends', note), mock.patch.object(undo, '_ends', note):
             self.assertEqual(undo.cut_off_now(self.root), [])
             for redo in (False, True):
                 self.assertEqual(self.take_back(10, redo=redo), '')
             self.assertEqual(undo.plan_undo(self.root).data['number'], 10)
         self.assertEqual({name for name in opened if name.endswith('.change')}, {'000010.change'})
 
-    def test_it_can_be_deleted_like_the_rest_of_the_cache(self):
+    def test_nothing_breaks_when_the_whole_cache_was_deleted(self):
         self.make(2)
         shutil.rmtree(self.root / '.cache')
         self.assertIn('There is nothing to take back',

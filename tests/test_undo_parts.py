@@ -1,5 +1,5 @@
 """A command that does many separate things and is killed in the middle: what
-`fha undo` takes back (`_lib.one_part`, tools/undo.py).
+`fha undo` takes back (`_lib.one_part`, tools/undo_log.py).
 
 What the owner gets: he files fifty scans, and the computer goes off at the
 twelfth. `fha undo` puts that one back and leaves the eleven that were done.
@@ -31,6 +31,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 from test_undo_random import Trouble, made_up_exiftool, settle_the_photo  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
 
@@ -43,7 +44,7 @@ def file_one(root: Path, name: str, before_the_list=lambda: None, after_it=lambd
     filed.parent.mkdir(exist_ok=True)
     (root / 'inbox' / name).rename(filed)
     if name.endswith('.jpg'):
-        with _lib.outside_write(filed), undo._recorder._ours():
+        with _lib.outside_write(filed), undo_log._recorder._ours():
             made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}', str(filed)])
     spare = record.with_suffix('.tmp')
     spare.write_text(f'files: letters/{name}\n', encoding='utf-8')
@@ -232,7 +233,7 @@ class TestKilled(Letters):
     def test_a_lot_of_other_commands_after_that(self):
         """More than the history holds. This is not settled, so it stays."""
         def others() -> None:
-            with mock.patch.multiple(undo, KEEP_BYTES=10, KEEP_CHANGES=1, KEEP_DAYS=-1):
+            with mock.patch.multiple(undo_log, KEEP_BYTES=10, KEEP_CHANGES=1, KEEP_DAYS=-1):
                 for text in ('one', 'two', 'three'):
                     with self.command():
                         (self.root / 'people' / 'a.md').write_text(text, encoding='utf-8')
@@ -294,10 +295,10 @@ class TestKilled(Letters):
         script = f"""
 import sys, time
 sys.path[:0] = sys.argv[1:3]
-import _lib, undo
+import _lib, undo_log
 from pathlib import Path
 from test_undo_parts import file_one
-with undo.recording(['process', 'inbox'], archive_root=sys.argv[3]):
+with undo_log.recording(['process', 'inbox'], archive_root=sys.argv[3]):
     for name in {LETTERS!r}:
         with _lib.one_part(name, {len(LETTERS)}):
             file_one(Path(sys.argv[3]), name)
@@ -379,7 +380,7 @@ class TestNotKilled(Letters):
         """It had been saved just before, so its date did not say that. Then a
         later part changes it after all."""
         def write_words(photo: Path) -> None:
-            with _lib.outside_write(photo), undo._recorder._ours():
+            with _lib.outside_write(photo), undo_log._recorder._ours():
                 made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}', str(photo)])
         for change_it in (Path.unlink, lambda photo: photo.write_bytes(b'new'), write_words):
             photo = self.root / 'inbox' / 'wedding.jpg'
@@ -405,11 +406,11 @@ class TestNotKilled(Letters):
             photo.write_bytes(os.urandom(40_000))
         self.before, whole, waits = self.look(), [], []
         with (mock.patch.object(os, 'fsync', waits.append),
-              mock.patch.object(undo, '_HOLD_SECONDS', 10 ** 6, create=True),
+              mock.patch.object(undo_log, '_HOLD_SECONDS', 10 ** 6),
               self.command('process', 'photos')):
             for photo in photos:
                 with (_lib.one_part(photo.name, len(photos)), _lib.outside_write(photo),
-                      undo._recorder._ours()):
+                      undo_log._recorder._ours()):
                     asides = [p.stat() for p in (self.root / '.cache' / 'undo').glob('*.aside')]
                     whole.append((len(asides), len({(st.st_dev, st.st_ino) for st in asides})))
                     made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a caption".hex()}', str(photo)])
@@ -536,8 +537,8 @@ class TestOneThatFailed(Letters):
             if recorder.part and recorder.part['name'] == '1931.txt':
                 raise OSError('out of luck')
             keep(recorder, *args)
-        keep = undo._Recorder._handle
-        with mock.patch.object(undo._Recorder, '_handle', fail):
+        keep = undo_log._Recorder._handle
+        with mock.patch.object(undo_log._Recorder, '_handle', fail):
             self.assertFalse(self.stop_at('1931.txt'))
         self.assertEqual(self.numbers(), [1])
         self.assertIn('Take this change back? [y/N]', self.undo())

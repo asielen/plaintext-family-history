@@ -29,6 +29,7 @@ import _lib  # noqa: E402
 import process  # noqa: E402
 import turns  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 import views  # noqa: E402
 from test_turns import WithRecords  # noqa: E402
 from test_undo_commands import (  # noqa: E402
@@ -44,8 +45,8 @@ def another_command(root: Path):
     """One in a window of its own, that has its turn while the one here lets
     others in. It knows nothing of this one, nor this one of it."""
     assert _lib.let_others_in()
-    with (mock.patch.object(undo, '_recorder', None),
-          undo.recording(['person', 'note'], archive_root=root) as recorder):
+    with (mock.patch.object(undo_log, '_recorder', None),
+          undo_log.recording(['person', 'note'], archive_root=root) as recorder):
         yield recorder
     assert _lib.have_turn_back() is None
 
@@ -440,7 +441,7 @@ def play(seed: int, folder: Path) -> str:
     long, parts = FromAHat(root, rng, 'long'), rng.random() < .5
     with mock.patch.object(os, 'fsync', lambda _fd: None):       # which takes most of the time
         with (turns.my_turn(['long'], archive_root=root),
-              undo.recording(['long'], archive_root=root, quiet=True) as first):
+              undo_log.recording(['long'], archive_root=root, quiet=True) as first):
             for turn in range(rng.choice((2, 3, 4))):
                 with _lib.one_part('a part', 9) if parts else contextlib.nullcontext():
                     for _ in range(rng.choice((1, 2, 4))):

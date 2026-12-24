@@ -39,6 +39,7 @@ for folder in (TOOLS, HERE):
 import _lib  # noqa: E402
 import test_undo_random  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes  # noqa: E402
 from test_undo_random import Trouble, made_up_exiftool  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
@@ -62,7 +63,7 @@ class Photos(SmallArchive):
 
     def write(self, photo: Path, words=WORDS) -> None:
         """What `_lib.write_embedded_keywords` does with exiftool."""
-        with _lib.outside_write(photo), undo._recorder._ours():
+        with _lib.outside_write(photo), undo_log._recorder._ours():
             made_up_exiftool([*words, str(photo)])
 
     # Commands that write into a photo. `now()` comes before the write that the
@@ -481,7 +482,7 @@ class TestUntilThatIsSettled(Photos):
 
     def a_lot_of_commands(self) -> None:
         """More than the history holds, each of them later than it reaches back."""
-        with mock.patch.multiple(undo, KEEP_BYTES=150_000, KEEP_CHANGES=1, KEEP_DAYS=-1):
+        with mock.patch.multiple(undo_log, KEEP_BYTES=150_000, KEEP_CHANGES=1, KEEP_DAYS=-1):
             for _ in range(3):
                 with self.command():
                     (self.elsewhere / 'scan').write_bytes(os.urandom(100_000))
@@ -519,7 +520,7 @@ class TestUntilThatIsSettled(Photos):
     def test_when_exiftool_alone_failed(self):
         """The photo is more than the history may hold. The rest of the change
         is kept all the same."""
-        with mock.patch.object(undo, 'KEEP_BYTES', len(self.PHOTO) - 1):
+        with mock.patch.object(undo_log, 'KEEP_BYTES', len(self.PHOTO) - 1):
             self.exiftool_fails(self.once)
         self.assert_it_stays()
         self.assert_the_photo_goes_back()
@@ -533,7 +534,7 @@ class TestUntilThatIsSettled(Photos):
                 raise OSError('the drive did not answer')
             left.pop()
             do()
-        with mock.patch.object(undo, 'KEEP_BYTES', 1000), self.command():
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 1000), self.command():
             with mock.patch.object(Trouble, 'now', moment), contextlib.suppress(OSError):
                 self.write(self.photo)
             (self.elsewhere / 'scan').write_bytes(os.urandom(100_000))
@@ -650,7 +651,7 @@ class TestWhatIsKeptOfIt(Photos):
 
     def test_the_whole_one_goes_last(self):
         """Only when the disk holds the new photo, and the log what differs."""
-        order, unlink, sync = [], os.unlink, undo._Log.sync
+        order, unlink, sync = [], os.unlink, undo_log._Log.sync
 
         def note(path) -> None:
             order.append(Path(path).suffix)
@@ -662,8 +663,8 @@ class TestWhatIsKeptOfIt(Photos):
 
         for command in (self.once, self.twice):
             with self.subTest(command=command.__name__):
-                with (mock.patch.object(undo, '_to_the_disk', lambda _path: order.append('photo')),
-                      mock.patch.object(undo._Log, 'sync', note_sync),
+                with (mock.patch.object(undo_log, '_to_the_disk', lambda _path: order.append('photo')),
+                      mock.patch.object(undo_log._Log, 'sync', note_sync),
                       mock.patch.object(os, 'unlink', note), self.command()):
                     command(order.clear)
                     self.assertEqual(order[-3:], ['photo', '{"left"', '.aside'])
@@ -703,7 +704,8 @@ class TestWhatIsKeptOfIt(Photos):
             self.once(lambda: None)
         for his in (os.urandom(300_013), b'small', self.PHOTO):
             self.photo.write_bytes(his)
-            with self.subTest(size=len(his)), mock.patch.object(undo, '_same', return_value=True):
+            with (self.subTest(size=len(his)), mock.patch.object(undo, '_same', return_value=True),
+                  mock.patch.object(undo_log, '_same', return_value=True)):
                 said = undo.run_undo(self.root, 1).messages[0].text
                 self.assertIn('Nothing has been taken back', said)
                 self.assertEqual(self.photo.read_bytes(), his)
@@ -743,7 +745,7 @@ class TestTheRealExiftool(SmallArchive):
     SCRIPT = """
 import subprocess, sys
 sys.path.insert(0, sys.argv[1])
-import _lib, undo
+import _lib, undo_log
 root, photo, tell = sys.argv[2:]
 
 class Popen(subprocess.Popen):
@@ -753,7 +755,7 @@ class Popen(subprocess.Popen):
             fh.write(str(self.pid))
 
 subprocess.Popen = Popen
-with undo.recording(['process', 'inbox'], archive_root=root):
+with undo_log.recording(['process', 'inbox'], archive_root=root):
     _lib.write_embedded_keywords(photo, add=['Thomas Hartley', 'Zażółć'], command='fha process',
                                  backup=_lib.OriginalBackup(root, {}))
 """

@@ -151,7 +151,7 @@ import places as places_mod  # noqa: E402
 import process as process_mod  # noqa: E402
 import source as source_mod  # noqa: E402
 import turns  # noqa: E402 - an action waits its turn, like a command that writes
-import undo as undo_mod  # noqa: E402 - keeps what each action changes, for `fha undo`
+import undo_log  # noqa: E402 - keeps what each action changes, for `fha undo`
 import xref as xref_mod  # noqa: E402
 
 try:
@@ -2907,7 +2907,7 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                 with scan_caches_read_only():
                     result = spec['run'](state, kw, dry_run)
             else:
-                with undo_mod.recording([verb], archive_root=state.archive_root, quiet=True,
+                with undo_log.recording([verb], archive_root=state.archive_root, quiet=True,
                                         line=lambda: spec.get('line') or spec['echo'](kw)) as kept:
                     result = spec['run'](state, kw, dry_run)
                     kept.failed = result.exit_code == EXIT_FAILURE
@@ -3143,7 +3143,7 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
     line = f'Put {base} in the inbox (in the workbench)'
     with (_turn_for(state, ['upload'], line) as refused,
           contextlib.nullcontext() if refused else
-          undo_mod.recording(['upload'], archive_root=state.archive_root, line=line)):
+          undo_log.recording(['upload'], archive_root=state.archive_root, line=line)):
         if refused:
             return 200, _msg_payload(False, refused)
         inbox.mkdir(parents=True, exist_ok=True)

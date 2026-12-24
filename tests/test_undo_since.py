@@ -29,6 +29,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
+import undo_log  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
 
 CUT_OFF = '  (the command was cut off while writing this, and it may have been changed since)'
@@ -287,7 +288,7 @@ class TestAFileItHadFinished(Since):
         with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
             record.write_text('Margaret\n', encoding='utf-8')
             shutil.copy2(self.photo, filed)
-            with _lib.outside_write(filed), undo._recorder._ours():
+            with _lib.outside_write(filed), undo_log._recorder._ours():
                 filed.write_bytes(filed.read_bytes() + b'SOURCE: s-7k2m9q4w1e')
             now()
             self.census.write_text('the new text', encoding='utf-8')
@@ -522,7 +523,7 @@ class TestReadOnlyFiles(Since):
         self.assertEqual(self.look(), self.before)
         for path in self.log.parent.iterdir():
             self.set_read_only(path)
-        with mock.patch.object(undo, 'KEEP_BYTES', 10), self.command():
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 10), self.command():
             (self.root / 'people' / 'a.md').unlink()
         self.assertEqual([p.name for p in self.log.parent.iterdir()], ['000002.change'])
 
@@ -575,7 +576,7 @@ class TestLeftovers(Since):
 
     def test_older_ones_that_would_not_go(self):
         for trouble in (OSError('the drive did not answer'), ValueError('what is that?')):
-            with self.subTest(trouble), mock.patch.object(undo, '_tidy', side_effect=trouble):
+            with self.subTest(trouble), mock.patch.object(undo_log, '_tidy', side_effect=trouble):
                 self.assert_a_command_is_kept()
             self.start_again()
 
