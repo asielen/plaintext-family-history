@@ -28,6 +28,7 @@ from tests.test_process_more_and_people import THOMAS
 TYPED = ['--date', '1901', '--people', THOMAS]
 EACH = ([], ['--type', 'photo'], ['--type', 'letter'], ['--physical-location', 'Aunt Ruth'],
         ['--dest', 'Farm visit'], ['--variants', 'one'], ['--variants', 'separate'])
+LOST = 's-9x8w7v6t5s'
 FRONT, BACK, OTHER, PDF = _png(1), _png(2), _png(9), b'%PDF-1.4 the back'
 PAIR = {'farm.png': FRONT, 'farm-back.png': BACK}
 LETTER = {'will.txt': b'the will'}
@@ -335,6 +336,40 @@ class PrintedCommands(BatchBase):
                     self.fresh(lambda: self.lay('inbox/visit', files))
                     self.run_cli(*command, '--variants', 'one')
                     self.assertEqual(self.record()['meta']['title'], said)
+
+    # ── A file that carries the id of a source that is not there ─────────────
+
+    def test_one_that_carries_a_lost_id(self):
+        def carries():
+            self.store.keywords[str(self.archive / 'photos/1880/farm.png')] = [f'SOURCE: {LOST}']
+
+        def nothing():
+            self.store.keywords.clear()
+
+        for files, folder, typed, each in (
+                ({'farm.png': FRONT}, 'photos/1880', [], EACH),
+                (PAIR, 'photos/1880', ['--variants', 'one'], EACH[:5]),
+                ({f'will_{LOST}.txt': b'the will'}, 'documents/letter', [], EACH)):
+            with self.subTest(files=list(files), typed=typed):
+                for option in each:
+                    fits = not (option[:1] == ['--dest'] or (
+                        option[:1] == ['--physical-location'] and folder.startswith('photos')))
+                    if not fits:
+                        continue            # the pile says so first, and names no command
+                    with self.subTest(typed=option):
+                        self.fresh(lambda: self.lay(folder, files), carries)
+                        _rc, out, _err = self.run_cli(f'{folder}/*', *TYPED, *typed, *option, '--dry-run')
+                        self.assertEqual(len(self.printed(out)), 1, out)
+                        [command] = self.printed(out)
+                        rc, out, err = self.run_cli(*command)
+                        self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+                        [(_t, stype, date, people, holder, listed)] = self.new_records(set())
+                        self.assertIn(LOST, self.records()[0].name)
+                        self.assertEqual((date, len(listed)), ('1901', len(files)))
+                        self.assertIn(THOMAS, people)
+                        self.assertEqual(stype, option[1] if option[:1] == ['--type'] else
+                                         'photo' if folder.startswith('photos') else 'letter')
+                        self.assertEqual(holder, option[1] if option[:1] == ['--physical-location'] else None)
 
 
 if __name__ == '__main__':

@@ -379,6 +379,7 @@ from _lib import (
     files_entry_is_main,
     files_entry_role,
     is_working_copy,
+    type_of_filed_document,
     variant_role,
     write_embedded_keywords,
     write_text_exact_atomic,
@@ -960,15 +961,14 @@ def _id_to_file_again(archive_root: Path, fha_config: dict, path: Path, sid: str
     """`sid`, which `path` carries, when no source has it: the file's record is
     then made under that id. None when a source has it, so the file is filed.
 
-    Only when he names the file himself (`make_again`). A batch refuses it with
-    what he can do, because there may be a backup of the record it had.
+    Only when he names the file himself (`make_again`). A batch refuses it,
+    because there may be a backup of the record it had, and `_say_why_not` says
+    what he can do.
     """
     if sid is None or source_id_held(archive_root, sid):
         return None
     if not make_again:
-        raise ProcessError(lost_source_words(
-            sid, [_typed_path(path, fha_config, archive_root)],
-            folder=_typed_path(folder, fha_config, archive_root) if folder is not None else None))
+        raise _NoSourceHasItsId(sid, path, folder)
     return sid
 
 
@@ -2940,6 +2940,14 @@ def _score_photo_group(members: list[Path],
 
 class ProcessError(Exception):
     """A user-facing processing failure (refusal or bad input)."""
+
+
+class _NoSourceHasItsId(ProcessError):
+    """One of many files carries the id of a source that is not there."""
+
+    def __init__(self, sid: str, path: Path, folder: Path | None) -> None:
+        super().__init__(f'{path.name} carries {sid}, but no source has that id.')
+        self.sid, self.path, self.folder = sid, path, folder
 
 
 class _BackNotJoined(ProcessError):
@@ -9323,12 +9331,28 @@ def run_process(args: argparse.Namespace) -> Result:
     )
 
 
+def _say_why_not(e: ProcessError, args: argparse.Namespace, item: _BatchItem | None,
+                 archive_root: Path, fha_config: dict) -> int:
+    """Print why something was refused. A file that carries a lost id gets the
+    command that files it by itself, with what he typed."""
+    if isinstance(e, _NoSourceHasItsId):
+        files = [item.path, *item.members] if item is not None else [e.path]
+        path, folder = (_typed_path(at, fha_config, archive_root) if at is not None else None
+                        for at in (e.path, e.folder))
+        e = lost_source_words(e.sid, [path], folder=folder, command=_command_for(
+            args, files, archive_root, fha_config, source_type=args.source_type or (
+                None if folder else type_of_filed_document(path))))
+    print(f'ERROR: {e}', file=sys.stderr)
+    return EXIT_ERRORS
+
+
 def _run_process(args: argparse.Namespace) -> int:
     if isinstance(args.file, list):
         args.file = args.file[0]            # one name; several go to `process_batch`
     # Set when this is one item of a batch: what the item is made of, and where
     # the engine's report goes.
     item: _BatchItem | None = getattr(args, 'batch_item', None)
+    by_name = item is None or item.by_itself        # he named it, and not as one of many
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -9501,7 +9525,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     source_date=source_date, dry_run=dry_run,
                     source_type=source_type, title=args.title, slug=args.slug,
                     photo_dest_dir=photo_dest_dir, offer_dest=offer_dest, people=people,
-                    source_id=source_id_override, report=mint_report, make_again=item is None,
+                    source_id=source_id_override, report=mint_report, make_again=by_name,
                 )
             if people:
                 raise ProcessError(
@@ -9519,8 +9543,7 @@ def _run_process(args: argparse.Namespace) -> int:
                 source_type=source_type, variants=variants,
             )
         except ProcessError as e:
-            print(f'ERROR: {e}', file=sys.stderr)
-            return EXIT_ERRORS
+            return _say_why_not(e, args, item, archive_root, fha_config)
         except RuntimeError as e:
             print(f'ERROR: {e}', file=sys.stderr)
             return EXIT_FAILURE
@@ -9705,7 +9728,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     real_paths=real_paths or None,
                     source_id=source_id_override, report=mint_report,
                     variants=variants,
-                    original_names=original_names or None, make_again=item is None,
+                    original_names=original_names or None, make_again=by_name,
                     empty_notes=empty_notes,
                 )
             else:
@@ -9723,7 +9746,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         on_disk = real_path or file_path
                         lost = _id_to_file_again(
                             archive_root, fha_config, on_disk, _filename_has_source_id(on_disk)
-                            or _document_source_keyword(on_disk), item is None)
+                            or _document_source_keyword(on_disk), by_name)
                         _refuse_if_document_belongs_elsewhere(back_src, lost, role='the back scan beside it')
                         # Same resolved classification as the primary's own
                         # relocation just above (relocate_type, not the raw
@@ -9750,7 +9773,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         ask_physical_location=(physical_location is None and item is None
                                                and _stdin_is_interactive()),
                         original_name=original_name, back_original_name=back_original_name,
-                        people=people, make_again=item is None,
+                        people=people, make_again=by_name,
                     )
         if rc != EXIT_CLEAN:
             put_back()
@@ -9768,9 +9791,8 @@ def _run_process(args: argparse.Namespace) -> int:
         args.result_source_id = mint_report.get('source_id')
         return rc
     except ProcessError as e:
-        print(f'ERROR: {e}', file=sys.stderr)
         put_back()
-        return EXIT_ERRORS
+        return _say_why_not(e, args, item, archive_root, fha_config)
     except RuntimeError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         put_back()
