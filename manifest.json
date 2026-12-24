@@ -3181,7 +3181,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "1bf540096e91d2864a228628ba1b342ed2bf0837a40c9b1ba3463107b2759b57",
+      "sha256": "23e6cfbe0d5e45521b593dcbbe7345915a393cc68dae7f07eb3b123781eb74fe",
       "spec_version": "2.100",
       "src": "tools/undo.py"
     },
@@ -3270,13 +3270,13 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "97c5a597aaae923af0b8e4234b7b93ab8ad205ee90b46e8fe6c0cbc51352b84a",
+      "sha256": "301ee019877d063bf7b843052da150fe90037f9a3adf944fd901ef8937ca1246",
       "spec_version": "2.100"
     },
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "f653cfad82b56d76a95dbfa2b4f87367bfd3269ec81fc3353631e85109a8900a",
+      "sha256": "decfbb0af8a45fcabaeb6ad71f0379985b4d15231527c5cd794dec8438062386",
       "spec_version": "2.100"
     },
     {
@@ -3343,7 +3343,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a9c5952baba3abc2883f13cff4f5e32a011874a94ec71d6967c5d27ba5292dd8",
+      "sha256": "fd4874fac28d7b3a1168bf7e241278270902b48d1fc53757e057b7954d98bbf4",
       "spec_version": "2.100",
       "src": "TOOLING.md"
     },

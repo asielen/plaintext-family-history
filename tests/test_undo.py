@@ -102,10 +102,10 @@ class Undo(unittest.TestCase):
     def assert_as_it_was(self) -> None:
         self.assertEqual(tree(self.archive), self.before)
 
-    def listed(self) -> list[str]:
+    def listed(self, words: str = 'undo --list') -> list[str]:
         """What `--list` says, one string for each change, the oldest first. It
         fits in a window of 80 columns."""
-        said = self.fha('undo --list')
+        said = self.fha(words)
         self.assertLessEqual(max(map(len, said.splitlines())), 80, said)
         return [' '.join(one.split()) for one in reversed(re.findall(r'(?m)^ *\d+  .+(?:\n {20}.+)*', said))]
 
@@ -207,10 +207,21 @@ class TestHeTakesItBack(Undo):
         self.fha(SEX)
         self.assertIn('There is no change 7.', self.fha('undo 7 --yes', gives=1))
         self.assertIn('has not been taken back', self.fha('undo --redo 1 --yes', gives=2))
-        self.assertIn('--list stands alone', self.fha('undo --list 1', gives=2))
+        self.assertIn('--list stands alone', self.fha('undo 1 --list', gives=2))
+        self.assertIn('--list must be 1 or more', self.fha('undo --list 0', gives=2))
         self.fha('undo --yes', gives=0)
         self.assertRegex(self.fha('undo 1 --yes', gives=2),
                          r'has already been taken back\. To make it again: \S*fha undo --redo 1')
+
+    def test_more_of_them_than_the_list_shows(self):
+        """An assistant makes that many in a few minutes. He can see them all."""
+        for n in range(23):
+            with undo_log.recording(['test', str(n)], archive_root=self.archive, quiet=True):
+                self.write('notes/today.md', str(n))
+        self.assertRegex(self.fha('undo --list', gives=0),
+                         r'(?m)^       and 3 older changes\. To see them: \S*fha undo --list 23$')
+        self.assertEqual([len(self.listed(f'undo --list {n}'.rstrip())) for n in ('', 21, 23, 60)], [20, 21, 23, 23])
+        self.assertNotIn('older change', self.fha('undo --list 23', gives=0))
 
     def test_a_command_that_makes_no_records_is_passed_over(self):
         self.fha(SEX)

@@ -1881,7 +1881,10 @@ def _in_plain_words(line: str) -> str:
     return said
 
 
-def run_list(archive_root: str | Path, limit: int = 20) -> Result:
+_LISTED = 20                                  # how many changes `--list` shows by itself
+
+
+def run_list(archive_root: str | Path, limit: int = _LISTED) -> Result:
     """The last changes, newest first."""
     history = _History(archive_root)
     result = Result()
@@ -2429,7 +2432,8 @@ def _print_list(data: dict) -> None:
         print(textwrap.fill(start + shorten(c['line'], 90) + state, 80, break_long_words=False,
                             break_on_hyphens=False, subsequent_indent=' ' * len(start)))
     if data['older']:
-        print(f'       and {_count(data["older"], "older change")}')
+        print(f'       and {_count(data["older"], "older change")}. '
+              f'To see them: {fha_launcher()} undo --list {len(changes) + data["older"]}')
     print(f'\nTo take one back: {fha_launcher()} undo NUMBER')
 
 
@@ -2445,11 +2449,14 @@ def _cmd_undo(args: argparse.Namespace) -> int:
     if archive_root is None:
         return EXIT_FAILURE
     redo, dry_run = bool(args.redo), bool(getattr(args, 'dry_run', False))
-    if args.list_changes:
+    if args.list_changes is not None:
         if redo or args.number is not None:
             print('ERROR: --list stands alone. Nothing was changed.', file=sys.stderr)
             return EXIT_ERRORS
-        result = run_list(archive_root)
+        if args.list_changes < 1:
+            print('ERROR: --list must be 1 or more, for example --list 60.', file=sys.stderr)
+            return EXIT_ERRORS
+        result = run_list(archive_root, args.list_changes)
         _print_list(result.data)
         return result.exit_code
     try:
@@ -2501,6 +2508,7 @@ command, and what happens to each file, then asks.
 
   fha undo              Take back the last change
   fha undo --list       The last 20 changes, with their numbers
+  fha undo --list 60    The last 60 of them
   fha undo 412          Take back change 412
   fha undo --redo       Make the change again that you last took back
   fha undo --redo 412   Make change 412 again
@@ -2525,8 +2533,8 @@ fha install, fha update-tools and fha capture --ingest."""
 def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('number', metavar='NUMBER', nargs='?', type=int,
                    help='Which change (its number in --list); the last one if left out')
-    p.add_argument('--list', action='store_true', dest='list_changes',
-                   help='Show the last 20 changes, with their numbers')
+    p.add_argument('--list', nargs='?', type=int, const=_LISTED, metavar='N', dest='list_changes',
+                   help=f'Show the last {_LISTED} changes, with their numbers, or the last N')
     p.add_argument('--redo', action='store_true',
                    help='Make the change again that you last took back, or the one with that number')
     p.add_argument('--yes', action='store_true', help='Do it without asking')

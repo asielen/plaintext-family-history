@@ -3340,6 +3340,7 @@ command, and what happens to each file, then asks.
 
   fha undo              Take back the last change
   fha undo --list       The last 20 changes, with their numbers
+  fha undo --list 60    The last 60 of them
   fha undo 412          Take back change 412
   fha undo --redo       Make the change again that you last took back
   fha undo --redo 412   Make change 412 again
@@ -3364,7 +3365,7 @@ fha install, fha update-tools and fha capture --ingest.
 | Argument | What it does |
 |---|---|
 | `[NUMBER]` | Which change (its number in --list); the last one if left out |
-| `--list` | Show the last 20 changes, with their numbers |
+| `--list` `[N]` | Show the last 20 changes, with their numbers, or the last N |
 | `--redo` | Make the change again that you last took back, or the one with that number |
 | `--yes` | Do it without asking |
 | `--dry-run` | Only show what it would do |
