@@ -2550,10 +2550,10 @@ Unbuilt ideas live in `BACKLOG.md`.
 ## 14a. `fha xref`: cross-reference pass
 
 ```
-fha xref [--root PATH]
+fha xref [--around ID [ID ...]] [--root PATH]
 ```
 
-Run by the `review-claims` skill at the end of each review, and by the workbench's review page; never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
+Run by the `review-claims` skill at the end of each review, and by the workbench's review page (the whole list); never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
 
 **Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it.
 
@@ -2574,6 +2574,10 @@ Run by the `review-claims` skill at the end of each review, and by the workbench
 - Ambiguous (no bucket; listed in the Result's `unscoped` list with who is on it and that a `roles:` map would enable comparison; lint W132 uses the same scope): a non-negated marriage/divorce naming 2+ people with no resolvable couple, or a vital claim of either polarity naming 2+ people with no `roles:`.
 - `relationship`: by the tie, read as the family tree reads it (`_lib.relationship_claim_parties`): its nature (none written on a parent and child's tie is biological), this person's part, and who is at the other end. A parent's tie is with the child, so where `roles:` says who is who, records of two children of one couple are not held against each other. Where the tree draws nothing, siblings are tied to each other and to the child the record is about, a grandparent or a stepmother to that child, and people with no part written to everyone on it.
 - Witnesses, informants and other non-subjects are never bucketed. Substantive types (`census`, `residence`) keep plain same-type buckets.
+
+**`--around ID [ID ...]`: the pairs around one record.** After a review the question is what the record just reviewed agrees with or contradicts, and the whole list of a large archive runs to tens of thousands of pairs. `--around` prints exactly the whole list's pairs, in the same words, that have a claim of that source on one side, or that claim, or that stand under that person; several ids give the pairs around any of them. The ambiguous claims (below the pairs) are cut down the same way. Order: every contradiction, then every `may disagree`, then what agrees, each by person as in the whole list, so one person can head a group in more than one part. A merged person or source is followed to the record that stays, with a line saying so. Nothing found is one sentence and exit 0; an id that is no source, claim or person in the index exits 3.
+
+It is one set of rules with fewer rows read (`_claims_near`): the claims of the people asked about, or of everyone named on the claims asked about, and everyone those claims name. The database work therefore does not grow with the number of people, sources or claims. Three things are still read whole: `claim_links` (it has no lookup by `claim_id`), `source_copies`, and, when a written place has to be compared, the registry's other names and histories. A merged source's id is looked up in `aliases`, which has no lookup either. The freshness check looks at every record file's date, as for any command. A whole list of `_LONG_LIST_PAIRS` pairs or more ends with a line naming `--around`.
 
 **Detector exit rule.** `fha xref`, `fha cooccur` and `fha places candidates` exit 0 whether they find zero or fifty candidates: a candidate is a lead, not a defect. Gate "unreviewed work" checks on `fha report` or `fha lint`, never on a detector's exit code.
 
@@ -2896,7 +2900,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha id mint P\|S\|C\|L\|H` | `process`, skills, converters. Direct use = hand-authoring with zero tooling: its reason to exist. Ids are written lowercase (`p-`, `s-`, `c-`, `l-`, `h-`); matching is case-insensitive. |
 | `fha stubs` | `lint --mint-stubs`, the process pipeline, converters. |
 | `fha index [--source s-x]` | review sessions (incremental), the report, anything needing queries. |
-| `fha xref` | review-session end; the workbench's review page. |
+| `fha xref` | review-session end (`--around` the record reviewed); the workbench's review page (the whole list). |
 | `fha cooccur` | the report's connections section (people pairs + org/place recurrence). |
 | `fha photoindex` (scan) | The report's first step; incremental, silent. |
 | `fha photoindex triage` | The report's triage section. |
