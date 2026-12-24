@@ -55,6 +55,7 @@
  "test_gitignore.py": 0.1,
  "test_graduation.py": 0.3,
  "test_heavy_run_lock.py": 9.1,
+ "test_held_files_index.py": 4.0,
  "test_id.py": 0.0,
  "test_id_case_insensitive.py": 0.7,
  "test_import_recordings.py": 1.9,
