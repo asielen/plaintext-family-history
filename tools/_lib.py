@@ -21779,12 +21779,17 @@ def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
     found: list[tuple[Path, str, list[str]]] = []
     for rel, entry in _scan_entries(os.fspath(base),
                                     lambda name: name.lower().endswith('.md')):
+        # The kept answer first: "none", which nearly every file has, ends it.
+        # Only a source record's answer is ever kept, so its name was looked
+        # at then.
+        st = _entry_stat(entry)
+        hit, ids = cache.get(rel, st)
+        if hit and ids == []:
+            continue
         path = Path(entry.path)
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_type') != 'S' or is_template_file(path):
             continue
-        st = _entry_stat(entry)
-        hit, ids = cache.get(rel, st)
         if not (hit and isinstance(ids, list)
                 and all(isinstance(i, str) for i in ids)):
             opened_before = _opens(path)
