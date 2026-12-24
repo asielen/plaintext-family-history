@@ -119,8 +119,10 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
-  fha index --catch-up       --changed, or a full rebuild when a quick update
-                             left something waiting for one (the nightly task)
+  fha index --catch-up       --changed, and a look through the document folders
+                             for changed transcripts and files; or a full
+                             rebuild when a quick update left something waiting
+                             for one (the nightly task)
   fha index --schedule-help  Show how to have --catch-up run by itself every
                              night, with this archive's folder filled in
 
@@ -141,7 +143,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `[id ...]` | Update just these records (person, source, claim or event ids) and the records that name them |
 | `--root` `PATH` | Archive root |
 | `--changed` | Update every record file added, edited or deleted since the last update |
-| `--catch-up` | Like --changed, but rebuild everything when an earlier quick update left something waiting for a full rebuild (for the nightly task) |
+| `--catch-up` | Like --changed, and look through the document folders for changed transcripts and files too; rebuild everything when an earlier quick update left something waiting for a full rebuild (for the nightly task) |
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
@@ -1067,7 +1069,8 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
-  fha report --live             Check every record now, however long it takes
+  fha report --live             Check every record and look through the document
+                                folders now, however long it takes
   fha report --section questions-to-ask
                                 Before a call or visit: your open questions,
                                 by who to ask (their ask: line), high first
@@ -1083,7 +1086,7 @@ on?".
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Ignore the snapshot baseline (everything looks new) |
 | `--section` `NAME` | Print only this section (still refreshes and records the full snapshot) |
-| `--live` | Check every record now instead of showing what the last whole check found |
+| `--live` | Check every record, and look through the document folders, now instead of showing what the last whole check found |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha packet`

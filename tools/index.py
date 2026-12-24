@@ -7,6 +7,8 @@ index.py - fha index: build the SQLite query surface.
                              that name them (update_index)
   fha index --changed        Targeted update of every file changed since the
                              index last read it (the path manifest)
+  fha index --catch-up       The nightly job: --changed, and a look through the
+                             document folders so `fha report` need not (_catch_up)
   fha index --source S-xxxx  Upsert one source (incremental, sub-second)
   fha index --schedule-help  Print the nightly Task Scheduler / cron setup
 
@@ -48,6 +50,7 @@ the index as it was.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -81,6 +84,8 @@ from _lib import (
     INDEX_PENDING_TARGET,
     index_pending_count,
     index_pending_note,
+    index_rounds,
+    note_index_rounds,
     index_merge_survivors,
     join_claim_roles,
     configure_utf8_stdout,
@@ -3659,7 +3664,7 @@ def _unreadable_folders_warning(folders, archive_root: Path) -> str:
     )
 
 
-def refresh_index(archive_root: Path, fha_config: dict) -> Result:
+def refresh_index(archive_root: Path, fha_config: dict, *, look: bool = False) -> Result:
     """Bring the index up to date for `fha report`, ending where a full
     rebuild would (the same rows, the same warnings), re-reading only what
     changed.
@@ -3681,6 +3686,12 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     or deleted since the index last read them; what it cannot settle waits
     in the pending-rebuild log, as everywhere else.
 
+    Looking for changed documents lists one folder per source, half an hour
+    on a big archive's hard disk. So the document folders are left alone while
+    the nightly job (`_catch_up`) has looked through them in the last two days
+    (`_documents_seen`), unless `look` asks for it. `data['documents_seen']`
+    is then when that was, and None when they were looked through here.
+
     A full rebuild runs only when the index cannot be trusted at all: the
     `update_index` cases, no stored record of these other files or of which
     files warn, or the working-copy marker came or went (every attached
@@ -3691,11 +3702,12 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     warn_files = _index_warn_files(db_path)
     if stored is None or warn_files is None:
         return build_index(archive_root, fha_config)
-    outside, unreadable = _outside_md_snapshot(archive_root)
+    seen = None if look else _documents_seen(archive_root)
+    outside, unreadable = _outside_now(archive_root, fha_config, stored, look=seen is None)
     # The `roots:` stamp a rebuild keeps (seeded, or moved on when no filed
     # asset is orphaned); a change that orphans files warns, every time.
     orphaned = roots_change_orphans(archive_root, fha_config, record=True)
-    plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside)
+    plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside, look=seen is None)
     if plan is None:
         return build_index(archive_root, fha_config)
     paths, citation_paths, texts = plan
@@ -3707,6 +3719,7 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
                           citation_paths=citation_paths, text_stats=reread_texts)
     if result.data.get('mode') == 'full':
         return result
+    result.data['documents_seen'] = seen
     if result.exit_code != EXIT_FAILURE:
         # Every time and size here was taken before its file was read, so a
         # change saved meanwhile shows next time.
@@ -3752,7 +3765,46 @@ def _refresh_inputs_path(archive_root: Path) -> Path:
     return Path(archive_root) / '.cache' / _REFRESH_INPUTS_NAME
 
 
-def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list[Path]]:
+# How long the report trusts the nightly look through the document folders.
+# Two days, so that one night with the computer off changes nothing.
+_DOCUMENTS_SEEN_SECONDS = 2 * 86400
+
+
+def _documents_seen(archive_root: Path) -> float | None:
+    """When the nightly job last looked through the document folders, or None
+    when that is two days ago or more, never, or in the future (a clock that
+    was set back): then `fha report` has to look itself."""
+    seen = index_rounds(archive_root).get('documents')
+    if seen is None or not 0 <= time.time() - seen < _DOCUMENTS_SEEN_SECONDS:
+        return None
+    return seen
+
+
+def _documents_folder(archive_root: Path, fha_config: dict) -> str:
+    """The documents folder as 'documents/' when it is inside the archive, else ''."""
+    try:
+        rel = os.path.relpath(resolve_path('documents', fha_config, archive_root), archive_root)
+    except ValueError:
+        return ''     # on another drive
+    rel = _posix(rel)
+    return '' if rel.split('/')[0] in ('.', '..') else rel + '/'
+
+
+def _outside_now(archive_root: Path, fha_config: dict, stored: dict, *,
+                 look: bool) -> tuple[dict[str, list[int]], list[Path]]:
+    """`_outside_md_snapshot`; without `look`, the `.md` files in the documents
+    folder are given as they were last seen, and none of its folders is listed."""
+    documents = '' if look else _documents_folder(archive_root, fha_config)
+    outside, unreadable = _outside_md_snapshot(archive_root, documents)
+    if documents:
+        inside = os.path.normcase(documents)
+        outside.update((rel, then) for rel, then in stored['md'].items()
+                       if os.path.normcase(rel).startswith(inside))
+    return outside, unreadable
+
+
+def _outside_md_snapshot(archive_root: Path,
+                         leave_out: str = '') -> tuple[dict[str, list[int]], list[Path]]:
     """The `.md` files the citation scan reads (`_index_citations`) that the
     record manifest does not watch, as {archive-relative path: [mtime_ns,
     size]}, and the folders that would not open anywhere in that walk.
@@ -3760,13 +3812,15 @@ def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list
     The walk is `_index_citations`' own (`_scan_md_entries` follows
     `walk_files`), so a folder the rebuild would warn about is found here
     too, wherever it is. A record file the manifest watches is left out:
-    `update_index(changed=True)` already reads it when it changes."""
+    `update_index(changed=True)` already reads it when it changes. The folder
+    `leave_out` ('documents/') is not entered."""
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
     out: dict[str, list[int]] = {}
     kinds = FileScanCache(archive_root, FILE_KINDS_CACHE)
     for rel, entry in _scan_md_entries(archive_root,
-                                       on_error=unreadable_dir_recorder(unreadable)):
+                                       on_error=unreadable_dir_recorder(unreadable),
+                                       leave_out=leave_out):
         folders = rel.split('/')[:-1] if rel else []
         if '.cache' in folders or (folders and folders[0] == 'out'):
             continue   # the citation scan skips these
@@ -3930,12 +3984,14 @@ def _read_refresh_inputs(archive_root: Path) -> dict | None:
 
 
 def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: dict,
-                  outside: dict[str, list[int]],
+                  outside: dict[str, list[int]], *, look: bool = True,
                   ) -> tuple[list[str], set[str], dict] | None:
     """What `update_index` must read besides the changed records, so the
     index ends as a rebuild would: (record paths to re-read, other `.md`
     files whose links to re-read, each transcript's time and size now,
-    taken before anything is read). None when only a rebuild will do."""
+    taken before anything is read). None when only a rebuild will do. Without
+    `look` no attached file is looked for, and the transcripts keep the time
+    and size they were last seen with."""
     if stored.get('working_copy') != is_working_copy(archive_root):
         return None
     paths: set[str] = set()
@@ -3947,6 +4003,8 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
             # rebuild (its search text and person_files row); the rest are
             # read for their links only.
             (paths if rel.startswith('people/') else citation_paths).add(rel)
+    if not look:
+        return sorted(paths), citation_paths, dict(stored['texts'])
     try:
         conn = sqlite3.connect(str(db_path))
     except sqlite3.Error:
@@ -3977,6 +4035,57 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
         if sid in source_paths:
             paths.add(_posix(source_paths[sid]))
     return sorted(paths), citation_paths, texts_now
+
+
+def _catch_up(archive_root: Path, fha_config: dict, *, dry_run: bool = False) -> Result:
+    """The nightly job's quick update: the records that changed, and a look
+    through every document folder for transcripts and attached files that
+    changed, came or went, so that `fha report` need not look
+    (`refresh_index`). When it looked is noted last, once all it found is in
+    the index: a run that was stopped half way leaves no note, and the report
+    looks itself. The time noted is from before the look began."""
+    began = time.time()
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    stored = _read_refresh_inputs(archive_root)
+    unreadable: list[Path] = []
+    plan = None
+    if stored is not None and db_path.is_file():
+        with scan_caches_read_only() if dry_run else contextlib.nullcontext():
+            outside, unreadable = _outside_now(archive_root, fha_config, stored, look=True)
+        plan = _refresh_plan(archive_root, fha_config, db_path, stored, outside)
+    if plan is None:
+        # No index, or no note of what it read besides the records: this
+        # update rebuilds the index or leaves that to the next report.
+        result = update_index(archive_root, fha_config, changed=True, dry_run=dry_run)
+    else:
+        paths, citation_paths, texts = plan
+        reread_texts: dict = {}
+        result = update_index(
+            archive_root, fha_config, changed=True, dry_run=dry_run,
+            paths={rel: 'it, or a file attached to it, changed since the last look'
+                   for rel in paths},
+            citation_paths=citation_paths, text_stats=reread_texts)
+    if dry_run or result.exit_code == EXIT_FAILURE:
+        return result
+    if result.data.get('mode') != 'full':
+        if plan is None:
+            return result
+        texts.update(reread_texts)
+        _write_refresh_inputs(archive_root, outside, texts)
+        result.data['looked'] = True
+    _note_documents_seen(archive_root, fha_config, began,
+                         unreadable or result.data.get('unreadable_dirs'))
+    return result
+
+
+def _note_documents_seen(archive_root: Path, fha_config: dict, began: float,
+                         unreadable) -> None:
+    """Note that the document folders were looked through. Not when a folder
+    would not open, or when a drive that `roots:` names is not there: its
+    files read as gone, and the next report has to look again."""
+    if not unreadable and all(os.path.isdir(resolve_path(alias, fha_config, archive_root))
+                              for alias in {'documents', *get_roots(fha_config)}):
+        note_index_rounds(archive_root, documents=began)
 
 
 # Top-level record folders a targeted update re-reads, and what each holds.
@@ -5237,7 +5346,8 @@ def _update_index(
     """Bring the index up to date for some records instead of rebuilding it.
 
     `ids` are person, source, claim (its source) or event ids; `paths` are
-    record files a command just wrote (absolute or archive-relative);
+    record files a command just wrote (absolute or archive-relative), or a
+    mapping of such files to why each is read;
     `changed` adds every record file added, edited or deleted since the
     index last read it (the path manifest, so hand edits count too). The
     records that refer to a changed name, alias, id or merge are re-read as
@@ -5352,7 +5462,8 @@ def _update_index(
         except ValueError:
             continue   # outside the archive: no rebuild reads it either
         if _targeted_kind(rel)[0] is not None:
-            work.setdefault(rel, 'written by this command')
+            work.setdefault(rel, paths[raw] if isinstance(paths, dict)
+                            else 'written by this command')
     if not work and not citation_paths and not unreadable_records:
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
@@ -5517,8 +5628,10 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
-  fha index --catch-up       --changed, or a full rebuild when a quick update
-                             left something waiting for one (the nightly task)
+  fha index --catch-up       --changed, and a look through the document folders
+                             for changed transcripts and files; or a full
+                             rebuild when a quick update left something waiting
+                             for one (the nightly task)
   fha index --schedule-help  Show how to have --catch-up run by itself every
                              night, with this archive's folder filled in
 
@@ -5554,8 +5667,9 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
                    help='Update every record file added, edited or deleted since '
                         'the last update')
     p.add_argument('--catch-up', action='store_true',
-                   help='Like --changed, but rebuild everything when an earlier quick '
-                        'update left something waiting for a full rebuild (for the '
+                   help='Like --changed, and look through the document folders for changed '
+                        'transcripts and files too; rebuild everything when an earlier '
+                        'quick update left something waiting for a full rebuild (for the '
                         'nightly task)')
     p.add_argument('--dry-run', action='store_true',
                    help='With ids or --changed: list what would be re-read and why, '
@@ -5689,8 +5803,11 @@ def _run_index(args: argparse.Namespace) -> int:
                         f'wait{"s" if waiting == 1 else ""} for one')
                 print(f'Would rebuild the whole index, because {what}. Nothing was changed.')
                 return EXIT_CLEAN
+            began = time.time()
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
+            _note_documents_seen(archive_root, fha_config, began,
+                                 result.data['unreadable_dirs'])
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
@@ -5794,9 +5911,12 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     dry_run = getattr(args, 'dry_run', False)
     verbose = getattr(args, 'verbose', False)
     ids = list(args.ids or ()) + ([args.source] if getattr(args, 'source', None) else [])
-    result = update_index(archive_root, fha_config, ids=ids,
-                          changed=bool(getattr(args, 'changed', False)),
-                          dry_run=dry_run)
+    if getattr(args, 'catch_up', False) and not ids:
+        result = _catch_up(archive_root, fha_config, dry_run=dry_run)
+    else:
+        result = update_index(archive_root, fha_config, ids=ids,
+                              changed=bool(getattr(args, 'changed', False)),
+                              dry_run=dry_run)
     data = result.data
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
@@ -5812,6 +5932,13 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         print(f'Rebuilt the whole index, because {reason}.')
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
         return result.exit_code
+    if data.get('nothing') and data.get('looked'):
+        print('Nothing has changed since the last update, in the records or in the '
+              'document folders.')
+        note = index_pending_note(archive_root)
+        if note:
+            print(note)
+        return result.exit_code
     if data.get('nothing'):
         print('No record file has changed since the last update. Files outside the '
               'record folders are not watched: after correcting a transcript or adding '
@@ -5823,10 +5950,13 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         return result.exit_code
     reread = data['reread']
     links = data['links_rechecked']
+    other = data['links_reread']    # files outside the record folders, by the nightly look
     if dry_run:
         print('Would re-read:')
         for rel, why in reread.items():
             print(f'  {rel}: {why}')
+        for rel in other:
+            print(f'  {rel}: added, edited or deleted since the last look')
         if links:
             print('Would re-check the links in:')
             for rel in links:
@@ -5841,8 +5971,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
               'Nothing was changed.')
         return result.exit_code
     deferred = data.get('deferred') or {}
-    named = sum(1 for why in reread.values() if not why.startswith('it mentions'))
-    ripple = len(reread) - named
+    named = sum(1 for why in reread.values() if not why.startswith('it mentions')) + len(other)
+    ripple = len(reread) + len(other) - named
     line = f'Index updated: re-read {named} file(s)'
     if ripple:
         line += f' and {ripple} that mention a name or id that changed'
@@ -5852,6 +5982,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     if verbose:
         for rel, why in reread.items():
             print(f'  {rel}: {why}')
+        for rel in other:
+            print(f'  {rel}: added, edited or deleted since the last look')
         for rel in links:
             print(f'  {rel}: links re-checked')
     if deferred:

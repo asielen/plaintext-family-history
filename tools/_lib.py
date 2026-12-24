@@ -781,6 +781,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    pending_rebuild_path / _read / _add / _clear / _logs - the per-target log
 #                                 of record IDs and paths a quick update left
 #                                 for the next full build (last section)
+#    index_rounds / note_index_rounds - when the rounds of the whole archive were last done
 #    INDEX_PENDING_TARGET / index_pending_count / index_pending_note /
 #    print_index_pending_note  - the index's log, and the one-line note a
 #                                 reader prints while it holds entries (#699)
@@ -27970,7 +27971,7 @@ def _is_generated_companion_parts(rel_parts, path, is_generated=is_generated_fil
 _GENERATED_COMPANION_MARKERS = tuple(f'_{kind}_' for kind in sorted(GENERATED_COMPANION_KINDS))
 
 
-def _scan_md_entries(root, on_error=None):
+def _scan_md_entries(root, on_error=None, leave_out: str = ''):
     """Yield (folder path under `root`, DirEntry) for each `.md` file under `root`.
 
     The same files `walk_files(root, suffix='.md', on_error=...)` yields, in
@@ -27981,8 +27982,10 @@ def _scan_md_entries(root, on_error=None):
     `Path`, so a freshness check reads each file's time from the folder
     listing (free on Windows) and its archive-relative name from the folders
     it walked through, with no `Path` arithmetic per file. The folder path is
-    POSIX-style, '' for `root` itself and 'a/b/' below it.
+    POSIX-style, '' for `root` itself and 'a/b/' below it. `leave_out` names
+    one folder that way ('documents/') that is not entered.
     """
+    leave_out = os.path.normcase(leave_out)
     root = os.fspath(root)
     if not os.path.isdir(root):
         return
@@ -28013,8 +28016,9 @@ def _scan_md_entries(root, on_error=None):
                 is_link = entry.is_symlink()
             except OSError:
                 is_link = False
-            if not is_link:
-                stack.append((entry.path, f'{rel}{entry.name}/'))
+            folder = f'{rel}{entry.name}/'
+            if not is_link and not (leave_out and os.path.normcase(folder) == leave_out):
+                stack.append((entry.path, folder))
 
 
 def _md_file_mtimes(dirs, keep=None) -> tuple[list[tuple[Path, float]], list[Path]]:
@@ -43603,6 +43607,35 @@ def index_pending_note(archive_root: str | Path) -> str | None:
     what = f'{count} record{"s" if count != 1 else ""} or file{"s" if count != 1 else ""}'
     return (f'{what} still wait{"s" if count == 1 else ""} for a full index rebuild, '
             'so answers about them may be out of date: run `fha index` when convenient.')
+
+
+# When the work that goes round the whole archive was last done
+# (`.cache/index_rounds.json`), as one flat mapping. Every value is about the
+# index beside it; a missing one means "never", so a lost file only costs work
+# done again.
+#   documents - when the nightly job last looked through all document folders
+_INDEX_ROUNDS_FILE = 'index_rounds.json'
+
+
+def index_rounds(archive_root: str | Path) -> dict:
+    """The notes of the last rounds; {} when there are none to read."""
+    try:
+        notes = json.loads(read_text_waiting(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(notes, dict):
+        return {}
+    return {key: value for key, value in notes.items() if type(value) in (int, float)}
+
+
+def note_index_rounds(archive_root: str | Path, **notes: float) -> None:
+    """Change these notes and keep the others. A note that cannot be written is
+    let go: the round it is about is then done again."""
+    try:
+        write_text_exact_atomic(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE,
+                                json.dumps(index_rounds(archive_root) | notes, sort_keys=True))
+    except OSError:
+        pass
 
 
 def print_index_pending_note(archive_root: str | Path) -> None:

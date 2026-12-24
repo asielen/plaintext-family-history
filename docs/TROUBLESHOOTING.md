@@ -53,7 +53,7 @@ That runs it every night at 2:30 a.m. If it never seems to run, use the line `fh
 
 **How to turn it off.** On Windows, right-click the task in the **Task Scheduler Library** and choose **Disable** (or **Delete**). On a Mac or Linux, run `crontab -e` and delete the line.
 
-The nightly run watches record files only. After correcting a transcript or adding a document file, `fha index s-<id>` for its source still does that one.
+**What else it does.** It looks through your document folders for transcripts you corrected and attached files that were added, changed or deleted. On a big archive that takes a while, so while the nightly run has done it in the last two days, `fha report` does not do it again and says when it was done. If you corrected a transcript today and want it in search now, run `fha index s-<id>` for its source, or `fha report --live`, which looks through everything.
 
 ---
 
