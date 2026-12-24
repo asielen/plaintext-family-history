@@ -44,7 +44,7 @@ CODE MAP
   _plan / _Plan               - what putting a change back would do
   _refuse_...                 - the reasons not to do it, in words
   _carry                      - one whole undo or --redo, with a log of its own
-  _put_right / _settle_cut_off - one that stopped part way, or was killed
+  _put_right / _put_right_cut_off - one that stopped part way, or was killed
   cut_off_now                 - what was cut off and is not settled, for others
   plan_undo / run_undo / run_list - the engine -> Result
   _cmd_undo / register        - the interface
@@ -916,7 +916,7 @@ class _Recorder(_Change):
         self._unused: set[str] = set()        # those of sources that no file has in its name yet
         self.part: dict | None = None         # when this keeps one part of a command: which
         self._at: dict | None = None          # the part the command is at: `name`, `of`, `files`
-        self._failed = False                  # that one could not be put back
+        self._part_failed = False             # that one could not be put back
         self._done = 0                        # how many of its parts have changed something
         self._filed: set[tuple] = set()       # the size and date of each file those were made of
         self._mark: dict = {}                 # the line of the log that said so last
@@ -1011,7 +1011,7 @@ class _Recorder(_Change):
                 return
             self.places = _Places(root)
         if event == 'outside':
-            self._on_outside(*args, me) if args else self._settle(me)
+            self._on_outside(*args, me) if args else self._judge_last_write(me)
             return
         method, paths, handles = _WATCHED[event]
         if any(len(args) > i and args[i] not in (-1, None) for i in handles):
@@ -1035,7 +1035,7 @@ class _Recorder(_Change):
         self._made.add(self.places.full(path))
         step = self.waiting.get(me)
         if step is None or step.kind != 'outside':     # (starting exiftool opens a file or two)
-            self._settle(me)                  # what this thread did before that is over
+            self._judge_last_write(me)        # what this thread did before that is over
         return None
 
     def _pair(self, path: str) -> tuple[str, str]:
@@ -1054,7 +1054,7 @@ class _Recorder(_Change):
             waiting.opens = False             # the copy just announced, opening its file
             return
         item = self._item(*name)
-        self._settle(me, item)
+        self._judge_last_write(me, item)
         there = _look(item.path)
         if there == ('folder',):
             return                            # tempfile asking whether it may write here
@@ -1085,7 +1085,7 @@ class _Recorder(_Change):
             return
         a_name, b_name = self._pair(source), self._pair(path)
         a, b = self._item(*a_name), self._item(*b_name)
-        self._settle(me, a, b)
+        self._judge_last_write(me, a, b)
         pairs = [(a, b)]
         if _look(a.path) == ('folder',) and a is not b:
             for rel in _all_under(a.path):
@@ -1121,7 +1121,7 @@ class _Recorder(_Change):
                 return
             name = self._pair(path)
         item = self._item(*name)
-        self._settle(me, item)
+        self._judge_last_write(me, item)
         there = _look(item.path)
         if there == _NONE:
             return
@@ -1137,7 +1137,7 @@ class _Recorder(_Change):
         if name is None:
             return
         items = [self._item(*name)]
-        self._settle(me, *items)
+        self._judge_last_write(me, *items)
         items += [self._item(name[0], f'{name[1]}/{rel}') for rel in _all_under(items[0].path)]
         for item in items:
             self._keep(item, _look(item.path))
@@ -1148,7 +1148,7 @@ class _Recorder(_Change):
         name = self.places.name_of(path)
         if not isinstance(name, tuple) or not self.covered:
             return                            # a folder alone is not a file made for him
-        self._settle(me)
+        self._judge_last_write(me)
         if _look(self.places.path_of(*name)) != _NONE:
             return                            # "make it if it is not there", and it is
         self._begin(_Step('mkdir', [(self._item(*name), None)]), me)
@@ -1157,7 +1157,7 @@ class _Recorder(_Change):
         name = self.places.name_of(path)
         if isinstance(name, tuple) and self.covered:
             item = self._item(*name)
-            self._settle(me, item)
+            self._judge_last_write(me, item)
             self._begin(_Step(kind, [(item, None)]), me)
 
     def _on_times(self, path: str, me: int) -> None:
@@ -1168,7 +1168,7 @@ class _Recorder(_Change):
         name = self._covers(path, me)
         if name is not None:
             item = self._item(*name)
-            self._settle(me, item)
+            self._judge_last_write(me, item)
             self._begin(_Step('link', [(item, None)]), me)
 
     def _on_outside(self, path: str, me: int) -> None:
@@ -1176,7 +1176,7 @@ class _Recorder(_Change):
         if name is None:
             return
         item, beside = self._item(*name), self._item(name[0], name[1] + _BESIDE)
-        self._settle(me, item, beside)
+        self._judge_last_write(me, item, beside)
         there = _look(item.path)
         self._keep(item, there, outside=True)
         sha, owner = None, self.original(item)
@@ -1208,8 +1208,8 @@ class _Recorder(_Change):
         `fha undo` can put back by itself."""
         kept = self._inner or self
         with self._ours(), contextlib.suppress(Exception):
-            self._failed = kept.log is not None and not kept.stub and self._after_the_mark()[1]
-        return self._failed
+            self._part_failed = kept.log is not None and not kept.stub and self._after_the_mark()[1]
+        return self._part_failed
 
     def _go_on(self, part: dict | None) -> None:
         """A part begins, or one has ended. Whatever was done before this
@@ -1221,7 +1221,7 @@ class _Recorder(_Change):
         at, with a `.part` beside it, which goes when that part is finished. So
         a command that was killed leaves two changes: the unfinished part, to be
         taken back first, and the log of the whole, read up to its last mark."""
-        if part is None and self._failed:
+        if part is None and self._part_failed:
             return
         with self._ours():
             try:
@@ -1317,7 +1317,7 @@ class _Recorder(_Change):
             self._like, self._remade = spare, remade
             if original is not None:
                 ready = self._item(*self.places.name_of(spare))
-                self._settle(me, ready)
+                self._judge_last_write(me, ready)
                 self._writing.discard(ready.n)
                 ready.now, ready.holds = _look(ready.path), original.n
                 self._ready = original.n
@@ -1565,7 +1565,7 @@ class _Recorder(_Change):
             item.sha = sha
             self._note({'left': item.n, 'sha': sha})
 
-    def _settle(self, me: int, *next_ones: _Item) -> None:
+    def _judge_last_write(self, me: int, *next_ones: _Item) -> None:
         """Judge the last write this thread announced, now that it is over, and
         look again at files that were still being written. `next_ones` are what
         this thread is about to change: another thread's write to one of those
@@ -1724,7 +1724,7 @@ class _Recorder(_Change):
         of them."""
         with self._ours():
             for thread in list(self.waiting):
-                self._settle(thread)
+                self._judge_last_write(thread)
             items = self.items if items is None else items
             for item in items:
                 if item.was == _NONE and item.now == _NONE and item.n not in self._in_place:
@@ -1795,12 +1795,12 @@ class _Recorder(_Change):
                                f'{fha_launcher()} undo {self.log.number}')
         if not cut or up_to:
             self.log.ended()
-        self._settle_filings()
+        self._forget_cut_filings()
         if self.undo_of is None:
             with contextlib.suppress(OSError, ValueError):     # the next command tries again
                 _tidy(self.log.path.parent, self.log.number)
 
-    def _settle_filings(self) -> None:
+    def _forget_cut_filings(self) -> None:
         """Of a filing that was cut short before, this one may have filed a
         file, from wherever that was by now. Then he has dealt with it, and
         nobody speaks of it any more (`cut_off_now`)."""
@@ -1842,9 +1842,9 @@ def _all_under(folder: str) -> list[str]:
     top = _long(folder)
     out = []
 
-    def failed(e: OSError) -> None:
+    def stop(e: OSError) -> None:
         raise e
-    for here, dirs, files in os.walk(top, onerror=failed):
+    for here, dirs, files in os.walk(top, onerror=stop):
         inside = '' if here == top else os.path.relpath(here, top).replace(os.sep, '/') + '/'
         out += [inside + name for name in dirs + files]
     return out
@@ -2078,7 +2078,7 @@ class _Kept(_Change):
         self._begun: dict[int, float] = {}    # when the command began to write each of its items
         self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
-        self._failed: _Step | None = None     # or had just stopped, and left its own file there
+        self._exiftool_failed: _Step | None = None    # or had just stopped, and left its own file there
         self.damaged: list[_Item] = []        # and these it left half written (`torn_photos`)
         self._read(up_to)
 
@@ -2159,8 +2159,8 @@ class _Kept(_Change):
         elif 'left' in entry:
             item = self.items[entry['left'] - 1]
             item.sha = entry['sha']
-            if self._failed and item is self._failed.pairs[0][0]:
-                self._failed = None
+            if self._exiftool_failed and item is self._exiftool_failed.pairs[0][0]:
+                self._exiftool_failed = None
         elif 'lost' in entry:
             self.items[entry['lost'] - 1].lost = entry['why']
         elif 'shared' in entry:
@@ -2195,7 +2195,7 @@ class _Kept(_Change):
                     if step and _still_open(step, now):
                         self._open.add(n)
             if step and step.kind == 'outside' and any(b.now != _NONE for b, _none in step.pairs[1:]):
-                self._failed = step           # until the log says what that left in the photo
+                self._exiftool_failed = step  # until the log says what that left in the photo
         elif 'mark' in entry:
             self.mark, self._first = entry, None
             self._open = set()                # how each of them was left has just been said
@@ -2233,8 +2233,8 @@ class _Kept(_Change):
         for item in self.items:               # a file that an undo made, whatever date it has given it since
             if _SPARE_RE.search(item.rel) and not (item.holds or item.edits):
                 noted[item.n] = ((), None, None), 0, None
-        if self._failed:
-            self._at_photos.append(self._failed)
+        if self._exiftool_failed:
+            self._at_photos.append(self._exiftool_failed)
         for step in self.waiting.values():
             if step.kind == 'outside':
                 self._at_photos.append(step)            # `torn_photos` looks at those
@@ -2466,7 +2466,7 @@ class _History:
             return entry.get('end', time.time())
         return self._written(entry['n'])
 
-    def settle_newer(self, n: int) -> None:
+    def note_cut_short_since(self, n: int) -> None:
         """Write down how a command that was cut off later than change `n` left
         its files. Only the disk says so, and to undo `n` may change that. (It
         does not say so while a still newer change to them stands.)"""
@@ -3118,7 +3118,7 @@ class _Damaged(_Refused):
         super().__init__(f'{self.why}, so it cannot be used. Nothing was changed.')
 
 
-class _Failed(Exception):
+class _StoppedPartWay(Exception):
     """An undo that stopped part way, and what became of the files."""
 
 
@@ -3780,7 +3780,7 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     except (_Refused, OSError) as e:          # (an error here is from before the first change)
         return result_fail(result, 'refused', str(_unread(e) if isinstance(e, OSError) else e),
                            exit_code=EXIT_ERRORS)
-    except _Failed as e:
+    except _StoppedPartWay as e:
         return result_fail(result, 'failed', str(e), exit_code=EXIT_FAILURE)
     except KeyboardInterrupt:                 # before the first file was touched
         return result_fail(result, 'failed', 'Stopped (Ctrl+C). Nothing was changed.')
@@ -3840,7 +3840,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
     Both keep a log of their own while they work, the same way a command does:
     `.undo` and `.redo`. It says exactly how far they came, so one that stops
     part way is put back from it, at once or, if it was killed, the next time."""
-    settled, stayed_then = _settle_cut_off(history, n)
+    settled, stayed_then = _put_right_cut_off(history, n)
     if history.undone(n) != redo:
         return stayed_then                    # that was all there was left to do
     try:
@@ -3856,7 +3856,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
             _refuse_named_since(history, log)
             if log.unended:
                 log.finish(cut=True)
-        history.settle_newer(n)
+        history.note_cut_short_since(n)
     except (_Refused, OSError) as e:
         why = str(_unread(e) if isinstance(e, OSError) else e)
         if settled:
@@ -3879,7 +3879,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
                         _delete(Path(log.aside(item)))
     except BaseException as e:
         if not recorder.ended:
-            raise _Failed('\n'.join([_put_right(recorder, e), *stayed_then])) from e
+            raise _StoppedPartWay('\n'.join([_put_right(recorder, e), *stayed_then])) from e
     return stayed + more                      # (the others were wanted again, and are in use)
 
 
@@ -3921,7 +3921,7 @@ def _put_back(recorder: _Recorder) -> list[str]:
     return stayed
 
 
-def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
+def _put_right_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
     """Put right an undo of change `n`, or a --redo of it, that was killed part
     way: back to how it was before that, or on to the end where only files too
     big to keep twice were left. Returns what was done, if there was one, and
@@ -3945,7 +3945,7 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
                 finally:
                     recorder.close()
         except (_Changed, OSError, KeyboardInterrupt) as e:
-            raise _Failed(f'An undo of this change was cut off part way, and that could not be put '
+            raise _StoppedPartWay(f'An undo of this change was cut off part way, and that could not be put '
                           f'right just now. {_why(e)} Run this again to finish: '
                           f'{fha_launcher()} undo {n}') from e
     if history.path(n, '.redo').exists():
