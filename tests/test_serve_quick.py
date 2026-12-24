@@ -595,6 +595,20 @@ class PagesDrawnTests(_QuickCase):
         self.assertEqual(every_large, 10 * 20)
         self.assertEqual(large, small)
 
+    def test_a_place_of_another_kind_changes_how_long_people_lived_elsewhere(self):
+        # Thomas is on Farm 0 in 1850 and 1880 and on Farm 1 in between.
+        self.edit('sources/census/census_s-0000000011.md', lambda t: t.replace(
+            f'persons: [{self.pid(1, 1)}]', f'persons: [{self.pid(1, 1)}, {self.pid(0, 0)}]'))
+        self.edit('places/places.yaml', lambda t: re.sub(
+            r'(name: Farm 0\n)', r'\1  within: l-9000000000\n', t) + (
+            '- id: l-9000000000\n  name: Town\n  kind: town\n'
+            '  hierarchy: Town, Breton County, Kansas, USA\n'))
+        self.changed('he moved')
+        for kind in ('address', 'town', 'cemetery', 'farm'):
+            self.edit('places/places.yaml', lambda t, k=kind: re.sub(
+                r'(name: Farm 1\n  kind: ).*', lambda m: m[1] + k, t))
+            self.changed(kind)
+
     def test_the_first_place_on_the_map_builds_every_page(self):
         # The map comes with it, and every page may link one: found out only
         # once the pages are drawn, so they are all drawn in a second pass.

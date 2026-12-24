@@ -683,6 +683,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # its date too, so the person counts as changed.
     people |= changed_in('row:vital_lead')
     extra |= _place_reading_pages(builder, changed_in('row:place_read'))
+    if workbench and (places or moved):
+        # A place read as another town, or as no home at all, also starts or
+        # ends a stay on the page of every other place those people lived.
+        extra |= _pages_with_people_of(builder, _people_at(
+            builder, places | changed_in('row:within'), {tuple(key) for key in moved}))
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
@@ -942,6 +947,24 @@ def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
             out.add(f'l:{lid}')
             lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
     return out
+
+
+def _people_at(builder, places: set[str], written: set[tuple[str, str]]) -> set[str]:
+    """Everyone on a claim at one of `places` or a place inside one, or at
+    one written as in `written` ((l-id, words) pairs)."""
+    def inside(lid: str | None) -> bool:
+        seen: set[str] = set()
+        while lid and lid not in seen:
+            if lid in places:
+                return True
+            seen.add(lid)
+            row = builder.place_meta.get(lid)
+            lid = normalize_id(str(row['within'])) if row is not None and row['within'] else None
+        return False
+    return {pid for pid, lid, text in builder.conn.execute(
+        "SELECT DISTINCT cp.person_id, COALESCE(c.place_id, ''), COALESCE(c.place_text, '') "
+        'FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id')
+        if (lid, text) in written or inside(normalize_id(str(lid)))}
 
 
 def _place_reading_pages(builder, keys: set[str]) -> set[str]:
