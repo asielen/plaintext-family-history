@@ -54,6 +54,7 @@ from _lib import (
     TEXT_SEARCH_SUFFIXES,
     FileState,
     PageTextCache,
+    _path_order,
     fold_typed,
     is_markup_text_file,
     is_place_page,
@@ -100,7 +101,9 @@ def _documents_folder(archive_root: Path, fha_config: dict) -> Path:
 
 def searched_folders(archive_root: Path, fha_config: dict, on_error=None):
     """Each folder a text search reads, as (folder, is it the documents
-    folder, its files in order, each with its size and time as listed).
+    folder, its files in order, each as its path and its size and time as
+    listed). The paths are text. As Path objects they would take seven times
+    the memory, and an archive of 100,000 sources has 400,000 files.
 
     The documents folder is read for every plain-text kind a source can hold
     (TEXT_SEARCH_SUFFIXES): transcripts, a family tree exported as a GEDCOM, a
@@ -117,16 +120,17 @@ def searched_folders(archive_root: Path, fha_config: dict, on_error=None):
     ):
         if folder.is_dir():
             # The documents folder without its `_set-aside/` folder (SPEC §12.1).
+            listed = list_files(folder, suffixes, on_error, documents=folder == documents)
             yield folder, folder == documents, sorted(
-                list_files(folder, suffixes, on_error, documents=folder == documents),
-                key=_path_of)
+                ((str(path), state) for path, state in listed),
+                key=lambda file: _path_order(file[0]))
 
 
 def _path_of(file: tuple[Path, FileState | None]) -> Path:
     return file[0]
 
 
-def searched_name(path: Path, archive_root: Path, in_documents: bool) -> str:
+def searched_name(path: str, archive_root: Path, in_documents: bool) -> str:
     """The name the results print, and the list keeps.
 
     For a record or note it is also the name notes_fts keys it by (this
@@ -134,11 +138,11 @@ def searched_name(path: Path, archive_root: Path, in_documents: bool) -> str:
     like a transcript hit, or its whole path when that folder is on another
     drive."""
     if not in_documents:
-        return str(path.relative_to(archive_root))
+        return str(Path(path).relative_to(archive_root))
     try:
-        return path.relative_to(archive_root).as_posix()
+        return Path(path).relative_to(archive_root).as_posix()
     except ValueError:
-        return str(path)
+        return path
 
 
 def place_files(archive_root: Path) -> list[tuple[Path, FileState | None]]:
@@ -272,7 +276,7 @@ class WordList:
             if self._delete():
                 self._open()
 
-    def look_through(self, files: Iterable[tuple[Path, str, FileState | None]], read
+    def look_through(self, files: Iterable[tuple[str | Path, str, FileState | None]], read
                      ) -> Iterator[tuple[Path, str, str]]:
         """Open those of `files`, each (path, its name in the list, its size
         and time), that can hold what was typed: yields (path, name, words).
@@ -299,13 +303,13 @@ class WordList:
                   'later searches are fast.', file=sys.stderr, flush=True)
         for path, name, state, known in to_open:
             try:
-                words = read(path, state)
+                words = read(Path(path), state)
             except OSError:
                 continue
             if known is None:
                 self.add(name, state, words or '')   # `state` is from before the reading
             if words is not None:
-                yield path, name, words
+                yield Path(path), name, words
 
     def may_hold(self, name: str, state: FileState | None) -> bool | None:
         """Can the file hold what was typed? None when the list does not know

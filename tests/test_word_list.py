@@ -17,6 +17,7 @@ import random
 import sqlite3
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -154,6 +155,37 @@ class OpensFewFilesTests(WordListCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             find._standalone_main(['--text', 'Quenby', '--root', str(self.root)])
         self.assertIn('Reading 25 new or changed files; later searches are fast.', err.getvalue())
+
+    def test_a_long_list_of_files_takes_little_memory(self) -> None:
+        # `fha index` holds the list of all files: 400,000 at 100,000 sources.
+        # Enough of them here that what Python itself keeps meanwhile does not count.
+        (self.root / 'sources').mkdir()
+
+        def listed(folder, *_args, **_kwargs):
+            for n in range(20_000):
+                yield folder / 'census' / f'census-{n}_s-{n:010d}.md', _lib.FileState(n, n)
+
+        with mock.patch.object(word_list, 'list_files', listed):
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            (_folder, _in_documents, files), = word_list.searched_folders(self.root, {})
+            taken, _most = tracemalloc.get_traced_memory()
+        self.assertEqual(len(files), 20_000)
+        self.assertLess(taken / len(files), 800)   # bytes
+
+    def test_the_files_come_folder_by_folder(self) -> None:
+        """In the order of `Path`, which is that of the results: a folder's files stand
+        together, before those of a folder whose name goes on. Text by itself sorts
+        "a b" and "a-b" before "a", because of the slash that follows it."""
+        (self.root / 'sources').mkdir()
+
+        def listed(folder, *_args, **_kwargs):
+            for name in ('a-b', 'a', 'a b'):
+                yield folder / name / 'x.md', _lib.FileState(1, 1)
+
+        with mock.patch.object(word_list, 'list_files', listed):
+            (_folder, _in_documents, files), = word_list.searched_folders(self.root, {})
+        self.assertEqual([Path(path).parent.name for path, _state in files], ['a', 'a b', 'a-b'])
 
 
 class ChangedFilesTests(WordListCase):

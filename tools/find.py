@@ -1114,7 +1114,9 @@ def _count_sources_without_text(
         # The source-level rule lint and metrics share: a .ged counts, and so
         # does a source whose files are only saved web pages.
         with_text = sources_with_searchable_text(conn, on_disk)
-        for row in conn.execute('SELECT DISTINCT source_id FROM transcripts_fts'):
+        # Asked of the table under the full-text one, where a lookup (index.py)
+        # holds the ids: the full-text table reads every transcript to say them.
+        for row in conn.execute('SELECT DISTINCT c0 FROM transcripts_fts_content'):
             if row[0]:
                 with_text.add(row[0])
                 with_index_text.add(row[0])
@@ -1357,7 +1359,7 @@ def _indexed_transcript_paths(conn: sqlite3.Connection | None) -> set[str]:
         return set()
     try:
         return {row[0] for row in conn.execute(
-            'SELECT DISTINCT path FROM transcripts_fts') if row[0]}
+            'SELECT DISTINCT c1 FROM transcripts_fts_content') if row[0]}
     except sqlite3.Error:
         return set()   # old-schema or damaged index: the search still runs
 
