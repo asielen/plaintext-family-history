@@ -146,6 +146,70 @@ class ReviewPageTests(_DraftCase):
         # The form that corrects the fact opens with the name, not with an id.
         self.assertIn('"place_text": "Fairview"', item)
 
+    def test_a_search_that_found_nothing_is_never_shown_as_something_that_happened(self) -> None:
+        words = f'[{claim.DID_NOT_HAPPEN}]'
+        never = dict(claim_type='military', persons=[THOMAS], negated=True)
+        self.cid = self.draft(value='Service in the war', **never)
+        served = claim.run_claim_new(self.root, source_id='s-a4pr5tpsmt', status='accepted',
+                                     claim_type='military', value='Served as a private', persons=[THOMAS])
+        self.assertTrue(served.ok, served.messages)
+        self.reindex()
+        self.assertIn(f'<p class="queue-claim">Service in the war {words}</p>', self.item())
+        self.assertEqual(self.page('/review').split('data-wb-groupview="person"')[0].count(words), 1)
+        # The form that corrects it opens with the claim's own words.
+        self.assertIn('"value": "Service in the war"', self.item())
+        # On the page of its pairs: in the heading and in the pair, on its own side only.
+        page = self.page(f'/review/pairs?fact={self.cid}')
+        self.assertIn(f'>Service in the war {words}</a></h2>', page)
+        self.assertEqual(_items(page)[0].count(words), 1)
+        self.assertIn(f'Service in the war {words} (', _items(page)[0])
+
+        # The other way round: beside a drafted fact, an accepted one that says so.
+        accepted = claim.run_claim_new(self.root, source_id='s-7k2m9q4w1e', status='accepted',
+                                       value='No roster names him', **never)
+        self.assertTrue(accepted.ok, accepted.messages)
+        self.cid = self.draft(claim_type='military', value='Served as a clerk', persons=[THOMAS])
+        self.reindex()
+        said, beside = self.item().split('What other records say')
+        self.assertNotIn(words, said)
+        self.assertIn(f'No roster names him {words}', beside)
+        self.assertIn(f'No roster names him {words}', self.page(f'/review/pairs?person={THOMAS}'))
+
+    def test_with_no_open_facts_it_says_so_and_where_else_to_look(self) -> None:
+        def answer_all(reviewed: str) -> str:
+            with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+                conn.execute("UPDATE claims SET status = ?, reviewed = '2026-01-01' "
+                             "WHERE status = 'suggested'", (reviewed,))
+            self.state.write_gen += 1
+            page = self.page('/review')
+            return page[page.index('<article class="review">'):page.index('</article>')]
+        for status, links in (('suggested', ['/review?show=parked', '/review/pairs', '/review/together']),
+                              ('accepted', ['/review/pairs', '/review/together'])):
+            with self.subTest(status):
+                page = answer_all(status)
+                self.assertIn('<p class="empty">No open facts.</p>', page)
+                self.assertEqual(re.findall(r'href="\.(/review[^"]*)"', page), links)
+                for gone in ('By person', 'grouped', 'waiting', 'queue', 'button'):
+                    self.assertNotIn(gone, page)
+
+    def test_an_empty_reviewed_date_is_not_a_look(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("UPDATE claims SET reviewed = '' WHERE id = ?", (self.cid,))
+        self.state.write_gen += 1
+        self.assertNotIn('You looked at this', self.item())
+        self.assertNotIn('show=parked', self.page('/review'))
+        self.assertEqual(_items(self.page('/review?show=parked')), [])
+
+    def test_a_person_whose_record_was_deleted_has_no_link(self) -> None:
+        by_person = lambda: re.search(r'data-wb-groupview="person".*?<h3>(Thomas Edward Hartley|'
+                                      + THOMAS + r').*?</h3>', self.page('/review'), re.S)
+        self.assertIn(f'persons/{THOMAS}.html', by_person().group(0))
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute('DELETE FROM persons WHERE id = ?', (THOMAS,))
+        self.state.write_gen += 1
+        self.assertEqual(by_person().group(1), THOMAS)
+        self.assertNotIn(f'persons/{THOMAS}.html', self.page('/review'))
+
     def test_not_sure_yet_moves_a_fact_to_the_page_of_those_left_open(self) -> None:
         self.assertNotIn('show=parked', self.page('/review'))
         waiting = len(_items(self.page('/review')))

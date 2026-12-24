@@ -12,6 +12,7 @@
   They stay open until you accept or dispute them. &ldquo;Not sure yet&rdquo; keeps one here, with today&rsquo;s date.</p>
   {% else %}
   <h1>Review</h1>
+  {% if items %}
   <p class="ids">Drafted facts waiting for your yes or no:
   <span class="wb-count" data-wb-counts="review">{{ total_items|default(items|length) }}</span>.
   Nothing is written until you confirm it: every button first shows what it would change.
@@ -19,6 +20,7 @@
   <p class="ids">See also: <a href="{{ root_prefix }}/review/pairs">records that agree or conflict</a>
   &middot; <a href="{{ root_prefix }}/review/together">people who keep appearing together</a>
   {%- if parked_count %} &middot; <a href="{{ root_prefix }}/review?show=parked">looked at and left open</a>{% endif %}</p>
+  {% endif %}
   {% endif %}
 
   {% if (pages|default(1)) > 1 %}{{ pager(where, first, last, total_items, page, pages) }}{% endif %}{% if items %}
@@ -76,8 +78,7 @@
   {% if (pages|default(1)) > 1 %}{{ pager(where, first, last, total_items, page, pages) }}{% endif %}{% elif parked %}
   <p class="empty">Nothing here. A fact you answer with &ldquo;Not sure yet&rdquo; comes to this page.</p>
   {% else %}
-  <p class="empty">Nothing waiting - the queue is clear. New suggestions land here as sources are
-    processed and claims drafted.</p>
+  <p class="empty">No open facts.</p>
   {% endif %}
 
   {% if not parked %}

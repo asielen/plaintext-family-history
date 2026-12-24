@@ -2734,7 +2734,7 @@ class SlowArchiveTests(_ServeCase):
     def test_review_shows_the_whole_queue_while_a_report_rebuilds_the_index(self):
         # A command that is not `fha index` can rebuild it too (`fha report`,
         # `fha site`). The tables used to be empty meanwhile, and /review
-        # could say "the queue is clear".
+        # could say "No open facts".
         expected = len(serve.gather_review(self.state)['items'])
         self.assertGreater(expected, 0)
         real = index_mod._index_places
@@ -2792,7 +2792,7 @@ class SlowArchiveTests(_ServeCase):
                 self.assertEqual(s, 200)
                 m = re.search(rb'data-wb-counts="review">(\d+)<', d)
                 counts.append(int(m.group(1)))
-                self.assertNotIn(b'the queue is clear', d)
+                self.assertNotIn(b'No open facts', d)
                 time.sleep(0.5)
             self.wait_for_build()
         expected = len(serve.gather_review(self.state)['items'])
@@ -2841,7 +2841,7 @@ class ReviewGatherDoesNotHoldUpSavesTests(_ServeCase):
         # The gather that overlapped the index rebuild was not kept.
         s, d, _h = review['answer']
         self.assertEqual(s, 200)
-        self.assertNotIn(b'the queue is clear', d)
+        self.assertNotIn(b'No open facts', d)
         expected = len(serve.gather_review(self.state)['items'])
         self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
 

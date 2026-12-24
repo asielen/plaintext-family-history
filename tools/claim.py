@@ -4920,6 +4920,12 @@ _LOOKED_AT_SQL = "COALESCE(c.reviewed, '') != ''"
 _AMONG_IDS = 'IN (SELECT value FROM json_each(?))'
 
 
+# What a claim that says "researched, and it did not happen" (`negated: true`, SPEC
+# §8.6) is shown with. Its own wording need not say it ("Service in the war"), and
+# without this it could be accepted as something that happened.
+DID_NOT_HAPPEN = 'searched for, and it did not happen'
+
+
 def _open_where(looked_at: bool | None, people: Iterable[str] | None,
                 sources: Iterable[str] | None) -> tuple[str, list[str]]:
     """The WHERE clause and its parameters for `read_open_facts`."""
@@ -5052,7 +5058,7 @@ def _open_fact_lines(fact: dict) -> list[str]:
     kind = fact['type'] + (f" ({fact['subtype']})" if fact['subtype'] else '')
     said = f"  {fact['id']}  {kind}: {fact['value'] or '(no wording)'}"
     if fact['negated']:
-        said += '  [searched for, and it did not happen]'
+        said += f'  [{DID_NOT_HAPPEN}]'
     people = ', '.join(p['name'] or p['id'] for p in fact['people'])
     place = fact['place_text'] or fact['place_name'] or fact['place_id']
     details = [f'{label}: {text}' for label, text in (

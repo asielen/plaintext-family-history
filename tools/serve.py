@@ -1463,7 +1463,7 @@ def _open_fact_item(fact: dict, sources: dict[str, str], persons: dict[str, str]
         'group_source_title': stitle,
         'group_persons': people,
         'claim_id': fmt_id_display(fact['id']),
-        'headline': fact['value'] or f'{fact["type"]} claim',
+        'headline': _said(fact),
         'meta': ' - '.join(x for x in (
             fact['type'],
             f'date {fact["date_edtf"]}' if fact['date_edtf'] else None,
@@ -1579,11 +1579,18 @@ def _other_record(pair: dict, other: dict) -> dict:
     }
 
 
+def _said(fact: dict) -> str:
+    """A fact's own words, with a plain note when it says that something was
+    looked for and did not happen (the note `fha claim list` shows)."""
+    said = fact['value'] or f'{fact["type"]} claim'
+    return f'{said} [{claim.DID_NOT_HAPPEN}]' if fact['negated'] else said
+
+
 def _fact_words(fact: dict) -> str:
     """What a fact says, with its place unless its own words already name it."""
     place = fact.get('place_shown') or ''
     at = f' @ {place}' if place and place not in (fact.get('value') or '') else ''
-    return f'{fact.get("value") or fact.get("type")}{at}'
+    return f'{_said(fact)}{at}'
 
 
 def _when_and_id(fact: dict) -> str:
@@ -1662,7 +1669,7 @@ def gather_pairs_of(state: ServeState, asked: str, page: int) -> dict:
         record = index_person_survivor(conn, given)
         person = conn.execute('SELECT name FROM persons WHERE id = ?', (record,)).fetchone()
         fact = None if person else conn.execute(
-            'SELECT value, type, source_id FROM claims WHERE id = ?', (given,)).fetchone()
+            'SELECT value, type, negated, source_id FROM claims WHERE id = ?', (given,)).fetchone()
     finally:
         conn.close()
     if person is None and fact is None:
@@ -1677,7 +1684,7 @@ def gather_pairs_of(state: ServeState, asked: str, page: int) -> dict:
     first = (page - 1) * _PAIRS_PAGE_SIZE
     here = pairs[first:first + _PAIRS_PAGE_SIZE]
     return {
-        'heading': person['name'] if person else (fact['value'] or f'{fact["type"]} claim'),
+        'heading': person['name'] if person else _said(fact),
         'link': f'persons/{record}.html' if person else f'sources/{fact["source_id"]}.html',
         'asked': f'{"person" if person else "fact"}={fmt_id_display(record if person else given)}',
         'items': [_pair_item(p, g['person_name']) for g, p in here],

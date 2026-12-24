@@ -1907,7 +1907,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "a8b2e8e6ac090d9e43b028116d74cf921bee006cde4e78c7001c18725e62a457",
+      "sha256": "3e6eb0333ecbe22f3149d12b99d5ceca3c2cd4573e3c52cda674b504b5cc5b28",
       "spec_version": "2.98",
       "src": "tools/claim.py"
     },
@@ -2327,7 +2327,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "1a7bcc4592e98b3c2cb2d1e1eea1b464868ea83082efe0916e03022002a08197",
+      "sha256": "96ac3a5b30cf317e191314cbcabcfbbdb5082e9566399b63705c3a7101ce0653",
       "spec_version": "2.98",
       "src": "tools/serve.py"
     },
@@ -2838,7 +2838,7 @@
     {
       "path": ".fha/tools/templates/review.html",
       "category": "operating",
-      "sha256": "fec67c4a5e7744481a6f2561a8c43e4409d6fe095116b646bb625021a9eba44b",
+      "sha256": "a581ee36d9bf9810e199f9a2dda55f367c5b6aa58cb1f5893985bbe2e59d9021",
       "spec_version": "2.98",
       "src": "tools/templates/review.html"
     },
