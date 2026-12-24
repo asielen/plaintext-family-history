@@ -48,6 +48,10 @@ def _source_rel(n: int) -> str:
     return f'sources/other/record-{n}_{_rid("s", n)}.md'
 
 
+def _posix_rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +270,21 @@ class UpdateCostTests(unittest.TestCase):
                     root, _rid('p', 3), [(old, new)]), 'indexed')
         self.assert_flat(cost, 'steps')
         assert_matches_full_rebuild(self, root, {})
+
+    def test_a_person_moves_to_where_a_deleted_file_was(self) -> None:
+        root = Path(self._own.name) / 'moved'
+        shutil.copytree(self.template[SMALL], root)
+        old, new = root / _person_rel(3), root / _person_rel(4)
+        for path in (old, new):
+            self.edit(root, _posix_rel(path, root), 'A made-up', 'See [[Sam Hartley]]. A made-up')
+        index.update_index(root, {}, changed=True)
+        os.replace(old, new)   # Windows and Linux alike: the old file is gone
+        self.assertEqual(_lib.relocate_person_in_index(root, _rid('p', 3), [(old, new)]),
+                         'indexed')
+        conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("SELECT path FROM names_in_links WHERE name = 'sam hartley'")
+                         .fetchall(), [(index._native(_person_rel(4)),)])
 
     def test_reading_one_profile_again_reads_only_its_rows(self) -> None:
         cost = {}

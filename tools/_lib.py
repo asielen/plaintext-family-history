@@ -38751,8 +38751,10 @@ def relocate_person_in_index(
                             conn.execute(f'UPDATE {table} SET path=? WHERE rowid=?',
                                          (new_rel, rowid))
                         continue
-                    conn.execute(
-                        f'UPDATE "{table}" SET path=? WHERE path=?', (new_rel, old_rel))
+                    # OR REPLACE: a file deleted by hand from the new place may
+                    # have left its rows there, and some tables allow one each.
+                    conn.execute(f'UPDATE OR REPLACE "{table}" SET path=? WHERE path=?',
+                                 (new_rel, old_rel))
                 manifest_updates[Path(old).relative_to(archive_root).as_posix()] = None
                 try:
                     manifest_updates[Path(new).relative_to(archive_root).as_posix()] = (

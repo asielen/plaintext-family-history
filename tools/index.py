@@ -2668,8 +2668,10 @@ def _derive_relationships(conn: sqlite3.Connection, people: set[str] | None = No
     is always current.  With `people`, only their ties are dropped and worked
     out again (`_kin_claims_of`): what a quick update passes, everyone named
     before or after on a family claim of a source it read again. Everyone
-    else's ties come from claims that did not change.  Only accepted claims are used - suggested claims
-    (reviewed or not) don't become load-bearing graph edges.
+    else's ties come from claims that did not change.
+
+    Only accepted claims are used: suggested claims (reviewed or not) don't
+    become load-bearing graph edges.
 
     Parent/child and spouse edges are keyed on the claim's `roles:` map (child +
     parent, or spouse), not on `subtype:` - `subtype` now names the *nature* of a
@@ -3488,11 +3490,12 @@ def upsert_source(
 # plus two shared maps, the name map (`aliases`: which record a name, alias or
 # id means) and the merge map (which person a merged record now counts as). So
 # the update re-reads the changed files, compares their names (and the merge
-# map) before and after,
-# and re-reads every other source that mentions a name or id whose meaning
-# changed (and re-checks the links of any other file that does). Re-reading a
-# referring source leaves both maps as they were, so the ripple stops after one
-# step. Events and relationships are then recalculated whole, once.
+# map) before and after, and re-reads every other source that uses a name or id
+# whose meaning changed (and re-checks the links of any other file that does).
+# The index knows which files those are (`names_in_sources`, `names_in_links`).
+# Re-reading a referring source leaves both maps as they were, so the ripple
+# stops after one step. Events are then read again whole, once, and the
+# relationships of the people concerned are worked out again.
 #
 # Places (places.yaml and place pages) and fha.yaml are read by the targeted
 # update too: the place list is read again whole (it is one small file), and
