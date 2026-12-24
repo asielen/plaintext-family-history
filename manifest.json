@@ -1667,7 +1667,7 @@
     {
       "path": ".fha/tools/compare.py",
       "category": "operating",
-      "sha256": "0a4b1602ed72d832a359508b3928c5f3f64c3939df9b33d8771eb609206d3fa1",
+      "sha256": "973818336dca820036375f063f8988902a09ff786185fbf899a3afe669875353",
       "spec_version": "2.97",
       "src": "tools/compare.py"
     },

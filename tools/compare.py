@@ -939,6 +939,8 @@ class _Pair:
             return 'a record ties them to each other'
         if {self.sex(p), self.sex(q)} == {'M', 'F'}:
             return 'one is recorded as male and the other as female'
+        if self.line_up(p, q) or self.line_up(q, p):
+            return 'one descends from the other'
         for kind in ('birth', 'death'):
             if _two_dates(*(person_vital_window(self.ctx, x, kind, self.statuses) for x in (p, q))):
                 return f'their {kind} dates cannot both be right'
