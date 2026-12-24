@@ -110,6 +110,7 @@ from _lib import (
     is_place_note_path,
     is_place_page,
     citation_rows,
+    is_place_page_file,
     place_page_files,
     place_page_prose_lines,
     place_page_search_text,
@@ -4670,7 +4671,10 @@ def _rescan_citations(conn: sqlite3.Connection, archive_root: Path,
                      chunk)
         conn.execute(f'DELETE FROM names_in_links WHERE path IN ({",".join("?" * len(chunk))})',
                      chunk)
-    pages = set(place_page_files(archive_root))
+    # Only the pages among these files count. To list every page opens every
+    # place note there is, each time somebody saves one fact.
+    pages = {path for path in (archive_root / rel for rel in rels)
+             if is_place_note_path(path, archive_root) and is_place_page_file(path)}
     packet_out_root = archive_root / 'out'
     for rel in sorted(rels):
         path = archive_root / rel
@@ -5016,7 +5020,8 @@ def _apply_targeted(
 
     # 0b. Place pages: their prose, as `_index_place_pages` reads it.
     if by_kind['place_page']:
-        pages = set(place_page_files(root))
+        pages = {path for path in (root / rel for rel in by_kind['place_page'])
+                 if is_place_note_path(path, root) and is_place_page_file(path)}
         for rel in by_kind['place_page']:
             delete_fts_rows(conn, 'notes_fts', _native(rel))
             citation_paths.add(rel)
