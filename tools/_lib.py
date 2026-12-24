@@ -8967,7 +8967,7 @@ def photo_of_exiftool_tmp(path: Path) -> Path | None:
     return path.with_name(name) if name != path.name else None
 
 
-def _settle_words(path: Path, then: str = ' and run this again') -> str:
+def settle_words(path: Path, then: str = ' and run this again') -> str:
     """How he finds out which of the two is the whole picture, and what then.
 
     Only he can: a JPEG that holds half of itself still opens without an error,
@@ -8975,11 +8975,11 @@ def _settle_words(path: Path, then: str = ' and run this again') -> str:
     """
     tmp = exiftool_tmp_of(path)
     part = 'the last pages' if path.suffix.lower() == '.pdf' else 'the lower part of the picture'
-    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it to another folder, '
-            f'rename that copy to {path.name}, and look at it and at {path} side by side. Both may '
-            f'open, so look at {part}: grey, smeared or missing means that one is damaged. If '
+    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it out of the archive, to your '
+            f'desktop for instance, rename that copy to {path.name}, and look at it and at {path} side by '
+            f'side. Both may open, so look at {part}: grey, smeared or missing means that one is damaged. If '
             f'{path.name} is damaged or gone, put the good copy in its place. Then move '
-            f'{tmp.name} to another folder{then}.')
+            f'{tmp.name} out of the archive too{then}.')
 
 
 def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this again') -> str | None:
@@ -9000,7 +9000,7 @@ def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this a
         return None
     return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
             f'may be damaged. If `{fha_launcher()} undo --list` still has the change that was cut off, '
-            f'`fha undo` with its number puts {path.name} back as it was. If not: ' + _settle_words(path, then))
+            f'`fha undo` with its number puts {path.name} back as it was. If not: ' + settle_words(path, then))
 
 
 def leftover_words(photo: Path, then: str = ' and run this again') -> str:
@@ -9036,7 +9036,7 @@ def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None
         if (before is None or size_and_time(path) != before) and whole != 'scan':
             return (f'{failure}. The change to {path} was cut off half way and it may be damaged. ' + (
                 f'fha kept it as it was before, and `{fha_launcher()} undo` puts that one back.'
-                if whole else _settle_words(path)))
+                if whole else settle_words(path)))
         with contextlib.suppress(OSError):
             tmp.unlink()
     return format_exiftool_webp_error(failure, path)

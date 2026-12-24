@@ -33,36 +33,21 @@ An undo keeps one in the same way (`000412.undo`), and so does `--redo`
 
 CODE MAP
 --------
-  Reading the disk
-    _look / _sha_of / _long  - one path as it is now
-    _Places                  - which paths are kept, and what they are called
-  Remembering
-    recording                - the `with` block fha.py and serve.py open
-    _audit                   - Python's announcements, handed to the recorder
-    _Item / _Step / _Change  - one file, one write, one change
-    _Log                     - the file a change is written to
-    _Recorder                - watches one command and keeps what it changes
-    _Recorder.one_part / _go_on / _note_mark
-                             - a command in many parts, each with a log of its own
-    _differences             - what sets two versions of a photo apart
-    _Change.follow / whole   - where a scan went, and where a photo is whole that
-                               exiftool stopped in
-    _tidy                    - drops the oldest changes
-  Taking back
-    _History / _Kept         - the changes kept in .cache/undo, and one of them
-    _Kept.torn_photos        - a photo that is half written, and may be whole nowhere
-    _plan / _Plan            - what putting a change back would do
-    _refuse_shared / _refuse_torn / _refuse_conflicts / _refuse_named_since
-                             - the reasons not to do it, in words
-    _carry_out               - do it, checking each file again first
-    _carry                   - one whole undo or --redo, with a log of its own
-    _put_right               - one that stopped part way: put its files back
-    _settle_cut_off          - the same, or on to the end, for one that was killed
-    cut_off_now / _cut_filing / _where_now
-                             - what was cut off and is not settled, for others to say
-    plan_undo / run_undo / run_list - the engine -> Result
-  Interface
-    _print_plan / _print_list / _cmd_undo / register
+  _look / _sha_of / _Places   - one path as it is now, which paths are kept, and
+                                what they are called
+  _Item / _Step / _Change     - one file, one write, one change
+  recording                   - the `with` block fha.py and serve.py open
+  _Recorder / _Log            - watches one command, and the file it writes to
+  _differences                - what sets two versions of a photo apart
+  _tidy                       - drops the oldest changes
+  _History / _Kept            - the changes in .cache/undo, and one of them
+  _plan / _Plan               - what putting a change back would do
+  _refuse_...                 - the reasons not to do it, in words
+  _carry                      - one whole undo or --redo, with a log of its own
+  _put_right / _settle_cut_off - one that stopped part way, or was killed
+  cut_off_now                 - what was cut off and is not settled, for others
+  plan_undo / run_undo / run_list - the engine -> Result
+  _cmd_undo / register        - the interface
 """
 
 from __future__ import annotations
@@ -120,6 +105,7 @@ from _lib import (  # noqa: E402
     resolve_path,
     resolve_root_arg,
     result_fail,
+    same_place,
     shell_quote,
 )
 from turns import shorten  # noqa: E402
@@ -212,20 +198,14 @@ def _below(path: str, top: str) -> str | None:
     return path[len(start):].replace(os.sep, '/')
 
 
-if sys.platform == 'darwin':
-    import unicodedata
-
-    def _fold(rel: str) -> str:
-        """One spelling for names a Mac takes as the same file."""
-        return unicodedata.normalize('NFC', rel).lower()
-elif os.name == 'nt':
-    def _fold(rel: str) -> str:
-        """One spelling for names Windows takes as the same file."""
+def _fold(rel: str) -> str:
+    """One spelling for names that this computer takes as the same file."""
+    if os.name == 'nt':
         return os.path.normcase(rel).replace('\\', '/')
-else:
-    def _fold(rel: str) -> str:
-        """Every spelling is a file of its own here."""
-        return rel
+    if sys.platform == 'darwin':
+        import unicodedata
+        return unicodedata.normalize('NFC', rel).lower()
+    return rel                                # each is a file of its own
 
 
 class _Places:
@@ -556,14 +536,11 @@ class _Change:
         the same file: the folder they are in says."""
         if _fold('A') != _fold('a'):
             return
-        names: dict[str, dict[str, str]] = {}
+        seen: dict[str, dict[str, str]] = {}
         for item in self.items if items is None else items:
             if item.now != _NONE:
-                folder, leaf = os.path.split(item.path)
-                if folder not in names:
-                    names[folder] = {_fold(name): name for name in _names_in(folder)}
-                name = names[folder].get(_fold(leaf), leaf)
-                item.spelled = None if name == leaf else name
+                name = _as_spelled(item.path, seen)
+                item.spelled = None if name == os.path.basename(item.path) else name
 
     def is_dated(self, item: _Item) -> bool:
         """Whether only the date of a file is another. It was written again as
@@ -603,9 +580,6 @@ class _Change:
             return
         with open(self.path, 'rb') as fh:
             fh.seek(kept['at'])
-            if kept['len'] > _COMPARE_BYTES and not kept['z']:
-                yield from _pieces(fh, kept['len'])
-                return
             data = fh.read(kept['len'])
         if kept['z']:
             try:
@@ -929,7 +903,7 @@ class _Recorder(_Change):
         self._elsewhere = False               # it made a file that is not covered
         self._made: set[str] = set()          # files outside that this command made
         self._copies: dict[str, _Item] = {}   # a file -> the copy it made of it
-        self._listed: dict[str, dict[str, str]] = {}
+        self._listed: dict[str, dict[str, str]] = {}    # for `_as_spelled`
         self._writing: set[int] = set()       # items still being written, as far as we know
         self._in_place: set[int] = set()      # items opened and written, not renamed into place
         self._told: set[int] = set()          # items the log says something happened to
@@ -1179,12 +1153,16 @@ class _Recorder(_Change):
             return                            # "make it if it is not there", and it is
         self._begin(_Step('mkdir', [(self._item(*name), None)]), me)
 
-    def _on_rmdir(self, path: str, me: int) -> None:
+    def _on_rmdir(self, path: str, me: int, kind: str = 'rmdir') -> None:
         name = self.places.name_of(path)
         if isinstance(name, tuple) and self.covered:
             item = self._item(*name)
             self._settle(me, item)
-            self._begin(_Step('rmdir', [(item, None)]), me)
+            self._begin(_Step(kind, [(item, None)]), me)
+
+    def _on_times(self, path: str, me: int) -> None:
+        """The mode or the times of a file are about to be set."""
+        self._on_rmdir(path, me, 'times')
 
     def _on_link(self, path: str, me: int) -> None:
         name = self._covers(path, me)
@@ -1192,14 +1170,6 @@ class _Recorder(_Change):
             item = self._item(*name)
             self._settle(me, item)
             self._begin(_Step('link', [(item, None)]), me)
-
-    def _on_times(self, path: str, me: int) -> None:
-        """The mode or the times of a file are about to be set."""
-        name = self.places.name_of(path)
-        if isinstance(name, tuple) and self.covered:
-            item = self._item(*name)
-            self._settle(me, item)
-            self._begin(_Step('times', [(item, None)]), me)
 
     def _on_outside(self, path: str, me: int) -> None:
         name = self._covers(path, me)
@@ -1380,7 +1350,7 @@ class _Recorder(_Change):
         path = self.places.path_of(base, rel)
         was = _look(path)
         if was != _NONE and _fold('A') == _fold('a'):
-            rel = self._as_on_disk(path, rel)
+            rel = rel[:rel.rfind('/') + 1] + _as_spelled(path, self._listed)
             path = self.places.path_of(base, rel)
         n = len(self.items) + 1
         item = _Item(n, base, rel, path, was, was, holds=None if was == _NONE else n)
@@ -1388,14 +1358,6 @@ class _Recorder(_Change):
         self.items.append(item)
         self.by_key[key] = item
         return item
-
-    def _as_on_disk(self, path: str, rel: str) -> str:
-        """`rel` with its last part spelled as the folder spells it."""
-        folder, leaf = os.path.split(path)
-        names = self._listed.get(folder)
-        if names is None:
-            names = self._listed[folder] = {_fold(n): n for n in os.listdir(_long(folder))}
-        return rel[:len(rel) - len(leaf)] + names.get(_fold(leaf), leaf)
 
     def _keep(self, item: _Item, there: tuple, *, outside: bool = False) -> None:
         """What is at this path is about to go. If it is the only place that
@@ -1423,7 +1385,7 @@ class _Recorder(_Change):
             elif self._like and item.holds and self._put_version(owner, item, data, size):
                 pass
             elif self.undo_of is not None or self._fits(size):
-                self._put_in_log(owner, data, size)
+                self._put_in_log(owner, data)
         except OSError as e:
             if e.errno == errno.ENOSPC or self.undo_of is not None:
                 raise
@@ -1445,27 +1407,13 @@ class _Recorder(_Change):
             self._give_up('there is too little room on the drive to keep the earlier files')
         return not self.stub
 
-    def _put_in_log(self, owner: _Item, data, size: int) -> None:
+    def _put_in_log(self, owner: _Item, data) -> None:
         """Keep a file whole."""
-        sha = hashlib.sha256()
-        keep = {'keep': owner.n}
-        if size > _COMPARE_BYTES:             # a piece at a time, as it is, and then the fingerprint
-            def passing():
-                for piece in data:
-                    sha.update(piece)
-                    yield piece
-            kept = {'len': size, 'size': size, 'z': 0, 'sha': None}
-            kept['at'] = self._note({**keep, **kept}, passing())
-            kept['sha'] = sha.hexdigest()
-            self._note({'kept': owner.n, 'sha': kept['sha']})
-        else:
-            whole = b''.join(data)
-            sha.update(whole)
-            packed = zlib.compress(whole, 1) if _squeezes(whole) else whole
-            kept = {'len': len(packed), 'size': len(whole), 'z': int(packed is not whole),
-                    'sha': sha.hexdigest()}
-            kept['at'] = self._note({**keep, **kept}, (packed,))
-        owner.kept = kept
+        whole = b''.join(data)
+        packed = zlib.compress(whole, 1) if _squeezes(whole) else whole
+        kept = {'len': len(packed), 'size': len(whole), 'z': int(packed is not whole),
+                'sha': hashlib.sha256(whole).hexdigest()}
+        owner.kept = {**kept, 'at': self._note({'keep': owner.n, **kept}, (packed,))}
 
     def _put_aside(self, owner: _Item, item: _Item, data) -> None:
         """Keep a photo whole in a file of its own while exiftool is at it.
@@ -1518,7 +1466,7 @@ class _Recorder(_Change):
         elif found := _differences(path, item.path):
             self._put_pieces(owner, item, *found)
         elif self._fits(owner.kept['size']):
-            self._put_in_log(owner, _read(path, owner.kept['size']), owner.kept['size'])
+            self._put_in_log(owner, _read(path))
         self._fingerprint(item)
         if self._alone:
             if item.now[0] == 'file' and not item.holds:
@@ -1540,7 +1488,7 @@ class _Recorder(_Change):
         if found:
             self._put_pieces(owner, self._item(*name), *found)
         elif self._remade:
-            self._put_in_log(owner, data, size)
+            self._put_in_log(owner, data)
             self._item(*name).edits = owner.n
         else:
             return False
@@ -2012,7 +1960,7 @@ def _differences(want: str, have: str) -> tuple[dict, bytes] | None:
 
 def _squeezes(data: bytes) -> bool:
     """Whether compressing is worth it: records yes, photos and PDFs no."""
-    if not data:
+    if not 0 < len(data) <= _COMPARE_BYTES:
         return False
     sample = data[:65536]
     return len(zlib.compress(sample, 1)) < len(sample) * 0.9
@@ -2080,10 +2028,10 @@ def _waits(folder: Path, n: int) -> bool:
         return True
 
 
-def _delete(path: Path) -> None:
-    """Delete a file of the history, also one marked read-only."""
+def _delete(path: str | Path) -> None:
+    """Delete a file, also one marked read-only."""
     _unlock(str(path))
-    _patiently(os.unlink, str(path))
+    _patiently(os.remove, str(path))
 
 
 # ── Taking back ───────────────────────────────────────────────────────────────
@@ -2206,8 +2154,6 @@ class _Kept(_Change):
             self.items[n - 1].kept = {**entry, 'at': at}
             if 'on' in entry:
                 self.items[entry['on'] - 1].edits = n
-        elif 'kept' in entry:
-            self.items[entry['kept'] - 1].kept['sha'] = entry['sha']
         elif 'unkept' in entry:
             self.items[entry['unkept'] - 1].kept = None
         elif 'left' in entry:
@@ -2701,73 +2647,32 @@ def _describe(change: _Change, redo: bool = False, staying=()) -> list[tuple[str
 
 @dataclasses.dataclass
 class _Plan:
-    """How to put one change back, worked out from the disk as it is now. A
-    step is ('folder', from, to), ('make', folder), ('write', path, what is
-    there, the number of the item, the version it is made from), ('move',
-    from, to, what is there, what is at the other end) or ('delete', path,
-    what is there)."""
+    """How to put one change back, worked out from the disk as it is now."""
     change: _Change
+    # ('folder', from, to), ('make', folder), ('write', path, what is there, the number of the item,
+    # the version it is made from), ('move', from, to, what is there, what is at the other end) or
+    # ('delete', path, what is there)
     steps: list = dataclasses.field(default_factory=list)
-    aside: list = dataclasses.field(default_factory=list)     # (a file too big to keep twice that a step
-                                                              # has moved out of the way, what is there)
-    tidy: list = dataclasses.field(default_factory=list)      # ('as', file, as it was, as it is now)
-                                                              # or ('empty', folder)
+    # (a file too big to keep twice, which a step moves out of the way, what is there)
+    aside: list = dataclasses.field(default_factory=list)
+    # ('as', file, as it was, as it is now) or ('empty', folder)
+    tidy: list = dataclasses.field(default_factory=list)
     conflicts: list = dataclasses.field(default_factory=list) # (item, what is there now)
     missing: list = dataclasses.field(default_factory=list)   # folders on a drive that is not there
-    staying: list = dataclasses.field(default_factory=list)   # (a folder that holds other files now, 0)
-                                                              # or (the only copy of a file, its number)
-    need: int = 0                                             # bytes that must be free on the drive
+    # (a folder that holds other files now, 0) or (the only copy of a file, its number)
+    staying: list = dataclasses.field(default_factory=list)
+    need: int = 0                             # bytes that must be free on the drive
 
 
 def _depth(item: _Item) -> int:
     return item.rel.count('/')
 
 
-class _Spot:
-    """A file or folder in the plan's own picture of the disk: moving a folder
-    in it takes everything inside along, however much that is. `here` is where
-    it is on the disk itself, where nothing has moved yet."""
-    __slots__ = ('name', 'within', 'inside', 'here')
-
-    def __init__(self, name: str = '', within: '_Spot | None' = None) -> None:
-        self.name, self.within = name, within
-        self.inside: dict[str, _Spot] = {}
-        self.here = os.path.join(within.here, name) if within else ''
-
-    @property
-    def path(self) -> str:
-        names, spot = [], self
-        while spot.within is not None:
-            names.append(spot.name)
-            spot = spot.within
-        return os.path.join(*reversed(names))
-
-    def find(self, path: str, make: bool = False) -> '_Spot | None':
-        """What is at a path, looked for from the top."""
-        spot = self
-        for name in Path(path).parts:
-            below = spot.inside.get(_fold(name))
-            if below is None:
-                if not make:
-                    return None
-                below = spot.inside[_fold(name)] = _Spot(name, spot)
-            spot = below
-        return spot
-
-    def on_disk(self, path: str) -> str:
-        """Where on the disk itself the thing is that has this path once
-        everything has moved."""
-        spot, names = self, list(Path(path).parts)
-        while names and (below := spot.inside.get(_fold(names[0]))):
-            spot = below
-            del names[0]
-        return os.path.join(spot.here, *names)
-
-    def move(self, spot: '_Spot', path: str) -> None:
-        del spot.within.inside[_fold(spot.name)]
-        folder, spot.name = os.path.split(path)
-        spot.within = self.find(folder, make=True)
-        spot.within.inside[_fold(spot.name)] = spot
+def _within(path: str, top: str) -> tuple[str, ...] | None:
+    """What a path says after the folder `top`, or None when it is not that
+    folder nor in it."""
+    parts, above = Path(path).parts, Path(top).parts
+    return parts[len(above):] if [*map(_fold, parts[:len(above)])] == [*map(_fold, above)] else None
 
 
 def _at_home(path: str, home: str) -> bool:
@@ -2839,37 +2744,45 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         return plan
     changed = [i for i in changed if i.n in found]
 
-    disk = _Spot()
-    left = [disk.find(item.path, make=True) for item, there in plan.conflicts if there != _NONE]
-    spots: dict[int, _Spot] = {}
-    for item in changed:
-        if found[item.n][0] != _NONE:
-            spots[item.n] = disk.find(item.path, make=True)
-            if item.spelled:
-                spots[item.n].name = item.spelled
-    # A folder goes home whole, the outer ones first, with what he has put in it
-    # since. When another one has its name, the files in it go home one by one.
-    one_by_one: dict[str, int] = {}
-    for own, spot in sorted(((change.items[n - 1], spots[k.n]) for n, k in where.items()
-                             if found[k.n][0] == ('folder',)), key=lambda home: _depth(home[0])):
-        there = disk.find(own.path, make=_look(own.path) != _NONE)
-        if there not in (None, spot) or any(folder in one_by_one for folder in _above(_fold(own.path))):
-            one_by_one[_fold(own.path)] = own.n
-        elif not _at_home(spot.path, own.path):
-            plan.steps.append(('folder', spot.path, own.path))
-            disk.move(spot, own.path)
-    for item in sorted(changed, key=_depth):
-        if item.was == ('folder',) and (item.n not in where or _fold(item.path) in one_by_one):
-            there = disk.find(item.path)      # another folder, its name in another case perhaps
-            if there is None or _at_home(there.path, item.path):
-                plan.steps.append(('make', item.path))
-            else:
-                plan.steps.append(('folder', there.path, item.path))
-                there.name = os.path.basename(item.path)
+    homes: list[tuple[str, str]] = []         # the folders that move, in this order: (from, to)
 
     def at(item: _Item) -> str:
         """Where the thing at a path is, once those folders have moved."""
-        return spots[item.n].path
+        path = os.path.join(os.path.dirname(item.path), item.spelled or os.path.basename(item.path))
+        for src, dst in homes:
+            if (inside := _within(path, src)) is not None:
+                path = os.path.join(dst, *inside)
+        return path
+
+    def was_at(path: str) -> str | None:
+        """Where on the disk itself the thing is that has this path by then;
+        None when it has moved away from there."""
+        for src, dst in reversed(homes):
+            if (inside := _within(path, dst)) is not None:
+                path = os.path.join(src, *inside)
+            elif _within(path, src) is not None:
+                return None
+        return path
+    # A folder goes home whole, the outer ones first, with what he has put in it
+    # since. When another one has its name, the files in it go home one by one.
+    one_by_one: dict[str, int] = {}
+    for own, k in sorted(((change.items[n - 1], k) for n, k in where.items()
+                          if found[k.n][0] == ('folder',)), key=lambda home: _depth(home[0])):
+        src, there = at(k), was_at(own.path)
+        if there and _fold(there) != _fold(k.path) and _look(there) != _NONE or any(
+                folder in one_by_one for folder in _above(_fold(own.path))):
+            one_by_one[_fold(own.path)] = own.n
+        elif not _at_home(src, own.path):
+            homes.append((src, own.path))
+            plan.steps.append(('folder', src, own.path))
+    for item in sorted(changed, key=_depth):
+        if item.was == ('folder',) and (item.n not in where or _fold(item.path) in one_by_one):
+            there = at(item) if found[item.n][0] != _NONE else ''
+            if _fold(there) != _fold(item.path) or _at_home(there, item.path):
+                plan.steps.append(('make', item.path))
+            else:                             # another folder, its name in another case
+                homes.append((there, item.path))
+                plan.steps.append(('folder', there, item.path))
 
     # Now the files, wherever they are once those folders are back.
     files = {_fold(at(i)): i for i in changed if found[i.n][0][0] == 'file'}
@@ -2886,7 +2799,8 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             plan.tidy.append(('as', own.path, own.was, there))
         if not _at_home(src, own.path):
             moves.append((src, own.path, there))
-    if {_fold(spot.path) for spot in left} & {_fold(dst) for _src, dst, _there in moves}:
+    if {_fold(at(item)) for item, there in plan.conflicts if there != _NONE} & {
+            _fold(dst) for _src, dst, _there in moves}:
         return plan                           # another file has to go where he made this one
     plan.conflicts = []
     leaving = {_fold(src) for src, _dst, _there in moves}
@@ -2894,9 +2808,9 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             i.path for i in changed if i.was[0] == 'file' and i.n not in where]:
         # A folder that goes home may bring a new file of his to a place where
         # another has to go.
-        here = disk.on_disk(path)
-        if (_fold(here) != _fold(path) and _fold(path) not in leaving and _fold(path) not in files
-                and (there := _look(here)) != _NONE):
+        here = was_at(path)
+        if (here and _fold(here) != _fold(path) and _fold(path) not in leaving
+                and _fold(path) not in files and (there := _look(here)) != _NONE):
             name = change.places.name_of(here)
             base, rel = name if isinstance(name, tuple) else ('outside', here)
             plan.conflicts.append((_Item(0, base, rel, here, _NONE, _NONE), there))
@@ -2995,6 +2909,15 @@ def _names_in(folder: str) -> list[str]:
         return []
 
 
+def _as_spelled(path: str, seen: dict[str, dict[str, str]]) -> str:
+    """The last part of a path as its folder spells it. `seen` has what is in
+    each folder that was looked through before."""
+    folder, leaf = os.path.split(path)
+    if folder not in seen:
+        seen[folder] = {_fold(name): name for name in _names_in(folder)}
+    return seen[folder].get(_fold(leaf), leaf)
+
+
 def _free_at(folder: str | Path) -> int:
     """How much room there is on the drive a folder is on."""
     try:
@@ -3055,8 +2978,7 @@ def _finish_up(plan: _Plan) -> list[str]:
     stayed = [_stays(plan.change, *it) for it in plan.staying]
     for path, there in plan.aside:            # (it is gone already when this was cut off before)
         if _same(tuple(there), now := _look(path), path, None):
-            _unlock(path)
-            _patiently(os.remove, path)
+            _delete(path)
         elif now != _NONE:
             stayed.append(f'{plan.change.places.shown(path)} stays, because it has changed.')
     for what, path, *states in plan.tidy:
@@ -3115,8 +3037,7 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder') -> None:
         _move(path, dst)
     elif what == 'delete':
         _check(path, rest[0])
-        _unlock(path)
-        _patiently(os.remove, path)
+        _delete(path)
 
 
 def _check(path: str, there: tuple) -> None:
@@ -3138,8 +3059,7 @@ def _move(src: str, dst: str) -> None:
             if _look(spare)[:2] != _look(src)[:2]:
                 raise OSError(errno.EIO, 'the copy came out different', dst) from None
             _patiently(os.replace, spare, dst)
-        _unlock(src)
-        _patiently(os.remove, src)
+        _delete(src)
 
 
 @contextlib.contextmanager
@@ -3169,7 +3089,7 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
                 sha.update(piece)
             fh.flush()
             os.fsync(fh.fileno())
-        if item.kept['sha'] not in (None, sha.hexdigest()):
+        if item.kept['sha'] != sha.hexdigest():
             raise _Changed(f'the earlier {path} did not come out as it was')
         os.utime(_long(spare), ns=(item.was[2], item.was[2]))
         os.chmod(_long(spare), item.was[3])
@@ -3216,11 +3136,11 @@ def _refuse_shared(history: _History, log: _Kept) -> None:
     takes out of it."""
     then, places = log.head.get('tops') or {}, history.places
     first = then.get('', '')
-    if not first or not os.path.isfile(os.path.join(first, 'fha.yaml')) or _is_same_folder(
+    if not first or not os.path.isfile(os.path.join(first, 'fha.yaml')) or same_place(
             first, places.tops['']):
         return
     both = {'outside', *(base for base in then
-                         if base and _is_same_folder(then[base], places.path_of(base, '')))}
+                         if base and same_place(then[base], places.path_of(base, '')))}
     shared = [i.shown for i in log.changed() if i.base in both]
     if shared:
         what = 'making it again' if log.is_undo else 'taking it back'
@@ -3231,32 +3151,14 @@ def _refuse_shared(history: _History, log: _Kept) -> None:
             'folder and run this again. Nothing was changed.')
 
 
-def _is_same_folder(one: str, other: str) -> bool:
-    try:
-        return os.path.samefile(one, other)
-    except OSError:                           # one of them is not there now
-        return os.path.normcase(one) == os.path.normcase(other)
-
-
 def _refuse_torn(history: _History, change: _Kept) -> None:
     """Stop when a photo may be damaged and the file beside it may be the only
     whole copy. Which of the two is good is for him to see."""
-    if not (torn := change.torn_photos()):
-        return
-    ending = Path(torn[0][0].path).suffix
-    what, part = (('document', 'the last pages') if ending.lower() == '.pdf'
-                  else ('photo', 'the lower part'))
-    out = [f'{history.named(change.number)} cannot be taken back yet. It stopped while words were being written into a '
-           f'{what}, and the {what} may be damaged. The second of these may be the only whole copy:']
-    for photo, beside in torn:
-        out += [f'  {photo.shown}', f'  {beside.shown}']
-    # Half a picture still opens, so "does it open?" is the wrong question.
-    out.append(f'To settle it, copy the second file out of the archive, to your desktop for instance, give '
-               f'the copy the {what}\'s own ending ({ending}), and look at it and the {what} side by side. '
-               f'Both may open, so look at {part} of each: grey, smeared or missing means that one is '
-               f'damaged. If the {what} is the damaged one, put the good copy in its place. Then move the '
-               'second file out of the archive too, and run this again.\nNothing was changed.')
-    raise _Refused('\n'.join(out))
+    if torn := change.torn_photos():
+        raise _Refused('\n'.join([
+            f'{history.named(change.number)} cannot be taken back yet. It stopped while words were being written '
+            f'into {_some([photo.shown for photo, _beside in torn])}, which may be damaged.',
+            *(_lib.settle_words(Path(photo.path)) for photo, _beside in torn), 'Nothing was changed.']))
 
 
 def _damage(change: _Kept) -> dict[int, str]:
@@ -3411,7 +3313,7 @@ def _earlier_copy(history: _History, change: _Kept, item: _Item) -> str | None:
     path = history.folder / 'earlier' / f'{change.number:06d}' / was.base / was.rel
     sha, found = was.kept['sha'], hashlib.sha256()
     try:
-        if sha and _look(str(path))[0] == 'file' and _sha_of(str(path), sys.maxsize) == sha:
+        if _look(str(path))[0] == 'file' and _sha_of(str(path), sys.maxsize) == sha:
             return path.relative_to(history.archive_root).as_posix()     # he has been told of it before
         os.makedirs(_long(str(path.parent)), exist_ok=True)
         with open(_long(str(path)), 'wb') as fh:
@@ -3419,7 +3321,7 @@ def _earlier_copy(history: _History, change: _Kept, item: _Item) -> str | None:
                 fh.write(piece)
                 found.update(piece)
         os.utime(_long(str(path)), ns=(was.was[2], was.was[2]))
-        if sha in (None, found.hexdigest()):
+        if sha == found.hexdigest():
             return path.relative_to(history.archive_root).as_posix()
     except (OSError, _Damaged):
         pass
@@ -3806,8 +3708,8 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         change = history.change(n)
         entry = history.glance(n)
         plan, staying = None, ()
-        if history.cut_off(n):                # what is left to do shows once that is put right
-            begun, _of = _cut_off_undo(history, n)
+        if cut := history.cut_off(n):         # what is left to do shows once that is put right
+            begun = history.change(n, cut)
             _refuse_shared(history, begun)
             if begun.finishing is None:
                 _refuse_conflicts(history, _plan(begun, mending=True), redo=redo)
@@ -4019,14 +3921,6 @@ def _put_back(recorder: _Recorder) -> list[str]:
     return stayed
 
 
-def _cut_off_undo(history: _History, n: int) -> tuple[_Kept, _Kept]:
-    """The log of an undo of change `n`, or of a --redo of it, that was cut off
-    part way, and the log it was working from."""
-    ending = history.cut_off(n)
-    return (history.change(n, ending),
-            history.change(n, '.undo' if ending == '.redo' else '.change'))
-
-
 def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
     """Put right an undo of change `n`, or a --redo of it, that was killed part
     way: back to how it was before that, or on to the end where only files too
@@ -4034,10 +3928,11 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
     what to say about the folders that had to stay."""
     found, said, stayed = history.cut_off(n), '', []
     if found:
-        begun, of = _cut_off_undo(history, n)
+        begun = history.change(n, found)
         _refuse_shared(history, begun)
         try:
             if begun.finishing is not None:
+                of = history.change(n, '.undo' if found == '.redo' else '.change')
                 stayed = _finish_up(_Plan(of, **begun.finishing))
                 begun.finish(stub='a file was too big to keep')
                 said = 'The undo that was cut off has been finished.'

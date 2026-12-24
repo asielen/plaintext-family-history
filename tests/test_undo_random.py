@@ -119,7 +119,8 @@ def settle_the_photo(root: Path) -> str:
         now, plan = photograph(root), undo.plan_undo(root)
         said = plan.messages[0].text if plan.messages else ''
         # (Its name is perhaps spelled as it was before the command.)
-        if plan.ok or f'\n  {undo._fold(photo.relative_to(root).as_posix())}' not in undo._fold(said):
+        name = undo._fold(photo.relative_to(root).as_posix())
+        if plan.ok or not re.search(f'(\n  |written into ){re.escape(name)}', undo._fold(said)):
             return ' and '.join(did)
         if by_itself and not did or photograph(root) != now:
             raise AssertionError(f'{photo.name} can go back by itself, and the undo says: {said}')

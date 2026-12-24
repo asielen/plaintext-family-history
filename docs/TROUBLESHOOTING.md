@@ -102,10 +102,10 @@ If `fha undo` says that a photo may be damaged, see the next section.
 
 If there is no such change, another program may have been writing into the photo, or it was too long ago. Then look at the two files yourself. If fha says that they are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
 
-1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
+1. Copy it out of the archive, to your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
 2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
 3. If the photo is the damaged one, put the good copy in its place.
-4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
+4. Move the file that ends in `_exiftool_tmp` out of the archive too, and do again what you were doing.
 
 If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
 

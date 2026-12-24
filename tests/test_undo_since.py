@@ -540,20 +540,19 @@ class TestKeptBytesThatAreDamaged(Since):
     def test_a_record_and_a_photo(self):
         photo = self.photo.read_bytes()
         for path, data in ((self.census, b'census\n'), (self.photo, photo[5000:9000])):
-            for most in (undo._COMPARE_BYTES, 5):      # also the way a very big file is kept
-                with self.subTest(path.name, most=most), mock.patch.object(undo, '_COMPARE_BYTES', most):
-                    self.census.write_bytes(b'census\n')
-                    self.photo.write_bytes(photo)
-                    with self.command():
-                        (self.root / 'people' / 'a.md').write_text('new', encoding='utf-8')
-                        path.unlink()
-                    now = self.look()
-                    self.damage(data)
-                    said = undo.run_undo(self.root, 1).messages[0].text
-                    self.assertRegex(said, 'did not come out as it was|is damaged')
-                    self.assertIn('Nothing has been taken back: every file is as it was', said)
-                    self.assertEqual(self.look(), now)
-                shutil.rmtree(self.root / '.cache')
+            with self.subTest(path.name):
+                self.census.write_bytes(b'census\n')
+                self.photo.write_bytes(photo)
+                with self.command():
+                    (self.root / 'people' / 'a.md').write_text('new', encoding='utf-8')
+                    path.unlink()
+                now = self.look()
+                self.damage(data)
+                said = undo.run_undo(self.root, 1).messages[0].text
+                self.assertRegex(said, 'did not come out as it was|is damaged')
+                self.assertIn('Nothing has been taken back: every file is as it was', said)
+                self.assertEqual(self.look(), now)
+            shutil.rmtree(self.root / '.cache')
 
 
 class TestLeftovers(Since):

@@ -521,8 +521,8 @@ class BothDied(CutShortBase):
         now = photograph(self.archive)
         code, said = self.undo()
         self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, now))
-        for word in ('may be the only whole copy', 'Nothing was changed.',
-                     *(f'\n  {path.relative_to(self.archive).as_posix()}\n' for path in (photo, beside))):
+        for word in (f'being written into {photo.relative_to(self.archive).as_posix()}, which may be damaged.',
+                     f'{beside} may be the only whole copy', 'Nothing was changed.'):
             self.assertIn(word, said)
 
     def test_the_copy_is_neither_of_the_two(self):

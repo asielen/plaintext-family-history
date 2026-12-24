@@ -97,7 +97,7 @@ class FoundBesideThePhotoTests(PlaceBase):
                                  (b'half new, half old', b'the whole new photo'))
                 self.assertFalse(self.safe.exists())        # half a picture is not kept as the good one
                 for needed in (str(photo), str(tmp_of(photo)), 'only whole copy', 'do not delete it',
-                               'Copy it to another folder', 'rename that copy to farm.jpg', 'side by side',
+                               'Copy it out of the archive', 'rename that copy to farm.jpg', 'side by side',
                                'Both may open', 'the lower part of the picture: grey, smeared or missing'):
                     self.assertIn(needed, why)
 

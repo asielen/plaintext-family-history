@@ -172,8 +172,8 @@ class Photos(SmallArchive):
         return f'photos/{photo.relative_to(self.photos).as_posix()}'
 
     def whole_nowhere(self, photo: Path) -> str:
-        return self.assert_refused('may be the only whole copy', f'\n  {self.name(photo)}\n',
-                                   f'\n  {self.name(photo)}_exiftool_tmp\n')
+        return self.assert_refused(f'being written into {self.name(photo)}, which may be damaged.\n'
+                                   f'{photo}_exiftool_tmp may be the only whole copy')
 
     def he_makes_it_right(self, photo: Path) -> None:
         """Nothing shows whose work the photo is, so it is left alone. He does
@@ -861,21 +861,17 @@ To take it back, this will:
     def test_a_photo_that_is_whole_nowhere(self):
         said = self.cut_off_and_whole_nowhere()
         self.assertRegex(said, r'^Change 1 \(`fha process inbox`, today at \d\d:\d\d\) cannot be taken back yet\.')
-        self.assertEqual(said.partition(' yet. ')[2], """\
-It stopped while words were being written into a photo, and the photo may be damaged. The second of \
-these may be the only whole copy:
-  photos/1962/wedding.jpg
-  photos/1962/wedding.jpg_exiftool_tmp
-To settle it, copy the second file out of the archive, to your desktop for instance, give the copy \
-the photo's own ending (.jpg), and look at it and the photo side by side. Both may open, so look at \
-the lower part of each: grey, smeared or missing means that one is damaged. If the photo is the \
-damaged one, put the good copy in its place. Then move the second file out of the archive too, and \
-run this again.
+        self.assertEqual(said.partition(' yet. ')[2], f"""\
+It stopped while words were being written into photos/1962/wedding.jpg, which may be damaged.
+{self.photo}_exiftool_tmp may be the only whole copy, so do not delete it. Copy it out of the archive, \
+to your desktop for instance, rename that copy to wedding.jpg, and look at it and at {self.photo} side \
+by side. Both may open, so look at the lower part of the picture: grey, smeared or missing means that \
+one is damaged. If wedding.jpg is damaged or gone, put the good copy in its place. Then move \
+wedding.jpg_exiftool_tmp out of the archive too and run this again.
 Nothing was changed.""")
 
     def test_a_document_that_is_whole_nowhere(self):
         self.photo = self.photo.rename(self.photo.with_name('letter.pdf'))
         said = self.cut_off_and_whole_nowhere()
-        self.assertIn('give the copy the document\'s own ending (.pdf), and look at it and the '
-                      'document side by side. Both may open, so look at the last pages of each', said)
-        self.assertNotIn('the photo', said)
+        self.assertIn('Both may open, so look at the last pages: grey, smeared or missing', said)
+        self.assertNotIn('picture', said)

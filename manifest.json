@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2702755666bc51d566d63351b9ecb3f91599d258197bf74b1facae9d2cb50525",
+      "sha256": "d596caa14a2cdf636ac7d892e93455bd6ffd9349344e2e2a31f7655de6b1b895",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "07e695c5d16d9a97dcdfada2148f466bffa0a946037c586d74b6a7d37f5dc41a",
+      "sha256": "0e54918687de5754980cd9e8210f45117c532fd63f33ccf1bcfca3039f2073bc",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },
@@ -3026,7 +3026,7 @@
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "e212aeb0749f5247872978475e1312f1dffece2c327250c62b27b877047c7626",
+      "sha256": "f96402b753d30cc7c81036605c5a4e2c7997b0fd66713c82f0bb208e6ff8fc81",
       "spec_version": "2.97"
     },
     {
