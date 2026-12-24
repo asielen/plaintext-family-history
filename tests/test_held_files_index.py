@@ -26,6 +26,7 @@ import _lib
 import capture
 import index
 import process
+import source
 from _lib import EXIT_CLEAN, EXIT_WARNINGS, HeldFiles, load_fha_yaml, picture_fingerprint
 from index_equivalence import assert_matches_full_rebuild
 from tests.test_loose_files import _png, _retagged
@@ -363,6 +364,26 @@ class TheSameAnswer(ArchiveBase):
             self.held(b'new', 'new.txt')
         self.assertIn(os.path.relpath(self.folder(4), self.root), found)
         self.all_found()
+
+    def test_a_tiff_whose_keyword_was_cleared(self):
+        """Its record stays as it was, but the index reads the new size."""
+        scan, = self.filed(5, **{f'map_{_sid(5)}__tif': self.tiff + b'with a stray name'})
+        self.build()
+
+        def edit(path, **_kw):
+            path.write_bytes(self.tiff + b'without')
+            fields['subject'].clear()
+        fields = {'keywords': [], 'subject': ['Margaret Hartley'], 'hierarchical': []}
+        with mock.patch.object(source, '_run_exiftool_read_keyword_fields',
+                               lambda p: {k: list(v) for k, v in fields.items()}), \
+                mock.patch.object(source, '_run_exiftool_edit_keyword_fields', edit), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            code = source._standalone_main(['clear-keyword', _sid(5), '--keyword', 'Margaret Hartley',
+                                            '--root', str(self.root)])
+        self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+        self.assertNotIn('index', out.getvalue())
+        self.assertEqual(self.same_without_index(self.tiff + b'without', 'again.tif'), scan)
+        assert_matches_full_rebuild(self, self.root)
 
     def test_the_file_is_gone(self):
         (self.folder(1) / 'scan.png').unlink()
