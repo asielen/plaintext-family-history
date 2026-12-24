@@ -23,6 +23,9 @@ claim.py - fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8
                 [--notes TEXT] [--reviewed-by NAME] [--keep-living]
                 [--confirm-deceased] [--dry-run] [--root PATH]
 
+  fha claim new --from-file DRAFTS.yaml [--dry-run] [--json] [--root PATH]
+                (many records at once: claim_file.py)
+
 Two verbs share one file because both are surgical `## Claims` block writers on
 an existing source record, and the second (`new`) was built by lifting the
 first's machinery rather than inventing a second way to edit the block.
@@ -310,11 +313,13 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import difflib
 import functools
 import io
 import itertools
+import json
 import math
 import re
 import sqlite3
@@ -1277,6 +1282,10 @@ def _unresolvable_person_ids(archive_root: Path, ids: list[str]) -> list[str]:
             if find_person_record_path(archive_root, p) is None]
 
 
+def _no_source(archive_root: Path, sid: str) -> str:
+    return f'No source record {fmt_id_display(sid)} found under {archive_root / "sources"}.'
+
+
 def _place_known_in_index(archive_root: Path, place_id: str) -> bool:
     """Best-effort check: does `place_id` appear in `.cache/index.sqlite`'s places table?
 
@@ -1307,7 +1316,8 @@ def _place_known_in_index(archive_root: Path, place_id: str) -> bool:
 
 
 def _resolve_place_text_for_write(
-    archive_root: Path, place: str | None, place_text: str | None,
+    archive_root: Path, place: str | None, place_text: str | None, *,
+    known: Callable[[], dict] | None = None,
 ) -> dict | None:
     """Issue #79 point 3 - "resolve at write time": when a claim is about to
     carry `place_text` but no `place`, look the text up against the
@@ -1332,11 +1342,12 @@ def _resolve_place_text_for_write(
     place's hierarchy). `fha places link` applies the same rule to claims
     written earlier. A `'near'` tier is never auto-attached; see the
     docstring on `match_place_text_to_registry` for why a wrong `place_id`
-    is worse than an unlinked `place_text`.
+    is worse than an unlinked `place_text`. `known` gives the registry
+    already read (`SourceInHand.places`).
     """
     if place is not None or not place_text or not place_text.strip():
         return None
-    return match_place_text_to_registry(archive_root, place_text)
+    return match_place_text_to_registry(archive_root, place_text, **(known() if known else {}))
 
 
 def _place_match_note(cid_display: str, match: dict, *, dry_run: bool = False) -> str | None:
@@ -4395,6 +4406,18 @@ def _render_new_claim_lines(
     return lines
 
 
+@dataclasses.dataclass
+class SourceInHand:
+    """One source `fha claim new --from-file` is adding facts to, and what that
+    run looks up once for all its records. Each fact is added to `text`, and
+    the run writes the record when all of them are in it."""
+    path: Path
+    text: str
+    ids: set[str]                                   # every id in the archive, and those drawn since
+    index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
+    places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
+
+
 @listing_people_once()
 def run_claim_new(
     archive_root: Path,
@@ -4421,6 +4444,7 @@ def run_claim_new(
     reviewed_by: str | None = None,
     roles: RoleMap | None = None,
     _trial: Callable[[str], str | None] | None = None,
+    _in_hand: SourceInHand | None = None,
 ) -> Result:
     """Mint a brand-new claim onto an existing source's `## Claims` block.
 
@@ -4501,6 +4525,11 @@ def run_claim_new(
     run at all - the claim still mints with `place_text` unlinked, but a
     warning names the parse problem and points at `fha lint`, rather than
     looking like an ordinary miss. `_trial` is `run_claim`'s.
+
+    With `_in_hand` (a suggested claim of `--from-file`) the claim goes into
+    the text held there and nothing is written; `data['claim']` is the claim
+    as it stands in it. A refusal then prints no command, which would write
+    one fact of the file by itself.
     """
     asked = dict(locals())
     result = Result(data={'status': None, 'claim_id': None, 'source_id': None})
@@ -4560,14 +4589,13 @@ def run_claim_new(
     if refusal is not None:
         return refusal
 
-    source_path = find_source_record_path(archive_root, sid)
+    source_path = _in_hand.path if _in_hand else find_source_record_path(archive_root, sid)
     if source_path is None:
         return _notfound(
-            result,
-            f'No source record {fmt_id_display(sid)} found under {archive_root / "sources"}.',
+            result, _no_source(archive_root, sid),
             next_step='fha find ' + fmt_id_display(sid))
     try:
-        before = read_text_exact(source_path)
+        before = _in_hand.text if _in_hand else read_text_exact(source_path)
     except OSError as e:
         return _fail(result, 'failed', f'cannot read {source_path}: {e}',
                      next_step='Check the file is not open in another program and try again.')
@@ -4597,10 +4625,14 @@ def run_claim_new(
 
     find = _trial or _name_finder(archive_root)
     offer = _offering(run_claim_new, asked, command, {}, claim_type, find)
+    if _in_hand:
+        def offer(*_parts: object, **_more: object) -> tuple[Way, ...]:
+            return ()
     settled = _settle_roles(
         archive_root, {'negated': negated}, claim_type, persons_norm, roles_norm, fill_couple=True,
         retyped=False, offer=offer, find=find,
-        kin=lambda a, b: recorded_kin_between(archive_root, a, b, claims_in_text(before) or []))
+        kin=lambda a, b: recorded_kin_between(archive_root, a, b, claims_in_text(before) or [],
+                                              index=_in_hand.index() if _in_hand else None))
     if settled.problem is not None:
         return _refuse(result, settled.problem)
     persons_norm, roles_norm = settled.persons or [], settled.roles
@@ -4615,7 +4647,8 @@ def run_claim_new(
     # place: yet by definition, so this is the primary case the feature
     # targets. Only an exact registry match auto-attaches; see
     # _resolve_place_text_for_write / match_place_text_to_registry.
-    place_match = _resolve_place_text_for_write(archive_root, place, place_text)
+    place_match = _resolve_place_text_for_write(
+        archive_root, place, place_text, known=_in_hand and _in_hand.places)
     if place_match is not None and place_match['tier'] == 'exact':
         place = place_match['place_id']
 
@@ -4623,14 +4656,15 @@ def run_claim_new(
         if not (is_valid_id(claim_id) and id_type_of(claim_id) == 'C'):
             return _fail(result, 'invalid-id', f'{claim_id!r} is not a valid c-id. c-ids look like c-fd0000001a.')
         cid = normalize_id(claim_id)
-        if cid in scan_ids_in_tree(archive_root):
+        if not _in_hand and cid in scan_ids_in_tree(archive_root):
             return _fail(
                 result, 'refused',
                 f'{fmt_id_display(cid)} already exists in the archive - the earlier '
                 'preview is stale (something else changed since). Preview again, '
                 'then apply.')
     else:
-        cid = 'c-0000000000' if _trial else mint_ids('C', 1, archive_root)[0]
+        cid = 'c-0000000000' if _trial else mint_ids(
+            'C', 1, archive_root, existing=_in_hand and _in_hand.ids)[0]
     result.data['claim_id'] = fmt_id_display(cid)
 
     # Confidence is required on every claim (SPEC §8.5) and the same section
@@ -4738,6 +4772,16 @@ def run_claim_new(
             return _refuse(result, question)
     if _trial:
         result.data['claim'] = minted
+        return result
+    if _in_hand:
+        _in_hand.text = reapply_newline(after, before)
+        result.data.update(status='ok', claim=minted)
+        _say_parts(result, settled, claim_type, who, None if dry_run else fmt_id_display(cid),
+                   dry_run=dry_run)
+        _say_whose_event(archive_root, result, minted, dry_run=dry_run, new=dry_run)
+        if registry_error_note is not None:
+            result.add('warning', _place_registry_error_note(
+                place_text, registry_error_note, dry_run=dry_run))
         return result
 
     if dry_run:
@@ -4851,7 +4895,37 @@ def _cmd_claim(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
+    """`fha claim new --from-file`: many records at once (claim_file.py)."""
+    from claim_file import run_claims_from_file     # only here: one fact by itself needs none of it
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    result = index_after_write(
+        run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
+                             in_hand=SourceInHand, dry_run=args.dry_run),
+        archive_root, command='fha claim new', dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
+        return result.exit_code
+    for msg in result.messages:
+        print(msg.text, file=sys.stderr if msg.level == 'error' else sys.stdout)
+    return result.exit_code
+
+
 def _cmd_claim_new(args: argparse.Namespace) -> int:
+    if args.from_file is not None:
+        alone = [f'--{_FLAG_NAMES.get(name, name).replace("_", "-")}' for name in _ONE_FACT_ARGS
+                 if getattr(args, name) not in (None, False)]
+        if alone:
+            args.usage_error(f'--from-file takes everything from the file, so leave out {", ".join(alone)}')
+        return _cmd_claim_new_from_file(args)
+    missing = [flag for flag, value in (('--source', args.source_id), ('--type', args.claim_type),
+                                        ('--value', args.value)) if value is None]
+    if missing:
+        args.usage_error(f'the following arguments are required: {", ".join(missing)} (or --from-file)')
+    if args.json:
+        args.usage_error('--json goes with --from-file')
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -4874,7 +4948,7 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
         place_text=getattr(args, 'place_text', None),
         persons=persons,
         subtype=getattr(args, 'subtype', None),
-        status=args.status,
+        status=args.status or 'accepted',
         confidence=getattr(args, 'confidence', None),
         negated=bool(getattr(args, 'negated', False)),
         information=getattr(args, 'information', None),
@@ -4986,14 +5060,28 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='Preview the YAML change without writing.')
 
 
+# What says one fact, by the names argparse keeps it under.
+_ONE_FACT_ARGS = ('source_id', 'claim_type', 'value', 'date', 'place', 'place_text', 'persons',
+                  'roles', 'negated', 'subtype', 'status', 'confidence', 'information', 'evidence',
+                  'anchor', 'notes', 'confirm_deceased', 'keep_living', 'reviewed_by')
+_FLAG_NAMES = {'source_id': 'source', 'claim_type': 'type', 'roles': 'role'}
+
+
 def _add_new_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument('--source', required=True, metavar='s-id', dest='source_id',
+    p.add_argument('--from-file', metavar='PATH', dest='from_file',
+                   help='Write the new people and facts of many records in one go, from a YAML '
+                        'file (above). Every fact is written as suggested. A record with a '
+                        'mistake waits and the others go in. The new ids are noted in the file, '
+                        'so the same command again finishes a stopped run and writes nothing twice.')
+    p.add_argument('--json', action='store_true',
+                   help='With --from-file: print what was done as JSON.')
+    p.add_argument('--source', metavar='s-id', dest='source_id',
                    help='The source this claim is cited to (e.g. s-fa1234567b).')
-    p.add_argument('--type', required=True, dest='claim_type', metavar='TYPE',
+    p.add_argument('--type', dest='claim_type', metavar='TYPE',
                    choices=sorted(CLAIM_TYPES),
                    help='The claim type (SPEC §8.2). A relationship claim must say who is '
                         'who, with --role.')
-    p.add_argument('--value', required=True, metavar='TEXT',
+    p.add_argument('--value', metavar='TEXT',
                    help='The human-readable summary of the assertion.')
     p.add_argument('--date', metavar='DATE',
                    help='When it happened: EDTF (1880-06-15) or plain words like "about 1880".')
@@ -5015,7 +5103,7 @@ def _add_new_arguments(p: argparse.ArgumentParser) -> None:
                         'evidence: negative on the claim.')
     p.add_argument('--subtype', metavar='WORD',
                    help='Free-text refinement of the type (e.g. deacon for occupation).')
-    p.add_argument('--status', choices=NEW_CLAIM_STATUSES, default='accepted',
+    p.add_argument('--status', choices=NEW_CLAIM_STATUSES,
                    help='Review state to mint at (default: accepted, because a person typing this '
                         'command is the review; AI callers must pass --status suggested).')
     p.add_argument('--confidence', choices=CONFIDENCE_VALUES,
@@ -5104,7 +5192,29 @@ tree; the two people on a marriage are both spouses without it, unless the archi
 already has them as parent and child, or brother and sister. For a tie you only
 suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
-hand-edit right after minting. Preview any change first with --dry-run."""
+hand-edit right after minting. Preview any change first with --dry-run.
+
+Many records at once, from a YAML file:
+
+  fha claim new --from-file drafts.yaml --dry-run
+  fha claim new --from-file drafts.yaml
+
+  - source: s-4f5f215e60
+    new_people:
+      bride: {name: Margaret A. Cole, sex: F, birth: about 1850}
+    facts:
+      - type: marriage
+        value: Thomas Hartley married Margaret A. Cole in Fairview
+        date: February 1871
+        role: {spouse: [p-de957bcda1, bride]}
+        anchor: line 3
+    ai_pass: {by: the model, note: read from the scan}
+
+A fact has the keys of the flags below, and a new person those of `fha person new`
+(`force: true` for somebody else of a name the archive has). The word before a new
+person stands for them in the facts of that record; a later record calls them
+s-4f5f215e60/bride. ai_pass (optional) is noted in the source's ai_passes:. The new
+ids are noted in the file as `id:`; leave them there."""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -5142,7 +5252,7 @@ def build_claim_new_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_new_arguments(parser)
-    parser.set_defaults(func=_cmd_claim_new)
+    parser.set_defaults(func=_cmd_claim_new, usage_error=parser.error)
     return parser
 
 
