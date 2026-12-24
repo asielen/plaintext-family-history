@@ -198,6 +198,10 @@ def archive_naming_amy(folder: Path, *, missing: bool) -> Path:
     write(root, 'sources/other/church-supper-1938_s-zz33333333.md', NAMES)
     write(root, 'events/supper-on-elm-street_e-zz11111111.md', EVENT)
     write(root, 'notes/narratives/the-house-on-elm-street.md', STORY)
+    # What an installed archive carries beside its records.
+    for rel in ('AGENTS.md', 'docs/SPEC.md', '.claude/skills/today/SKILL.md',
+                '.plaintext-backup/2026-12-01/docs/SPEC.md'):
+        write(root, rel, 'roles:\n  parent: [p-zz88888888]   # an example\n')
     joan = (root / JOAN_FILE).read_text(encoding='utf-8')
     write(root, JOAN_FILE, joan.replace(
         '## Biography\n', f'## Biography\nJoan wrote often to [[{AMY}|Amy Tillman]].\n\n', 1))
@@ -270,6 +274,9 @@ class SharedSiteTests(unittest.TestCase):
         self.assertIn(f'{AMY} (in supper-on-elm-street_e-zz11111111.md)', last)
         self.assertIn('p-zz99999999 (in fairview-directory-1960_s-zz22222222.md)', last)
         self.assertTrue(last.endswith('Run `fha lint` to see where they are used.'), last)
+
+    def test_an_example_number_in_the_manual_or_a_skill_is_nobody(self):
+        self.assertNotIn('p-zz88888888', '\n'.join(self.result['messages']))
 
     def test_the_line_names_three_numbers_with_a_file_each_and_counts_the_rest(self):
         builder = site._SiteBuilder.__new__(site._SiteBuilder)

@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_site import ROOT, _Base, site  # noqa: E402
 from test_site_person_extras import REG, THOMAS, _Person, _roles_panel  # noqa: E402
+from _lib import SOURCE_TYPES  # noqa: E402
 
 SYMBOLS = ROOT / 'design' / 'symbols'
 TEMPLATES = ROOT / 'tools' / 'templates'
@@ -187,8 +188,8 @@ class RecordTagTests(unittest.TestCase):
     def test_every_source_type_has_a_tag_of_its_own(self):
         # A saved web page and a poem used to show the same general charm, and
         # a deed the will's tag.
-        self.assertEqual(set(site._RECORD_TAGS), set(site.SOURCE_TYPES))
-        self.assertEqual(len(set(site._RECORD_TAGS.values())), len(site.SOURCE_TYPES))
+        self.assertEqual(set(site._RECORD_TAGS), set(SOURCE_TYPES))
+        self.assertEqual(len(set(site._RECORD_TAGS.values())), len(SOURCE_TYPES))
 
     def test_every_shipped_tag_is_one_a_record_can_show(self):
         self.assertEqual({f'record-{k}' for k in RECORD_KINDS},

@@ -58,7 +58,10 @@ CODE MAP
     _plan_*                  - each part of the plan
     _Photos                  - the photos of the records that go: which a page
                                names by its file, who each still shows as, and
-                               which records that stay list the same files
+                               which records that stay list the same files; and
+                               the photos the people who go keep home
+    _shared_site             - whom the shared site withholds, and which
+                               records that name them have no page there
     _what_leaves_pages       - --alone: each fact and tie with what the other
                                records say of it, and who is named nowhere else
     _left_out / _tie_left_out - what another record does not give of a fact or
@@ -124,16 +127,19 @@ from _lib import (  # noqa: E402
     claim_dates_rule_out,
     claim_has_dates,
     claim_is_own_vital,
+    claim_people_verdict,
     claim_place_shown,
     claim_places_rule_out,
     claim_role_pairs,
     claim_subjects,
     claim_person_pids,
+    claim_people_with_roles,
     claim_persons_with_roles,
     configure_utf8_stdout,
     connected_groups,
     connection_graph,
     connection_path,
+    creative_work_is_picture,
     edtf_bounds_or_blank,
     event_files,
     export_privacy,
@@ -156,13 +162,16 @@ from _lib import (  # noqa: E402
     is_working_copy,
     kin_graph,
     kinship_path,
+    living_carried_to_survivors,
     load_fha_yaml,
     normalize_id,
     open_index_db,
     open_photo_catalog,
     parentage_parties,
     person_is_living,
+    person_withheld,
     public_source_sql,
+    related_keyword_target,
     relationship_claim_parties,
     relationship_entry_claim_ids,
     relationship_nature_word,
@@ -173,6 +182,7 @@ from _lib import (  # noqa: E402
     read_event,
     read_record,
     read_text_exact,
+    record_keeps_its_page,
     relationship_entry_is_guess,
     resolve_event_ref,
     resolve_ref,
@@ -199,6 +209,7 @@ from _lib import (  # noqa: E402
     DOCUMENTS_SET_ASIDE_DIR,
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
+    PHOTOINDEX_SCANNED_KEY,
     SUMMARY_LABEL_RE,
     SET_ASIDE_DIR,
     SET_ASIDE_JOURNAL,
@@ -230,6 +241,8 @@ from _lib import (  # noqa: E402
     _relationship_block_items,
     _held_ids,
     live_record_ids,
+    read_set_aside,
+    set_aside_photo_people,
     NARRATIVES_REL,
 )
 
@@ -997,19 +1010,49 @@ def _source_files(arch: _Archive, sid: str) -> list[str]:
     return out
 
 
-def _people_by_face_name(conn) -> dict[str, str | None]:
-    """{name: p-id} for the names a face in a photo can carry, read as `fha
-    photoindex` reads them: a `face_tags:` entry, then a name or another name.
-    One that two people share means nobody (None)."""
-    out: dict[str, str | None] = {}
-    for sql in ('SELECT tag, person_id FROM person_face_tags',
+def _people_by_face_name(conn) -> dict[str, set[str]]:
+    """{name: everyone it can mean} for the names a face in a photo can
+    carry, read as `fha photoindex` reads them: a `face_tags:` entry, then a
+    name or another name."""
+    out: dict[str, set[str]] = {}
+    for sql in ("SELECT tag, person_id FROM person_face_tags WHERE tag != ''",
                 'SELECT name, id FROM persons UNION SELECT variant, person_id FROM person_variants'):
         found = collections.defaultdict(set)
         for name, pid in conn.execute(sql):
             found[name].add(pid)
-        for name, pids in found.items():
-            out.setdefault(name, min(pids) if len(pids) == 1 else None)
+        out = {**found, **out}
     return out
+
+
+def _shared_site(arch: _Archive, conn):
+    """What the shared site shows as the archive stands (SPEC §21): the ids
+    of everyone it withholds (living, perhaps living or private), and a
+    function that says whether a record that names one of them has no page
+    there, given everyone the record names."""
+    marks = export_privacy(conn, arch.root)
+    rows = {r['id']: r for r in conn.execute('SELECT id, living, merged_into FROM persons')}
+    carried = living_carried_to_survivors(conn)
+    withheld = {pid for pid, row in rows.items()
+                if person_withheld(conn, row, marks, rows.get, carried=carried)}
+    # Each accepted claim that may be told, and whether it says "not".
+    told = {cid: bool(negated) for cid, negated in conn.execute(
+        'SELECT c.id, COALESCE(c.negated, 0) FROM claims c JOIN sources s ON s.id = c.source_id '
+        f"WHERE c.status = 'accepted' AND {public_source_sql()}") if cid not in marks.restricted_claims}
+
+    def no_page(sid: str, named: set[str]) -> bool:
+        meta, verdicts = arch.sources[sid]['meta'], []
+        for claim in arch.sources[sid]['claims']:
+            cid = normalize_id(str(claim.get('id')))
+            people = [(arch.survivor(p), r) for p, r in claim_people_with_roles(claim, arch.alias_map)]
+            if people and cid in told:
+                verdicts.append(claim_people_verdict(
+                    claim.get('type'), people, withheld=withheld.__contains__,
+                    restricted=marks.restricted_persons.__contains__, negated=told[cid]))
+        return (sid in marks.restricted_sources
+                or not marks.restricted_persons.isdisjoint(map(arch.survivor, named))
+                or not record_keeps_its_page(meta.get('source_type'), verdicts, lambda: (
+                    creative_work_is_picture(meta.get('subtype'), _source_files(arch, sid)))))
+    return withheld, no_page
 
 
 class _Photos:
@@ -1034,7 +1077,7 @@ class _Photos:
             for path in _source_files(arch, sid):
                 self.staying.setdefault(same_photo_key(path), []).append(sid)
         self.cataloged: list[str] = []
-        self.conn = open_photo_catalog(arch.root) if sources else None
+        self.conn = open_photo_catalog(arch.root)
         if self.conn is None:
             return
         rows = [(path, normalize_id(source or ''), group or path) for path, source, group in
@@ -1134,22 +1177,67 @@ class _Photos:
         return next((hit for path, hit in self.of.items()
                      if f'/{path}'.endswith(f'/{ref.casefold()}')), None)
 
-    def shown_as(self, by_face_name: dict[str, str | None]) -> list[dict]:
+    def shown_as(self, by_face_name: dict[str, set[str]]) -> list[dict]:
         """Who these photos show as whatever becomes of their record: the
         people whose `p-` code is among a photo's keywords (`by`: 'code'), and
-        those a name on a face in it means ('face'), less anyone named by a
-        record that stays and lists the photo. `fha photoindex` ties a photo
-        to a person by these, and set-aside never writes to a photo."""
+        those a name on a face in it means ('face', a name that two people
+        share meaning nobody), less anyone named by a record that stays and
+        lists the photo. `fha photoindex` ties a photo to a person by these,
+        and set-aside never writes to a photo."""
         def asked(sql: str) -> list:
             return _in_batches(self.conn, sql, self.cataloged) if self.cataloged else []
         found = [(path, normalize_id(word), 'code') for path, word in asked(
             'SELECT path, keyword FROM photo_keywords WHERE path IN ({})') if id_type_of(word) == 'P']
-        found += [(path, by_face_name.get(name), 'face') for path, name in asked(
-            'SELECT path, name FROM photo_face_regions WHERE path IN ({})')]
+        found += [(path, *by_face_name[name], 'face') for path, name in asked(
+            'SELECT path, name FROM photo_face_regions WHERE path IN ({})')
+            if len(by_face_name.get(name, ())) == 1]
         people = self.arch.people
         return [{'path': path, 'person': pid, 'by': by} for path, pid, by in sorted(
             {hit for hit in found if hit[1] in people and not is_merged_meta(people[hit[1]]['meta'])})
             if not any(pid in self.arch.source_people(sid) for sid in self.kept_by(path))]
+
+    def held_for(self, withheld: set[str], no_page, by_face_name, going: set[str]) -> list[str]:
+        """The photos and scans that the people going keep off the shared
+        site as it stands (`_shared_site`), whoever and whatever else does
+        too: each has their code, or a name on a face that can mean one of
+        them, or a record that names them and has no page there. One that has
+        no place there is listed all the same, since he may mark it for the
+        site later. What is `said` of one version of a photo (its codes and
+        marks, the names on its faces, the records that list it) goes for all
+        of them."""
+        at, said, shows = {}, collections.defaultdict(set), collections.defaultdict(set)
+        # First its codes and marks (0), then the names on its faces (1): the
+        # code of one of the people a name can mean says whose face it is. A
+        # `RELATED:` mark (3) does not.
+        for path, group, word, kind in self.conn.execute(
+                "SELECT REPLACE(path, 'MISSING:', ''), COALESCE(group_id, path), word, kind "
+                'FROM photos JOIN (SELECT path, person_ref AS word, 2 AS kind FROM photo_people UNION ALL '
+                'SELECT path, name, 1 FROM photo_face_regions UNION ALL '
+                "SELECT path, keyword, 3 * (keyword LIKE 'RELATED%') FROM photo_keywords UNION ALL "
+                'SELECT path, source_id, 0 FROM photos) USING (path) ORDER BY kind') if self.conn else ():
+            at[path.casefold()] = path, group
+            if kind == 2:
+                shows[path.casefold()].add(word)
+            if kind != 1 or not by_face_name.get(word, set()) & said[group]:
+                # The code of a record since joined to another means the one that was kept.
+                said[group].add(word if kind == 1 else self.arch.canon(
+                    related_keyword_target(word) or normalize_id(word or '')))
+        # The code of a record set aside before still says who is in the photo.
+        for path, people in set_aside_photo_people(
+                self.conn, self.arch.root, read_set_aside(self.arch.root)).items() if self.conn else ():
+            said[at[path.casefold()][1]].update(map(self.arch.person, people))
+            shows[path.casefold()].update(map(self.arch.person, people))
+        theirs = withheld & going
+        keeps = theirs | {name for name, people in by_face_name.items() if people & theirs}
+        for sid in self.arch.sources:
+            named = set(map(self.arch.survivor, self.arch.source_people(sid)))
+            for path in _source_files(self.arch, sid):
+                said[at.setdefault(path.casefold(), (path, path))[1]].add(sid)
+                named |= shows[path.casefold()]     # a record names whoever its pictures show
+            if named & theirs and no_page(sid, named):
+                keeps.add(sid)
+        return sorted(path for path, group in at.values()
+                      if is_catalogued_photo_name(path) and said[group] & keeps)
 
     def not_read(self) -> list[str]:
         """The photos the records list that the catalog does not hold, so
@@ -1157,6 +1245,12 @@ class _Photos:
         held = {path.casefold() for path in self.cataloged}
         return [path for path in self.listed if path.startswith('photos/')
                 and is_catalogued_photo_name(path) and path.casefold() not in held]
+
+    def last_read(self) -> str:
+        """The day `fha photoindex` last read every photo, '' when not known."""
+        day = self.conn and self.conn.execute(
+            'SELECT value FROM meta WHERE key = ?', (PHOTOINDEX_SCANNED_KEY,)).fetchone()
+        return day[0] if day else ''
 
 
 # Header fields that name one other record, as a value or a list: another copy
@@ -2218,11 +2312,11 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         everyone = [normalize_id(r[0]) for r in conn.execute(
             "SELECT id FROM persons WHERE COALESCE(status, '') != 'merged'")]
         people, asked_sources = _selection(arch, conn, ids, group_of, from_file, everyone, alone)
+        by_face_name = _people_by_face_name(conn)
         if alone:
             # Nobody goes, so nobody's tie to the family is in question.
             family = {'root': None, 'root_name': None, 'tied': [], 'shares': [], 'chain': None}
             pages = _what_leaves_pages(arch, conn, asked_sources)
-            by_face_name = _people_by_face_name(conn)
         else:
             root_raw = config.get('root_person')
             root_pid = normalize_id(strip_link_wrapper(_as_ref(root_raw))) if root_raw else None
@@ -2242,6 +2336,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             family = _family(arch, conn, everyone, people, root_pid, despite_tie, protected)
             if protected:
                 raise _protected_refusal(protected)
+            shared = _shared_site(arch, conn)
     finally:
         conn.close()
 
@@ -2318,7 +2413,12 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         if alone:
             pages |= {'photos_shown': files.shown_as(by_face_name), 'photos_not_read': files.not_read(),
                       'listed_too': files.listed_too()}
+        held = [] if alone else files.held_for(*shared, by_face_name, going)
+        photos_read = None if alone or shared[0].isdisjoint(going) else files.last_read()
     documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
+    # A scan that moves away with its record has left the site with it.
+    moved_off = {d['from'].casefold() for d in documents}
+    held = [photo for photo in held if photo.casefold() not in moved_off]
     bare_events = _events_left_bare(arch, event_edits)
 
     result.data.update({
@@ -2354,6 +2454,8 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'documents': documents,
         'documents_staying': documents_staying,
         'photos': photos,
+        'photos_held': held,
+        'photos_read': photos_read,
         'family': family,
         'names': {rid: arch.name(rid) for rid in (
             going | set(going_sources) | set(events_going) | {s['id'] for s in kept}
@@ -3341,6 +3443,17 @@ def _and(items: list[str]) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}" if len(items) > 1 else ''.join(items)
 
 
+def _held_words(data: dict, where: str = '') -> list[str]:
+    """How many photos stay home for the people who go, the first of them or
+    `where` they are listed, and to keep the folder, since only its list
+    holds them; nothing when there are none."""
+    held = data['photos_held']
+    more = f' and {len(held) - 10} more. MANIFEST.md lists them all' if len(held) > 10 else ''
+    return ['Photos and scans that stay off the shared site because of them, until `fha set-aside '
+            f"--undo` puts them back ({len(held)}): {where or ', '.join(held[:10]) + more}",
+            f"Keep the folder {data['folder']}/: without it these photos can show."] if held else []
+
+
 def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
                    views: list[str], command: str) -> str:
     """MANIFEST.md: what was set aside, when, why and by which command, in
@@ -3357,6 +3470,7 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
     kept = 'Nothing was deleted except generated views, which `fha views refresh` makes again.'
     claims_by_hand = ('put each claim under `claims:` back at the end of its source\'s '
                       '`## Claims` block, ')
+    photos_by_hand = ', then take out the lines under `photos_held:`' if data['photos_held'] else ''
     if data['alone']:
         one = len(data['sources_going']) == 1
         lead = (f"{_and([label(s['id']) for s in data['sources_going']])} "
@@ -3377,7 +3491,8 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
            f'Command: `{command}`', '',
            f'To put it all back: `{fha_launcher()} set-aside --undo {name}`. By hand: move each '
            f'file under `moves:` below back to its `from:` path, {claims_by_hand}and in each '
-           'file under `edits:` put the `before:` lines back where the `after:` lines are.', '',
+           'file under `edits:` put the `before:` lines back where the `after:` lines '
+           f'are{photos_by_hand}.', '',
            '## What went', '']
     if people:
         out.append(f'- People ({len(people)}): ' + ', '.join(people))
@@ -3400,6 +3515,9 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
     if data['photos']:
         out.append(f"- Photos left where they are ({len(data['photos'])}): "
                    + ', '.join(p['path'] for p in data['photos']))
+    out += [f'- {line}' for line in _held_words(
+        data, 'one on each line under `photos_held:` below. Take a line out to let that photo show. (One that '
+        'carries their id among its keywords stays off all the same.)')]
     if edited:
         out += ['', '## Records that stay, changed', '']
         out += [f"- {e['rel']}" for e in edited]
@@ -3426,6 +3544,7 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
         'moves': moves,
         'deleted_views': views,
         'photos': [{'path': p['path'], 'source': p['source']} for p in data['photos']],
+        'photos_held': data['photos_held'],
         'documents_left': [{'path': d['path'], 'source': d['source'],
                             'used_by': d['used_by']}
                            for d in data.get('documents_staying') or ()],
@@ -4509,6 +4628,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         'claims_appended': claims_appended, 'hand': hand, 'edited': edited,
         'views_people': views_people, 'documents_root': documents_root,
         'alone': data.get('alone') is True,
+        'photos_held': bool(data.get('photos_held')),
         'generated_views': [v for v in views_naming if isinstance(v, str)]
                            if isinstance(views_naming, list) else [],
     }
@@ -4582,7 +4702,9 @@ def _undo_note(plan: dict, copies: dict[str, str]) -> str:
               f"block of {c['file']}, because the lines it stood among were changed."
               for c in plan['claims_appended'] if c['file'] in hand_files]
     lines += ['', f"When you have copied back what you want, delete this folder "
-              f"({plan['folder']}/)."]
+              f"({plan['folder']}/)."
+              + (' Until then the photos and scans listed in its MANIFEST.md stay off the shared site.'
+                 if plan['photos_held'] else '')]
     return '\n'.join(lines) + '\n'
 
 
@@ -4639,7 +4761,7 @@ def run_undo(archive_root: Path, fha_config: dict, folder: str, *,
         'already_back': plan['already_back'], 'notes': plan['notes'],
         'lines_back': plan['lines_back'], 'claims_back': plan['claims_back'],
         'hand': [dict(r) for r in plan['hand']],
-        'views_people': plan['views_people'],
+        'views_people': plan['views_people'], 'photos_held': plan['photos_held'],
         'alone': plan['alone'], 'generated_views': plan['generated_views'],
     })
     if apply:
@@ -4900,6 +5022,9 @@ def _print_undo(data: dict) -> None:
                           'sure.'))
         else:
             out.append(f"Done. {data['folder']}/ and its documents folder are removed.")
+        if data.get('photos_held'):
+            out.append('Run `fha photoindex` before the next `fha site`: until then the photo catalog '
+                       'does not say which photos show the people put back.')
         if data.get('site_folders'):
             back = 'shows it again' if data.get('alone') else 'brings their pages back'
             out.append(f'The family site {back} at its next build (`fha site`); a full build '
@@ -5240,6 +5365,13 @@ def _print_plan(data: dict) -> None:
     if data['photos']:
         out.append(f"  Photos left where they are ({len(data['photos'])}): "
                    + _join(f"{p['path']} ({fmt_id_display(p['source'])})" for p in data['photos']))
+    out += [f'  {line}' for line in _held_words(data)]
+    read = data['photos_read']
+    if read is not None and not applied:
+        out.append((f'  Your photos were last read on {humanize_edtf(read)}. If you have tagged or added '
+                    'any since, ' if read else '  When your photos were last read is not known: ')
+                   + 'run `fha photoindex`, then the same command again, so that every photo of them '
+                     'stays off the shared site.')
     out += _photo_lines(data, label)
     if not alone:
         out += _family_lines(data, label)

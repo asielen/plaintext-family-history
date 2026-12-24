@@ -117,6 +117,9 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     (`_preview_privacy_seeds`): a person or record as for an edit of its
     file, a place with the places inside it, a claim's record, people and
     place;
+  - when a list of the photos that stay home for somebody set aside changed
+    (`photos_held:` in a MANIFEST.md in `set-aside/`): every page that shows
+    a picture, since the line put in or taken out can name any photo;
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
@@ -1212,6 +1215,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                     or changed_walks.intersection(rec.get('walks') or ())):
                 extra.add(key)
     outside_changed = set(extra)
+    # A photo he put on the list of a set-aside folder, or of somebody whose
+    # record there says now that they are living, leaves every page at once,
+    # whatever the page read (`site_decisions`, 'privacy:held_photos').
+    if changed_in('privacy:held_photos'):
+        extra |= {key for key, rec in units.items()
+                  if rec.get('reads') or rec.get('seen') or rec.get('walks')}
 
     # Pages that appear or go, and records whose own facts changed: rebuilt,
     # with every page that shows them, so no page links to one that is gone

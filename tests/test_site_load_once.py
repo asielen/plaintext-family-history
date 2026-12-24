@@ -127,18 +127,12 @@ class SourceFileLookups(_Base):
         b.conn = Spy()
         for _ in range(3):
             b._source_file_rows()
-            b._claim_sources()
             b._index_survivors()
             b._sources_listing('photos/x.jpg')
-        reads = [s for s in seen if 'source_files' in s or 'FROM claims' in s or 'persons' in s]
-        self.assertEqual(len([s for s in reads if 'source_files' in s]), 1)
-        self.assertEqual(len([s for s in reads if 'FROM claims' in s]), 1)
+        self.assertEqual(len([s for s in seen if 'source_files' in s]), 1)
 
     def test_shared_reads_match_their_queries(self):
         b = self.builder()
-        self.assertEqual(
-            b._claim_sources(),
-            dict(self.conn.execute('SELECT id, source_id FROM claims WHERE source_id IS NOT NULL')))
         self.assertEqual(
             [tuple(r) for r in b._source_file_rows()],
             [tuple(r) for r in self.conn.execute(
