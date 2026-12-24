@@ -1000,3 +1000,30 @@ Because nothing depends on it, a helper that stopped working weeks ago is no dan
 - **Doing the long work without the drive that is away.** The day would count as done, with a check that calls every file there missing.
 - **Ending it straight from the command that wants the archive.** An assistant often runs under an account that may write in the archive but may not end another program. A note in `.cache/` works for both.
 - **Turning it on at install.** It changes his computer, not only his archive, so it is his to ask for.
+
+---
+
+## 52. A slip in one value costs that value, not the record
+
+**The rule.** `read_record` leaves out a value that holds the wrong kind of thing (`files: 1`, `title: [Letter]`), says which one, and reads the rest. Text YAML itself cannot read still costs the whole block between the `---` lines (TOOLING §1).
+
+**Why.** Many commands walk the same fields. A check beside each walk is forgotten at the next one, and one forgotten check stops the search for the whole archive. One reader that never hands on such a value needs no checks elsewhere.
+
+**Rejected.**
+
+- **Reading what he probably meant.** `title: [Letter]` may be a supplied title or a list begun by mistake. A tool that picks one prints its guess on the family site, and nobody is told.
+- **Leaving `roots:` out like any other value.** Every photo and document would then look lost at once, which is a worse message than a refusal that names `fha.yaml`.
+- **Passing over a privacy value like any other.** Silence there means "may be shared". So `living:`, `restricted:`, `rights:` and `people:` take the careful answer.
+
+---
+
+## 53. A plain name counts as everyone it can mean
+
+**The rule.** When a claim or a source's `people:` gives only a name, and it means no one person, a shared copy treats the record as naming each person of that name it withholds (TOOLING §1, SPEC §21).
+
+**Why.** Nobody can tell from "Calvin Hartley" whether a birth in 1951 is the living man's, and a birthday that is out cannot be called back. A withheld fact costs one edit: writing his number.
+
+**Rejected.**
+
+- **Choosing by the dates.** A birth in 1951 looks like the younger man's, until a register was typed with the wrong year. The rule would be right most of the time and wrong without a word.
+- **Keeping the possible people in the index.** The list would be out of date as soon as somebody of that name was added, renamed or marked living. The index keeps the name, and who goes by it is asked each time.

@@ -5915,6 +5915,11 @@ def _attach_more_engine(
         print(f'ERROR: could not read {_rel(record_path, archive_root)}: {e}', file=sys.stderr)
         return EXIT_FAILURE
     meta_for_check = parse_frontmatter_strict(record_text_for_check) or {}
+    if not isinstance(meta_for_check.get('files') or [], list):
+        raise ProcessError(
+            f'The `files:` line of {_rel(record_path, archive_root)} is not a list, so nothing can be '
+            'added to it. Write one `- file: ...` entry per line under it (compare another '
+            'source), then run this again. Nothing was changed.')
     needs_dna_upgrade = (
         (source_type or '').strip().lower() == 'dna'
         and _restricted_type_of(meta_for_check.get('restricted')) not in ('dna', 'by-request')

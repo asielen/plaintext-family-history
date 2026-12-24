@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
 import doctor  # noqa: E402
+import fha  # noqa: E402
 import find  # noqa: E402
 import index  # noqa: E402
 import lint  # noqa: E402
@@ -35,6 +36,7 @@ import report  # noqa: E402
 CENSUS = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
 NOTES = 'sources/other/hartley-family-notes_s-fa1234567b.md'
 LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+CALVIN = 'people/stubs/hartley__calvin_george_p-fa7541e871.md'
 SUSAN = 'people/connections/cole__susan_p-s5a8g87at3.md'
 WEDDING = 'events/hartley-cole-wedding_e-5h4rq3mh5j.md'
 REUNION = 'events/bradford-hartley-reunion_e-ghwvgcn0g7.md'
@@ -47,7 +49,10 @@ SLIPS = [
      '- Zebra\n- value: [torn]', 'c-a63ebf9152: `value:`'),
     (LODGE, 'files:\n  - file:', 'files: 1\nold_files:\n  - file:', '`files:`'),
     (LODGE, 'people:\n  -', 'people:\n  - 1912\n  -', '`people:`'),
+    (LODGE, '  roles:\n', '  roles: 1\n  old_roles:\n', ''),
     (NOTES, 'title: ', 'title: "Hartley \\ud83d notes"\nold_title: ', 'on line 3'),
+    (CALVIN, 'living: false', 'living: flase', "'flase'"),
+    (SUSAN, 'living: false', 'living:', "'living'"),
     (SUSAN, 'name: Susan Cole', 'name: Susan Cole\nface_tags: 1912\nname_variants: 5', ''),
     (WEDDING, 'title: Hartley-Cole wedding', 'title: {Hartley: Cole}', '`title:`'),
     (REUNION, 'aliases:\n  - e-ghwvgcn0g7', 'aliases: 1955', ''),
@@ -109,7 +114,7 @@ class OneSlipTests(unittest.TestCase):
                                    " AND alias != '5'"), [])
 
     def test_the_index_names_each_file_that_lost_something(self) -> None:
-        for name in {Path(rel).name for rel, _o, _n, said in SLIPS if said}:
+        for name in {Path(rel).name for rel, _o, _n, said in SLIPS if said and rel != SUSAN}:
             self.assertIn(name, self.index_out)
 
     def test_lint_names_each_file_and_field(self) -> None:
@@ -132,6 +137,40 @@ class OneSlipTests(unittest.TestCase):
                 code, out = self.run_tool(tool, *args)
                 self.assertIn(code, (0, 1, 2), out)
                 self.assertNotIn('object is not', out)
+
+
+class WritingTests(unittest.TestCase):
+    """A command that writes to a record with a slip elsewhere in it."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'archive'
+        shutil.copytree(ROOT / 'example-archive', self.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache', 'photos'))
+        self.path = self.root / LODGE
+        self.path.write_text(self.path.read_text(encoding='utf-8').replace(
+            'files:\n  - file:', 'files: 1\nold_files:\n  - file:', 1), encoding='utf-8')
+
+    def run_fha(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            fha.main(['--root', str(self.root), *args])
+        self.assertNotIn('something went wrong', out.getvalue())
+        return out.getvalue()
+
+    def test_another_field_can_still_be_set(self) -> None:
+        self.run_fha('source', 'set', 's-3m7k9n2p4q', '--repository', 'Fairview Lodge')
+        self.assertIn('repository: Fairview Lodge', self.path.read_text(encoding='utf-8'))
+
+    def test_a_file_is_not_added_to_a_list_that_is_none(self) -> None:
+        before = self.path.read_text(encoding='utf-8')
+        (self.root / 'documents' / 'other' / 'back.txt').write_text('back', encoding='utf-8')
+        out = self.run_fha('process', 'documents/other/hartley-lodge-roster_s-3m7k9n2p4q.txt',
+                           '--more', 'documents/other/back.txt', 'back')
+        self.assertIn(self.path.name, out)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), before)
+        self.assertTrue((self.root / 'documents' / 'other' / 'back.txt').is_file())
 
 
 class ConfigTests(unittest.TestCase):
@@ -185,6 +224,17 @@ class CarefulAnswerTests(unittest.TestCase):
                                (['publication_ok'], False), (0, False)):
             with self.subTest(rights=rights):
                 self.assertIs(_lib.publication_marker({'rights': rights}), wanted)
+
+    def test_a_marker_that_is_no_word_restricts_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'a.md'
+            path.write_text('---\nid: s-4f5f215e60\nrestricted: [dna]\n---\n## Claims\n```yaml\n'
+                            '- id: c-a63ebf9152\n  restricted: {a: b}\n```\n', encoding='utf-8')
+            rec = _lib.read_record(path)
+            self.assertEqual([field for field, _m in rec['field_errors']],
+                             ['restricted', 'c-a63ebf9152.restricted'])
+            self.assertEqual(rec['meta']['restricted'], ['dna'])
+            self.assertEqual(rec['claims'][0]['restricted'], {'a': 'b'})
 
     def test_what_is_no_name(self) -> None:
         for value, bad in (('Thomas Hartley', 0), ('[[p-de957bcda1]]', 0), ([['p-de957bcda1']], 0),

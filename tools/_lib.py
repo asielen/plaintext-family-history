@@ -10328,6 +10328,7 @@ _TEXT_FIELDS = frozenset((
     'source_date', 'source_type', 'status', 'subtype', 'surname', 'test_type', 'tier',
     'title'))
 _ENTRY_LIST_FIELDS = frozenset(('files', 'merged_from', 'quotes', 'relationships'))
+_WORD_LIST_FIELDS = frozenset(('aliases', 'alt_names', 'face_tags', 'tags'))   # or one word (`name_items`)
 # What one entry of such a list looks like, for the message about a loose word in it.
 _ENTRY_EXAMPLES = {'files': 'file: documents/census/1880-census.txt',
                    'relationships': 'to: "[[p-…|Name]]"'}
@@ -10352,7 +10353,8 @@ def readable_fields(fields: dict, text: frozenset, entry_lists: frozenset = froz
                 f'{what}`{name}:` should be plain text but reads as a list or a group of '
                 'fields, so it counts as not there. If the brackets belong to the words, '
                 f'put quotes around them, for example `{name}: "[Letter]"`.')))
-        elif name in entry_lists and value is not None and not isinstance(value, list):
+        elif (name in entry_lists and value is not None and not isinstance(value, list)
+                or name in _WORD_LIST_FIELDS and isinstance(value, dict)):
             problems.append((name, (
                 f'{what}`{name}:` should be a list but is not, so it counts as not there. '
                 'Write one entry per line under it, each starting with `- `, as in a '
@@ -10361,6 +10363,9 @@ def readable_fields(fields: dict, text: frozenset, entry_lists: frozenset = froz
         left_out = {name for name, _problem in problems}
         fields = {k: v for k, v in fields.items() if k not in left_out}
     return fields, problems
+
+
+_LETTER_RE = re.compile(r'[^\W\d_]')
 
 
 def unreadable_names(value: Any) -> list[Any]:
@@ -10373,7 +10378,7 @@ def unreadable_names(value: Any) -> list[Any]:
         text = yaml_list_link_text(item) if isinstance(item, list) else str(item)
         if item not in (None, '', []) and (
                 isinstance(item, dict) or text in ('true', 'false')
-                or not any(ch.isalpha() for ch in text)):
+                or not _LETTER_RE.search(text)):
             bad.append(item)
     return bad
 
@@ -10400,6 +10405,25 @@ def publication_marker(meta: dict) -> bool | None:
     # `is True`, since the number 1 equals True in Python.
     return isinstance(rights, dict) and (rights['publication_ok'] is True
                                          or rights['publication_ok'] == 'true')
+
+
+def _living_problem(meta: dict) -> str | None:
+    """What is wrong with a `living:` the tools can only read as `unknown`,
+    which keeps the person out of everything shared. A blank one is a required
+    field left out, which lint says."""
+    living = meta.get('living')
+    if living is None or str(living).strip().lower() in ('', 'true', 'false', 'unknown'):
+        return None
+    return (f'`living:` should be true, false or unknown but reads {str(living)!r}, so this person '
+            'counts as living and is kept out of everything you share. Write one of the three.')
+
+
+def _restricted_problem(meta: dict, what: str = '') -> str | None:
+    """What is wrong with a `restricted:` that is no one word. It restricts."""
+    if not isinstance(meta.get('restricted'), (list, dict)):
+        return None
+    return (f'{what}`restricted:` should be true, false or one word but reads as a list or a group '
+            'of fields, so it counts as restricted. Write `true` or the word on the same line.')
 
 
 def _rights_problem(meta: dict) -> str | None:
@@ -10446,8 +10470,8 @@ def read_record(path: str | Path, on_decode_error=None,
             'field_errors': list,   [(field, message), ...]: values that hold
                                     the wrong kind of thing and were left out
                                     of `meta`/`claims` (`readable_fields`),
-                                    or that keep a source home
-                                    (`publication_marker`). A claim's field is
+                                    or that keep a record home
+                                    (`living:`, `publication_marker`). A claim's field is
                                     `c-….value`, a loose word among the claims
                                     `claims`. The rest of the record was read.
         }
@@ -10530,9 +10554,9 @@ def read_record(path: str | Path, on_decode_error=None,
             if isinstance(raw_meta, dict):
                 meta, field_errors = readable_fields(
                     _coerce_yaml(raw_meta), _TEXT_FIELDS, _ENTRY_LIST_FIELDS)
-                problem = _rights_problem(meta)
-                if problem:
-                    field_errors.append(('rights', problem))
+                field_errors += [(name, problem) for name, problem in (
+                    ('living', _living_problem(meta)), ('rights', _rights_problem(meta)),
+                    ('restricted', _restricted_problem(meta))) if problem]
                 field_errors += _name_problems(meta, ('people', 'places', 'speakers'))
                 field_errors += [(name, _LOOSE_ENTRY.format('', name, example))
                                  for name, example in _ENTRY_EXAMPLES.items()
@@ -10595,9 +10619,11 @@ def read_record(path: str | Path, on_decode_error=None,
     for i, claim in enumerate(claims):
         label = f'Claim {claim.get("id") or i + 1}: '
         claims[i], problems = readable_fields(claim, _CLAIM_TEXT_FIELDS, what=label)
-        roles = claim.get('roles')
+        roles = claim['roles'] if isinstance(claim.get('roles'), dict) else {}
         problems += _name_problems(claim, ('persons',), label)
-        problems += _name_problems(roles if isinstance(roles, dict) else {}, list(roles or ()), label)
+        problems += _name_problems(roles, roles, label)
+        if _restricted_problem(claim):
+            problems.append(('restricted', _restricted_problem(claim, label)))
         if claim.get('negated') not in (None, 'true', 'false'):
             problems.append(('negated', (
                 f'{label}`negated:` should be true or false but is not, so the claim counts as '

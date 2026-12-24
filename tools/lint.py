@@ -2136,7 +2136,7 @@ def _process_person_file(path: Path, registry: Registry,
     misread = dict(rec['field_errors'])
     if not is_companion:
         for field in REQUIRED_PERSON_FIELDS:
-            if (field not in meta or meta[field] == '') and field not in misread:
+            if meta.get(field) in (None, '') and field not in misread:
                 findings.append(Finding('E', 'E010', path,
                     f'Person profile missing required field: {field!r}'))
         # W141: sex outside SPEC §9's vocabulary (an old `U` included).
@@ -2654,7 +2654,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
     # thing was named above.
     misread = dict(rec['field_errors'])
     for field in REQUIRED_SOURCE_FIELDS:
-        if (field not in meta or meta[field] == '') and field not in misread:
+        if meta.get(field) in (None, '') and field not in misread:
             findings.append(Finding('E', 'E010', path,
                 f'Source record missing required field: {field!r}'))
 
