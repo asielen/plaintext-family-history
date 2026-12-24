@@ -1873,8 +1873,9 @@ def _all_under(folder: str) -> list[str]:
     def stop(e: OSError) -> None:
         raise e
     for here, dirs, files in os.walk(top, onerror=stop):
+        dirs.sort()                           # (a disk may have them in any order)
         inside = '' if here == top else os.path.relpath(here, top).replace(os.sep, '/') + '/'
-        out += [inside + name for name in dirs + files]
+        out += [inside + name for name in dirs + sorted(files)]
     return out
 
 

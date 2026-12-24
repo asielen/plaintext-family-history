@@ -135,6 +135,12 @@ class TestDrafts(unittest.TestCase):
                 self.assertEqual({name: what[0] for name, what in self.look().items()},
                                  {name: what[0] for name, what in after.items()})
 
+    def undo_in_any_order(self, gives: int) -> str:
+        """Take it back on a disk that has the files of a folder in any order."""
+        listed = undo._files_in
+        with mock.patch.object(undo, '_files_in', lambda *folder: sorted(listed(*folder), reverse=True)):
+            return self.fha('undo --yes', gives=gives)
+
     def test_a_note_that_names_the_new_ids(self) -> None:
         """An assistant writes down what it has done. That is no reason to keep
         it, and he hears where it says so. A story about somebody is one."""
@@ -142,14 +148,14 @@ class TestDrafts(unittest.TestCase):
         [rose] = (path.stem.rpartition('_')[2] for path in (self.root / 'people').rglob('tillman*'))
         claims = [m for sid in (CENSUS, NOTICE) for m in re.findall(
             r'c-\w{10}', next((self.root / 'sources').glob(f'*{sid}.md')).read_text(encoding='utf-8'))]
-        story = self.root / 'notes' / 'narratives' / 'rose.md'
-        story.parent.mkdir()
-        story.write_text(f'---\ntitle: Rose\npeople:\n  - "[[{rose}|Rose]]"\n---\n\n{claims}\n', encoding='utf-8')
-        said = self.fha('undo --yes', gives=2)
-        self.assertIn(' cannot be taken back, because other records name what it made:\n  notes/narratives/rose.md names '
-                      f'Rose Tillman ({rose}), {", ".join(sorted(claims))}\n', said)
-        story.unlink()
-        story.parent.rmdir()
+        (stories := self.root / 'notes' / 'narratives').mkdir()
+        for name in ('easton', 'rose'):
+            (stories / f'{name}.md').write_text(
+                f'---\ntitle: Rose\npeople:\n  - "[[{rose}|Rose]]"\n---\n\n{claims}\n', encoding='utf-8')
+        names = f'names Rose Tillman ({rose}), {", ".join(sorted(claims))}\n'
+        self.assertIn(' cannot be taken back, because other records name what it made:\n'
+                      f'  notes/narratives/easton.md {names}  notes/narratives/rose.md {names}', self.undo_in_any_order(2))
+        shutil.rmtree(stories)
         for notes, still in (({'handover.md': f'Made Rose Tillman ({rose}).\n'},
                               f'notes/handover.md still names Rose Tillman ({rose}), and stays as it is.\n'),
                              ({'handover.md': f'Made {rose} and {claims}.\n',
@@ -159,7 +165,7 @@ class TestDrafts(unittest.TestCase):
             for name, text in notes.items():
                 (self.root / 'notes' / name).write_text(text, encoding='utf-8')
             self.assertIn(f'\n  {still}', self.fha('undo --dry-run'))
-            self.assertIn(f'\n{still}', self.fha('undo --yes'))
+            self.assertIn(f'\n{still}', self.undo_in_any_order(0))
             for name in notes:
                 (self.root / 'notes' / name).unlink()
             self.assertEqual(self.look(), self.before)

@@ -520,6 +520,24 @@ Nothing was changed.""", said.replace('"', "'"))
                 shutil.move(self.photos / '1962', self.root / 'sources' / '1962')
             self.assert_undone_and_redone()
 
+    def test_a_folder_that_was_deleted_with_all_that_is_in_it(self):
+        """He reads the names in order, in whatever order the disk has them."""
+        (self.photos / '1962' / 'more').mkdir()
+        for name in ('b.jpg', 'a.jpg', 'more/d.jpg', 'more/c.jpg'):
+            (self.photos / '1962' / name).write_bytes(name.encode())
+        self.before, walk = self.look(), os.walk
+
+        def another_disk(top, **more):
+            for here, dirs, files in walk(top, **more):
+                files.sort(reverse=True)
+                yield here, dirs, files
+        with mock.patch.object(os, 'walk', another_disk), self.command():
+            shutil.rmtree(self.photos / '1962')
+        self.assertEqual(undo.plan_undo(self.root, 1).data['what'], [
+            ('Bring back, because this command deleted them', [f'photos/1962/{name}' for name in (
+                'a.jpg', 'b.jpg', 'wedding.jpg', 'more/c.jpg', 'more/d.jpg')])])
+        self.assert_undone_and_redone()
+
     def test_a_file_that_came_back_and_was_then_deleted(self):
         record = self.root / 'people' / 'a.md'
         spare = self.root / 'people' / 'spare.md'

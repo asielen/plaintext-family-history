@@ -1756,8 +1756,8 @@ def _files_in(top: str, but: frozenset[str] = frozenset()):
 
 
 def _records_since(archive_root: Path, at: float, newer: list[_Kept]) -> list[tuple[str, str]]:
-    """The record files written since then: (name in the archive, path). What
-    `newer` changes wrote is among them whatever its date."""
+    """The record files written since then, in order: (name in the archive,
+    path). What `newer` changes wrote is among them whatever its date."""
     found = {}
     for path, st in _files_in(str(archive_root), _NOT_KEPT | {'photos', 'tools', 'docs'}):
         if path.lower().endswith(_RECORD_SUFFIXES) and _since_then(st.st_mtime_ns, at):
@@ -1766,7 +1766,7 @@ def _records_since(archive_root: Path, at: float, newer: list[_Kept]) -> list[tu
     for item in (i for c in newer for i in c.changed() if not i.base and i.rel.lower().endswith(_RECORD_SUFFIXES)):
         if _fold(item.rel) not in found and _look(item.path)[0] == 'file':
             found[_fold(item.rel)] = item.rel, _long(item.path)
-    return list(found.values())
+    return sorted(found.values())
 
 
 def _after_the_log(history: _History, change: _Kept) -> list[str]:
