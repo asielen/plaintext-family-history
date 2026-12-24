@@ -232,8 +232,9 @@ class OnePreviewOneYes(BatchBase):
 
     def test_it_says_what_it_is_doing_before_the_long_look(self):
         said = []
-        with mock.patch.object(process, 'scan_ids_in_tree', side_effect=lambda _root: said.append(
-                sys.stdout.getvalue()) or set()):
+        begin = process._BatchRun
+        with mock.patch.object(process, '_BatchRun', side_effect=lambda *a: said.append(
+                sys.stdout.getvalue()) or begin(*a)):
             self.run_cli(*self.three_letters())
         self.assertEqual(said, ['Looking at 3 files and comparing them with your archive...\n'])
 
@@ -941,14 +942,14 @@ class OneLook(BatchBase):
         self.file('inbox/will.pdf', b'%PDF-1 will')
         alone = []
         process._run_exiftool_read_keywords = self.kept_reader(alone)
-        with mock.patch.object(process, 'scan_ids_in_tree', wraps=process.scan_ids_in_tree) as scans, \
+        with mock.patch.object(_lib, 'scan_ids_in_tree', wraps=_lib.scan_ids_in_tree) as scans, \
                 mock.patch.object(process, 'mint_ids', wraps=process.mint_ids) as mints:
             rc, _out, err = self.run_cli('inbox/*')
         self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 7), err)
         self.assertEqual((len(self.reads), len(self.reads[0]), len(self.indexed)), (1, 7, 1))
         self.assertEqual(alone, [])
         self.assertEqual((scans.call_count, mints.call_count), (1, 7))
-        self.assertTrue(all(call.kwargs.get('existing') for call in mints.call_args_list))
+        self.assertTrue(all(call.kwargs.get('used') for call in mints.call_args_list))
 
     def kept_reader(self, alone):
         """The real reader, with the one-file exiftool start under it counted."""

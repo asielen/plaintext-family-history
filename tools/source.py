@@ -285,7 +285,6 @@ from _lib import (
     is_valid_edtf,
     link_list_lines,
     mint_ids,
-    scan_ids_in_tree,
     scan_person_record_ids,
     restore_undo_copy,
     run_undo_steps,

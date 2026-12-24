@@ -337,6 +337,7 @@ from _lib import (
     role_meaning,
     role_near_miss,
     shell_flag,
+    ids_in_use,
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     SEX_IMPLYING_ROLES,
@@ -422,7 +423,6 @@ from _lib import (
     reapply_newline,
     resolve_root_arg,
     result_fail,
-    scan_ids_in_tree,
     set_person_living,
     sqlite_cache_schema_status,
     write_text_exact_atomic,
@@ -1604,9 +1604,10 @@ def _find_claim_record(archive_root: Path, claim_id: str, *,
                        hint: Path | None = None) -> tuple[Path, dict] | None:
     """Scan `sources/` for the record whose `## Claims` block holds `claim_id`.
 
-    Returns `(path, claim_dict)` for the first match, or None. The `.md` files
-    are archive truth, so this never consults `.cache/index.sqlite` - the write
-    must work even when the index is stale or has never been built.
+    The `.md` files are archive truth. The index may name the file, but the
+    claim counts only when it is read there, and sources/ is searched when it
+    is not, so the write goes to the right file even when the index is stale
+    or has never been built (`_lib.locate_claim_records`).
 
     `hint` is a record a caller already located the claim in (a batch's
     existence gate, #225): that one file is re-read - so the claim dict is
@@ -4623,7 +4624,7 @@ def run_claim_new(
         if not (is_valid_id(claim_id) and id_type_of(claim_id) == 'C'):
             return _fail(result, 'invalid-id', f'{claim_id!r} is not a valid c-id. c-ids look like c-fd0000001a.')
         cid = normalize_id(claim_id)
-        if cid in scan_ids_in_tree(archive_root):
+        if ids_in_use(archive_root, [cid]):
             return _fail(
                 result, 'refused',
                 f'{fmt_id_display(cid)} already exists in the archive - the earlier '

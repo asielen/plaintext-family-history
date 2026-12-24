@@ -335,6 +335,8 @@ from _lib import (
     link_field_refs,
     keyword_values_from_row,
     load_fha_yaml,
+    ids_in_use,
+    IdsInUse,
     mint_ids,
     normalize_date,
     normalize_id,
@@ -352,7 +354,6 @@ from _lib import (
     resolve_path,
     resolve_photo_edtf,
     resolve_root_arg,
-    scan_ids_in_tree,
     scan_person_record_ids,
     source_type_list,
     SOURCE_FOLDER_MIN_FILES,
@@ -7541,7 +7542,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
     there is one Crockford alphabet and one collision-checking path, while
     still honoring the rule that tools do not import other tools.
 
-    Called in `--dry-run` too: minting is a read-only tree scan (it reserves
+    Called in `--dry-run` too: minting only looks (it reserves
     nothing), so previewing the real S-id a live run would assign is safe.
 
     `source_id` is NOT a CLI flag - `fha process` always mints its own id,
@@ -7561,7 +7562,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
         sid = normalize_id(source_id)
         if _RUN is not None and sid in _RUN.previewed:
             return fmt_id_display(sid)      # given out by this batch's own preview
-        if sid in scan_ids_in_tree(archive_root):
+        if ids_in_use(archive_root, [sid]):
             raise ProcessError(
                 f'{fmt_id_display(sid)} already exists in the archive - the earlier '
                 'preview is stale (something else changed since). Preview again, '
@@ -7571,7 +7572,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
     # prefix) that every on-disk record, filename, and SOURCE keyword uses
     # (SPEC §13, the example archive). Keep it - do not lowercase for writing.
     if _RUN is not None:
-        sid = mint_ids('S', 1, archive_root, existing=_RUN.ids)[0]
+        sid = mint_ids('S', 1, archive_root, used=_RUN.ids)[0]
         _RUN.previewed.add(normalize_id(sid))
         return sid
     return mint_ids('S', 1, archive_root)[0]
@@ -7606,8 +7607,8 @@ def _rel(path: Path, archive_root: Path) -> str:
 # Fifty scans, one preview, one yes. Every item is filed by the same code that
 # files it on its own (`_run_process`): the preview is that code's dry run, and
 # the filing is its live run with the id the preview showed. Only the looking
-# is shared (`_BatchRun`): one exiftool read, one look through the records for
-# ids, one index update at the end. Reading may run side by side; ids, moves
+# is shared (`_BatchRun`): one exiftool read, one list of the ids
+# given out, one index update at the end. Reading may run side by side; ids, moves
 # and records are strictly one item after another.
 
 _BATCH_READERS = 3      # files read side by side: more only slows a spinning disk
@@ -7623,8 +7624,8 @@ class _BatchRun:
 
     `keywords` holds what exiftool read in each file, with the file's size and
     time: an entry counts only while both still match, so a file changed since
-    is read again, by itself. `ids` is every ID in the archive plus the ones
-    this batch has given out (`previewed`).
+    is read again, by itself. `ids` says which IDs are in use, the ones this
+    batch has given out (`previewed`) included.
     """
 
     def __init__(self, archive_root: Path, fha_config: dict, people: list[str]) -> None:
@@ -7632,7 +7633,7 @@ class _BatchRun:
         self.names = record_display_names(archive_root, people)
         self.links = link_writer(archive_root, fha_config)
         self.backup = OriginalBackup(archive_root, fha_config)
-        self.ids = scan_ids_in_tree(archive_root)
+        self.ids = IdsInUse(archive_root)
         self.previewed: set[str] = set()
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None

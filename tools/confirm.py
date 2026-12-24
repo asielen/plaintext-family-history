@@ -239,6 +239,7 @@ from _lib import (
     load_cooccur_dismissed,
     load_not_same_person,
     MERGE_NOTE_FIELD,               # merge_moved:, what a merge changed (SPEC §9)
+    ids_in_use,
     mint_ids,
     normalize_id,
     optional_scalar,
@@ -282,7 +283,6 @@ from _lib import (
     plan_rename_links,
     rename_link_writer,
     rename_links_message,
-    scan_ids_in_tree,
     fha_launcher,
     shell_quote,
     scan_person_record_ids,
@@ -1876,10 +1876,9 @@ def _discovery_ref_tokens(
 
     # A syntactically valid but mistyped ref (e.g. S-0000000000) would land an
     # E004 orphan reference in the log, so verify each ref names something that
-    # actually exists in the archive before appending. scan_ids_in_tree is a
-    # superset of every real record's id (each record carries its own id), so an
-    # id missing from it appears nowhere and is certainly an orphan.
-    known_ids = scan_ids_in_tree(archive_root) if norm_refs else set()
+    # actually exists in the archive before appending. Every record carries its
+    # own id, so an id that stands in no file is certainly an orphan.
+    known_ids = ids_in_use(archive_root, norm_refs)
     missing_refs = [fmt_id_display(r) for r in norm_refs if r.lower() not in known_ids]
     if missing_refs:
         return [], _notfound(result,
