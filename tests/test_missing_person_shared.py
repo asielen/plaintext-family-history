@@ -34,9 +34,10 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import gedcom  # noqa: E402
 import index as index_mod  # noqa: E402
 import packet  # noqa: E402
+import site_changes  # noqa: E402
 import wikitree  # noqa: E402
 from fha import _load_site_module  # noqa: E402
-from site_equivalence import site_differences, site_files  # noqa: E402
+from site_equivalence import full_build_files, site_differences, site_files  # noqa: E402
 from test_site_changed import write_photo_catalog  # noqa: E402
 
 site = _load_site_module()
@@ -266,17 +267,19 @@ class SharedSiteTests(unittest.TestCase):
         last = self.result['messages'][-1]
         self.assertTrue(last.startswith('WARNING: 2 person numbers have no record'), last)
         self.assertIn(AMY, last)
-        self.assertIn('supper-on-elm-street_e-zz11111111.md', last)
-        self.assertIn('and 5 more)', last)
+        self.assertIn(f'{AMY} (in supper-on-elm-street_e-zz11111111.md)', last)
         self.assertIn('p-zz99999999 (in fairview-directory-1960_s-zz22222222.md)', last)
         self.assertTrue(last.endswith('Run `fha lint` to see where they are used.'), last)
 
-    def test_the_line_names_ten_numbers_and_counts_the_rest(self):
+    def test_the_line_names_three_numbers_with_a_file_each_and_counts_the_rest(self):
         builder = site._SiteBuilder.__new__(site._SiteBuilder)
-        builder.missing_people = {f'p-zz000000{n:02d}': [f'sources/other/a_s-{n}.md'] for n in range(13)}
+        builder.missing_people = {f'p-zz000000{n:02d}': [f'sources/other/a_s-{n}.md', 'notes/b.md']
+                                  for n in range(13)}
         line = builder._missing_people_message()
-        self.assertEqual(line.count('p-zz'), 10)
-        self.assertIn('; and 3 more.', line)
+        self.assertEqual(line.count('p-zz'), 3)
+        self.assertIn('p-zz00000002 (in a_s-2.md); and 10 more. Run `fha lint`', line)
+        self.assertNotIn('b.md', line)
+        self.assertLess(len(line), 400)
 
     def test_the_private_preview_still_shows_her_as_not_in_the_tree(self):
         out = self.root / 'generated' / 'site-linked'
@@ -306,6 +309,32 @@ def _photo_pages(root: Path, *names: str) -> set[str]:
             'SELECT path, group_id FROM photos') if Path(path).name in names}
     finally:
         conn.close()
+
+
+class QuickBuildTests(unittest.TestCase):
+
+    def test_a_quick_build_after_her_record_went_is_what_a_full_build_makes(self):
+        """`fha site --changed`, the day after her file was dragged away."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = archive_naming_amy(Path(tmp), missing=False)
+            # Dead, so the site of the day before names her.
+            text = (root / AMY_FILE).read_text(encoding='utf-8')
+            write(root, AMY_FILE, text.replace('living: true\n', 'living: false\n'))
+            _quiet(index_mod.build_index, root, {})
+            out = root / 'generated' / 'site'
+            _quiet(site.run_site, root, out)
+            self.assertTrue([rel for rel, data in site_files(out).items() if b'Amy Tillman' in data])
+
+            (root / AMY_FILE).rename(root / 'notes' / Path(AMY_FILE).name)
+            _quiet(index_mod.build_index, root, {})
+            result = _quiet(site.run_site, root, out, changed=True)
+            self.assertEqual(result['status'], 'ok', result['messages'])
+            self.assertIn(AMY, result['messages'][-1])
+            now = site_files(out)
+            self.assertEqual([rel for rel, data in now.items() if b'Amy Tillman' in data], [])
+            # A change of who may be shown always asks for a full build after it.
+            self.assertIsNotNone(now.pop(site_changes.NOT_READY_FILE, None))
+            self.assertEqual(site_differences(now, full_build_files(site, root, out)), [])
 
 
 class MergedIntoNobodyTests(unittest.TestCase):

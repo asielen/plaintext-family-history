@@ -11986,17 +11986,15 @@ class _SiteBuilder:
 
     def _missing_people_message(self) -> str | None:
         """The line a shared build ends with when it counted people as living
-        for want of a record: their numbers, the files that use them, and what
-        to do. None when every number has its record."""
+        for want of a record: three of the numbers, each with one file that
+        uses it, and what to do (`fha lint` names them all). None when every
+        number has its record."""
         if not self.missing_people:
             return None
-
-        def some(items: list[str], most: int, sep: str) -> str:
-            return sep.join(items[:most]) + (f'{sep}and {len(items) - most} more'
-                                             if len(items) > most else '')
         n = len(self.missing_people)
-        listed = some([f'{fmt_id_display(pid)} (in {some([Path(p).name for p in paths], 3, ", ")})'
-                       for pid, paths in self.missing_people.items()], 10, '; ')
+        listed = '; '.join([f'{fmt_id_display(pid)} (in {Path(paths[0]).name})'
+                            for pid, paths in list(self.missing_people.items())[:3]]
+                           + ([f'and {n - 3} more'] if n > 3 else []))
         return (f'WARNING: {n} person number{"s have" if n != 1 else " has"} no record, so the shared '
                 f'site counts {"them" if n != 1 else "that person"} as living and leaves '
                 f'{"them" if n != 1 else "the person"} out: {listed}. '
