@@ -198,6 +198,7 @@ from _lib import (
     id_type_of,
     open_index_db,
     index_pending_note,
+    index_rebuild_reminder,
     parse_questions,
     question_priority,
     question_state,
@@ -2506,6 +2507,7 @@ def _render_report(
     place_escalation_matches: list[dict] | None = None,
     check_note: str = '',
     documents_note: str = '',
+    closing_note: str = '',
 ) -> str:
     """Assemble the report markdown: title, archive notes (when any), sections.
 
@@ -2513,7 +2515,8 @@ def _render_report(
     when the check ran for this report. It stands first, on filtered runs too:
     it is what the rest is to be read by. `documents_note` says when the
     document folders were last looked through, when that was not for this
-    report, and stands under it.
+    report, and stands under it. `closing_note` is the last line: that the
+    index has not been rebuilt in full for long (`index_rebuild_reminder`).
 
     `archive_notes` are the refresh's own warnings (build_index's
     malformed-coords messages, an orphaning `roots:` change, and a record
@@ -2615,6 +2618,8 @@ def _render_report(
         lines.append('')
         lines.extend(bodies.get(key) or ['(none)' if key in _ONLY_WHEN_FILLED else '(no data)'])
         lines.append('')
+    if closing_note:
+        lines += ['---', '', closing_note]
     return '\n'.join(lines).rstrip() + '\n'
 
 
@@ -2817,14 +2822,16 @@ def run_report(
         documents_note = '' if documents_seen is None else (
             'Transcripts and attached files were last looked through '
             f'{last_check.when_text(documents_seen)}. To look again now: `fha report --live`.')
+        closing_note = index_rebuild_reminder(archive_root)
         full_md = _render_report(generated, bodies, section_filter=None,
                                  check_note=check_note, documents_note=documents_note,
+                                 closing_note=closing_note,
                                  archive_notes=archive_notes,
                                  place_escalation_lines=place_escalation_lines,
                                  place_escalation_matches=place_escalation_matches)
         printed_md = full_md if not section else _render_report(
             generated, bodies, section_filter=section, check_note=check_note,
-            documents_note=documents_note,
+            documents_note=documents_note, closing_note=closing_note,
             archive_notes=archive_notes,
             place_escalation_lines=place_escalation_lines,
             place_escalation_matches=place_escalation_matches)

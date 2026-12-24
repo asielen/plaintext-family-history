@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _lib  # noqa: E402
 import index  # noqa: E402
+import doctor  # noqa: E402
 import last_check  # noqa: E402
 import lint  # noqa: E402
 import made_up_archive  # noqa: E402
@@ -319,6 +320,54 @@ class DocumentLookTests(ArchiveCase):
         live = quietly(report.run_report, self.root, self.config, live=True)
         self.assertNotIn(LOOKED, live['markdown'])
         self.assertEqual(self.found('Larkspur'), 1)
+
+
+class RebuildReminderTests(ArchiveCase):
+    """One line when the last full rebuild of the index is long ago."""
+
+    WORDS = 'The index was last rebuilt in full'
+
+    def rebuilt(self, days_ago: float) -> None:
+        _lib.note_index_rounds(self.root, rebuilt=time.time() - days_ago * DAY)
+
+    def lines(self) -> list[tuple[str, int]]:
+        """(the line, its place from the end) in the report, and in doctor."""
+        out = []
+        for text in (quietly(report.run_report, self.root, self.config)['markdown'].splitlines(),
+                     quietly(doctor.run_doctor, self.root, self.config)['lines']):
+            out += [(line.strip(), n - len(text)) for n, line in enumerate(text) if self.WORDS in line]
+        return out
+
+    def test_a_full_rebuild_is_noted_and_a_quick_update_is_not(self) -> None:
+        self.rebuilt(70)
+        self.edit(THOMAS_FILE, 'living: false', 'living: true')
+        quietly(index.update_index, self.root, self.config, changed=True)
+        self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
+        quietly(index.build_index, self.root, self.config)
+        self.assertLess(time.time() - _lib.index_rounds(self.root)['rebuilt'], DAY)
+
+    def test_the_line_comes_after_sixty_days(self) -> None:
+        self.rebuilt(59.9)
+        self.assertEqual(self.lines(), [])
+        code = quietly(doctor.run_doctor, self.root, self.config).exit_code
+        self.rebuilt(75.5)
+        (in_report, place), (in_doctor, _place) = self.lines()
+        self.assertIn(f'{self.WORDS} 75 days ago, on ', in_report)
+        self.assertIn('Run `fha index` when convenient.', in_report)
+        self.assertEqual(place, -1)
+        self.assertIn(f'{self.WORDS} 75 days ago, on ', in_doctor)
+        self.assertEqual(quietly(doctor.run_doctor, self.root, self.config).exit_code, code)
+        # Said, and nothing rebuilt.
+        self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 75 * DAY)
+
+    def test_a_dry_run_of_a_rebuild_is_none(self) -> None:
+        self.rebuilt(70)
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        with conn:
+            conn.execute("UPDATE meta SET value='older tools' WHERE key='tools_fingerprint'")
+        conn.close()
+        quietly(index.update_index, self.root, self.config, changed=True, dry_run=True)
+        self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
 
 
 _asked: list[Path] = []

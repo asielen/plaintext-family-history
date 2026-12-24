@@ -3132,6 +3132,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # one build, and the human should read its name once.
     on_decode_error = undecodable_file_recorder(undecodable_files)
 
+    began = time.time()
     # The file list and times are taken BEFORE any record is read, as a
     # targeted update takes them (`_apply_targeted`): a record written while
     # this build runs (another session's `fha claim`, a hand edit) then reads
@@ -3335,6 +3336,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         # A full rebuild settles everything a quick update left for it.
         pending_rebuild_clear(archive_root, INDEX_PENDING_TARGET)
+        note_index_rounds(archive_root, rebuilt=began)
     return Result(
         exit_code=EXIT_WARNINGS if warned else EXIT_CLEAN,
         data={

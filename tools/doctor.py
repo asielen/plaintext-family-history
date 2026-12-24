@@ -113,6 +113,7 @@ from _lib import (
     load_fha_yaml,
     files_newer_than_index,
     record_freshness_snapshot,
+    index_rebuild_reminder,
     sqlite_readonly_uri,
     normalize_id,
     parse_filename,
@@ -2478,6 +2479,12 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
         lines.append(f'index: {_WARN} not yet built at {idx_path}  next: run `{index_cmd}`')
         checks.append({'id': 'index', 'status': 'warn', 'detail': 'not yet built', 'next_step': index_cmd})
         worst = max(worst, EXIT_WARNINGS)
+    # Only said, and no warning: the index is in use and right as far as is known.
+    reminder = index_rebuild_reminder(archive_root) if idx_path.is_file() else ''
+    if reminder:
+        lines.append(f'  {reminder.replace("`fha index`", f"`{index_cmd}`")}')
+        checks.append({'id': 'index_rebuild', 'status': 'info', 'detail': reminder,
+                       'next_step': index_cmd})
 
     photo_status, photo_delta = _photoindex_freshness(archive_root, fha_config)
     photo_path = archive_root / '.cache' / 'photos.sqlite'

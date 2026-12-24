@@ -782,6 +782,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 of record IDs and paths a quick update left
 #                                 for the next full build (last section)
 #    index_rounds / note_index_rounds - when the rounds of the whole archive were last done
+#    index_rebuild_reminder    - one line when the last full rebuild is long ago
 #    INDEX_PENDING_TARGET / index_pending_count / index_pending_note /
 #    print_index_pending_note  - the index's log, and the one-line note a
 #                                 reader prints while it holds entries (#699)
@@ -43614,7 +43615,9 @@ def index_pending_note(archive_root: str | Path) -> str | None:
 # index beside it; a missing one means "never", so a lost file only costs work
 # done again.
 #   documents - when the nightly job last looked through all document folders
+#   rebuilt   - when the last full rebuild began
 _INDEX_ROUNDS_FILE = 'index_rounds.json'
+_REBUILD_OLD_DAYS = 60
 
 
 def index_rounds(archive_root: str | Path) -> dict:
@@ -43636,6 +43639,20 @@ def note_index_rounds(archive_root: str | Path, **notes: float) -> None:
                                 json.dumps(index_rounds(archive_root) | notes, sort_keys=True))
     except OSError:
         pass
+
+
+def index_rebuild_reminder(archive_root: str | Path) -> str:
+    """One plain line when the last full rebuild of the index is more than
+    sixty days old, else ''. A quick update can miss a change nobody thought
+    of, and only a full rebuild reads every record again."""
+    rebuilt = index_rounds(archive_root).get('rebuilt')
+    if rebuilt is None:
+        return ''
+    age = time.time() - rebuilt
+    if age <= _REBUILD_OLD_DAYS * 86400:
+        return ''
+    return (f'The index was last rebuilt in full {int(age // 86400)} days ago, on '
+            f'{datetime.date.fromtimestamp(rebuilt).isoformat()}. Run `fha index` when convenient.')
 
 
 def print_index_pending_note(archive_root: str | Path) -> None:
