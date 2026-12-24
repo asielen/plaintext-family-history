@@ -137,6 +137,24 @@ class _ServeCase(unittest.TestCase):
         return row
 
 
+class ToolsUpdatedTests(_ServeCase):
+    """`fha update-tools` while the workbench is open: the old program is
+    still at work, so every page says to start it again."""
+
+    def test_every_page_says_so_and_only_then(self) -> None:
+        said = serve._TOOLS_UPDATED_TEXT.encode()
+        pages = ('/', '/review', '/inbox')
+        for path in pages:
+            self.assertNotIn(said, self.req('GET', path)[1], path)
+        with mock.patch.object(serve, '_TOOL_FILES_AT_START', {'index.py': (1, 1)}):
+            for path in pages:
+                status, body, headers = self.req('GET', path)
+                self.assertEqual(status, 200)
+                self.assertEqual(body.count(said), 1, path)
+                self.assertEqual(headers['Content-Length'], str(len(body)))
+            self.assertNotIn(said, self.req('GET', '/api/find?q=hartley')[1])
+
+
 class HomeAndChromeTests(_ServeCase):
     def test_home_ok_with_servebar_and_csrf(self):
         s, d, h = self.req('GET', '/')
@@ -1275,6 +1293,17 @@ class DisposabilityTests(_ServeCase):
 
 
 class PreflightTests(_ServeCase):
+    def test_an_index_made_before_an_update_of_the_tools_is_rebuilt_at_the_start(self):
+        db = self.root / '.cache' / 'index.sqlite'
+        key = "SELECT value FROM meta WHERE key='tools_fingerprint'"
+        with contextlib.closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        result = serve.run_serve_preflight(self.root, port=0)
+        self.assertEqual((result.ok, result.data['index_built']), (True, True), result.messages)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn:
+            self.assertNotEqual(conn.execute(key).fetchone()[0], 'older')
+        self.assertFalse(serve.run_serve_preflight(self.root, port=0).data['index_built'])
+
     def test_preflight_ok(self):
         r = serve.run_serve_preflight(self.root, port=0)
         self.assertTrue(r.ok)
