@@ -527,6 +527,12 @@ def run_chore(root: Path, name: str, argv: list[str] | None = None) -> tuple[int
     return code, (errors or lines or ['it ended without saying why'])[-1].strip()
 
 
+def _clear_note(root: Path) -> None:
+    """Windows can refuse this for the moment in which someone writes the note."""
+    with contextlib.suppress(OSError):
+        helper_note_path(root).unlink(missing_ok=True)
+
+
 def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = time.time,
               idle: Callable[[], float | None] = idle_seconds,
               start: Callable[[Path, str], tuple[int | None, str]] = run_chore) -> Result:
@@ -554,8 +560,7 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
     did, ended = [], 'done'
     try:
         with heavy_run_lock(root, 'fha helper', wait=False, helper=True):
-            note = helper_note_path(root)
-            note.unlink(missing_ok=True)       # left by someone who has gone on since
+            _clear_note(root)                  # left by someone who has gone on since
             try:
                 for name in steps:
                     if name != AHEAD and not quiet():
@@ -574,7 +579,7 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
                         done[name] = day
                         did.append(next(c.did for c in CHORES if c.name == name))
             finally:
-                note.unlink(missing_ok=True)
+                _clear_note(root)
     except HeavyRunBusy as busy:
         return Result(ok=False, exit_code=EXIT_FAILURE, data={'ended': 'busy'}).add(
             'info', f'Another fha command is at work ({busy.holder}), so the helper did nothing.')
