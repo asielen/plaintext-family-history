@@ -15493,6 +15493,21 @@ def _ids_in_text(text: str) -> str:
     return ' '.join(sorted({m.group(0).lower() for m in ID_RE.finditer(text)}))
 
 
+def plainly_without(held: str, wanted: Collection[str]) -> bool:
+    """True when a file's noted ids, as one text, plainly hold none of `wanted`.
+
+    One act passes over every file of the archive for a few ids, and searching
+    the text is much quicker than taking it apart. False settles nothing (an id
+    may stand inside a longer one), nor is a long list tried this way: the
+    caller then takes the text apart."""
+    if len(wanted) > _CLAIM_SCAN_MANY:
+        return False
+    for rid in wanted:
+        if rid in held:
+            return False
+    return True
+
+
 # Where the index holds ids of each kind: the records themselves, and the
 # places that only mention one. Every column here has an index, so a lookup
 # reads a few rows however large the archive is (tests/test_quick_ids.py holds
@@ -22443,10 +22458,13 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
     if wanted is not None and not wanted and not also:
         return
     known = FileScanCache(root, 'id_scan.json') if wanted is not None else None
+    # Compared by name before a Path is made of any file: one act passes over
+    # nearly all of them.
+    also_named = {path.name.lower() for path in also}
     learned = 0
     for sub in (*LINK_RECORD_DIRS, 'places'):
         in_places = sub == 'places'
-        chosen: list[tuple[Path, str, os.DirEntry]] = []
+        chosen: list[tuple[str, os.DirEntry]] = []
         # The names `rglob('*.md')` matches; in places/, any case.
         fold = str.lower if in_places else os.path.normcase
         for rel, entry in _scan_entries(os.fspath(root / sub),
@@ -22455,13 +22473,15 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
             if '/' in rel if in_places else is_template_file(entry.name):
                 continue
             rel = f'{sub}/{rel}'
-            path = Path(entry.path)
-            if known is not None and path not in also:
+            if known is not None and not (
+                    entry.name.lower() in also_named and Path(entry.path) in also):
                 hit, held = known.get(rel, _entry_stat(entry))
-                if hit and isinstance(held, str) and wanted.isdisjoint(held.split()):
+                if hit and isinstance(held, str) and (
+                        plainly_without(held, wanted) or wanted.isdisjoint(held.split())):
                     continue
-            chosen.append((path, rel, entry))
-        for path, rel, entry in sorted(chosen, key=lambda item: item[0]):
+            chosen.append((rel, entry))
+        for rel, entry in sorted(chosen, key=_entry_order):
+            path = Path(entry.path)
             st = _entry_stat(entry)     # from the folder listing, so from before the read
             try:
                 raw = path.read_bytes()
