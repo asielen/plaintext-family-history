@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-brief.py - fha brief: what the archive knows about the names on a new record.
+fha brief: what the archive knows about the names on a new record.
 
   fha brief --who NAME [NAME ...] [--place P] [--year Y | --date D] [--kind K]
             [--page ADDRESS_OR_NUMBER] [--json]
@@ -24,18 +24,18 @@ lookup of the index, so 50 records cost little more than one.
 
 CODE MAP
 --------
-  read_records / _record   - what was typed or written in the file -> records, or a plain refusal
-  _Lists                   - the lists read once, and the names each word sounds like
-  _Brief                   - answers about one record at a time
-    .people, ._entry       - who carries a name, who sounds alike, a wife by her married name
-    ._misfit               - why a person cannot be the one meant (dead before, not born yet)
-    .places                - the registered places a place's wording may mean
-    .said, .clashes        - what is claimed already, and what cannot be true beside it
-    .here                  - the same page, the same event, other records of that time
-    .events, .questions    - events to add to, open questions
-  _Pages                   - the web addresses the records hold
-  run_brief                - the engine: a Result with every answer as fields
-  _print_brief             - the only layer that prints
+  read_records / _record: what was typed or written in the file -> records, or a plain refusal
+  _Lists: the lists read once, and the names each word sounds like
+  _Brief: answers about one record at a time
+    .people, ._entry: who carries a name, who sounds alike, a wife by her married name
+    ._misfit: why a person cannot be the one meant (dead before, not born yet)
+    .places: the registered places a place's wording may mean
+    .said, .clashes: what is claimed already, and what cannot be true beside it
+    .here: the same page, the same event, other records of that time
+    .events, .questions: events to add to, open questions
+  _Pages: the web addresses the records hold
+  run_brief: the engine: a Result with every answer as fields
+  _cmd_brief: the only layer that prints
 """
 
 from __future__ import annotations

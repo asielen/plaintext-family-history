@@ -1767,7 +1767,7 @@
     {
       "path": ".fha/tools/brief.py",
       "category": "operating",
-      "sha256": "b487b5e8b20600a668948d3984078089fe499a47600799ed2a589d04b9a246fb",
+      "sha256": "5561e450bed6af97b1fa88d85b86af509c5400362ce1f6b6b57002001e55697e",
       "spec_version": "2.97",
       "src": "tools/brief.py"
     },

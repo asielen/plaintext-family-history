@@ -1,5 +1,5 @@
 """
-test_brief.py - fha brief: one look-up before a fact is drafted (TOOLING §7e).
+fha brief: one look-up before a fact is drafted (TOOLING §7e).
 
 What is held here:
 
