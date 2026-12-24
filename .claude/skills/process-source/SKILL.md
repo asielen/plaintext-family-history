@@ -127,7 +127,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ### Stage C: hand off to the gate
 
-9. **Hand off to `review-claims`** for this source. That skill walks each drafted claim with the human, captures accept/dispute/edit, and does the close-out: an `fha index --changed` for what was written into the record by hand (each `fha` write keeps the index fresh itself), `fha xref`, a timeline/sources-index/draft-queue refresh for the people touched, and `fha lint`. Don't duplicate that work here. The one exception is a place he agreed to in step 8: it reaches past this item, so its `fha places lint` already ran there. A place he was asked about here is not offered again in that review.
+9. **Hand off to `review-claims`** for this source. When several items are filed in one session, each is read, drafted, shown and decided in turn, and the close-out comes once, after the last. That skill walks each drafted claim with the human, captures accept/dispute/edit, and does the close-out: an `fha index --changed` for what was written into the record by hand (each `fha` write keeps the index fresh itself), `fha xref --around` with the sources worked on, one refresh of the family views for everyone touched, and `fha lint --changed` (plain `fha lint` without Git). Don't duplicate that work here. The one exception is a place he agreed to in step 8: it reaches past this item, so its `fha places lint` already ran there. A place he was asked about here is not offered again in that review.
 
 ## Guardrails
 

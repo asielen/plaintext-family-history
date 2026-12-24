@@ -158,7 +158,7 @@ The dials are `page`, `paper`, `ink`, `accent`, `links`, `heading-font`, `body-f
 
 **Tier 2, a site setting.** Some looks are `site:` settings: the banner's focus and its featured portrait size (`hero.focus`, `hero.portrait_size`), the Charts fan (`fan_degrees`, `fan_generations`), the panels. Use `fha site set` (3c).
 
-**Tier 3, free CSS, last.** Only when no dial and no setting reaches it, and only on his yes to the exact rule. Rules go into `.fha/design/custom.css` below the dial block, which the verbs never touch, or into a file of their own in `.fha/design/css/` (any `.css` file there is linked after `custom.css`; `docs/CUSTOMIZING_SITE.md`). Point the rule at a published part name (`.section-life-map`, `body.page-person`; TOOLING §12, "Section names"), never at an inner class, because inner classes change between versions. Show the rule, then write it and run `fha lint`. Lint warning W208 flags a rule in his own style files that matches no part the site publishes, so expect none for the rule you just wrote; if one appears, the part name is wrong, so fix the name before going on. Tell him plainly: "A later update can rename or move a part. `fha update-tools` runs the same check after an update and lists any rule that now matches nothing, and `fha lint` shows it any time." Offer to log a tool change (3g) instead when the same change is likely to suit everyone.
+**Tier 3, free CSS, last.** Only when no dial and no setting reaches it, and only on his yes to the exact rule. Rules go into `.fha/design/custom.css` below the dial block, which the verbs never touch, or into a file of their own in `.fha/design/css/` (any `.css` file there is linked after `custom.css`; `docs/CUSTOMIZING_SITE.md`). Point the rule at a published part name (`.section-life-map`, `body.page-person`; TOOLING §12, "Section names"), never at an inner class, because inner classes change between versions. Show the rule, then write it and run `fha lint --changed` (plain `fha lint` without Git). Lint warning W208 flags a rule in his own style files that matches no part the site publishes, so expect none for the rule you just wrote; if one appears, the part name is wrong, so fix the name before going on. Tell him plainly: "A later update can rename or move a part. `fha update-tools` runs the same check after an update and lists any rule that now matches nothing, and `fha lint` shows it any time." Offer to log a tool change (3g) instead when the same change is likely to suit everyone.
 
 How long it takes: a look change builds nothing and the next `fha site` copies the new style file, so it is quick (seconds to a few minutes). A dial or a style file on its own never marks the folder NOT READY TO SHARE. If the folder already says so for another reason, it still does. A site setting from tier 2 is in `fha.yaml`, and that does mark it.
 
@@ -196,8 +196,10 @@ Show the after pictures beside the before ones and ask whether it is what he mea
 
 ### 6. Close
 
+Once, after the last change of the session:
+
 ```
-fha lint
+fha lint --changed     # plain `fha lint` in an archive without Git
 ```
 
 Confirm no new warning: a misspelt setting or a part name the page does not have is reported there. Name the one next step: "Want to look at Margaret's page next?", or, if the folder says NOT READY TO SHARE and he plans to share it, "Run `fha site --full` before you send it" and offer to run it.

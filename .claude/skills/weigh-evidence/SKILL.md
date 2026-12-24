@@ -109,7 +109,7 @@ Records disagree all the time: a census age is rounded, a death certificate's in
    ```
    fha index --changed                # the argument's prose was written straight into its record
    fha normalize-links --dry-run      # --write as well in an archive with links: obsidian
-   fha lint
+   fha lint --changed                 # plain `fha lint` in an archive without Git
    ```
    Report plainly: what the table showed, what was drafted and where, what is waiting for him. The one next step is usually "read the argument, then we can go through its claim in review-claims".
 

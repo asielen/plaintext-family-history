@@ -75,7 +75,7 @@ When the human asks for it, about one recording or transcript source at a time: 
    ```
    ```
    fha index --changed
-   fha lint
+   fha lint --changed            # plain `fha lint` in an archive without Git
    ```
    Tell him what was written, that the summary shows on the family site once he accepts it (`fha confirm draft <s-id>`), and offer one next step: mining the transcript for facts the recording gives that have no claim yet, or `fha site` to see the page.
 

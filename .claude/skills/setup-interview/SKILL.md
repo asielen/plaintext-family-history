@@ -153,7 +153,7 @@ The page is his file from then on: `fha update-tools` never overwrites it, and h
 
 ### 5. Hand off to the gate
 
-Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the lines written by hand, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
+Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the lines written by hand, `fha xref --around` this source, the view refresh, and the lint check all belong to that hand-off.
 
 ## Guardrails
 

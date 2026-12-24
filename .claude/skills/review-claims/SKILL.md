@@ -10,7 +10,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 
 ## When this runs
 
-"Review the census claims", "review this source", "let's go through the Hartley notes", or automatically as the last stage of `process-source` / `mine-transcript`. Always scoped to **one source at a time**, because a source's claims share evidence. The one exception: a GEDCOM-import source (`fha gedcom import`) can hold thousands of claims and is reviewed **person-by-person or family-by-family** ("review the Hartleys"), never front-to-back. Filter its claims to the people asked about and leave the rest for later sessions.
+"Review the census claims", "review this source", "let's go through the Hartley notes", or automatically as the last stage of `process-source` / `mine-transcript`. Always scoped to **one source at a time**, because a source's claims share evidence. **A pile of sources is reviewed one after the other and closed out once:** steps 1 to 4 and his decisions for each source, then the cross-check, the views and the check (steps 5 to 7) once for all of them, also when he stops before the pile is done. The one exception: a GEDCOM-import source (`fha gedcom import`) can hold thousands of claims and is reviewed **person-by-person or family-by-family** ("review the Hartleys"), never front-to-back. Filter its claims to the people asked about and leave the rest for later sessions.
 
 ## The contract for this skill (state it before you start)
 
@@ -82,15 +82,17 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
      If `fha claim` refuses `--status suggested` (tools older than SPEC 2.1), leave the claim exactly as it is and record the look with `fha source note <s-id> --text "reviewed <c-id> <date>: still open, <why>"`. Never use another status to stand in for it. When he parks a claim, **offer to record what would settle it, and never write it unasked**: "Want me to jot down what would settle this, so it comes back up when that record shows up?" On his yes, read [`parking.md`](parking.md) for the question entry it becomes. No is a fine outcome too, and nothing is written.
    - **A manual addition** he dictates is drafted into the source's `## Claims` as a new `status: suggested` claim. Use `fha claim new --source <s-id> --type … --value "…" --status suggested` with `--persons`, or `--role PART:p-…` when it names several people, plus the Mills `--information`/`--evidence` and an `--anchor` to where in the source it comes from. Then review it like the rest; it does **not** go straight to `accepted`.
 
-5. **Close out the batch.** Tell him, in plain words, every line `fha claim` printed about a person: an accepted `death` or `burial` marks the person who died as no longer living ("shared exports and the site may now include her"), and an accepted relationship, marriage or birth adds the tie to the records it connects. The accept did that work; do not ask again, and never run `set-living` or edit `relationships:` by hand for it.
+5. **Close out, once for every source reviewed this session.** After each source, tell him, in plain words, every line `fha claim` printed about a person: an accepted `death` or `burial` marks the person who died as no longer living ("shared exports and the site may now include her"), and an accepted relationship, marriage or birth adds the tie to the records it connects. The accept did that work; do not ask again, and never run `set-living` or edit `relationships:` by hand for it.
 
    **When `fha claim` refuses an accept, or warns about a person or a tie, nothing more is written until he answers.** Read [`refusals.md`](refusals.md). `--confirm-deceased` for someone marked living, `--keep-living`, putting a flag back to unknown and removing a tie each need his own yes to that very thing.
 
    Each `fha claim` write brings the index up to date itself and says so ("The search index is up to date with this change."). Reindex only when a write said otherwise: after "the index catches up when you run `fha index --changed`" (another fha command was busy), run `fha index --changed`; after a "run `fha index`" reminder (no index yet, or `fha places candidates --register`), run `fha index`. If you or he edited a record by hand this session (a story or an AI pass typed into it counts), run `fha index --changed`.
+
+   Then, once, name every source reviewed today:
    ```
-   fha xref                       # surface new corroboration / contradiction across sources
+   fha xref --around <s-id> <s-id> …   # what these records agree with or contradict, contradictions first
    ```
-   If `fha xref` proposes a link, present it plainly ("This now agrees with the 1871 marriage notice. Want to record that they back each other up?") and act on his pick. When it lists a pair as `may disagree`, the dates agree but the words can't say whether the two places are one ("Breton County" beside "Fairview, Kansas"): show him both places and ask whether both can be right, such as a town and the county it is in. If yes, record `--as corroborates`; if no, `--as contradicts`; when he isn't sure, leave it.
+   For a family tree's source, name the people reviewed (their p-ids) instead of the source. Never run plain `fha xref` here: it lists the whole archive. "No candidate pairs found" means there is nothing to link. If it proposes a link, present it plainly ("This now agrees with the 1871 marriage notice. Want to record that they back each other up?") and act on his pick. When it lists a pair as `may disagree`, the dates agree but the words can't say whether the two places are one ("Breton County" beside "Fairview, Kansas"): show him both places and ask whether both can be right, such as a town and the county it is in. If yes, record `--as corroborates`; if no, `--as contradicts`; when he isn't sure, leave it.
 
    Before offering `corroborates`, check the two sources are independent. An index and the record it indexes, two online trees, or two copies of one census page agree because one came from the other. Say so ("these two agree because one copied the other, so they count as one") and, for one record saved twice, offer `fha source merge <keep> <other> --dry-run` instead of a corroboration link. Two copies each held on its own (a county's and a state's of one certificate) stay two sources: offer `copy_of: <the other s-id>` in one's frontmatter (SPEC A.6). This check is for `corroborates` only: a copy that disagrees with its record is still a contradiction worth linking.
    ```
@@ -99,19 +101,19 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    ```
    A `--as contradicts` confirm automatically spawns the open question that keeps lint **E009** satisfied ("a `contradicts:` link with no open question"), so you don't hand-write that question. When he wants help deciding which of the two is right, hand off to `weigh-evidence`. `fha confirm xref` brings the index up to date with both sources itself, under the same rule as `fha claim` above.
 
-6. **Refresh the touched people's views quietly, without asking.** The session changed what the generated views show: an accepted claim leaves the timeline's "unreviewed" tail and joins the draft-queue's writing backlog. Name **every** person in a claim decided this session, curated or still a stub, in one run:
+6. **Refresh the touched people's views quietly, once, without asking.** The session changed what the generated views show: an accepted claim leaves the timeline's "unreviewed" tail and joins the draft-queue's writing backlog. Name **every** person in a claim decided this session, curated or still a stub, in one run:
    ```
    fha views refresh --around <p-id> <p-id> …
    ```
    For each of them, and their close family, it writes what a full refresh would: a curated person's timeline and draft-queue (a stub has none, SPEC §16), and everyone's own `## Sources` section and Born/Died/Married/Parents/Children lines (a stub's too, so its sources list is current the moment it later graduates). Keep the default one step: a timeline shows the births, marriages and deaths of parents, spouses, children, brothers and sisters, so an accepted birth for one sister changes her brother's timeline too. A view whose content did not change is left as it is, date included, so the wider reach makes no git noise. One run checks the index once, which on a large archive saves most of the time. Never a plain `fha views refresh` (no `--around`) here: it regenerates *every* person's views. (A successful view write exits `0` and prints a "run `fha index` when convenient" nudge; that is advice, not a warning.) If a `relationship` claim was accepted, also run `fha views brackets` (report mode) and relay anything it flags in plain words. Applying `--fix` renames folders and moves person files, so that stays the human's explicit call.
 
-7. **Finish with the done-gate and report it plainly.**
+7. **Finish with the done-gate, once, and report it plainly.**
    ```
-   fha lint
+   fha lint --changed     # plain `fha lint` in an archive without Git
    ```
    Translate the result: "All good. Three facts accepted, the census agrees with the marriage notice, and nothing is left flagged." If lint flags something, name the fix in plain words (_STANDARD.md §4) instead of pasting the code.
 
-   In an archive kept in git, `fha lint --changed` is the quicker check when only this session's files matter: it reports on the files changed since the last commit and the records they link to (plus anything wrong with the scans and photos on disk, and everything when `fha.yaml` or `places/places.yaml` changed), which keeps a long-standing backlog of warnings elsewhere out of the answer. A full `fha lint` stays the check before a release and after `fha update-tools`.
+   Run it before anything is committed: it reports on the files changed since the last commit and the records they link to (plus anything wrong with the scans and photos on disk, and everything when `fha.yaml` or `places/places.yaml` changed), which keeps a long-standing backlog of warnings elsewhere out of the answer. Plain `fha lint` stays the check before anything is shared or published and after `fha update-tools`.
 
 8. **At most one offer, then stop.** Once the facts are settled, one more thing may be worth doing:
    - several facts accepted today are about one day (a wedding, a funeral, a reunion), which could have one record;
@@ -146,7 +148,7 @@ Afterwards close out as in steps 5 to 8, and tell him if his written biography s
 - One offer ends a review, never two, and it is not repeated once declined.
 - An event's `subjects:` comes only from his answer to "whose event is it?"; never fill it in from the claims' roles or your own reading.
 - A place offer names one place, looked up first (`fha find --json … --kind place`), so an already-registered town is offered as a link and never registered a second time. A name he declined is never linked: never run `fha places link --apply` while a name he declined is on its list.
-- A yes to an offer **reopens the close-out**, since it writes after the done-gate: `fha lint` again, with `fha places lint` before it for a place. Read that one for what the write *added*; an older finding elsewhere is not this session's to chase.
+- A yes to an offer **reopens the close-out**, since it writes after the done-gate: `fha lint --changed` again (plain `fha lint` without Git), with `fha places lint` before it for a place. Read that one for what the write *added*; an older finding elsewhere is not this session's to chase.
 - Record no separate `ai_passes:` entry here *unless* you drafted a new claim in this session (a manual addition you formatted). Plain acceptance of existing drafts is the human's pass, not the AI's.
 - Any record ID you write into prose (a note, a spawned question, a story) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs belong only inside claims-block YAML fields and tool arguments (_STANDARD.md §11).
 - Prose written into a note, a spawned question or a story keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).

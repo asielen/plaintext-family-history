@@ -75,7 +75,7 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
    ```
    If the photo is **unprocessed** (no source record to write the pass on), say so plainly: the embedded `AI:` marker the write just added is the provenance inside the file (SPEC §20 rule 5). Suggest `fha process` when the photo looks like evidence (a dated scene, named people, something that deserves its own source record). That's a hand-off to `process-source`, not something this skill does. (No `sources/photos/*.md` was touched, so no catalog refresh is needed here.)
 
-6. **Close out.** The embedded write itself needs no rescan: the write verb updates the catalog in the same call, so `fha find` / `fha photoindex find` already see the new text. Step 5's source-record edit is the one thing that makes the catalog look stale, and step 5 handles it. Run `fha lint` only when step 5 touched a source record (the done-gate, `_STANDARD.md` §8). End by naming the next step: "Want me to do the other farm photos one at a time?"
+6. **Close out.** The embedded write itself needs no rescan: the write verb updates the catalog in the same call, so `fha find` / `fha photoindex find` already see the new text. Step 5's source-record edit is the one thing that makes the catalog look stale, and step 5 handles it. Only when step 5 touched a source record, run `fha lint --changed` once after the last photo (plain `fha lint` without Git; the done-gate, `_STANDARD.md` §8). End by naming the next step: "Want me to do the other farm photos one at a time?"
 
 ## Guardrails
 
