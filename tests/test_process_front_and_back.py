@@ -185,6 +185,44 @@ class FrontAndBack(PhotoKindBase):
         self.assertEqual(len(self.record()['files']), 2)
         self.assertEqual(his.read_bytes(), b'Ask Thomas Hartley about this one.\n')
 
+    def test_a_back_that_is_already_in_the_documents_folder_stays_there(self) -> None:
+        """Another record lists it, or it lies loose. The new front is filed alone."""
+        for front in ('letter-front.jpg', 'letter.jpg'):
+            for listed in (True, False):
+                for pile in (False, True):
+                    with self.subTest(front=front, listed=listed, pile=pile):
+                        self.setUp()
+                        back = self.put('documents/letter-back.jpg', picture('another letter'))
+                        before = back.read_bytes()
+                        if listed:
+                            self.photo_record(('documents/letter-back.jpg', None), source_type='letter')
+                        self.put(f'inbox/{front}', picture(front))
+                        if pile:
+                            self.put('inbox/farm.jpg', picture('farm'))
+                            rc, said = self.file_all('--type', 'letter')
+                        else:
+                            rc, shown, err = self.run_process(f'inbox/{front}', '--type', 'letter', '--dry-run')
+                            self.assertNotIn('letter-back', shown + err)
+                            rc, out, err = self.run_process(f'inbox/{front}', '--type', 'letter')
+                            said = out + err
+                        self.assertEqual(rc, EXIT_CLEAN, said)
+                        self.assertEqual(back.read_bytes(), before)
+                        self.assertIn([front], self.filed())
+
+    def test_a_back_on_a_record_stays_when_the_front_beside_it_is_filed(self) -> None:
+        back = self.put('documents/letter-back.jpg', picture('another letter'))
+        self.photo_record(('documents/letter-back.jpg', None), source_type='letter')
+        self.put('documents/letter-front.jpg', picture('front'))
+        before = self.tree()
+        for options in (['--dry-run'], []):
+            rc, out, err = self.run_process('documents/letter-front.jpg', '--type', 'letter', *options)
+            self.assertEqual((rc, self.tree()), (EXIT_ERRORS, before), out + err)
+            self.assertIn('a record lists it already', err)
+        self.assertTrue(back.is_file())
+        with self.assertRaisesRegex(process.ProcessError, 'a record lists it already'):
+            process.process_document(self.archive, self.config, self.archive / 'documents/letter-front.jpg',
+                                     source_type='letter', slug=None, title=None, source_date=None, dry_run=True)
+
 
 if __name__ == '__main__':
     unittest.main()

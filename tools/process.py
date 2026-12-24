@@ -142,6 +142,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _document_keyword_undo      - the undo step that restores those bytes
 #    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
+#    _refuse_listed_back       - a back that another record lists stays where it is
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
 #    _flush_backup_messages      - print its notices (warnings to stderr)
 #    _read_source_keyword        - the FIRST S-id embedded in a photo, or None
@@ -1234,6 +1235,23 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
         'belongs to that source - another program has probably changed its name. '
         'Filing it here would give one file two sources. Run '
         f'`fha find {shown}` to see the record it belongs to. Nothing was changed.')
+
+
+def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path) -> None:
+    """Refuse to take a back out of the documents folder when a record lists it.
+
+    The other record would point at nothing once the back is renamed. A record
+    typed by hand can list a file that carries no id, in its name or inside it,
+    so the records are asked as well. A back still in the inbox is on no record."""
+    if not _is_under(back, resolve_path('documents', fha_config, archive_root)):
+        return
+    alias = path_to_alias(back, 'documents', fha_config, archive_root)
+    # The front has no record yet, so there is none to leave out of the search.
+    if listed_by_another_record(archive_root, alias, archive_root / 'sources' / 'no-record-yet.md'):
+        raise ProcessError(
+            f'{alias} looks like the back of {front.name}, but a record lists it already and would lose it. '
+            f'To file {front.name} without it, give {front.name} another name first, then file it under '
+            'that name. Nothing was changed.')
 
 
 def _document_keyword_undo(path: Path, undo_copy: Path):
@@ -2945,6 +2963,7 @@ def process_document(
     report: dict | None = None,
     back_sibling: Path | None = None,
     back_notes: Path | None = None,
+    look_for_back: bool = True,
     backup: OriginalBackup | None = None,
     physical_location: str | None = None,
     ask_physical_location: bool = False,
@@ -2976,11 +2995,11 @@ def process_document(
     `back_sibling` (#113) is an already-resolved `-back`/`_back` companion the
     CALLER found and relocated (`_run_process` runs the same inbox-relocation
     dance on it that it runs on the primary, since the back scan may be
-    sitting in the same inbox folder the primary came from). Left `None`
-    (direct callers, tests, the `--more`/photo paths that never pass it), this
-    function falls back to its own same-folder discovery via
-    `_find_back_sibling` - covering the common case of a back scan already
-    co-located with its primary, just without inbox-awareness. `back_notes` is
+    sitting in the same inbox folder the primary came from). It passes
+    `look_for_back=False` too: a front that has just come out of the inbox lies
+    beside whatever is in the documents folder, and a `letter-back.jpg` there
+    is the back of another letter. Without either (direct callers, tests), this
+    function looks for a back beside the file itself. `back_notes` is
     the notes file that came with that back, if any. They say nothing
     (`_find_back_sibling`), so they are deleted. A notes file that only lies
     where the back lands is not among them: it stays.
@@ -3066,13 +3085,14 @@ def process_document(
     # automatically rather than left on disk unrecorded (#113) - see
     # `_find_back_sibling`'s docstring for why this is safe without a human
     # prompt (unlike a copy-letter print, a back names no other physical item).
-    # An explicit `back_sibling` (the CLI's own inbox-aware discovery) wins;
-    # otherwise fall back to the same-folder check against wherever this
-    # file's bytes actually are right now.
-    if back_sibling is None:
+    # A caller that has looked already, where the file was before it moved,
+    # says so with `look_for_back=False`.
+    if back_sibling is None and look_for_back:
         back_sibling = _find_back_sibling(
             on_disk, None if source_type == _DEFAULT_DOCUMENT_TYPE else source_type)
         back_notes = _find_sidecar(back_sibling) if back_sibling is not None else None
+        if back_sibling is not None:
+            _refuse_listed_back(archive_root, fha_config, on_disk, back_sibling)
     if back_sibling is not None and back_sibling.exists():
         _refuse_if_document_belongs_elsewhere(back_sibling, again, role='the back scan beside it')
 
@@ -9504,6 +9524,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     back_src = _find_back_sibling(pre_move_path, relocate_type)
                     back_original_name = back_notes = None
                     if back_src is not None:
+                        _refuse_listed_back(archive_root, fha_config, pre_move_path, back_src)
                         on_disk = real_path or file_path
                         lost = _id_to_file_again(
                             archive_root, fha_config, on_disk, _filename_has_source_id(on_disk)
@@ -9529,7 +9550,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         source_date=source_date, dry_run=dry_run,
                         real_path=real_path,
                         source_id=source_id_override, report=mint_report,
-                        back_sibling=back_sibling, back_notes=back_notes,
+                        back_sibling=back_sibling, back_notes=back_notes, look_for_back=False,
                         physical_location=physical_location,
                         ask_physical_location=(physical_location is None and item is None
                                                and _stdin_is_interactive()),
