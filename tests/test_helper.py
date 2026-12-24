@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import hashlib
 import io
 import json
@@ -46,7 +47,7 @@ import index  # noqa: E402
 import last_check  # noqa: E402
 import photoindex  # noqa: E402
 
-AWKWARD = "Ann's Hartley & Côté 100% <old> archive"
+AWKWARD = "Ann's Hartley & Côté 100% " + ('old' if os.name == 'nt' else '<old>') + ' archive'
 MIDDAY = datetime.datetime(2026, 12, 24, 12, 0).timestamp()
 HOUR = 3600
 
@@ -425,6 +426,7 @@ class RoundTests(ArchiveCase):
         with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
             conn.execute('CREATE TABLE source_files(path, exists_on_disk)')
             conn.execute("INSERT INTO source_files VALUES ('documents/letter.txt', 1)")
+            conn.execute('CREATE TABLE citations(path)')
         return drive
 
     def test_the_long_part_waits_for_a_folder_that_is_away(self) -> None:
@@ -952,7 +954,7 @@ class RealRoundTests(ExampleCase):
                     # through, are all it may add. Answers that rank alike come
                     # in any order.
                     answers.append((code, sorted(
-                        line for line in said.replace(str(root), 'ROOT').splitlines()
+                        line for line in said.replace(str(root), 'ROOT').replace(root.as_posix(), 'ROOT').splitlines()
                         if line and not line.startswith(('helper: ', 'Transcripts and attached files were last')))))
                 self.assertEqual(*answers)
 
@@ -967,7 +969,8 @@ class RealRoundTests(ExampleCase):
         log = (self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8')
         self.assertIn('The helper took up 1 changed record', log)
         self.assertNotIn('Traceback', log)
-        with contextlib.redirect_stdout(io.StringIO()) as out:
+        with (contextlib.redirect_stdout(io.StringIO()) as out,
+              mock.patch.object(helper, 'run_round', functools.partial(helper.run_round, idle=lambda: 0.0))):
             helper._cmd_round(self.root, False)
         self.assertEqual(out.getvalue(), 'The helper found nothing new.\n')
         self.assertEqual((self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8'), log,

@@ -4979,7 +4979,7 @@ HEAVY_RUN_POLL_SECONDS = 2.0
 # Every way of taking the lock does so, `wait=False` too. A command that writes
 # in a cache without the lock calls `ask_helper_to_step_aside` first.
 HELPER_NOTE_NAME = 'heavy-run.wanted'
-HELPER_STOPS_WITHIN_SECONDS = 3.0
+HELPER_STOPS_WITHIN_SECONDS = 15.0   # mostly two; five were seen on a busy computer
 # Set for the helper's own chores: the helper that started them holds the lock.
 HELPER_CHORE_ENV = 'FHA_HELPER_CHORE'
 
