@@ -527,6 +527,31 @@ class TestMoves(SmallArchive):
         self.assert_undone_and_redone()
 
 
+    def test_newer_commands_gave_a_file_it_made_another_name(self):
+        """It is still there, so not everything would be as it was before."""
+        with self.command():
+            (self.root / 'people' / 'new.md').write_text('Rose\n', encoding='utf-8')
+        self.rename('people/new.md people/rose.md')
+        self.rename('people people2')
+        for n, name in ((1, 'people2/rose.md'), (2, 'people2/rose.md')):
+            said, now = self.take_back(n), self.look()
+            self.assertIn(f'undo {n + 1} ', said)
+            self.assertIn(name, said)
+            self.assertEqual(self.look(), now)
+        for n in (3, 2, 1):
+            self.assertEqual(self.take_back(n), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_it_is_as_it_was_when_that_file_is_gone(self):
+        with self.command():
+            (self.root / 'people' / 'new.md').write_text('Rose\n', encoding='utf-8')
+        self.rename('people/new.md people/rose.md')
+        with self.command():
+            (self.root / 'people' / 'rose.md').unlink()
+        self.assertEqual(self.take_back(1), '')
+        self.assertEqual(self.look(), self.before)
+
+
 class TestNames(SmallArchive):
     def test_a_name_that_comes_back_in_another_case(self):
         old, new = self.root / 'people' / 'a.md', self.root / 'people' / 'A.md'

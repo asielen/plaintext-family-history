@@ -3385,9 +3385,19 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
     if plan.missing:
         raise _Refused(f'This change cannot be {word} now, because this folder is not there: '
                        + ', '.join(plan.missing) + '. Is its drive plugged in?')
+    made = [i for i in plan.change.changed() if i.was == _NONE and i.now[0] == 'file' and _look(i.path) == _NONE]
+    newer = history.newer_than(plan.change) if made or plan.conflicts else []
+    here = {}                                 # a file it made, and a newer command moved -> where that is
+    for item in made:
+        at = item
+        for c in newer:
+            if own := c.by_key.get(c.key(at.base, at.rel)):
+                at = c.carriers().get(own.n, own)
+        if at.path != item.path and _look(at.path)[0] == 'file':
+            here[item.n] = at.shown
+            plan.conflicts.append((item, _NONE))
     if not plan.conflicts:
         return
-    newer = history.newer_than(plan.change)
     by_change: dict[int, list[str]] = {}
     by_hand = []
     for item, there in plan.conflicts:
@@ -3395,7 +3405,8 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                  if (other := c.by_key.get(c.key(item.base, item.rel)))
                  and (c.is_changed(other) or c.is_dated(other) and other.now == there)]
         if whose:
-            by_change.setdefault(max(whose), []).append(item.shown)
+            by_change.setdefault(max(whose), []).append(
+                item.shown + (f', which is {here[item.n]} now' if item.n in here else ''))
         else:
             by_hand.append((item, there))
     out = [f'This change cannot be {word}, because files it touched have been changed since.']
