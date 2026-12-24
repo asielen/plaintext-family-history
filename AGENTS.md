@@ -371,6 +371,10 @@ fha metrics [<p-id>]         how well documented each person is: birth record, c
                             parents, marriage records, death, plus archive totals
                             (computed fresh; never written down; --include-suggested
                             counts unreviewed claims too)
+fha brief --who "NAME" "NAME" --place P --year Y --kind marriage [--page ADDRESS]
+                            before a fact is drafted: is this record here already, who the names may be,
+                            which place, what is said already, what clashes, who is living, open questions;
+                            --from-file FILE asks for up to 100 records at once. It shows, and never chooses
 fha compare <p-id> [--fact birth|death|…]   every record about one fact for one person, side by side: what it
                             says, when it was written, who told it, firsthand or not, and which records
                             are copies of one another

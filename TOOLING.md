@@ -1692,6 +1692,36 @@ The estimate on the record itself (`birth:`, `death:`) stands in until a dated r
 
 ---
 
+## 7e. `fha brief`: before a fact is drafted
+
+```
+fha brief --who NAME [NAME ...] [--place P] [--year Y | --date D] [--kind K] [--page ADDRESS] [--json] [--root PATH]
+fha brief --from-file FILE [--json] [--root PATH]
+```
+
+Before an assistant drafts a fact from a new record it has to know who the names belong to, who sounds alike, which town it is, what is said already and whether the page is here already. `fha brief` answers that in one reading of the index. It shows and never chooses, and it writes nothing: no record, no index, no cache. A stale or missing index is treated as `fha find --json` treats it (§4a).
+
+**What is asked.** `--from-file` takes a YAML or JSON list of up to 100 records, one answer each, in the same order. The keys are `who`, `place`, `year` or `date`, `kind` and `page`, and the flags have the same names. Values are read as written, so a page number keeps its leading zeros. A key, a claim type or a date it does not know is refused by name (exit 2). `who` gives the person or couple the record is about first: the child, the one who died, the couple. Whoever follows on a birth or baptism is read as a parent, on a death, burial, marriage or divorce as somebody named there. On any other kind the record is about everyone named.
+
+**The parts of the answer**
+
+- **Here already?** The page, by its address (compared as the capture add-on compares it, `capture._normalize_source_url`) or by its own number standing alone in an address. The sources of the claims that can be this same event. Then other sources of that year that name the same people, filed but perhaps not drafted from.
+- **Who.** Everyone `fha find --json --kind person` finds for the name, and everyone `fha find --sounds-like` finds for its first given name and surname, in three groups: those who carry the name (every word as spelled), a wife by her married name (the spouse of somebody of that surname, with that first name, when no record writes her so), and those who only sound alike. A merged person is shown as the one who stays. Names shown are the public ones, by the rule of `--sounds-like`. Whoever fits the year comes first, then whoever has a claim at the place.
+- **Who does not fit.** The record is read as one more claim about the person, and the date rules of `fha lint` (W163 to W168: `_lib.one_person_problems`, `family_problems`) are asked whether it can be true. A second date for a birth, baptism, death or burial does not fit either, by `_lib.dates_are_two_events`. Accepted and suggested claims both count, with the estimate on the record where no claim gives a date.
+- **Where.** `fha find --json --kind place` for the smallest part of the wording that is on the list of places. The rest of the wording says whether it is that place or another of the same name (`_lib.PlaceReader`).
+- **Said already.** The claims of `fha compare` for that fact, for up to three people per name who fit; a census and a residence are read together. With no kind, or an `event` or `note`, the claims dated at that time. Then the event records that gather one of these claims or these people at that date.
+- **Clashes.** Everyone of the name, when none of them fits. A claim of the same fact, for a marriage of the same couple, whose date or place rules this record out (`_lib.fact_rules_out`, as in §7d), or that says it did not happen.
+- **Marks.** Living, or of unknown status, for the people shown and their closest family; restricted people, sources, events and places; a name that is kept private and was asked for.
+- **Open.** Open questions about these people, from `notes/questions.md`, their own research files, and any question with a working answer.
+
+Long lists are cut, with the number left out and the command that shows them all. `--json` holds `{as_of, records: [{asked, here, who, where, said, events, clashes, marks, open}]}`.
+
+**Cost.** The lists of names, places, events and working answers are read once in a run, whatever the number of records; everything after that is a lookup. The files opened are the records of the people found (their public names are checked there), their research files and `notes/questions.md`. `tests/test_brief.py` counts files and database steps on two sizes of archive.
+
+**Addresses are not in the index.** The capture add-on's lookup remembers them in `.cache/capture_links.json` (§13b). The brief reads that memory and never writes it. Of the records it does not cover, the newest 200 are read, and the few of these people at that time. When any are left, the answer gives their number and names `fha find --text`, and never a plain "no".
+
+---
+
 ## 8. `fha packet`: person data dump
 
 `fha packet p-de957bcda1 [-o out/] [--include-research] [--include-restricted] [--include-dna] [--no-photos] [--dry-run] [--overwrite]`
@@ -2923,6 +2953,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha search <words>` (T C) | The plainest search verb, for a human who never read the docs; identical to `fha find --text`. The positional phrase is joined with spaces, so `fha search rose hartley` works unquoted. |
 | `fha relate <p-a> <p-b>` (T C); `fha relate <p> --all` | "How are these two related?" (`--all`: everyone related to one person, blood then marriage.) The blood relationship (cousin/removal, half, double, every route), the tie by marriage when there is no blood tie (brother-in-law, stepmother, uncle by marriage) and the shortest social path between any two people, derived from accepted relationship claims. |
 | `fha metrics [<p-id>]` (T C) | "Who still lacks a birth record, a census, a marriage record?" Five completeness checks per person, the direct line by generation, and archive totals (§7a). `--include-suggested` counts suggested claims too. |
+| `fha brief --who … [--from-file …]` (T C) | "What do we know about the names on this record?" Asked once before a fact is drafted, for one record or up to 100: here already, who, where, said already, clashes, living and private marks, open questions (§7e). Read-only; never chooses. |
 | `fha compare <p-id> [--fact …]` (T C) | "Which birth year is right?" Every record about one fact of one person in one table: what it says, when it was written, who told it, firsthand or not, and which records are copies of one another (§7d). Read-only. |
 | `fha compare <p-a> <p-b>` (T C) | "Is this the same Thomas?" Two people in two columns: what cannot both be true of one person, what agrees, what only one of them has, and when there is too little to tell (§7d). Read-only; the ruling is his. |
 | `fha calendar [WHEN]` (T C) | "What happened in the family this month?" Births, marriages, deaths and arrivals on a day, in a month, or in the week ahead (§7b). |
