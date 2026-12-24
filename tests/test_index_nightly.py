@@ -609,14 +609,34 @@ class OutOfReachTests(ArchiveCase):
         self.assertIn('Index rebuilt', text)
         self.assertIn(f'documents ({self.drive.as_posix()}). {self.LOST}', text)
 
-    def test_a_folder_that_no_record_uses_is_not_asked_for_by_a_full_index(self) -> None:
+    def test_a_folder_that_no_record_uses_is_never_asked_for(self) -> None:
         never = self.root.parent / 'never'
         self.edit('fha.yaml', '\n  photos: photos\n', f'\n  photos: photos\n  films: {never.as_posix()}\n')
         self.config = load_fha_yaml(self.root)
-        code, text = self.fha_index()
-        self.assertEqual(code, 0, text)
-        self.assertNotIn('Could not be reached', text)
-        self.assertIn(f'films ({never.as_posix()})', self.catch_up()[1])
+        for look in (self.fha_index, self.catch_up):
+            code, text = look()
+            self.assertEqual(code, 0, text)
+            self.assertNotIn('Could not be reached', text)
+        self.assertIsNotNone(self.looked())       # the look counts without it
+        for live in (False, True):
+            self.assertNotIn('Could not be reached', self.report(live=live))
+        self.assertIsNotNone(self.looked())
+        # Until a record lists a file in it.
+        self.edit(CENSUS, '\nfiles:\n', '\nfiles:\n  - file: films/wedding.mp4\n    role: original\n')
+        for text in (self.report(live=True), self.catch_up()[1]):
+            self.assertIn(f'films ({never.as_posix()})', text)
+        self.assertIsNone(self.looked())
+
+    def test_an_unused_folder_with_a_note_that_links_is_still_asked_for(self) -> None:
+        note = self.root / 'films/plan.md'
+        note.parent.mkdir()
+        note.write_text(f'Film the house of [[{THOMAS}]].\n', encoding='utf-8')
+        self.edit('fha.yaml', '\n  photos: photos\n', '\n  photos: photos\n  films: films\n')
+        self.config = load_fha_yaml(self.root)
+        self.fha_index()
+        note.parent.rename(self.root.parent / 'films')
+        self.assertIn('films', self.catch_up()[1])
+        self.assertEqual(self.ask("SELECT COUNT(*) FROM citations WHERE path LIKE 'films%'")[0][0], 1)
 
     def test_nothing_is_kept_after_a_full_index_without_the_drive(self) -> None:
         self.unplug()
