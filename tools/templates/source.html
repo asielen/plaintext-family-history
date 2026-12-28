@@ -3,6 +3,9 @@
 {% import "_parts.html" as parts %}
 {% import "_viewer.html" as viewer %}
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
+{#- A record with pictures prints them first, each on a sheet of its own, and
+    its words from a new sheet (styles.css, "A record's pictures on paper"). -#}
+{% block body_class %}{% if source.scans %} has-sheets{% endif %}{% endblock %}
 {% block content %}
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
@@ -248,6 +251,20 @@
   <p class="note source-lead">{{ source.lead_line }}</p>{% endif %}
   {%- if source.note %}
   <p class="source-note">{{ source.note }}</p>{% endif %}
+  {#- The person page's button, for a relative who does not know the
+      browser's Print menu. vendor/fha-source.js makes it wait for the
+      pictures; a record of more than six asks first, so nobody starts forty
+      sheets without knowing. Without script the browser's own Print works. #}
+  <noscript><style>.print-page { display: none; }</style></noscript>
+  <p class="print-page"><button type="button" class="ctl" data-print-record>{{ icon('print') }}Print this page</button></p>
+  {%- set sheet_count = source.pictures | length if source.scans else 0 %}
+  {%- if sheet_count > 6 %}
+  <div class="print-page print-choice" data-print-choice role="group" aria-label="What to print" hidden>
+    <p>Each of this record's {{ sheet_count }} pictures prints on a sheet of its own.</p>
+    <button type="button" class="ctl" data-print-what="all">Print everything ({{ sheet_count }} sheets of pictures)</button>
+    <button type="button" class="ctl" data-print-what="words">Words only</button>
+  </div>
+  {%- endif %}
   {%- if workbench and source.filing_title %}
   <p class="note wb-filing-title">Filed as: {{ source.filing_title }}</p>{% endif %}
   {% if workbench %}
@@ -292,7 +309,7 @@
   {% endif %}
   {% if source.scans %}
   <div class="ws" data-viewer data-viewer-noun="page" data-viewer-keep-zoom data-viewer-keep-turn data-viewer-remember>
-    {{ viewer.stage(source.pictures, noun='page', label='Scan of ' ~ source.title, rotate=true) }}
+    {{ viewer.stage(source.pictures, noun='page', label='Scan of ' ~ source.title, rotate=true, sheet_title=source.title) }}
     {{ viewer.film(source.pictures, 'Pages of this record') }}
   </div>
   {% endif %}
@@ -302,6 +319,21 @@
   <p class="record-photo-link"><a href="{{ source.photo_href }}">See the photo's page</a></p>
   {% endif %}
   </div>
+  </div>
+  {% endif %}
+  {#- On paper the pictures come first, so the title is written again here to
+      head the sheet the words start on, and the one over the scan stays off
+      paper. -#}
+  {% if source.scans %}
+  <div class="paper-head print-only">
+  <p class="page-kind">{{ source.kind_line }}</p>
+  <p class="paper-title">{{ source.title }}</p>
+  {%- if source.lead_line %}
+  <p class="note">{{ source.lead_line }}</p>{% endif %}
+  {%- if source.note %}
+  <p class="source-note">{{ source.note }}</p>{% endif %}
+  {%- for f in source.players %}
+  <p class="note">{{ f.label }}{% if f.note %}, {{ f.note }}{% endif %}</p>{% endfor %}
   </div>
   {% endif %}
   {#- Key facts and the citation: under a scan that takes the whole width,

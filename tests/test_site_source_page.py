@@ -1350,7 +1350,7 @@ class RecordViewerStyleTests(unittest.TestCase):
 
     def test_paper_prints_every_page_upright_and_the_words_in_full(self):
         block = re.sub(r'/\*.*?\*/', '', _print_css(), flags=re.S)
-        self.assertRegex(block, r'\[data-viewer-on\] \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
+        self.assertRegex(block, r'\.source-record \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
         self.assertRegex(block, r'\.ws-item \.ws-frame\s*\{[^}]*transform:\s*none !important')
         self.assertRegex(block, r'\.source-reads \.reads-scroll[^{]*\{[^}]*max-height:\s*none')
 

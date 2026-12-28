@@ -13,7 +13,8 @@
  * in view, until the reader scrolls it away; then it stays put until they
  * press Play, tick the box again or choose "Back to the words". "Copy the
  * citation" puts the citation on the clipboard. On a census page, opening a
- * person's answers from the household table unfolds them.
+ * person's answers from the household table unfolds them. "Print this page"
+ * waits for the record's pictures, and asks first when there are many.
  *
  * Without this script the page is complete: the first page of the scan and a
  * strip of links to every page, the words in full with a link at each page
@@ -290,8 +291,104 @@
     return api ? { root: root, show: api.show, at: api.at } : null;
   }
 
+  /* "Print this page". Each picture of the record gets a sheet
+   * (styles.css, "A record's pictures on paper"), and the pages she has not
+   * turned to are not here yet, so the button fetches them and prints when
+   * they have come. A picture that never comes does not keep her waiting:
+   * once nothing has arrived for QUIET_MS the page prints as it is. The
+   * browser's own Print cannot be made to wait; `beforeprint` below asks for
+   * the pictures and puts the page in its paper order. */
+  var QUIET_MS = 8000;
+
+  function printing() {
+    var root = document.documentElement;
+    var button = document.querySelector('[data-print-record]');
+    var choice = document.querySelector('[data-print-choice]');
+    var waiting = false;
+
+    function fetchPictures(wordsOnly) {
+      return Array.prototype.filter.call(document.querySelectorAll('main img'), function (i) {
+        if (i.closest('.ws-film') || (wordsOnly && i.closest('.source-record'))) return false;
+        i.loading = 'eager';
+        return !i.complete;
+      });
+    }
+
+    function print(wordsOnly) {
+      root.classList.toggle('print-words', wordsOnly);
+      window.print();
+      if (!wordsOnly) return;
+      // "Words only" is for this one print. An iPad goes on drawing the
+      // sheets after print() returns and may say `afterprint` too early, so
+      // the choice is forgotten when she is back on the page instead.
+      var back = ['keydown', 'pointerdown', 'pointermove'];
+      function forget(e) {
+        if (e.type === 'pointermove' && e.pointerType !== 'mouse') return;
+        root.classList.remove('print-words');
+        back.forEach(function (ev) { window.removeEventListener(ev, forget, true); });
+      }
+      back.forEach(function (ev) { window.addEventListener(ev, forget, true); });
+    }
+
+    function whenHere(wordsOnly) {
+      var left = fetchPictures(wordsOnly);
+      // Nothing to wait for: print inside the press itself, which is the
+      // one time every browser lets a page open the print window.
+      if (!left.length) { print(wordsOnly); return; }
+      var label = button.innerHTML;
+      var timer = null;
+      waiting = true;
+      button.textContent = 'Getting the pictures ready to print\u2026';
+      function go() {
+        if (!waiting) return;
+        waiting = false;
+        window.clearTimeout(timer);
+        button.innerHTML = label;
+        print(wordsOnly);
+      }
+      function quiet() {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(go, QUIET_MS);
+      }
+      var count = left.length;
+      function arrived() { if (--count) quiet(); else go(); }
+      left.forEach(function (i) {
+        i.addEventListener('load', arrived, { once: true });
+        i.addEventListener('error', arrived, { once: true });
+      });
+      quiet();
+    }
+
+    if (button) button.addEventListener('click', function () {
+      if (waiting) return;
+      if (!choice) { whenHere(false); return; }
+      choice.hidden = !choice.hidden;
+      if (!choice.hidden) choice.querySelector('button').focus();
+    });
+    if (choice) choice.addEventListener('click', function (e) {
+      var pick = e.target.closest('[data-print-what]');
+      if (!pick || waiting) return;
+      choice.hidden = true;
+      button.focus();
+      whenHere(pick.getAttribute('data-print-what') === 'words');
+    });
+
+    // With the pictures on sheets of their own, the words read on from the
+    // citation and the facts drawn from them follow, as on a wide screen. In
+    // the page the facts come first, for a phone.
+    var facts = document.querySelector('.has-sheets .source-frame > .source-facts');
+    var words = document.querySelector('.has-sheets .source-frame > .source-reads');
+    function screenOrder() { if (facts && words) words.parentNode.insertBefore(facts, words); }
+    window.addEventListener('beforeprint', function () {
+      fetchPictures(root.classList.contains('print-words'));
+      if (facts && words) words.parentNode.insertBefore(facts, words.nextSibling);
+    });
+    window.addEventListener('afterprint', screenOrder);
+  }
+
   function start() {
     var scan = scanViewer();
+    printing();
     document.querySelectorAll('[data-source-text]').forEach(function (s) { reads(s, scan); });
     document.querySelectorAll('[data-follow]').forEach(follow);
     citation();
