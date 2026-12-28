@@ -21791,7 +21791,7 @@ class _SiteBuilder:
                     sentence += ' and died soon after'
                 else:
                     sentence += f' and died {self._milestone_date_html(died["date_edtf"])}'
-            cites, n = self._milestone_cites(ev, claims, page_dir) if len(claims) > 1 else \
+            cites, n = self._milestone_cites(claims[0], claims, page_dir) if len(claims) > 1 else \
                 (e['source_html'], 1)
             e.update(sentence=self._markup(sentence), source_html=cites,
                      date=self._milestone_date_html(ev['date_edtf']))

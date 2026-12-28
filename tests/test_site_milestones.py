@@ -950,6 +950,27 @@ class PrivacyTests(_Seeded):
         self.assertIn('14 March 1840 Born in Millbrook', lines)
         self.assertFalse([x for x in lines if 'records' in x], lines)
 
+    def test_a_relatives_event_that_rests_on_records_with_no_page_keeps_the_page(self):
+        # One page that cannot be built keeps the whole family site from
+        # being put in place, so nobody would see the new site.
+        self._thomas()
+        self._claim('c-0000000009', 's-0000000001', 'death', 'Thomas Hartley died', date_edtf='1880-04-02',
+                    persons=(TOM,), roles={TOM: 'deceased'})
+        self._seed_person(EZRA, 'Ezra Hartley', surname='Hartley')
+        self._seed_person(JANE, 'Jane Hartley', surname='Hartley', sex='F', living='true')
+        self._seed_rel(TOM, 'parent', EZRA)
+        self._seed_rel(EZRA, 'child', TOM)
+        for n in (2, 3):
+            # It names Jane, who is living, so it has no page there; what it
+            # says of Ezra stays.
+            s = self._source(n, f'Album page {n}', kind='photo', people=(TOM, EZRA, JANE))
+            self._claim(f'c-000000000{n}', s, 'death', 'Ezra Hartley died', date_edtf='1870-01-20',
+                        place_text='Ashford', persons=(EZRA, TOM), roles={EZRA: 'deceased', TOM: 'informant'})
+        self.assertIn('20 January 1870 Father Ezra Hartley died in Ashford', self._page())
+        page = self._read(f'persons/{TOM}.html')
+        for held_back in ('Album page', 'Jane', '(2 records)'):
+            self.assertNotIn(held_back, page)
+
     def test_a_living_child_is_neither_named_nor_counted(self):
         self._thomas()
         self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
