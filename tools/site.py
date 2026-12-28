@@ -434,7 +434,6 @@ import warnings
 import zlib
 from collections import Counter, deque
 from fractions import Fraction
-from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote as _urlquote
@@ -40282,19 +40281,21 @@ def _clear_staging(archive_root: Path, out_dir: Path, staging: Path | None) -> d
     return None
 
 
-@dataclass
 class _Choice:
     """How a build goes about its work (`_choose_build`)."""
-    # The pages to build; None builds every page.
-    plan: 'site_changes.Plan | None' = None
-    journal: 'site_journal.Journal | None' = None    # the stopped build carried on
-    manifest: dict | None = None                     # the last build's record, for a quick build
-    # The plain sentence for the person running it, and the bare reason
-    # every page is built when a shorter build was asked for or was waiting.
-    how: str | None = None
-    why: str | None = None
-    only_swap: bool = False     # finished before: only put it in place
-    started_over: bool = False  # a stopped build that cannot be carried on
+
+    def __init__(self, plan: 'site_changes.Plan | None' = None, *,
+                 journal: 'site_journal.Journal | None' = None, manifest: dict | None = None,
+                 how: str | None = None, why: str | None = None, started_over: bool = False):
+        self.plan = plan            # the pages to build; None builds every page
+        self.journal = journal      # the stopped build carried on
+        self.manifest = manifest    # the last build's record, for a quick build
+        # The plain sentence for the person running it, and the bare reason
+        # every page is built when a shorter build was asked for or was waiting.
+        self.how = how
+        self.why = why
+        self.only_swap = False      # finished before: only put it in place
+        self.started_over = started_over    # a stopped build that cannot be carried on
 
 
 def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mode: str,
