@@ -214,7 +214,7 @@ _TOOLS = re.compile(r'[ \t]*<p class="text-tools" data-text-tools hidden>.*?</p>
 
 def _cut_translation(page: str) -> tuple[str, int]:
     """A record that reads in two languages shows its translation inside the
-    "What it reads" part, in a `<div data-text="translation">`, beside a switch
+    "Transcript" part, in a `<div data-text="translation">`, beside a switch
     between the two. Take both out, so the words that are left read as one."""
     start = re.search(r'[ \t]*<div data-text="translation"[^>]*>', page)
     if start is None:

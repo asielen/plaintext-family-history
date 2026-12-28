@@ -992,13 +992,12 @@ class HomeFamilyFirstTests(_Home):
         self._run()
         news = self._news()
         self.assertEqual(len(news), 1)
-        md, year, title, paper, when, excerpt, href, note = news[0]
+        md, year, title, paper, when, excerpt, href = news[0]
         self.assertEqual((md, year, title, paper), ('12-20', 1883, 'Hunters return', 'Fairview Champion'))
         self.assertEqual(when, '20 December 1883')
         self.assertIn('The hunting party came home', excerpt)
         self.assertLess(len(excerpt), len(LONG_TEXT))
         self.assertEqual(href, 'sources/s-1111111111.html')
-        self.assertEqual(note, '')
         panel = re.search(r'<section id="this-month".*?</section>', self.home(), re.S).group(0)
         self.assertIn('id="cal-news"', panel)
         self.assertIn('hidden', panel[panel.index('id="cal-news"'):][:120])
@@ -1062,9 +1061,8 @@ class HomeFamilyFirstTests(_Home):
         self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
         self.assertNotIn('Transcription of', excerpt)
 
-    def test_an_unchecked_ai_reading_is_quoted_with_the_not_checked_note(self):
-        # Owner ruling: an unchecked AI transcript shows, with a note. The
-        # note is the short line the source page and master's cards use.
+    def test_an_unchecked_ai_reading_is_quoted_with_no_note(self):
+        # Owner ruling: the site never says how a record's words were read.
         text = ('Read and typed out from the clipping by an AI pass. '
                 'Not yet checked against the original.\n\n' + LONG_TEXT)
         self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
@@ -1074,8 +1072,8 @@ class HomeFamilyFirstTests(_Home):
         by_title = {n[2]: n for n in self._news()}
         unchecked, checked = by_title['Hunters return'], by_title['Checked one']
         self.assertTrue(unchecked[5].startswith('The hunting party'), unchecked[5])
-        self.assertEqual(unchecked[7], 'AI transcription, not yet checked.')
-        self.assertEqual(checked[7], '')
+        self.assertEqual(len(unchecked), 7)
+        self.assertEqual(len(checked), 7)
 
     def _one_card(self, text: str) -> list:
         self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
@@ -1097,22 +1095,11 @@ class HomeFamilyFirstTests(_Home):
         self.assertEqual(card[2], 'Thomas is home from the hunt')
         self.assertTrue(card[5].startswith('The hunting party came home'), card[5])
 
-    def test_a_notice_with_no_marker_still_labels_the_reading_unchecked(self):
-        # The file's own sentence was the only disclosure: stripping it must
-        # not leave relatives an AI reading with no note.
+    def test_a_notice_run_into_the_words_is_left_off_the_card(self):
         text = ('AI transcription (some-model, 2026-11-23); not yet checked by a person against '
                 'the image. Full text of the clipping: ' + LONG_TEXT + '\n')
         card = self._one_card(text)
         self.assertTrue(card[5].startswith('The hunting party came home'), card[5])
-        self.assertEqual(card[7], 'AI transcription, not yet checked.')
-
-    def test_a_checked_notice_does_not_label_it_unchecked(self):
-        text = ('Read and typed out from c.jpg by an AI pass; not yet checked.\n\n' + LONG_TEXT
-                + '\n<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->\n')
-        self.assertEqual(self._one_card(text)[7], '')
-
-    def test_a_checked_reading_has_no_disclosure_line(self):
-        self.assertEqual(self._one_card(LONG_TEXT)[7], '')
 
     def test_a_forty_word_notice_under_a_bracketed_header_is_records_only(self):
         header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
@@ -1122,23 +1109,20 @@ class HomeFamilyFirstTests(_Home):
         self.assertNotIn('Fairview Champion', card[5])
 
     def test_notice_and_words_in_one_paragraph_keep_the_words(self):
-        words, unchecked = site._reader_header(
+        words = site._reader_words(
             'Read and typed out from c.jpg by an AI pass. Married at the bride\'s home, last week.')
         self.assertEqual(words, "Married at the bride's home, last week.")
-        self.assertFalse(unchecked)
-        words, unchecked = site._reader_header(
+        words = site._reader_words(
             'AI transcription; not yet checked.\nMarried at the bride\'s home.')
         self.assertEqual(words, "Married at the bride's home.")
-        self.assertTrue(unchecked)
 
     def test_a_record_sentence_with_a_notice_word_is_never_cut(self):
         notice = 'Read and typed out from c.jpg by an AI pass. '
         for sentence in ('The estate was not yet checked by the appraisers.',
                          'The deed was entered as evidence of record on May 2, 1891.'):
-            words, unchecked = site._reader_header(notice + sentence)
+            words = site._reader_words(notice + sentence)
             self.assertEqual(words, sentence)
-            self.assertFalse(unchecked)
-        words, _u = site._reader_header(notice + 'The deed was entered as evidence of record.')
+        words = site._reader_words(notice + 'The deed was entered as evidence of record.')
         self.assertTrue(words)
 
     def test_the_skill_templates_wrapped_notice_goes_whole(self):
@@ -1146,26 +1130,26 @@ class HomeFamilyFirstTests(_Home):
                    'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; this text is an\n'
                    'index into it, not a substitute for it. Uncertain readings are marked in line: `[illegible]`, `[word?]`,\n'
                    '`[unclear: a or b]`, `[sic]`.\n\n[Page 1]\nMarried at the bride\'s home.\n')
-        words, _u = site._reader_header(wrapped)
+        words = site._reader_words(wrapped)
         self.assertEqual(words, "[Page 1]\nMarried at the bride's home.\n")
         one_line = ('Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; '
                     'this text is an index into it, not a substitute for it. Uncertain readings are marked '
                     'in line: `[illegible]`, `[sic]`.\n\nMarried at the bride\'s home.')
-        self.assertEqual(site._reader_header(one_line)[0], "Married at the bride's home.")
+        self.assertEqual(site._reader_words(one_line), "Married at the bride's home.")
 
     def test_a_notice_line_with_no_full_stop_keeps_the_lines_under_it(self):
         poem = 'In memory of Ruth\nWho fell asleep\nAged 81.'
-        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass\n' + poem)
+        words = site._reader_words('Read and typed out from poem.jpg by an AI pass\n' + poem)
         self.assertEqual(words, poem)
         ledger = '1891 May 2 Hartley J.'
-        words, unchecked = site._reader_header('AI transcription (m, 2026-11-23)\n' + ledger)
+        words = site._reader_words('AI transcription (m, 2026-11-23)\n' + ledger)
         self.assertEqual(words, ledger)
         # A notice line ending in a comma or a colon is no soft wrap when the
         # next line starts with a capital or a digit: the record's first line
         # stays.
         ledger = '1891 May 2 Hartley J.\n3 bu. wheat\n'
-        self.assertEqual(site._reader_header('AI transcription (m, 2026-11-23):\n' + ledger)[0], ledger)
-        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass,\n' + poem)
+        self.assertEqual(site._reader_words('AI transcription (m, 2026-11-23):\n' + ledger), ledger)
+        words = site._reader_words('Read and typed out from poem.jpg by an AI pass,\n' + poem)
         self.assertEqual(words, poem)
 
     def test_only_known_role_labels_are_dropped(self):

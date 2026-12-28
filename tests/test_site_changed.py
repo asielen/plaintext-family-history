@@ -428,7 +428,7 @@ class _ArchiveCase(unittest.TestCase):
 
     def assert_nowhere(self, text: str, words_of: tuple = ()) -> None:
         """`text` appears in no file of the site folder (SPEC §21), except
-        in the own words ("What it reads") of the records `words_of`: a
+        in the own words ("Transcript") of the records `words_of`: a
         record kept for a dead person's facts may print a living person's
         name there, but never lists, links or labels him."""
         needle = text.encode('utf-8')
@@ -874,24 +874,25 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_transcript_draft_marker_added_flipped_or_removed_after_a_changed_build(self) -> None:
-        """The "not yet checked" note comes and goes with the marker, and each
-        quick build agrees with a full one (a damaged marker included)."""
+        """A marker is never printed and adds no note; a damaged one takes the
+        words off the page. Each quick build agrees with a full one."""
         rel = ('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/'
                '1883-hunters-return-fairview_s-ge9ac9h64p.txt')
         words = (self.root / rel).read_text(encoding='utf-8')
         opening = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
         accepted = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
-        note = 'No one has checked it against the original yet.'
-        for text, has_note in (
+        for text, shown in (
                 (f'{words}\n{opening}\n', True),
                 (f'{opening}\n{words}\n<!-- /AI-DRAFT -->\n', True),
-                (f'{accepted}\n{words}\n<!-- /AI-DRAFT -->\n', False),
+                (f'{accepted}\n{words}\n<!-- /AI-DRAFT -->\n', True),
                 (f'{words}\nUnchecked AI-DRAFT reading.\n', False),
-                (words, False)):
+                (words, True)):
             self.write(rel, text)
             self.assert_targeted(self.changed_build())
             page = (self.out / 'sources' / 's-ge9ac9h64p.html').read_text(encoding='utf-8')
-            self.assertEqual(note in page, has_note, text[:60])
+            self.assertEqual('id="transcription"' in page, shown, text[:60])
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('No one has checked', page)
             self.assert_matches_full()
 
     def test_site_folder_edited_by_hand_builds_everything(self) -> None:

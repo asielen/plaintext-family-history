@@ -166,7 +166,8 @@ CODE MAP
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
-    _reader_words, _reader_legend - a transcript without its file header; the key to its marks
+    _reader_words, _without_site_details, _reader_legend - a transcript without its file header;
+                                 without a website's working details; the key to its marks
     site_pictures.py           - the Pictures step (`fha site pictures`): `wanted` lists
                                  what pages could ask for, `fill` saves what is missing
     _PicturePool               - the worker processes: start lazily, fall back to
@@ -451,7 +452,6 @@ from _lib import (
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     source_text_files,  # which attached files a source page prints the words of
     transcript_words_for_publication,  # a transcript's words, its draft markers read
-    transcript_review_state,   # checked by a person, an AI draft, or neither
     split_transcript_notes,    # where a transcript's working notes start (SPEC §16c)
     transcript_working_notes,  # those notes, for the owner's preview only
     format_size,
@@ -674,7 +674,6 @@ from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build re
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
-from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
@@ -4658,7 +4657,14 @@ def _opening_lines(text: str, limit: int) -> str:
 # copied the PDF's text). A short paragraph that says so, before any of the
 # article's own words, is the notice; the same words later in the article are
 # the article's.
-_TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
+# "Transcribed from" and "Typed out from" open a notice only when the sentence
+# names a program or a file: "Transcribed from the church book by Ruth Cole"
+# is a person's own line, and stays.
+_TR_BY_TOOL = (r'(?=(?:[^\n.;]|\.(?=\w)){0,200}?(?:\b(?:AI|OCR|whisper|computer|language\s+model)\b|'
+               r'\.(?:jpe?g|jfif|png|tiff?|webp|gif|jp2|pdf|json|mp3|m4a|wav|mp4)\b))')
+_TR_NOTICE_RE = re.compile(
+    r'\s*(?:read and typed out from|machine-extracted from|'
+    r'(?:typed out|transcribed|translated) (?:from|by)\b' + _TR_BY_TOOL + r')', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
 _TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\[\]]*\]\s*$')
 _TR_BRACKET_RE = re.compile(r'\[([^\[\]\n]*)\]')
@@ -4705,11 +4711,11 @@ def _article_word_count(text: str) -> int:
 # The same notice as an AI pass words it in its own file, which can open with
 # "AI transcription (model, date); not yet checked ..." and then label the
 # words: "Full text of the clipping:".
-_TR_AI_NOTICE_RE = re.compile(r'\s*(?:ai[- ]transcri|ai[- ]generated transcri)', re.I)
+_TR_AI_NOTICE_RE = re.compile(r'\s*ai[- ](?:generated )?(?:transcri|translat)', re.I)
 _TR_FULL_TEXT_LABEL_RE = re.compile(r'\bfull text of (?:the |this )?[a-z ]{3,30}:[ \t]*', re.I)
 # The title line a companion file opens with: "# Transcript - Title [s-id]".
 _TR_TITLE_LINE_RE = re.compile(
-    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)\b|.*\[[a-z]-[0-9a-z]{10}\])',
+    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)\b|whisper transcript:.*|.*\[[a-z]-[0-9a-z]{10}\])',
     re.I)
 # A role label the file puts under its notice: "[Clipping]". A reading mark
 # (`[illegible]`, `[torn]`, `[word?]`) is the words' own, never a label.
@@ -4718,11 +4724,11 @@ _TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
 # The sentences of a notice: they say an AI pass or a program read the picture.
 _TR_NOTICE_SENTENCE_RE = re.compile(
-    r'\s*(?:read\s+and\s+typed\s+out\s+from|typed\s+out\s+from|transcribed\s+(?:from|by)|machine-extracted|'
-    r'ai[- ]transcri|ai[- ]generated|the\s+image\s+is\s+the\s+evidence|this\s+text\s+is\s+an\s+index\s+into\s+it|'
+    r'\s*(?:read\s+and\s+typed\s+out\s+from|machine-extracted|'
+    r'(?:typed\s+out|transcribed|translated)\s+(?:from|by)\b' + _TR_BY_TOOL + r'|'
+    r'ai[- ]transcri|ai[- ]translat|ai[- ]generated|the\s+image\s+is\s+the\s+evidence|this\s+text\s+is\s+an\s+index\s+into\s+it|'
     r'uncertain\s+readings\s+are\s+marked|not\s+yet\s+checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a\s+derived\s+working\s+copy|'
     r'unreviewed)', re.I)
-_TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
 # A sentence ends at its punctuation, or at a hard line break. A line that
 # stops mid-sentence is a soft wrap (the skill's template wraps "this text is
 # an / index into it"): the next line starts lowercase or with a backtick (the
@@ -4732,13 +4738,43 @@ _TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checke
 _TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+|[ \t]*\n(?![a-z`])')
 
 
-def _reader_header(text: str) -> tuple[str, bool]:
-    """`(words, says_unchecked)`: `_reader_words`, and whether the notice it
-    took off says no one has checked the reading, for a file whose only
-    disclosure is that sentence (no `<!-- AI-DRAFT -->` marker)."""
+# Three headers matched in the whole wording they are written in, so a record
+# whose own words begin the same way ("Laid out the body of ...", "Recording:
+# ...") loses nothing.
+_TR_WHOLE_HEADERS = (
+    # A record known only from a website's index entry, one data file or
+    # several merged into one source.
+    re.compile(
+        r"\s*laid\s+out\s+from\s+the\s+(?:\d+\s+)?site-data\s+files?\s+held\s+for\s+this\s+source"
+        r"(?:\s*\([^()]*\))?\s*\."
+        r"(?:\s+no\s+image\s+of\s+the\s+original\s+is\s+held\b[^.]*\.)?"
+        r"(?:\s+seen[- ]it\s+add-on\s+badges\s+captured\s+into\s+the\s+data\s+are\s+left\s+out\.)?", re.I),
+    # `fha source extract`, with its note on pages whose words run together.
+    re.compile(
+        r"\s*Machine-extracted from the embedded text layer of [^\n]*?by `fha source extract`\."
+        r"(?: A derived working copy - the PDF stays the original\.)?"
+        r"(?: Page numbers are this PDF's own, [^\n]*?may number its pages differently\.)?"
+        r"(?:\s*Words run together on page\(s\) [^\n]*?rather than trusting an empty search\.)?"),
+    # The import-recordings skill's `transcribe_audio.py`.
+    re.compile(
+        r"\s*Recording: [^\n]*\nModel: faster-whisper[^\n]*"
+        r"(?:\s*Segments are unlabeled - speaker attribution [^\n]*?original audio file\.)?"),
+)
+
+
+def _reader_words(text: str) -> str:
+    """A companion transcript's words without its header, for a page's reader
+    and for the home card: the title line that repeats the record's title with
+    its id, the sentences saying how the text was made (and the legend of
+    marks inside them) and a known role label like `[Clipping]`. A relative
+    opening a record reads the record; how the text was made, and whether
+    anyone has checked it, stays in the file for the owner and the tools. Only
+    the file's own header goes, and only before its first words, and never a
+    word of the record that shares a paragraph with the notice. A document's
+    own heading ("# Letter from Ruth"), its own `[Seal]` line and a lone mark
+    in its words ("[illegible]") stay."""
     lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
     i, n = 0, len(lines)
-    unchecked = False
 
     def skip_blank():
         nonlocal i
@@ -4750,7 +4786,18 @@ def _reader_header(text: str) -> tuple[str, bool]:
     if i < n and _TR_TITLE_LINE_RE.fullmatch(lines[i].strip()):
         i += 1
         skip_blank()
-    if i < n and (_TR_NOTICE_RE.match(lines[i]) or _TR_AI_NOTICE_RE.match(lines[i])):
+    # Its paragraph may go on with a sentence a notice also uses ("Not yet
+    # checked by a person."); a new paragraph is the record's.
+    goes_on = False
+    rest = '\n'.join(lines[i:])
+    whole = next(filter(None, (rx.match(rest) for rx in _TR_WHOLE_HEADERS)), None)
+    if whole:
+        rest = rest[whole.end():]
+        goes_on = not re.match(r'[ \t]*(?:\n[ \t]*(?:\n|\Z)|\Z)', rest)
+        lines[i:] = rest.lstrip(' \t').split('\n')
+        n = len(lines)
+        skip_blank()
+    if i < n and (goes_on or _TR_NOTICE_RE.match(lines[i]) or _TR_AI_NOTICE_RE.match(lines[i])):
         j = i
         while j < n and lines[j].strip():
             j += 1
@@ -4777,7 +4824,6 @@ def _reader_header(text: str) -> tuple[str, bool]:
             dropped.append(sentence)
             pos = nxt
         if dropped:
-            unchecked = bool(_TR_UNCHECKED_SAY_RE.search(' '.join(dropped)))
             rest = para[pos:]
             if not dropped[-1].rstrip().endswith(':'):
                 label = _TR_FULL_TEXT_LABEL_RE.match(rest.lstrip())
@@ -4788,86 +4834,46 @@ def _reader_header(text: str) -> tuple[str, bool]:
             else:
                 i = j
                 skip_blank()
-    if i < n and lines[i].strip() and i > start:
+    if i < n and lines[i].strip() and (whole or i > start):
         label = _TR_ROLE_LABEL_RE.fullmatch(lines[i].strip())
         if (label and label.group(1).strip().lower() in _TR_ROLE_LABELS
                 and (i + 1 >= n or not lines[i + 1].strip())):
             i += 1
             skip_blank()
-    return '\n'.join(lines[i:]), unchecked
+    return '\n'.join(lines[i:])
 
 
-def _reader_words(text: str) -> str:
-    """A companion transcript's words without its header, for a page's reader
-    and for the home card: the title line that repeats the record's title with
-    its id, the sentences saying an AI pass read the picture (and the legend of
-    marks inside them) and a known role label like `[Clipping]`. The page says
-    in its own words that a computer read it (`unchecked`); what is left is what
-    the clipping, letter or register says. Only the file's own header goes, and
-    only before its first words, and never a word of the record that shares a
-    paragraph with the notice. A document's own heading ("# Letter from Ruth"),
-    its own `[Seal]` line and a lone mark in its words ("[illegible]") stay."""
-    return _reader_header(text)[0]
+# Fields a website keeps for itself, which a captured index entry carries among
+# the record's own ("Vis Status: VISIBLE" says FamilySearch shows the entry).
+# Only a field that can say nothing about the record belongs here; when in
+# doubt it is left on the page.
+_SITE_OWN_FIELDS = ('Vis Status',)
+_SITE_OWN_NAMES = '|'.join(name.replace(' ', r'[ _]?') for name in _SITE_OWN_FIELDS)
+_SITE_OWN_FIELD_RE = re.compile(
+    r'\s*(?:[-*+][ \t]+)?[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*:.*\S.*'
+    r'|\s*\|[ \t]*[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*\|[^|]*\|?\s*', re.I)
+_INDEX_ENTRY_LINE_RE = re.compile(r'[\s#>*_\[(]*index entry \d+ of \d+\b', re.I)
+# The captured data file's name, with the punctuation that led to it.
+_DATA_FILE_NAME_RE = re.compile(
+    r"[ \t]*(?:[-,:;][ \t]*)?(?:from[ \t]+)?`?[^\s()\[\]`,;:|\"']+\.(?:json|html?)\b`?", re.I)
 
 
-# Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
-# same extras), so "no picture held" is never said of a .webp or .jfif scan.
-_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jp2', '.pdf'}
-
-
-def _reading_basis(files) -> str:
-    """What the record holds that an AI reading was made from, from its
-    `source_files` rows: 'image' (a picture or scan of the record), 'recording'
-    (audio or video and no picture), 'index' (only a saved website page or its
-    data, no picture and no recording), 'mixed' (a recording with a picture, or
-    with a page copy: the files do not say which one the words came from), or
-    '' when the files say none of these. The disclosure line is chosen from this,
-    never guessed (#871). A saved page is told by its suffix (`.html`, as
-    `_lib.file_entry_is_page_copy` does), whatever role a capture gave it; a
-    page's screenshot or data file is never "the record's picture"."""
-    picture = recording = page = False
-    for f in files:
-        role = (f['role'] or '').strip().lower()
-        path = f['path'] or ''
-        suffix = Path(path).suffix.lower()
-        if file_entry_is_page_copy(role, path) or role in ('site-data', 'webpage') or suffix == '.json':
-            page = True
-        elif suffix in _PICTURE_SUFFIXES:
-            picture = picture or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
-        elif suffix in _RECORDING_SUFFIXES:
-            recording = True
-    if recording:
-        return 'mixed' if (picture or page) else 'recording'
-    if picture:
-        return 'image'
-    return 'index' if page else ''
-
-
-def _unchecked_note(basis: str, which: str = 'transcript') -> str:
-    """The line above the words of an AI reading no one has checked, on a
-    source page: it says what the reading was made from. A translation's line
-    is the same whatever the record holds. A basis the record does not state
-    keeps the line the page always had."""
-    if which != 'transcript':
-        return 'A computer wrote this translation. No one has checked it yet.'
-    if basis == 'index':
-        return ("A computer laid this out from the website's index entry. The original record "
-                'has not been seen, and no one has checked this yet.')
-    if basis == 'recording':
-        return 'A computer wrote this from the recording. No one has checked it against the recording yet.'
-    if basis == 'mixed':
-        return 'A computer wrote this. No one has checked it yet.'
-    return 'A computer read this from the image. No one has checked it against the original yet.'
-
-
-def _unchecked_home_line(basis: str) -> str:
-    """The same disclosure, short, under the home page's featured article
-    (a mixed record gets the plain line, which claims no source)."""
-    if basis == 'index':
-        return "AI copy of a website's index entry, not yet checked."
-    if basis == 'recording':
-        return 'AI transcription of the recording, not yet checked.'
-    return 'AI transcription, not yet checked.'
+def _without_site_details(text: str) -> str:
+    """The words of a record laid out from a website's index entry, without
+    the website's working details: a field the site keeps for itself
+    (`_SITE_OWN_FIELDS`) and the name of the captured file in an "Index entry
+    1 of 2" line. A relative reads who died and when, not how the entry was
+    stored. The file keeps both."""
+    out = []
+    for line in text.split('\n'):
+        if _SITE_OWN_FIELD_RE.fullmatch(line):
+            continue
+        if _INDEX_ENTRY_LINE_RE.match(line) and _DATA_FILE_NAME_RE.search(line):
+            line = _DATA_FILE_NAME_RE.sub('', line)
+            line = re.sub(r'([(\[])[ \t]*[,;:][ \t]*', r'\1', line)
+            line = re.sub(r'[ \t]*\([ \t]*\)', '', line)
+        out.append(line)
+    return '\n'.join(out)
 
 
 # The marks a transcript uses and what each means, for the small print under
@@ -15208,7 +15214,7 @@ class _SiteBuilder:
             'related': self._note_related_sources(sid, row, shown_rows),
             'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
-            'words_heading': f'The {work_noun}' if creative else 'What it reads',
+            'words_heading': f'The {work_noun}' if creative else 'Transcript',
             'text_dir': _text_direction(language),
             # A proof argument's written parts (SPEC §14: its body is the
             # argument), each under its own heading.
@@ -16415,7 +16421,7 @@ class _SiteBuilder:
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
 
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
-        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path', 'notes'}`
+        """(transcription, translation) of a source, as `{'text', 'path', 'notes'}`
         or None: the first file the record lists with `role: transcript`
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
@@ -16425,7 +16431,8 @@ class _SiteBuilder:
         left out of the words, and on a shared build so are `<!-- private -->`
         fences. A transcript an AI wrote and no one has checked (a well-formed
         `<!-- AI-DRAFT … -->`, one line or an opening and a closing line)
-        shows, with `unchecked` set so the page says so right above the words.
+        shows like any other: the page says nothing about how the words were
+        made, and the file keeps its marker for the owner and the tools.
         A damaged marker withholds the whole file with a warning. A
         `## Transcriber's notes` heading (`_lib.split_transcript_notes`) ends
         the words on every build: the family site leaves the notes out, and
@@ -16489,15 +16496,10 @@ class _SiteBuilder:
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
             # The companion file's own header (its title with the record's id,
-            # the line saying an AI pass read it, a role label) is not the
-            # record's words on any site (`_reader_words`).
-            kept, says_unchecked = _reader_header(re.sub(r'<!--.*?-->', '', kept, flags=re.S))
-            kept = kept.strip()
-            # A file whose only disclosure is its own sentence ("not yet
-            # checked") is an unchecked reading too, unless a person has
-            # accepted it (`<!-- AI-ACCEPTED -->`).
-            unchecked = marks.unchecked or (says_unchecked
-                                            and transcript_review_state(text) == 'unmarked')
+            # the lines saying how the text was made, a role label) and a
+            # website's working details are not the record's words.
+            kept = _reader_words(re.sub(r'<!--.*?-->', '', kept, flags=re.S))
+            kept = _without_site_details(kept).strip()
             # Working notes under `## Transcriber's notes` are never in
             # `kept`; the preview shows them apart, labelled, and the family
             # site leaves them out (in `fha site --both` the page differs).
@@ -16518,13 +16520,8 @@ class _SiteBuilder:
                     "words, so the record's page shows none of them (a title at most). Move "
                     'the notes to the end of the file, then rebuild.')
             if kept:
-                # The line above an unchecked reading says what the record
-                # holds that it was read from (#871).
-                basis = _reading_basis(files)
-                out[slot] = {'text': kept, 'unchecked': unchecked, 'path': rel,
-                             'notes': notes, 'legend': _reader_legend(kept),
-                             'unchecked_note': _unchecked_note(basis, 'transcript' if slot == 'transcript' else 'translation'),
-                             'home_line': _unchecked_home_line(basis)}
+                out[slot] = {'text': kept, 'path': rel, 'notes': notes,
+                             'legend': _reader_legend(kept)}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -34507,8 +34504,7 @@ class _SiteBuilder:
         """The clippings "This week in the family" may show, as one short
         record each for `data/calendar-data.js` (`news`):
         `[month-day "12-20", year, title, paper, "20 December 1883",
-        excerpt, page address, note]`, `note` the short "not yet checked"
-        line for an unchecked AI reading and '' otherwise.
+        excerpt, page address]`.
 
         A relative opening the home page on 20 December sees the clippings
         printed on 20 December in any year, in the clipping's own words. A
@@ -34519,8 +34515,7 @@ class _SiteBuilder:
         day to fall on. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
         words of the article itself (`_article_words`, the transcriber's
         heading, notice and page labels left out, and the headline the paper
-        printed when the title repeats it); an unchecked AI reading is quoted
-        too, with its note; a clipping with no transcription has an empty
+        printed when the title repeats it); a clipping with no transcription has an empty
         excerpt and is still a card. The paper is `_paper_or_holder`. Ordered by day of
         the year, then year, then id, so two builds write the same file."""
         out = []
@@ -34538,7 +34533,6 @@ class _SiteBuilder:
                 continue
             transcript, _translation = self._source_texts(sid)
             excerpt = ''
-            note = ''
             if transcript:
                 # The headline the paper printed is the filing title, which
                 # a reader title may have replaced.
@@ -34547,14 +34541,11 @@ class _SiteBuilder:
                 excerpt = site_punct.Typed(_opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
                     _WEEK_NEWS_OPENING_WORDS))
-                # An AI reading no one has checked is quoted with the short
-                # note the source page's home line uses (owner ruling).
-                note = transcript['home_line'] if transcript['unchecked'] else ''
             out.append(([f'{month:02d}-{day:02d}', year,
                          self._plain_line(row['title']) or fmt_id_display(sid),
                          self._paper_or_holder(sid),
                          _humanize_edtf(row['date_edtf']), excerpt,
-                         _rel_href(self.sources_dir / _page_filename(sid), page_dir), note], sid))
+                         _rel_href(self.sources_dir / _page_filename(sid), page_dir)], sid))
         out.sort(key=lambda t: (t[0][0], t[0][1], t[1]))
         return [rec for rec, _sid in out]
 

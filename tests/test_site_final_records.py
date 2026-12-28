@@ -7,7 +7,7 @@ test_site_final_records.py: what a relative reads on a record's own page
   unaccepted AI draft, no private fence, no living person's name from a
   link, and nothing of the owner's working notes.
 - A record kept as a typed text file with no role (an obituary, a family
-  Bible register) shows its words under "What it reads", by the rules a
+  Bible register) shows its words under "Transcript", by the rules a
   transcript follows.
 - A record that names a living relative and holds a fact the site keeps
   (his obituary, naming his living widow) has its page and its citation
@@ -185,7 +185,7 @@ class TypedRecordWordsTests(_Page):
         self.seed()
         self.build()
         page = self.page('s-bbbbbbbbbb')
-        self.assertIn('>What it reads</h2>', page)
+        self.assertIn('>Transcript</h2>', page)
         self.assertIn('Mrs. Margaret Hartley died at her home on Tuesday.', page)
         # Its words are on the page, so Files does not list it again.
         self.assertNotIn('original kept in the archive', page)
@@ -202,12 +202,12 @@ class TypedRecordWordsTests(_Page):
         self.assertIn('Margaret died.', page)
         self.assertNotIn('in debt', page)
 
-    def test_an_unchecked_ai_reading_is_shown_with_a_note(self):
+    def test_an_unchecked_ai_reading_is_shown_with_no_note(self):
         self.seed(text='Margaret died.\n<!-- AI-DRAFT 2026-12-01 model - transcript -->\n')
         self.build()
         page = self.page('s-bbbbbbbbbb')
         self.assertIn('Margaret died.', page)
-        self.assertIn('No one has checked it against the original yet.', page)
+        self.assertNotIn('No one has checked', page)
         self.assertNotIn('AI-DRAFT', page)
 
     def test_a_transcript_comes_before_a_typed_file_with_no_role(self):
