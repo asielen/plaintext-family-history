@@ -32048,8 +32048,7 @@ class _SiteBuilder:
     def swarm_ties(self, pid: str, others: list[str]) -> str:
         """How the chart says each of `others` is related to the person, as
         a short hash. A path of any length counts ("third cousin", "other
-        family"), so after a family tie changed the workbench's quick build
-        asks this of the charts it would keep (`site_changes`)."""
+        family"), so after a family tie changed a quick build asks this of the charts it would keep (`site_changes`)."""
         return site_shared.digest([self._swarm_group(pid, other) for other in others])
 
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
@@ -32079,8 +32078,7 @@ class _SiteBuilder:
         count, nodes = self._twin_checked('_swarm_nodes', pid)
         if self._unit is not None:
             self._unit['swarm'] = [n['id'] for n in nodes]
-            if self.workbench:
-                self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
+            self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
         if not count:
             return None
         nodes = [dict(n, u=(_rel_href(self.persons_dir / _page_filename(n['id']), page_dir)
@@ -39436,7 +39434,17 @@ class _SiteBuilder:
             'row:place_read': self._place_read_decisions(),
             'row:vital_lead': self._vital_lead_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
-            'row:newspapers': {'list': h(list(self._public_newspapers()))},
+            'row:newspapers': flags(self._public_newspapers()),
+            # Each story: whom and where it is about, kept whole, since a
+            # person it stops naming must lose it, and a hash of the rest.
+            'row:story': {slug: {'people': list(v['people']), 'places': list(v['places']),
+                                 'text': h(sorted(v.items()))}
+                          for slug, v in self._story_views().items()},
+            # What a family tie or a name can change on pages far from it.
+            'row:surname_groups': self._surname_group_decisions(),
+            'row:family_number': {pid: n for pid in self.person_pages
+                                  if (n := self._ancestor_number_here(pid))},
+            'row:search_log': self._search_log_decisions(),
             'alias': {k: v for k, v in aliases.items()},
             # With the kind of tie its record gives ("step", "adoptive").
             'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '
@@ -39454,21 +39462,10 @@ class _SiteBuilder:
 
     def workbench_decisions(self) -> dict[str, dict]:
         """`site_decisions` for what only the workbench's pages show, whose
-        quick build leaves nothing for a full one, or what it asks more
-        closely: the family-name pages each person is on, their number in the
-        family tree (it counts from the home person, so it can change far
-        from the edit), the searches logged for them, the owner's family
+        quick build leaves nothing for a full one: the owner's family
         guesses (`relationships:` with `status: hypothesis`, kept whole, since
         a guess taken back must still reach the person it named), and the
         year, which the completeness ring counts ages from."""
-        groups: dict[str, list] = {}
-        for g in self._surname_groups():
-            for pid in g['pids']:
-                groups.setdefault(pid, []).append([g['display'], g['slug']])
-        searches: dict[str, list] = {}
-        for r in self.conn.execute(
-                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
-            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
         guesses: dict[str, list] = {}
         for pid, row in self.person_meta.items():
             path = self.archive_root / row['path']
@@ -39481,10 +39478,25 @@ class _SiteBuilder:
             ties = self._hypothesis_tie_ids_from_meta(meta, pid)
             if ties:
                 guesses[pid] = [list(tie) for tie in ties]
-        numbers = {pid: self._ancestor_number_here(pid) for pid in self.person_pages}
-        return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
-                'row:family_number': {pid: n for pid, n in numbers.items() if n},
-                'row:year': {'year': _today()[:4]}}
+        return {'row:guess': guesses, 'row:year': {'year': _today()[:4]}}
+
+    def _surname_group_decisions(self) -> dict[str, list]:
+        """`site_decisions`' 'row:surname_groups': the family-name pages each
+        person is on."""
+        groups: dict[str, list] = {}
+        for g in self._surname_groups():
+            for pid in g['pids']:
+                groups.setdefault(pid, []).append([g['display'], g['slug']])
+        return groups
+
+    def _search_log_decisions(self) -> dict[str, list]:
+        """`site_decisions`' 'row:search_log': the searches logged for each
+        person."""
+        searches: dict[str, list] = {}
+        for r in self.conn.execute(
+                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
+            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
+        return searches
 
     def _life_decisions(self) -> dict[str, dict]:
         """`site_decisions`' 'row:life': `_family_life` of everyone with a

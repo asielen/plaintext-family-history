@@ -61,9 +61,14 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     and, for a changed person, everyone whose "who shares records" chart
     named them last build, and everyone who shares a record with them
     before or after (only those whose chart names them now, its first
-    `_SWARM_CAP`, when the change was a rename that kept their records);
-    every person page when a family tie, the home person, an Ancestry tree
-    number or `notes/research-log.md` changed;
+    `_SWARM_CAP`, when the change was a rename that kept their records).
+    A family tie counts as a change of both people it joins; what it can
+    change far from them is compared for itself (`row:family_number`,
+    `row:surname_groups`, `swarm_ties`), so a person added to the tree
+    rebuilds the pages that show them. A story, a line in
+    `notes/research-log.md`, a newspaper clipping and an Ancestry tree number
+    reach the people they name. Only another home person, or a new name for
+    that person, rebuilds every person page;
   - source pages: the changed sources and the other copies of their
     records (`copy_of:`, as the index now has it and as the last build
     had it), every source whose claims, `people:` or interview `speakers:`
@@ -73,7 +78,7 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
     every place above (`within:`), the one it was moved out of too; every
-    place page when a story changed;
+    place a changed story mentions;
   - what an event says of its records, people and place on other pages: when
     a record it lists, one of its people or its place changed, its guests'
     pages and its place's page, with the places above;
@@ -188,7 +193,7 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    _PRIVATE_MARK_RE, RECORDING_SUFFIXES, TEXT_READ, alias_key_text, citation_rows, claim_status,
+    _PRIVATE_MARK_RE, RECORDING_SUFFIXES, TEXT_READ, alias_key_text, ancestry_id_parts, citation_rows, claim_status,
     db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id, NotingNames,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
     person_file_kind, person_other_name_entries, person_restricted_names, place_marker_withholds,
@@ -1266,23 +1271,33 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
-    if changed_in('row:newspapers'):
-        all_people = True
+    # A clipping that joins or leaves the newspaper list is on the page of
+    # everyone it is about, as a changed record's are.
+    sources |= changed_in('row:newspapers')
+    # A story is on the page of everyone and every place it mentions, before
+    # the edit and after it (every event page is rebuilt anyway).
+    stories = [old.get('row:story') or {}, decisions.get('row:story') or {}]
+    for slug in changed_in('row:story'):
+        for told in stories:
+            if slug in told:
+                extra |= {f'p:{pid}' for pid in told[slug]['people']}
+                extra |= {f'l:{lid}' for lid in told[slug]['places']}
 
-    # Family ties and the home person: every person page is rebuilt (its
-    # tree, its family-tree number and charts). No other page says how
-    # anyone is related to the home person; the relationship page, which
-    # does when asked, is a shared page and always rebuilt.
-    # The workbench compares each person's number (below), so there a tie
-    # reaches the two people it joins and their family, like an edit of both.
+    # A family tie reaches the two people it joins and their family, like an
+    # edit of both, so adding one person rebuilds the pages that show them
+    # and not everybody's. What a tie can change far from it is compared for
+    # itself: each person's family-tree number and family names (below), and
+    # how each "who shares records" chart says its people are related
+    # (`swarm_ties`). Another home person renumbers the whole tree. No
+    # record page says how anyone is related to the home person; the
+    # relationship page, which does when asked, is always rebuilt.
     tied = changed_in('kin:edge')
-    if workbench:
-        people |= tied
-    if changed_in('kin:anchor') or (tied and not workbench):
+    people |= tied
+    if changed_in('kin:anchor'):
         all_people = True
 
-    # What only the workbench's pages say (`_SiteBuilder.workbench_decisions`).
-    # A family guess names two people; a page shows its family name's own
+    # A family guess names two people (the workbench only,
+    # `_SiteBuilder.workbench_decisions`); a page shows its family name's own
     # page above its title, and a place page groups its people by it.
     guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
     for pid in changed_in('row:guess'):
@@ -1333,15 +1348,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if rel in attached:
             sources.add(attached[rel])
             continue
-        if rel.startswith(_NARRATIVES):
-            # Stories list the people and places they mention.
-            all_people = all_places = True
-            continue
-        if rel == _RESEARCH_LOG:
-            # "searched on …" lines on person pages; the workbench knows whose.
-            all_people = all_people or not workbench
-            continue
         if rel.startswith('notes/'):
+            # The stories and the research log ("searched on …" lines on
+            # person pages) are compared by whom they name, above.
             # Every other note the site reads feeds a shared page only (the
             # discoveries, questions, surname pages), rebuilt every time; on
             # the linked preview a question's people are seeded above.
@@ -1363,17 +1372,16 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # Ancestry tree numbers read from the source records (person pages link
     # a bare Ancestry person number to the tree a source names for it): read
     # back from the last build, and read again only from the sources that
-    # changed. When those changed the numbers, every person page is rebuilt.
+    # changed. Whoever's number has another tree now has their page rebuilt.
     known = None
     old_trees = manifest.get('ancestry')
     if old_trees is not None:
         known = {sid: trees for sid, trees in old_trees.items() if sid not in sources}
         for sid in sorted(sources):
             trees = builder._ancestry_trees_of(sid) if sid in builder.source_meta else {}
-            if trees != old_trees.get(sid, {}):
-                all_people = True
             if trees:
                 known[sid] = trees
+        extra |= _pages_with_ancestry_numbers(builder, old_trees, known)
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events, guesses=guesses,
@@ -1465,7 +1473,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
     rebuild |= (back or set()) | (gone or set())
-    if workbench and tied:
+    if tied:
         rebuild |= {key for key, rec in units.items()
                     if key not in rebuild and rec.get('swarm') and key[2:] in builder.person_pages
                     and builder.swarm_ties(key[2:], rec['swarm']) != rec.get('swarm_ties')}
@@ -1541,6 +1549,27 @@ def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
             out.add(f'l:{lid}')
             lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
     return out
+
+
+def _pages_with_ancestry_numbers(builder, before: dict[str, dict], now: dict[str, dict]) -> set[str]:
+    """The pages of the people whose own Ancestry number (`external_ids:`)
+    links another tree now. `before` and `now` are what each record names
+    ({source id: {person number: tree}}); of two records naming one number,
+    the first by id decides (`_SiteBuilder._ancestry_url_trees`)."""
+    def trees(by_source: dict[str, dict]) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for sid in sorted(by_source):
+            for number, tree in by_source[sid].items():
+                found.setdefault(number, tree)
+        return found
+    was, is_now = trees(before), trees(now)
+    moved = {n for n in set(was) | set(is_now) if was.get(n) != is_now.get(n)}
+    if not moved:
+        return set()
+    return {f'p:{one}' for pid, value in builder.conn.execute(
+                "SELECT person_id, ext_id FROM person_external WHERE LOWER(TRIM(system)) = 'ancestry'")
+            if (parts := ancestry_id_parts(value)) and parts[1] in moved
+            for one in _both_ids(builder, pid)}
 
 
 def _both_ids(builder, pid: str) -> set[str]:
