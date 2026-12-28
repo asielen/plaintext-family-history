@@ -1595,7 +1595,7 @@ class PipCommandTest(unittest.TestCase):
         import _lib
         reqs = (ROOT / 'tools' / 'requirements.txt').read_text(encoding='utf-8')
         pinned = [line.strip() for line in reqs.splitlines()
-                  if line.strip().startswith('pypdf')]
+                  if line.strip().startswith('pypdf>')]
         self.assertEqual(pinned, [_lib.PYPDF_REQUIREMENT])
 
 

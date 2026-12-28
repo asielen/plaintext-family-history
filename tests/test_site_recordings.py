@@ -16,6 +16,7 @@ that runs the real binary when it is installed.
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import re
@@ -176,7 +177,7 @@ class _Base(unittest.TestCase):
         html = self.page(sid)
         self.assertNotIn('<audio', html)
         self.assertNotIn('play-from', html)
-        self.assertIn('a recording, kept in the archive', html)
+        self.assertNotRegex(html, r'<video\b|class="record-open"|class="source-record"')
         self.assertNotIn(stem, self.all_output())
         self.assertNotIn('grandpa-farm-stories', self.all_output())
         self.assertEqual([p for p in self.media() if p.suffix != '.jpg'], [])
@@ -316,7 +317,7 @@ class SharedSiteTests(_Base):
             html = self.page(sid)
             self.assertNotIn('<audio', html)
             self.assertNotIn('play-from', html)
-            self.assertIn('install ffmpeg', html)
+            self.assertNotIn('ffmpeg', html)   # the owner is told, not the family
         self.assertEqual(self.media(), [])
         notes = [m for m in res['messages'] if 'ffmpeg' in m]
         self.assertEqual(len(notes), 1, res['messages'])
@@ -719,10 +720,17 @@ class FilesFoldTests(_Base):
                 (doc(f'{SESSION}-whisper-transcript_{SID}.md'), None, 'whisper-transcript'),
                 (doc(f'{SESSION}-whisper-srt_{SID}.srt'), None, 'whisper-srt')]
 
-    def test_the_preview_leads_with_the_recording_and_its_words(self):
+    def build(self, **kw):
+        """The workbench's pages: the only ones with a Files list."""
+        with unittest.mock.patch.object(site, 'run_site',
+                                        functools.partial(site.run_site, workbench=True)):
+            return super().build(linked=True)
+
+    def test_the_list_leads_with_the_recording_and_its_words(self):
         self.source(files=self._files())
-        self.build(linked=True)
+        self.build()
         html = self.page()
+        self.assertNotIn('<details class="files-more" open', html)
         files = html[html.index('id="files"'):]
         fold = re.search(r'<details class="files-more">\s*<summary>(.*?)</summary>(.*?)</details>',
                          files, re.S)
@@ -733,13 +741,6 @@ class FilesFoldTests(_Base):
         lead = files[:fold.start()]
         self.assertIn(f'{SESSION}_{SID}.m4a', lead)
         self.assertIn(f'{SESSION}-transcript_{SID}.txt', lead)
-
-    def test_the_shared_site_folds_them_closed(self):
-        self.source(files=self._files())
-        self.build()
-        html = self.page()
-        self.assertIn('<details class="files-more">', html)
-        self.assertNotIn('<details class="files-more" open', html)
 
     def test_a_letter_and_typed_notes_stay_in_view(self):
         # Only what a transcription pass wrote folds: a letter handed over at

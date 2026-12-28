@@ -18,6 +18,10 @@ Pillow>=10.0
 # reads them as before. Lift the cap once a later pypdf passes
 # tests/test_source_extract.py.
 pypdf>=4.0,<7.2
+# Optional - a picture of a PDF's first page at the top of its record's page in
+# the owner's preview (`fha site pictures`, TOOLING §12). Without it the page
+# has a plain "Open the PDF" link there; nothing else is affected.
+pypdfium2>=4.0
 #
 # Not a Python package: exiftool must be on PATH for photo features
 # (fha photoindex, fha process photos). See exiftool.org.

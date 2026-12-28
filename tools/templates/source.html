@@ -106,8 +106,8 @@
   </section>
   {% endif %}
 {%- endmacro %}
-{#- The Files list. Each site lists its own (`build_source_page`): the family
-    site its web copies, the preview every file, linking the original. -#}
+{#- The Files list, in the workbench alone: every file by its name, to work
+    with. The sites have none; what the record holds is on the page itself. -#}
 {#- On a record with a recording, the copies made from it fold under a
     closed line, so the recording and its words lead
     (`_mark_made_from_recording`). -#}
@@ -131,7 +131,7 @@
     {% for f in files %}
     <li{% if not f.thumb_href %} class="file-text"{% endif %}>
       {% if f.thumb_href %}
-      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.small_href or f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
+      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}" alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
       <span>{{ f.label }}</span>
       {% set save_as = source.title | download_name(f.link_href) %}<a class="full-size-link" href="{{ f.link_href }}" download{% if save_as %}="{{ save_as }}"{% endif %} data-download-file>Download</a>
       {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>
@@ -182,11 +182,28 @@
   </div>
 </section>
 {%- endmacro %}
+{#- What the record opens in place of a scan: a recording no browser plays,
+    and its PDFs, each by its first page when a picture of it is saved. -#}
+{% macro openers() -%}
+  {%- for f in source.unplayed %}
+  <p class="record-open"><a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.open_words }}</a></p>
+  {%- endfor %}
+  {%- for p in source.pdfs %}
+  {%- if p.cover %}
+  <p class="record-open pdf-page"><a href="{{ p.href }}" target="_blank" rel="noopener"><img src="{{ p.cover }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.alt }}"> <span>{{ p.words }}</span></a></p>
+  {%- else %}
+  <p class="record-open"><a href="{{ p.href }}" target="_blank" rel="noopener">{{ p.words }}</a></p>
+  {%- endif %}
+  {%- endfor %}
+{%- endmacro %}
 {#- The record column holds the scan, or a recording's player where the
     scan would go (P1). Transcript (P2) sits beside it, or takes the left
     with no scan and no player: a typed text, never a recording's, whose
     words follow along under the frame. -#}
-{% set has_record = source.scans or source.players %}
+{% set has_record = source.scans or source.players or source.videos or (source.pdfs | selectattr('cover') | list) %}
+{#- A link alone is no picture to set the words beside: it goes under the
+    title, across the page, and the words keep the record's place. -#}
+{% set opens_only = (source.unplayed or source.pdfs) and not has_record %}
 {% set reads_here = source.transcript and (source.scans or not source.transcript.follow) %}
 {#- A recording's words, with no scan: beside the player as a scan's words
     sit beside the scan, running down the page (the follow-along keeps the
@@ -242,6 +259,10 @@
     <span>{{ source.suggested_count }} suggested claim{{ 's' if source.suggested_count != 1 else '' }} below wait{{ '' if source.suggested_count != 1 else 's' }} for <a href="{{ root_prefix }}/review">review</a></span>{% endif %}
   </div>
   {% endif %}
+  {%- if opens_only %}
+  <div class="source-record">{{ openers() }}
+  </div>
+  {%- endif %}
   </div>
 
   {#- The record column (P1): the scan on the shared viewer's dark table
@@ -254,6 +275,12 @@
   <div class="source-record">
   <div class="record-hold">
   {#- A recording plays where a scan would show, its words under the frame. -#}
+  {%- for f in source.videos %}
+  <figure class="recording source-player">
+    <video controls preload="metadata"><source src="{{ f.video_href }}"{% if f.video_type %} type="{{ f.video_type }}"{% endif %}></video>
+    <figcaption>{{ f.label }}{% if f.note %} <span class="note">{{ f.note }}</span>{% endif %} <a href="{{ f.link_href }}" class="video-link" target="_blank" rel="noopener">{{ f.open_words }}</a></figcaption>
+  </figure>
+  {%- endfor %}
   {% for f in source.players %}
   <figure class="recording source-player">
     <audio id="{{ f.audio_id }}" controls preload="metadata"><source src="{{ f.audio_href }}" type="{{ f.audio_type }}">Your browser cannot play this recording. <a href="{{ f.audio_href }}">Download it</a>.</audio>
@@ -269,6 +296,7 @@
     {{ viewer.film(source.pictures, 'Pages of this record') }}
   </div>
   {% endif %}
+  {{- openers() }}
   {#- A photo that is this record: the way back to its own page. -#}
   {% if source.photo_href %}
   <p class="record-photo-link"><a href="{{ source.photo_href }}">See the photo's page</a></p>
@@ -307,6 +335,11 @@
     <span class="cite-copy" data-cite-copy hidden>{{ parts.icon_button('copy', 'Copy the citation') }}<span class="cite-copied" aria-live="polite"></span></span>
   </div>
   {% endif %}
+  {#- A typed letter or a spreadsheet is part of the record too, and opens in
+      its own program: a plain link, on the owner's copies, which hold it. -#}
+  {%- if source.record_links %}{% call owner_only() %}
+  <ul class="record-links">{% for f in source.record_links %}<li><a href="{{ f.href }}" target="_blank" rel="noopener">{{ f.words }}</a></li>{% endfor %}</ul>
+  {% endcall %}{% endif %}
   </div>
 
   {#- What this record says and who it names: in the column beside the
@@ -421,7 +454,7 @@
       with the shared record row once every page is built (`_fill_related_sources`). -#}
   {% if source.related %}<!--fha-related-->{% endif %}
 
-  {% if source.files or source.preview_files %}{% call shared_only() %}{% if source.files %}{{ files_section(source.files) }}{% endif %}{% endcall %}{% call owner_only() %}{% if source.preview_files %}{{ files_section(source.preview_files) }}{% endif %}{% endcall %}{% endif %}{% if source.has_recordings %}
+  {% if workbench and source.files %}{{ files_section(source.files) }}{% endif %}{% if source.has_recordings %}
   {% include "_recording_script.html" %}{% endif %}
 
   {% if source.step %}

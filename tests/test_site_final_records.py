@@ -187,8 +187,8 @@ class TypedRecordWordsTests(_Page):
         page = self.page('s-bbbbbbbbbb')
         self.assertIn('>Transcript</h2>', page)
         self.assertIn('Mrs. Margaret Hartley died at her home on Tuesday.', page)
-        # Its words are on the page, so Files does not list it again.
-        self.assertNotIn('original kept in the archive', page)
+        # Its words are on the page, so nothing else points to the file.
+        self.assertNotIn('obit_s-', page)
 
     def test_the_older_spelling_transcription_reads_as_a_transcript(self):
         self.seed(role='transcription')

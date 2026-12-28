@@ -602,6 +602,7 @@ from _lib import (
     carried_living_message,
     living_carried_to_survivors,
     RECORDING_SUFFIXES,
+    is_recording_path,
     copy_recording_without_tags,
     publication_marker,
     unreadable_names,
@@ -682,6 +683,7 @@ import site_journal  # noqa: E402 - the journal, the staging folder and resuming
 import site_menu  # noqa: E402 - the menu patched into pages a quick build left as they were
 import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
+import site_pdf  # noqa: E402 - a picture of a PDF's first page, for the preview
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
@@ -756,6 +758,8 @@ _RAW_MIN_LONG_SIDE = 400
 _WAITING_PICTURE_START = 'NOTE: the preview cannot draw '
 _WAITING_PICTURE_END = ' until `fha site pictures` saves a copy of it'
 _UNREADABLE_PICTURE_START = 'NOTE: the preview cannot read the picture '
+# The same for a PDF whose page has a link and no picture of its first page.
+_WAITING_PDF_START = 'NOTE: the preview has no picture of the first page of '
 
 
 def _is_stand_in_href(href) -> bool:
@@ -785,9 +789,12 @@ _AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
 # the shared site. The list is `_lib.RECORDING_SUFFIXES`, shared with `fha
 # packet` (tests/test_site_recordings.py checks it against `fha media`'s).
 _RECORDING_SUFFIXES = RECORDING_SUFFIXES
-# What the shared site shows for a recording it may not play (TOOLING §12):
-# no file name, since the name often names the person interviewed.
-_RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
+# The videos a browser plays, on the same terms. A `.mov` has no type on its
+# tag: a browser told "quicktime" refuses a film it would have played.
+_VIDEO_TYPES = {'.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': ''}
+# The recordings that are films, for the words of a link ("Open the video").
+_FILM_SUFFIXES = frozenset(_VIDEO_TYPES) | {
+    '.3g2', '.3gp', '.avi', '.dv', '.flv', '.m2ts', '.mkv', '.mpeg', '.mpg', '.mts', '.ogv', '.vob', '.wmv'}
 
 # `fha photoindex reconcile` keeps a vanished photo's catalog row under the
 # synthetic key 'MISSING:' + its last known path, so the caption, keywords and
@@ -7608,7 +7615,7 @@ def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None,
 
 
 def _file_kind(role: str | None, copy: str | None) -> str:
-    """What a source's file is, in words, for the family site's Files list
+    """What a source's file is, in words, for the family site's players
     and a picture's description: its `role:` as written, hyphens read as
     spaces and the first letter capitalised ('Front', 'Page 2',
     'Transcript'), then its copy letter ('Front, copy b'). '' when the
@@ -7703,15 +7710,84 @@ def _file_word(path: str) -> str:
     return 'File'
 
 
+# What a file is called in the link that opens it from a record's page
+# ("Open the spreadsheet"); any other kind is "the file".
+_DOCUMENT_NOUNS = {
+    **dict.fromkeys(('.doc', '.docx', '.docm'), 'Word document'),
+    **dict.fromkeys(('.odt', '.rtf', '.wpd', '.wps', '.pages'), 'document'),
+    **dict.fromkeys(('.xls', '.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.numbers'), 'spreadsheet'),
+    **dict.fromkeys(('.txt', '.md', '.srt', '.vtt'), 'text'),
+    **dict.fromkeys(('.ged', '.gedcom'), 'family tree file'),
+}
+_WEB_PAGE_SUFFIXES = frozenset({'.html', '.htm', '.xhtml', '.mht', '.mhtml'})
+
+
+def _document_noun(path: str) -> str:
+    """The word for a file in the link that opens it."""
+    suffix = Path(path).suffix.lower()
+    if suffix in _PHOTO_SUFFIXES:
+        return 'picture'
+    if suffix in _WEB_PAGE_SUFFIXES:
+        return 'saved web page'
+    if is_recording_path(path):
+        return 'video' if suffix in _FILM_SUFFIXES else 'recording'
+    return _DOCUMENT_NOUNS.get(suffix, 'file')
+
+
+def _open_words(files: list[tuple[str, dict]]) -> list[str]:
+    """The words of the link that opens each file, given as (what it is, its
+    entry): "Open the spreadsheet", with the role the record gives it after
+    ("Open the Word document: Will"). Two links that would read the same are
+    numbered ("Open PDF 1", "Open PDF 2"), so a reader, and a screen reader's
+    list of links, can tell them apart."""
+    # A saved web page's role is `webpage`: the noun has said it.
+    roles = ['' if e.get('kind_by_type') or noun == 'saved web page' else (e.get('kind') or '')
+             for noun, e in files]
+    said = [(noun, role.lower()) for (noun, _e), role in zip(files, roles)]
+    seen: dict[str, int] = {}
+    words = []
+    for (noun, _e), role, key in zip(files, roles, said):
+        seen[noun] = seen.get(noun, 0) + 1
+        which = f'{noun} {seen[noun]}' if said.count(key) > 1 else f'the {noun}'
+        words.append(f'Open {which}' + (f': {role}' if role else ''))
+    return words
+
+
+def _documents_by_citation(files: list[dict], shown_texts: set[str], drawn: set[str]) -> list[dict]:
+    """The files of a record its page links by the citation, as [{'href',
+    'words'}]: whatever is part of the record and not already in view
+    (TOOLING §12, "A record's files on its page"). In view are the pictures
+    (`drawn`), the PDFs, the recordings, and a file whose words are printed
+    (`shown_texts`). Working files get no link: captured site data, a PDF's
+    extracted words, what a transcription pass left beside a recording
+    (`made`), and a saved web page, unless the page has nothing else of the
+    record to show, when it is the only way to it."""
+    rest, web_pages = [], []
+    for f in files:
+        path = f.get('path') or ''
+        suffix = Path(path).suffix.lower()
+        role = str(f.get('role') or '').strip().lower()
+        if (not f.get('link_href') or path in shown_texts or path in drawn or f.get('made')
+                or f.get('recording') or suffix in ('.pdf', '.json')
+                or role in ('site-data', 'extracted-text')):
+            continue
+        (web_pages if suffix in _WEB_PAGE_SUFFIXES else rest).append(f)
+    if not rest and not shown_texts and not drawn and not any(
+            f.get('link_href') and (f.get('recording') or Path(f['path']).suffix.lower() == '.pdf')
+            for f in files):
+        rest = web_pages
+    words = _open_words([(_document_noun(f['path']), f) for f in rest])
+    return [{'href': f['link_href'], 'words': w} for f, w in zip(rest, words)]
+
+
 def _name_files(entries: list[dict], shared: bool) -> None:
     """Give each source-page file entry its `kind` in words and, on the
-    family site, use it as the file's name in the Files list. A file whose
+    family site, use it as the file's name (under a player). A file whose
     record gives it no `role:` is named by its type ('Picture', 'PDF'),
     numbered when several share one ('Picture 1', 'Picture 2'), so no two
     read alike and no file name (which carries the record's id, or a
     person's name) is ever shown. The owner's preview keeps the file name
-    as the label; its pictures are described the same way. A recording
-    held back keeps its fixed wording."""
+    as the label; its pictures are described the same way."""
     words = [e.pop('_word', 'File') for e in entries]
     counts: dict[str, int] = {}
     for e, word in zip(entries, words):
@@ -7723,7 +7799,7 @@ def _name_files(entries: list[dict], shared: bool) -> None:
             seen[word] = seen.get(word, 0) + 1
             e['kind'] = f'{word} {seen[word]}' if counts[word] > 1 else word
             e['kind_by_type'] = True   # not from the record: a scan page's alt leaves it off
-        if shared and e.get('label') != _RECORDING_KEPT_LABEL:
+        if shared:
             e['label'] = e['kind']
 
 
@@ -12903,30 +12979,35 @@ class _SiteBuilder:
         return copy_recording_without_tags(src, dest, self._ffmpeg or 'ffmpeg')
 
     def _recording_entry(self, sid: str, f: sqlite3.Row, page_dir: Path) -> dict:
-        """One recording's line in a source page's Files list.
+        """One recording on its source page: a player (`audio_href` or
+        `video_href`) when a browser plays its kind, and `link_href` to open
+        it by.
 
-        Shared site: a recording SPEC §19 holds back shows only
-        `_RECORDING_KEPT_LABEL`, never its file name. One it allows gets a
-        player on a stripped copy (`_remux_audio`) when the browser can play
-        its type; without ffmpeg, or when the copy fails, it is listed as
-        kept in the archive. A video is listed as before, with no player.
-        Linked preview and workbench: a player on the real file."""
+        Shared site: a recording SPEC §19 holds back has neither, and its
+        file name goes nowhere. One it allows plays, or opens, a stripped
+        copy (`_remux_audio`); without ffmpeg, or when the copy fails, it is
+        left off the page and the build tells the owner. Linked preview and
+        workbench: the real file."""
         # A video kept under the photos root can carry a person tag in the
         # photo catalog; one naming a living person stays home too.
         if not self._recording_is_public(sid) or (
                 self._withholds(lambda: (self._is_living_tagged_photo(f['path'])
                                      or self._path_group_withheld(f['path'])))):
-            return {'label': _RECORDING_KEPT_LABEL, 'note': None,
-                    'link_href': None, 'thumb_href': None}
+            return {'label': '', 'note': None, 'link_href': None, 'thumb_href': None}
         entry = self._file_entry(f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
         suffix = Path(f['path']).suffix.lower()
-        if suffix not in _AUDIO_TYPES:
-            return entry
+
+        def playable(href: str) -> dict:
+            if suffix in _AUDIO_TYPES:
+                return {'audio_href': href, 'audio_type': _AUDIO_TYPES[suffix]}
+            if suffix in _VIDEO_TYPES:
+                return {'video_href': href, 'video_type': _VIDEO_TYPES[suffix]}
+            return {}
         # A page with a recording is never the same on both sites
         # (`_source_file_entries`), so the site is asked without counting.
         if self._for_preview():
             if entry.get('link_href'):
-                entry.update(audio_href=entry['link_href'], audio_type=_AUDIO_TYPES[suffix])
+                entry.update(playable(entry['link_href']))
             return entry
         try:
             resolved = resolve_path(f['path'], self.fha_config, self.archive_root)
@@ -12938,9 +13019,6 @@ class _SiteBuilder:
         role_note = _role_note(f['role'], f['copy'], f['date_edtf'], shared=True)
         if not self._ffmpeg_path():
             self._recordings_without_ffmpeg += 1
-            entry['note'] = _with_role_note(
-                'recording kept in the archive (install ffmpeg to share recordings on the site)',
-                role_note)
             return entry
         dest = self._audio_dest(f['path'], normalize_id(sid))
         self._note_output(dest)
@@ -12948,12 +13026,11 @@ class _SiteBuilder:
         if not self._remux_audio(resolved, dest):
             self.messages.append(
                 f'WARNING: could not make a shareable copy of the recording {f["path"]} '
-                '(ffmpeg could not read it); the site lists it as kept in the archive.')
+                '(ffmpeg could not read it); the site leaves it off its record\'s page.')
             self.copy_failures.append(str(f['path']))
-            entry['note'] = _with_role_note('recording kept in the archive', role_note)
             return entry
-        entry.update(audio_href=_rel_href(dest, page_dir), audio_type=_AUDIO_TYPES[suffix],
-                     note=role_note)
+        href = _rel_href(dest, page_dir)
+        entry.update(playable(href), link_href=href, note=role_note)
         return entry
 
     def _recording_for_anchor(self, label: str | None, recordings: list[dict]) -> dict | None:
@@ -14399,10 +14476,10 @@ class _SiteBuilder:
             as its own thumbnail); nothing is copied.
           - --standalone, image, PIL present → write an EXIF-stripped derivative
             into media/{sid}; link + thumbnail that. PIL absent or derivative
-            failed → omit the image with a note (never copy the original, which
+            failed → leave the image off (never copy the original, which
             would leak EXIF).
-          - --standalone, non-image → list the filename with a note that the
-            original stays in the archive (originals never leave - TOOLING §12).
+          - --standalone, non-image → nothing to open: originals never leave
+            the archive (TOOLING §12), and the page has no word of the file.
 
         `copy` (the `files:` entry's optional `copy: b`/`c`/`d` variant
         letter, SPEC §14 - now that #123 fixed the indexer landing it as
@@ -14414,8 +14491,8 @@ class _SiteBuilder:
 
         Every branch below is a DEGRADED display, not a missing record: the
         index still knows the file's date/role/copy even when the asset
-        itself cannot be shown (path unresolvable, missing on disk, Pillow
-        absent). `role_note` is computed up front from the parameters alone -
+        itself cannot be shown (path unresolvable, missing on disk), and
+        the workbench's Files list says so. `role_note` is computed up front from the parameters alone -
         it needs nothing the resolve step below can fail to produce - and
         `_with_role_note` composes it onto every fallback message, so those
         facts never silently vanish just because the FILE became
@@ -14441,28 +14518,19 @@ class _SiteBuilder:
             href = self._asset_href(resolved, page_dir)
             # The viewer draws a TIFF from its saved copy (or a stand-in);
             # the link keeps the original.
-            entry = {
+            return {
                 'label': label, 'note': role_note,
                 'link_href': href,
                 'thumb_href': (self._preview_picture_href(resolved, page_dir)
                                if is_image else None),
             }
-            # The Files list draws the picture small; the scan viewer and
-            # the link keep the original.
-            saved = (self._preview_copy(resolved, _DERIVATIVE_MAX_PX)
-                     if is_image and not self._preview_undrawn(resolved) else None)
-            if saved:
-                entry['small_href'] = self._asset_href(saved, page_dir)
-            return entry
 
         # standalone
         if is_image:
             if not _PIL_AVAILABLE:
-                return {'label': label, 'note': _with_role_note('image omitted (Pillow not installed)', role_note),
-                        'link_href': None, 'thumb_href': None}
+                return {'label': label, 'note': None, 'link_href': None, 'thumb_href': None}
             return None  # signal: caller handles derivative creation (needs sid)
-        return {'label': label, 'note': _with_role_note('original kept in the archive', role_note),
-                'link_href': None, 'thumb_href': None}
+        return {'label': label, 'note': None, 'link_href': None, 'thumb_href': None}
 
     def _preview_copy(self, src: Path, max_px: int) -> Path | None:
         """The saved small picture of `src` for the linked preview, or None.
@@ -14568,6 +14636,50 @@ class _SiteBuilder:
         said.add((unreadable, shown))
         self.messages.append(f'{_UNREADABLE_PICTURE_START}{shown}' if unreadable
                              else f'{_WAITING_PICTURE_START}{shown}{_WAITING_PICTURE_END}')
+
+    def _preview_pdf_cover(self, src: Path) -> Path | None:
+        """The saved picture of a PDF's first page, for the preview, or None:
+        its page then has the plain link. A PDF that could have one and does
+        not yet leaves a note with the page (`_say_pictures_waiting`), so
+        the package that draws them, installed later, does not leave the old
+        pages as they were without a word. The workbench reads no saved
+        pictures and always has the link."""
+        cache = self.preview_cache
+        if cache is None:
+            return None
+        saved = self._preview_copy(src, _DERIVATIVE_MAX_PX)
+        if saved is not None:
+            return saved
+        try:
+            fields = cache.entry_fields(src, os.stat(src), _DERIVATIVE_MAX_PX, site_pictures.SUFFIX)
+            key = cache.entry_key(fields)
+            self._note_external(cache.dir / f'{key}.failed')
+            if cache.failed_before(key, fields):
+                return None
+        except OSError:
+            return None
+        self.messages.append(f'{_WAITING_PDF_START}{self._display_path(Path(src))}')
+        return None
+
+    def _source_pdfs(self, title: str, files: list[dict], page_dir: Path) -> list[dict]:
+        """A record's PDFs for the top of its page, in the record's order: the
+        link that opens each, and a picture of its first page when one is
+        saved. The family site carries no original, so it has none."""
+        found = [f for f in files if Path(f.get('path') or '').suffix.lower() == '.pdf'
+                 and f.get('link_href')]
+        words = _open_words([('PDF', f) for f in found])
+        if len(found) == 1:
+            words = ['Open the PDF']
+        pdfs = []
+        for f, w in zip(found, words):
+            role = '' if len(found) == 1 or f.get('kind_by_type') else f['kind']
+            cover = self._preview_pdf_cover(resolve_path(f['path'], self.fha_config, self.archive_root))
+            pdfs.append({
+                'href': f['link_href'], 'words': w, 'path': f['path'],
+                'cover': self._asset_href(cover, page_dir) if cover else None,
+                'size': _drawn_size(cover, 10**9, 10**9) if cover else None,
+                'alt': f'First page of {title}' + (f', {role.lower()}' if role else '')})
+        return pdfs
 
     def _preview_drawn(self, src: Path, small: int | None = None) -> Path | None:
         """What the preview draws for `src` in a big view: the file itself
@@ -14828,6 +14940,13 @@ class _SiteBuilder:
             check_stop=self.status.check_stop)
         self._stepped_keys = self.pictures_result.keys
         self._failed_pictures |= self.pictures_result.failed_keys
+        if self._both_watching():
+            # The preview built next shows each PDF by its first page. The
+            # family site carries none, so built alone it makes none.
+            site_pdf.fill(self.derivative_cache, site_pdf.wanted(self.conn, lambda rel: resolve_path(
+                              rel, self.fha_config, self.archive_root)),
+                          max_px=_DERIVATIVE_MAX_PX, suffix=site_pictures.SUFFIX,
+                          settled=_settled_and_unchanged, check_stop=self.status.check_stop)
 
     def _new_picture_pool(self) -> _PicturePool | None:
         """The helpers for one Pictures step, or None for one at a time."""
@@ -14842,24 +14961,18 @@ class _SiteBuilder:
         its file entry. Split from `_file_entry` because it needs the source id
         for the media subfolder and may emit a warning into `self.messages`.
         `copy`/`date_edtf` mirror `_file_entry`'s parameters of the same name
-        (SPEC §14). On a failed derivative (corrupt image, unsupported format,
-        locked file) the date/role/copy note still carries through via
-        `_with_role_note` rather than being replaced outright (#123 follow-up,
-        Codex review on PR #149) - the FILE could not be rendered, but the
-        indexed facts about it are still known and worth showing."""
+        (SPEC §14). A picture that cannot be made (a damaged file, an
+        unsupported kind, a locked one) is left off the page, and the build
+        names it to the owner."""
         resolved = resolve_path(asset_rel, self.fha_config, self.archive_root)
         dest = self._media_dest(asset_rel, normalize_id(sid))
         role_note = _role_note(role, copy, date_edtf, shared=True)   # standalone only
         if self._derive(resolved, dest):
             href = _rel_href(dest, page_dir)
-            # `tile_size`: the size the Files list draws the picture (inside
-            # 10rem square), so the list keeps its place while it loads.
             return {'label': Path(asset_rel).name, 'note': role_note,
-                    'link_href': href, 'thumb_href': href,
-                    'tile_size': _drawn_size(resolved, 160, 160)}
+                    'link_href': href, 'thumb_href': href}
         self.messages.append(f'WARNING: could not build a web image for {asset_rel} (skipped, build continues)')
-        return {'label': Path(asset_rel).name, 'note': _with_role_note('image could not be processed', role_note),
-                'link_href': None, 'thumb_href': None}
+        return {'label': Path(asset_rel).name, 'note': None, 'link_href': None, 'thumb_href': None}
 
     # - source page -
 
@@ -15047,8 +15160,9 @@ class _SiteBuilder:
         its pages, the type line and title, Key facts (date, where it is held
         or published, reliability in plain words, places, events), the
         citation, a census household, the claims table, the transcription
-        and translation, and the files. The record's `## Notes` show only in
-        the workbench, under Research Notes: they stay off every shared copy.
+        and translation, and in the workbench the files. The record's
+        `## Notes` show only in the workbench, under Research Notes: they
+        stay off every shared copy.
 
         Wrapped so a single malformed source never aborts the build - its page
         falls back to the title-only citation and a plain warning, and the rest
@@ -15122,8 +15236,8 @@ class _SiteBuilder:
         # `recording_files` (the same reason the claims' links are here).
         summary = self._source_summary(sid, record_body, row['path'], page_dir, recordings)
         # Which of the record's text files are its words (`_source_texts`):
-        # on a record with a recording they lead the Files list, and the
-        # other copies made from the recording are folded away.
+        # on a record with a recording the other copies made from it are
+        # working files, folded away in the workbench's Files list.
         file_rows = self.conn.execute(
             'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
@@ -15209,7 +15323,7 @@ class _SiteBuilder:
 
         def scans_and_words(files, scans, recordings):
             """The viewer's pages and the record's words, which link the
-            scans and the PDF the way this site's Files list does."""
+            scans and the PDF the way this site does."""
             pictures = self._source_pictures(title, scans, page_dir)
             texts = self._source_texts(sid)
             return (pictures,
@@ -15218,46 +15332,41 @@ class _SiteBuilder:
                     self._source_text_view(texts[1], scans, files, recordings, 'tl',
                                            pictures=pictures))
         pictures, transcript, translation = scans_and_words(files, scans, recordings)
-        # A recording that plays has its player where a scan would show.
-        # On the family site Files lists only what the page does not already
-        # hold: not a scan the viewer shows (its Full size button opens the
-        # same picture), not a player, and not a text whose words are on the
-        # page. The owner's linked preview and workbench keep every file, by
-        # its file name, to find it by (and for the workbench's "open"
-        # buttons); a recording there is a link, its player is at the top.
+        # Everything the record holds is met on its page, not in a list: a
+        # recording plays and a PDF opens where a scan would show, and any
+        # other document is a link by the citation (TOOLING §12, "A record's
+        # files on its page"). Only the workbench lists the files.
         players = [f for f in files if f.get('audio_href')]
-        shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
+        videos = [f for f in files if f.get('video_href')]
+        # A recording no browser plays (a camcorder's .avi) is a link there.
+        unplayed = [r['entry'] for r in recordings if r['entry'].get('link_href')
+                    and not r['entry'].get('audio_href') and not r['entry'].get('video_href')]
+        for f, words in zip(videos + unplayed, _open_words([(f['recording'], f) for f in videos + unplayed])):
+            f['open_words'] = words
+        pdfs = self._source_pdfs(title, files, page_dir)
 
-        def listing(files, scans, preview: bool) -> list[dict]:
-            if preview or self.workbench:
-                return list(files)
-            # A rescan or copy of a page the viewer shows is behind that
-            # page's "Other scans of this page", so not listed again.
+        def documents(files, scans, transcript, translation) -> list[dict]:
+            if has_recording:
+                _mark_made_from_recording(files, text_paths, file_roles)
             held = [x for s in scans for x in (s, *s.get('others', []))]
-            return [f for f in files if not f.get('audio_href')
-                    and not (any(f is s for s in held) or f.get('path') in shown_texts)]
-        listed = listing(files, scans, self._for_preview())
-        if has_recording:
-            # The files made from the recording sit behind a closed "more
-            # files" line (`files_section`), so the recording and its words
-            # lead the list.
-            _mark_made_from_recording(listed, text_paths, file_roles)
-        preview_listed = listed
+            return _documents_by_citation(
+                files, {t['path'] for t in (transcript, translation) if t and t.get('path')},
+                {s['path'] for s in held if s.get('path')})
+        record_links = documents(files, scans, transcript, translation)
         # `fha site --both`: the preview's own files, scans and words,
-        # worked out by its own rules. Its Files list is a block of its own
-        # (`files_section`); the scans and words differ in their links only,
+        # worked out by its own rules. Its links by the citation are a block
+        # of its own; the scans and words differ in their links only,
         # each held in a slot (`_merged`). Anything else that differs (a page
         # one site leaves out) makes the page "different".
         theirs = self._preview_part(lambda: self._source_file_entries(sid, page_dir))
         if theirs is not None:
             their_files, their_scans = theirs
-            preview_listed = listing(their_files, their_scans, True)
-            if has_recording:
-                _mark_made_from_recording(preview_listed, text_paths, file_roles)
             their_words = self._preview_part(lambda: scans_and_words(
                 their_files, their_scans, self.recording_files.get(sid, [])))
             if their_words is None:
                 self._held_back('scans not worked out for the preview')
+            else:
+                record_links = documents(their_files, their_scans, *their_words[1:])
             pictures, transcript, translation = self._merged(
                 (pictures, transcript, translation), their_words, 'scans differ')
         # Who gave the facts the page shows, for how far to trust it.
@@ -15306,15 +15415,16 @@ class _SiteBuilder:
                                             linked=lambda: 'Reliability'),
             'places': [self._markup(str(p)) for p in places],
             'places_mentioned': [self._markup(str(p)) for p in mentioned],
-            'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
-            'preview_files': preview_listed,
+            'source_class': row['source_class'] or '', 'claims': claims,
+            # Every file by its name, for the workbench alone.
+            'files': files if self.workbench else [],
+            'record_links': record_links,
             'summary': summary,
-            'players': players,
+            'players': players, 'videos': videos, 'unplayed': unplayed, 'pdfs': pdfs,
             # A photo that is this record: a link back to its own page.
             'photo_href': self._source_photo_href(sid, page_dir),
             # The scans, largest first on the page: the record's main image,
-            # then its front, then the rest in the record's order. The same
-            # web copies the Files list made, so nothing here is checked twice.
+            # then its front, then the rest in the record's order.
             'scans': scans,
             # The same pictures as the viewer part draws them (`_viewer.html`).
             'pictures': pictures,
@@ -16419,7 +16529,7 @@ class _SiteBuilder:
 
     def _source_pictures(self, title: str, scans: list[dict], page_dir: Path) -> list[dict]:
         """A record's scans as the shared viewer's items (`_viewer.html`): the
-        web copy the Files list made, its shape (so the table holds the page's
+        web copy its file entry made, its shape (so the table holds the page's
         place before it loads), "Page 2" for a record of several pages, what
         the record says the page is as its caption, and for a record of
         several pages a small copy for the strip along the bottom (made and
@@ -16615,7 +16725,7 @@ class _SiteBuilder:
                 self._note_external(path)
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
-                continue   # missing on disk or unreadable: the Files list says so
+                continue   # missing on disk or unreadable: the workbench's Files list says so
             kept, marks = transcript_words_for_publication(
                 text, drop_private=self._drop_private(text))
             if marks.problem is not None:
@@ -16693,17 +16803,16 @@ class _SiteBuilder:
                     entry['path'] = f['path']
                 entry['kind'] = _file_kind(f['role'], f['copy'])
                 entry['_word'] = _file_word(f['path'])
+                entry['recording'] = _document_noun(f['path'])   # 'video' or 'recording'
                 entries.append(entry)
                 recordings.append({'path': f['path'], 'original_filename': f['original_filename'],
                                    'entry': entry})
                 continue
+            if Path(f['path']).suffix.lower() == '.pdf':
+                self._held_back('a PDF')   # at the top of the preview's page alone
             # Standalone: skip images co-tagged to a living person in the photo catalog.
-            # Same bug shape as _file_entry/_standalone_image_entry's fallback
-            # branches (Codex review, PR #149 finding 4): only the FILE's
-            # presentability is degraded here (it names a living person), not
-            # the indexed date/role/copy facts about it, so the fixed message
-            # is composed onto _role_note via _with_role_note rather than
-            # replacing it outright.
+            # The page then has no word of the picture: who is on it, or that it
+            # is there at all, is not said.
             if self._source_file_withheld(f['path']):
                 entries.append({
                     # Named by what it is below (`_name_files`); never by
@@ -16711,13 +16820,7 @@ class _SiteBuilder:
                     'label': '',
                     'kind': _file_kind(f['role'], f['copy']),
                     '_word': 'Picture',
-                    # A neutral note: the reason may be a sealed version of
-                    # the same photo, or a person who is not living (a
-                    # by-request relative), and the page must not say who or
-                    # why - only that the picture stays home.
-                    'note': _with_role_note('image kept in the archive',
-                                            _role_note(f['role'], f['copy'], f['date_edtf'],
-                                                       shared=True)),
+                    'note': None,
                     'link_href': None,
                     'thumb_href': None,
                     'path': f['path'],
@@ -16728,9 +16831,9 @@ class _SiteBuilder:
                 entry = self._standalone_image_entry(
                     sid, f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
             is_image = Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES
-            # What the file is, in words: a picture's description, and on the
-            # family site the file's name in the list, where the file name
-            # (which carries the record's id) and the `role:` key never show.
+            # What the file is, in words: a picture's description, and what a
+            # link that opens the file calls it. The family site never shows
+            # the file name (which carries the record's id) or the `role:` key.
             # The owner's preview keeps the file name, to find the file by.
             entry['kind'] = _file_kind(f['role'], f['copy'])
             entry['_word'] = _file_word(f['path'])
@@ -38540,7 +38643,10 @@ class _SiteBuilder:
         that asks for nothing, so running the command again is not asked
         for ever. Every page that asked kept its own notes (a quick build
         keeps those of the pages it did not rebuild), so this reads them all
-        and puts one line of each kind in their place."""
+        and puts one line of each kind in their place. PDFs with no picture
+        of their first page are said only when the package that draws them is
+        installed: until then nothing is waiting for him."""
+        pdfs: list[str] = []
         waiting: list[str] = []
         unreadable: list[str] = []
         kept: list[str] = []
@@ -38553,10 +38659,18 @@ class _SiteBuilder:
                 name = m[len(_UNREADABLE_PICTURE_START):]
                 if name not in unreadable:
                     unreadable.append(name)
+            elif m.startswith(_WAITING_PDF_START):
+                name = m[len(_WAITING_PDF_START):]
+                if name not in pdfs:
+                    pdfs.append(name)
             else:
                 kept.append(m)
-        if not waiting and not unreadable:
-            return
+        if pdfs and site_pdf.installed():
+            n = len(pdfs)
+            kept.append(
+                f'NOTE: {n:,} PDF{"s" if n != 1 else ""} in the preview can have a picture of '
+                f'{"their" if n != 1 else "its"} first page. Run `fha site pictures`, then build the '
+                f'preview again. The first is {sorted(pdfs)[0]}.')
         if waiting:
             n = len(waiting)
             what = ('1 picture in the preview cannot be drawn yet' if n == 1
@@ -41307,14 +41421,16 @@ def _both_refusal(args: argparse.Namespace) -> str | None:
     return None
 
 
-def run_pictures(archive_root: Path, *, progress=None) -> dict:
+def run_pictures(archive_root: Path, *, progress=None, pdf_progress=None) -> dict:
     """`fha site pictures`: save every web copy a page could ask for in the
     picture cache, and write no pages (TOOLING §12, "Pictures first").
 
-    Returns {'status', 'messages', 'result'}; status is 'ok', 'no-pillow',
-    'no-index' or 'bad-config', and `result` is a `site_pictures.Result` for
-    'ok'. It makes only what is missing, so it can be stopped and run again.
-    `progress(done, total)` is called as it goes."""
+    Returns {'status', 'messages', 'result', 'pdfs'}; status is 'ok',
+    'no-pillow', 'no-index' or 'bad-config', and for 'ok' `result` is a
+    `site_pictures.Result` and `pdfs` a `site_pdf.Result` (the first pages
+    the preview shows at the top of a record kept as a PDF). It makes only
+    what is missing, so it can be stopped and run again. `progress(done,
+    total)` is called as it goes, and `pdf_progress` for the PDFs."""
     if not _PIL_AVAILABLE:
         return {'status': 'no-pillow', 'messages': [], 'result': None}
     try:
@@ -41346,6 +41462,10 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             pool=_PicturePool(workers) if workers > 1 else None,
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, tick=progress)
+        pdfs = site_pdf.fill(
+            cache, site_pdf.wanted(conn, lambda rel: resolve_path(rel, fha_config, archive_root)),
+            max_px=_DERIVATIVE_MAX_PX, suffix=site_pictures.SUFFIX, settled=_settled_and_unchanged,
+            tick=pdf_progress)
         messages += [_failed_picture_warning(cache.shown_name(Path(src)), trouble)
                      for src, trouble in failed.items()]
         if cache.write_error is not None:
@@ -41353,10 +41473,10 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             # complete"); the command says it in its own words instead.
             messages += [n for n in cache.notes()
                          if not n.startswith('Note: could not save web pictures')]
-            return {'status': 'cache-error', 'messages': messages, 'result': result,
+            return {'status': 'cache-error', 'messages': messages, 'result': result, 'pdfs': pdfs,
                     'error': str(cache.write_error)}
         messages += cache.notes()
-        return {'status': 'ok', 'messages': messages, 'result': result}
+        return {'status': 'ok', 'messages': messages, 'result': result, 'pdfs': pdfs}
     finally:
         conn.close()
 
@@ -41381,13 +41501,14 @@ def _cmd_site_pictures(args: argparse.Namespace) -> int:
     quiet = getattr(args, 'quiet', False)
     last = [0.0]
 
-    def progress(done: int, total: int) -> None:
+    def progress(done: int, total: int, what: str = 'Pictures') -> None:
         now = time.monotonic()
         if not quiet and now - last[0] >= 30:
             last[0] = now
-            print(f'Pictures: {done:,} of {total:,} looked at.', file=sys.stderr)
+            print(f'{what}: {done:,} of {total:,} looked at.', file=sys.stderr)
 
-    out = run_pictures(archive_root, progress=progress)
+    out = run_pictures(archive_root, progress=progress,
+                       pdf_progress=lambda done, total: progress(done, total, 'First pages of PDFs'))
     status = out['status']
     if status == 'no-pillow':
         print('Pictures need Pillow, which is not installed. Install it with '
@@ -41413,6 +41534,14 @@ def _cmd_site_pictures(args: argparse.Namespace) -> int:
           + (f', {r.failed:,} could not be made (their pages will leave them off)' if r.failed else '')
           + (f', {r.skipped:,} left for the site build (changed a moment ago)' if r.skipped else '')
           + '.')
+    p = out['pdfs']
+    if p.missing:
+        print(f'PDFs: {p.missing:,} without a picture of the first page. Their pages in the preview have '
+              f'a link instead. For the pictures, run `{pip_command(site_pdf.PACKAGE)}`, then '
+              '`fha site pictures` again.')
+    elif p.total:
+        print(f'First pages of PDFs: {p.total:,} wanted, {p.saved:,} already saved, {p.made:,} made now'
+              + (f', {p.failed:,} could not be made (their pages have a link)' if p.failed else '') + '.')
     return EXIT_WARNINGS if r.failed else EXIT_CLEAN
 
 

@@ -88,7 +88,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'summary': 'What a long record is: who talks with whom, its chapters and quotes',
         'says': 'What the record says (its claims)',
         'people-named': 'The people the record names',
-        'files': 'The record\'s files',
+        'files': 'The record\'s files (the workbench only)',
         'transcription': 'What the record reads (its words)',
         'household': 'A census household, every answer',
         'argument': 'A proof argument\'s own words',
