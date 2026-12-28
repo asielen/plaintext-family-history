@@ -866,6 +866,24 @@ class NothingSaysHowTheWordsWereMadeTests(_SourcePage):
                 self.assertEqual(site._without_site_details(line), want)
 
     def test_only_a_websites_own_housekeeping_field_goes(self):
+        self.assertEqual(
+            site._without_site_details(
+                '[FamilySearch index entry - Kansas, Census, 1895, AB1C-2DE; from '
+                'record-data-site-data_S-1a2b3c4d5e.json and its page snapshot]\n'
+                'System Of Origin: VR\nFs Model Ver: 1\nFs Vis Status: SHOWN\nUnique Id: 12\n'
+                '[note: from record-data-site-data_S-1a2b3c4d5e.json]\nName: Margaret Hartley'),
+            '[FamilySearch index entry - Kansas, Census, 1895, AB1C-2DE]\nName: Margaret Hartley')
+        self.assertEqual(site._reader_words(
+            "# Transcript - Margaret Hartley\n\nRead and typed out from a.html by an AI pass. These are the "
+            "websites' own index entries for\nthe record, as captured.\n\nName: Margaret Hartley"),
+            'Name: Margaret Hartley')
+        self.assertEqual(site._without_site_details(
+            '## Photographs (AI reading by a program, 2026-12-26; not checked by a person)\n## Deed (copy)'),
+            '## Photographs\n## Deed (copy)')
+        self.assertEqual(site._reader_words(
+            '# Transcript - Margaret Hartley\n\nRead and typed out from a.html by an AI pass. The original '
+            'record is the evidence;\nthis text is an index into it.\n\nName: Margaret Hartley'),
+            'Name: Margaret Hartley')
         for line in ('Vis Status: VISIBLE', '- Vis Status: VISIBLE', '- **Vis Status:** VISIBLE',
                      '**Vis Status**: VISIBLE', '| Vis Status | VISIBLE |', 'VIS_STATUS: VISIBLE'):
             with self.subTest(line):

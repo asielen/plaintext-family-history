@@ -4747,14 +4747,14 @@ _TR_SIGN_RE = re.compile(
     # It was laid out from a website's data, with no picture held.
     r"|\bindex-only\s+source\b"
     r"|\bno\s+image\s+of\s+the\s+original\s+was\s+captured\b"
-    r"|\bthe\s+(?:web)?sites?['\u2019]s?\s+own\s+(?:data\s+for|index\s+of)\s+(?:this|the)\s+record\b"
+    r"|\bthe\s+(?:web)?sites?['\u2019]s?\s+own\s+(?:data\s+for|index\s+of|index\s+entries\s+for)\s+(?:this|the)\s+record\b"
     r"|\A\W*laid\s+out\s+from\s+the\s+(?:\d+\s+)?site-data\s+files?\s+held\s+for\s+this\s+source\b"
     r"|\b(?:laid\s+out|copied|typed|taken|transcribed|made|built)\b[^\n]{0,80}?\bfrom\s+"
     r"[^\s]{0,80}(?:site-data|record-data)[^\s]{0,80}\.json\b", re.I)
 # Sentences that belong to a notice but could be a record's own words, so they
 # go only beside one that has a sign above.
 _TR_BESIDE_SIGN_RE = re.compile(
-    r'\A\W*(?:no\s+image\s+of\s+the\s+original\s+is\s+held\b|a\s+derived\s+working\s+copy\b'
+    r'\A\W*(?:no\s+image\s+of\s+the\s+original\s+is\s+held\b|the\s+original\s+record\s+is\s+the\s+evidence\b|a\s+derived\s+working\s+copy\b'
     r'|seen[- ]it\s+add-on\s+badges\b|(?:it\s+is\s+)?not\s+a\s+substitute\s+for\s+(?:it|the)\b'
     r'|no\s+(?:one|person)\s+has\s+(?:yet\s+)?checked\s+(?:it|them|this)\b)', re.I)
 # A whole bracketed note that explains a website's index entry.
@@ -4957,27 +4957,42 @@ def _reader_words(text: str) -> str:
 # the record's own ("Vis Status: VISIBLE" says FamilySearch shows the entry).
 # Only a field that can say nothing about the record belongs here; when in
 # doubt it is left on the page.
-_SITE_OWN_FIELDS = ('Vis Status',)
+_SITE_OWN_FIELDS = ('Vis Status', 'System Of Origin', 'Unique Id', 'Forward To Unique Id',
+                    'Ude Batch Number')
 _SITE_OWN_NAMES = '|'.join(name.replace(' ', r'[ _]?') for name in _SITE_OWN_FIELDS)
+# Every field FamilySearch names "Fs ..." is its own ("Fs Model Ver", "Fs Person Ark Fw").
+_SITE_OWN_NAMES += r'|(?-i:Fs|FS)[ _][A-Za-z _]{2,30}?'
 _SITE_OWN_FIELD_RE = re.compile(
     r'\s*(?:[-*+][ \t]+)?[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*:.*\S.*'
     r'|\s*\|[ \t]*[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*\|[^|]*\|?\s*', re.I)
-_INDEX_ENTRY_LINE_RE = re.compile(r'[\s#>*_\[(]*index entry \d+ of \d+\b', re.I)
+_INDEX_ENTRY_LINE_RE = re.compile(
+    r'[\s#>*_\[(]*(?:index entry \d+ of \d+\b|[\w .&]{1,40} index entry [-\u2013\u2014] )', re.I)
 # The captured data file's name, with the punctuation that led to it.
 _DATA_FILE_NAME_RE = re.compile(
-    r"[ \t]*(?:[-,:;][ \t]*)?(?:from[ \t]+)?`?[^\s()\[\]`,;:|\"']+\.(?:json|html?)\b`?", re.I)
+    r"[ \t]*(?:[-,:;][ \t]*)?(?:from[ \t]+)?`?[^\s()\[\]`,;:|\"']+\.(?:json|html?)\b`?"
+    r"(?:[ \t]+and[ \t]+its[ \t]+page[ \t]+snapshot)?", re.I)
+
+
+# "[note: from record-data.json]", a line of its own.
+_DATA_NOTE_RE = re.compile(r'\s*\[note:[ \t]+from[ \t]+\S+\.(?:json|html?)\]\s*', re.I)
+# "## Photographs (AI reading by ..., 2026-12-26; not checked by a person)": the
+# heading stays, without the brackets that say how its words were made.
+_HEADING_HOW_RE = re.compile(r'(#{1,6}[ \t].*?\S)[ \t]*\(([^()]*)\)[ \t]*')
 
 
 def _without_site_details(text: str) -> str:
     """The words of a record laid out from a website's index entry, without
     the website's working details: a field the site keeps for itself
     (`_SITE_OWN_FIELDS`) and the name of the captured file in an "Index entry
-    1 of 2" line. A relative reads who died and when, not how the entry was
+    1 of 2" or "FamilySearch index entry - ..." line. A relative reads who died and when, not how the entry was
     stored. The file keeps both."""
     out = []
     for line in text.split('\n'):
-        if _SITE_OWN_FIELD_RE.fullmatch(line):
+        if _SITE_OWN_FIELD_RE.fullmatch(line) or _DATA_NOTE_RE.fullmatch(line):
             continue
+        heading = _HEADING_HOW_RE.fullmatch(line)
+        if heading and _TR_SIGN_RE.search(heading.group(2)):
+            line = heading.group(1)
         if _INDEX_ENTRY_LINE_RE.match(line) and _DATA_FILE_NAME_RE.search(line):
             line = _DATA_FILE_NAME_RE.sub('', line)
             line = re.sub(r'([(\[])[ \t]*[,;:][ \t]*', r'\1', line)
