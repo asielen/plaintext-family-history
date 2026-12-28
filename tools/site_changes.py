@@ -30,10 +30,12 @@ the outside files read, copied or looked for, the whole-site decisions per
 record (`_SiteBuilder.site_decisions`), for each record page what it
 wrote, used and left for the pages after it (`_SiteBuilder._build_unit`),
 and, once the folder is complete and in place, every output file's size
-and time. A build starts the journal afresh before it writes, and only a
-journal with that last line is a record (`load_manifest`), so a quick
-build that stops half way leaves none and the next build is a full one. A
-full build that stops carries on from its journal (`site_journal`).
+and time. Only a journal with that last line is a record
+(`load_manifest`). A quick build writes its journal beside the last one and
+puts it in place at the end, and lists each file before it changes it: one
+that stops half way leaves the last record and that list, and the next quick
+build goes on from both (`site_touched`). A full build that stops carries on
+from its journal (`site_journal`).
 
 ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
 for this folder, a record from other tools or another mode (shared, linked
@@ -167,7 +169,7 @@ until the full build (`finish_build`). A log that exists but cannot be read read
 (`_lib.pending_rebuild_read`), and the next quick build is a full one.
 A quick build into a shared folder puts `NOT_READY_FILE` there before it
 writes a page (`mark_quick_build_started`), so one that stops half way
-leaves the folder marked; the next build is then a full one.
+leaves the folder marked until the next build finishes.
 
 THE LAST LOOK (`privacy_changes`). Every shared build, full or quick, lists
 the record folders once more when its pages are done and opens the files that
@@ -204,6 +206,7 @@ from _lib import (
 )
 import site_css
 import site_journal
+import site_touched
 
 MANIFEST_VERSION = 3
 MANIFEST_DIR = Path('.cache') / 'site-builds'
@@ -443,6 +446,14 @@ def scan_outputs(out_dir: Path) -> dict[str, list[int]]:
                     continue
                 out[top.name] = [st.st_mtime_ns, st.st_size]
     return out
+
+
+def _changed_by_others(before: dict, out_dir: Path, touched: set[str]) -> bool:
+    """Does the site folder hold a file that differs from the last build's
+    record (`before`, its `outputs`) and that no build since has changed
+    (`site_touched`)?"""
+    now = scan_outputs(out_dir)
+    return any(before.get(rel) != now.get(rel) for rel in (before.keys() | now.keys()) - touched)
 
 
 def _file_sig(path: str) -> list[int] | None:
@@ -1154,6 +1165,9 @@ class Plan:
     photos_gone: set[str] | None = None
     # Every record page the site has once this build is done.
     expected: set[str] = field(default_factory=set)
+    # `fha site page` (`site_page.Asked`): build only `rebuild` and the new
+    # pages it links, and none of the shared pages.
+    only: object = None
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -1180,7 +1194,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if manifest.get('tools') != tools:
         return 'the tools have changed since the last build'
     if not resume:
-        if manifest.get('outputs') != scan_outputs(out_dir):
+        touched = site_touched.read(archive_root, out_dir)
+        if touched is None or _changed_by_others(manifest.get('outputs') or {}, out_dir, touched):
             return 'the site folder is not as the last build left it'
         log_header, _waiting = pending_rebuild_read(
             pending_rebuild_path(archive_root, log_target(out_dir)))
@@ -1260,6 +1275,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             if (changed_outside.intersection(rec.get('reads') or ())
                     or changed_walks.intersection(rec.get('walks') or ())):
                 extra.add(key)
+    if not resume and touched:
+        # A quick build that stopped, or `fha site page`, changed these files
+        # after the build this plans from: their pages are built again.
+        extra |= {key for key, rec in units.items() if touched.intersection(rec.get('files') or ())}
     outside_changed = set(extra)
     # A photo he put on the list of a set-aside folder, or of somebody whose
     # record there says now that they are living, leaves every page at once,
@@ -1889,6 +1908,18 @@ def _id_in_name(rel: str, kind: str) -> str | None:
     return normalize_id(m.group(1)) if m else None
 
 
+def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
+    """The record pages that show any of the records whose pages are `keys`."""
+    of = {kind: {key[2:] for key in keys if key[0] == kind} for kind in 'spel'}
+    now = record_reach(builder)
+    found = _expand(builder, of['p'], of['s'], manifest.get('reach') or {}, now,
+                    places=of['l'], events=of['e'], units=manifest.get('units') or {})
+    # A quick build makes every event page again; here, those that name one.
+    named = of['p'] | of['s'] | of['l']
+    return {key for key in found if key[0] != 'e' or key in keys
+            or any(named.intersection(ids) for ids in now['events'].get(key[2:]) or ())}
+
+
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
             events: set[str] = frozenset(), guesses: list[dict] = (), all_people: bool = False,
@@ -2142,13 +2173,16 @@ def full_build_command(mode: str) -> str:
 
 def _remove_not_ready(out_dir: Path) -> None:
     for name in (NOT_READY_FILE, *OLD_NOT_READY_FILES):
+        site_touched.before(out_dir / name)
         try:
             (out_dir / name).unlink()
         except FileNotFoundError:
             pass
 
 
-def _write_not_ready(out_dir: Path, why: str) -> None:
+def _write_not_ready(out_dir: Path, why: str, *, full: bool = True) -> None:
+    for name in (NOT_READY_FILE, *OLD_NOT_READY_FILES):
+        site_touched.before(out_dir / name)
     for name in OLD_NOT_READY_FILES:
         try:
             (out_dir / name).unlink()
@@ -2156,8 +2190,8 @@ def _write_not_ready(out_dir: Path, why: str) -> None:
             pass
     (out_dir / NOT_READY_FILE).write_text(
         'This copy of the family site is not ready to share.\n\n' + why + '\n\n'
-        'Run `fha site --full` before you copy, upload or send this folder.\n'
-        'That full build removes this file.\n',
+        f'Run `fha site{" --full" if full else ""}` before you copy, upload or send this folder.\n'
+        f'{"That full build" if full else "It"} removes this file.\n',
         encoding='utf-8', newline='\n')
 
 
@@ -2170,6 +2204,19 @@ def mark_quick_build_started(out_dir: Path, mode: str) -> None:
         return
     _write_not_ready(out_dir, 'A quick update of these pages was started and has not finished,\n'
                               'so some pages may be out of date.')
+
+
+def mark_pages_updated(archive_root: Path, out_dir: Path, mode: str) -> None:
+    """`fha site page` is about to write a few pages of a shared folder: it
+    is not ready to share until `fha site` has done the rest (a full build
+    when pages were already waiting for one)."""
+    if mode != 'standalone':
+        return
+    header, entries = pending_rebuild_read(
+        pending_rebuild_path(archive_root, log_target(out_dir)))
+    _write_not_ready(out_dir, 'Some pages were updated on their own (`fha site page`). The lists, the\n'
+                              'charts and other pages may be out of date.',
+                     full=bool(entries) or bool(header.get(PENDING_REBUILD_DAMAGED)))
 
 
 def skipped_entries(skipped: list[dict]) -> list[tuple[str, str]]:

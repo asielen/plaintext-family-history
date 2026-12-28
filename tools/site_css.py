@@ -25,6 +25,8 @@ import re
 import shutil
 from pathlib import Path
 
+import site_touched
+
 # The design package: `.fha/design/` in an archive, `design/` in the repo.
 DESIGN_DIR = Path(__file__).resolve().parent.parent / 'design'
 # The folder of extra style sheets inside it, and where they land in the site.
@@ -86,13 +88,14 @@ def copy_css(assets_dir: Path, design: Path | None = None) -> list[str]:
     assets_dir.mkdir(parents=True, exist_ok=True)
     custom = src / 'custom.css'
     if custom.is_file():
-        _copy_if_changed(custom, assets_dir / 'custom.css')
+        copy_if_changed(custom, assets_dir / 'custom.css')
     else:
         try:
             same = (assets_dir / 'custom.css').read_bytes() == CUSTOM_STUB.encode('utf-8')
         except OSError:
             same = False
         if not same:
+            site_touched.before(assets_dir / 'custom.css')
             (assets_dir / 'custom.css').write_bytes(CUSTOM_STUB.encode('utf-8'))
     names = css_names(src)
     folder = assets_dir / CSS_FOLDER
@@ -102,6 +105,7 @@ def copy_css(assets_dir: Path, design: Path | None = None) -> list[str]:
         # would otherwise be taken for the new one and keep its old name.
         for entry in os.scandir(folder):
             if entry.name not in names and entry.is_file(follow_symlinks=False):
+                site_touched.before(entry.path)
                 os.unlink(entry.path)
         if not names:
             try:
@@ -111,11 +115,11 @@ def copy_css(assets_dir: Path, design: Path | None = None) -> list[str]:
     if names:
         folder.mkdir(parents=True, exist_ok=True)
     for name in names:
-        _copy_if_changed(src / CSS_FOLDER / name, assets_dir / CSS_FOLDER / name)
+        copy_if_changed(src / CSS_FOLDER / name, assets_dir / CSS_FOLDER / name)
     return names
 
 
-def _copy_if_changed(src: Path, dest: Path) -> None:
+def copy_if_changed(src: Path, dest: Path) -> None:
     """Copy `src` over `dest` only when the bytes differ, so a quick build
     leaves an unchanged style sheet (and its time) alone."""
     try:
@@ -123,6 +127,7 @@ def _copy_if_changed(src: Path, dest: Path) -> None:
             return
     except OSError:
         pass
+    site_touched.before(dest)
     shutil.copy2(src, dest)
 
 
@@ -176,6 +181,7 @@ def patch_site(out_dir: Path, env, names: list[str], owned: list[str],
         if new is None:
             unmarked.append(path.relative_to(out_dir).as_posix())
         elif new != text:
+            site_touched.before(path)
             path.write_bytes(new.encode('utf-8'))
             changed += 1
     return changed, unmarked

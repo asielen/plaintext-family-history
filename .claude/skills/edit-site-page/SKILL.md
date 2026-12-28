@@ -182,9 +182,12 @@ fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/before    
 Show him both. Apply the change on his yes, bring the site up to date, and take the same picture again:
 
 ```
+fha site page p-…                           # only that page and the ones that show it, or:
 fha site                                    # a quick update; builds what the change reaches
 fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/after
 ```
+
+On a large archive `fha site page` is the quicker way to look at a change to one record; add `--linked` for the preview. The lists, charts and search wait, so run `fha site` once when he is done with his changes. A change to a setting or a style needs `fha site`.
 
 Show the after pictures beside the before ones and ask whether it is what he meant. For a colour or a font, look at dark screens too when the dial has a dark value. Check the part you changed first, then glance at the rest of the page.
 

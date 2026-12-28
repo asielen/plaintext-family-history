@@ -31,6 +31,8 @@ import os
 import re
 from pathlib import Path
 
+import site_touched
+
 # The menu items (the keys of the builder's `after:menu` decision) that come
 # only from the header and footer links of base.html, or from pages a quick
 # build always rebuilds (the home page, the shared indexes).
@@ -130,5 +132,6 @@ def patch_site(out_dir: Path, env, menu: dict, owned: list[str],
         return 0, unmarked
     for path in todo:
         text = path.read_bytes().decode('utf-8')
+        site_touched.before(path)
         path.write_bytes(patch_text(text, chrome, menu).encode('utf-8'))
     return len(todo), []

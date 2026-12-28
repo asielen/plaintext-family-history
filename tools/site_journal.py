@@ -113,6 +113,19 @@ def journal_path(archive_root: Path, out_dir: Path) -> Path:
     return Path(archive_root) / JOURNAL_DIR / f'journal-{folder_key(out_dir)}.jsonl'
 
 
+def unfinished_path(archive_root: Path, out_dir: Path) -> Path:
+    """Where a quick build writes its journal until it has finished: the last
+    finished build's own journal stays the folder's record (`site_touched`)."""
+    path = journal_path(archive_root, out_dir)
+    return path.with_name(path.name + '.unfinished')
+
+
+def touched_path(archive_root: Path, out_dir: Path) -> Path:
+    """Where the files changed in the folder since its last finished build are
+    listed (`site_touched`)."""
+    return Path(archive_root) / JOURNAL_DIR / f'touched-{folder_key(out_dir)}.txt'
+
+
 def key_path(archive_root: Path, out_dir: Path) -> Path:
     """Where the key of the folder's last finished build lives, which lets a
     quick build with nothing to do stop at once (`site_noop`)."""
@@ -295,6 +308,8 @@ def preview_copies(journals: Path) -> set[str] | None:
                 # A journal from before the folder was kept in it is read as usual.
                 if head.get('out') and not os.path.isdir(head['out']):
                     continue
+                if path.with_name(path.name.replace('journal-', 'touched-', 1)).with_suffix('.txt').exists():
+                    return None     # pages changed since (`site_touched`)
                 last = b''
                 for last in fh:
                     names.update(m.decode() for m in _SAVED_COPY_RE.findall(last))
@@ -440,6 +455,19 @@ class JournalWriter:
             self.broken = True
             self.close()
 
+    def finish_as(self, path: Path) -> bool:
+        """The build is done: its journal becomes the folder's record."""
+        self.close()
+        if self.broken:
+            return False
+        try:
+            os.replace(self.path, path)
+        except OSError:
+            self.broken = True
+            return False
+        self.path = Path(path)
+        return True
+
     def close(self) -> None:
         if self._fh is not None:
             try:
@@ -462,10 +490,11 @@ def _jsonable(value):
 
 
 def forget(archive_root: Path, out_dir: Path) -> None:
-    """Remove the folder's journal (and a build record from before it, and
-    the key of its last finished build)."""
+    """Remove the folder's journal (and a build record from before it, the
+    key of its last finished build, and what a later one left)."""
     for path in (journal_path(archive_root, out_dir), legacy_record_path(archive_root, out_dir),
-                 key_path(archive_root, out_dir)):
+                 key_path(archive_root, out_dir), unfinished_path(archive_root, out_dir),
+                 touched_path(archive_root, out_dir)):
         try:
             path.unlink()
         except OSError:
