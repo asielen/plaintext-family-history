@@ -1,10 +1,9 @@
-"""test_site_checked_by_ai.py - "Facts last checked" says who checked (#853).
+"""test_site_checked_by_ai.py - "Facts last checked" is a person's day (#853, #1017).
 
 A relative reading "Facts last checked 12 December 2026" takes it that a
-person checked the facts. When an agent accepted them under a standing owner
-rule, the line says so instead: all agent, mixed, and (reviewed_by absent, or
-a person) today's wording. A Key fact only an agent accepted carries a small
-"AI review only" mark beside its record numbers.
+person checked the facts. The site never speaks of AI reviews, so facts an
+agent accepted give no line and no mark; when a person reviewed some, the
+line gives that person's day, and with no agent it reads as it always did.
 """
 from __future__ import annotations
 
@@ -20,8 +19,7 @@ from _lib import reviewer_is_agent  # noqa: E402
 
 PID = 'p-aaaaaaaaaa'
 AGENT = 'claude (owner rule 2026-07-15)'
-AI_LINE = 'Facts reviewed by AI on 15 July 2026; not yet checked by a person.'
-MIXED_LINE = 'Last checked by the family on 1 June 2026. Some facts have only had an AI review.'
+MIXED_LINE = 'Last checked by the family on 1 June 2026.'
 
 
 class ReviewerIsAgentTests(unittest.TestCase):
@@ -64,10 +62,9 @@ class CheckedByAiTests(_Base):
     def test_every_fact_reviewed_by_an_agent(self):
         self._seed(AGENT, AGENT)
         html = self._page()
-        cite = self._cite(html)
-        self.assertIn(AI_LINE, cite)
-        self.assertNotIn('Facts last checked', html)
-        self.assertNotIn('checked by the family', html)
+        self.assertIn('Thomas Hartley', self._cite(html))
+        for said in ('last checked', 'checked by', 'reviewed by', 'AI review', '15 July 2026', 'fact-ai'):
+            self.assertNotIn(said, html)
 
     def test_a_mix_of_agent_and_person(self):
         self._seed('human', AGENT)
@@ -86,19 +83,16 @@ class CheckedByAiTests(_Base):
         self.assertIn('Facts last checked 15 July 2026.', self._cite(self._page()))
 
     def test_the_printed_foot_says_the_same(self):
-        self._seed(AGENT, AGENT)
-        html = self._page()
-        self.assertIn(AI_LINE, re.search(r'Printed from.*?</', html, re.S).group(0))
-
-    def test_a_key_fact_only_an_agent_accepted_is_marked(self):
         self._seed('human', AGENT)
-        html = self._page()
-        self.assertIn('AI review only', self._row(html, 'death'))
-        self.assertNotIn('AI review only', self._row(html, 'birth'))
+        self.assertIn(MIXED_LINE, re.search(r'Printed from.*?</', self._page(), re.S).group(0))
 
-    def test_no_mark_without_an_agent(self):
-        self._seed('human', None)
-        self.assertNotIn('AI review only', self._page())
+    def test_a_key_fact_only_an_agent_accepted_has_no_mark(self):
+        self._seed('human', AGENT)
+        for linked in (False, True):
+            self._run(linked=linked)
+            html = self._read(f'persons/{PID}.html')
+            self.assertNotIn('AI review', self._row(html, 'death'))
+            self.assertNotIn('An AI accepted', html)
 
 
 class CheckedLineTests(unittest.TestCase):
@@ -107,14 +101,14 @@ class CheckedLineTests(unittest.TestCase):
     def test_four_cases(self):
         _checked_line, _SiteBuilder = site._checked_line, site._SiteBuilder
         ai, person = 'claude (owner rule)', 'human'
-        self.assertEqual(_checked_line([('2026-07-15', ai), ('2026-06-01', ai)]), AI_LINE)
+        self.assertIsNone(_checked_line([('2026-07-15', ai), ('2026-06-01', ai)]))
         self.assertEqual(_checked_line([('2026-07-15', ai), ('2026-06-01', person)]), MIXED_LINE)
         self.assertEqual(_checked_line([('2026-07-15', None), ('2026-06-01', None)]),
                          'Facts last checked 15 July 2026.')
         self.assertEqual(_checked_line([('2026-07-15', ai), ('2026-06-01', None)]), MIXED_LINE)
         self.assertIsNone(_checked_line([]))
         rows = [{'status': 'accepted', 'reviewed': '2026-07-15', 'reviewed_by': ai}]
-        self.assertEqual(_SiteBuilder._place_last_reviewed(rows), AI_LINE)
+        self.assertIsNone(_SiteBuilder._place_last_reviewed(rows))
 
 
 if __name__ == '__main__':

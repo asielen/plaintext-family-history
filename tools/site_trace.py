@@ -1813,7 +1813,7 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
     if query and not exact and len(query) >= 6:
         place = ctx['id'] if ctx['type'] == 'place' else None
         # The part's own files first, in the order its map gives them: the
-        # transcript a "What it reads" part shows before the record file.
+        # transcript a "Transcript" part shows before the record file.
         own = []
         # A part built from records: the words of those records first, each
         # in its own claim in its source's Claims block.
