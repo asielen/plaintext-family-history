@@ -2057,6 +2057,17 @@ def privacy_waiting(archive_root: Path, out_dir: Path, deferred=()) -> bool:
     return any(reason == PENDING_REBUILD_PRIVACY for _entry, reason in entries)
 
 
+def full_build_waits(archive_root: Path, out_dir: Path, left, *, mode: str) -> bool:
+    """Once a quick build that leaves `left` is done, will the folder need a
+    full build? For the shared site, before it is shared (`finish_build`
+    keeps `NOT_READY_FILE` there while the log holds anything); for the
+    preview, when this build leaves something or a privacy change waits."""
+    if left or mode != 'standalone':
+        return bool(left) or privacy_waiting(archive_root, out_dir)
+    header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+    return bool(entries) or bool(header.get(PENDING_REBUILD_DAMAGED))
+
+
 def full_build_command(mode: str) -> str:
     """The command that builds this kind of folder in full."""
     return 'fha site --linked --full' if mode == 'linked' else 'fha site --full'

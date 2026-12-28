@@ -2978,7 +2978,7 @@ Living people and restricted material are redacted by default.
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--both` | Build the shareable site and your private preview in one go, into their usual folders. Pages that are the same on both are worked out once. |
-| `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
+| `--dry-run` | Say what the build would do now, and why: nothing, a few pages or every page. Writes nothing. |
 | `--full` | Build every page, not only what your edits reach. Run it before you share the site. |
 | `--changed` | The same as plain `fha site`, which already rebuilds only what your edits reach; kept so older commands still work. |
 | `--fresh` | Start the build over from the beginning, rather than carry on from where a stopped build left off. |

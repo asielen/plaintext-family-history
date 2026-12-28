@@ -434,6 +434,7 @@ import warnings
 import zlib
 from collections import Counter, deque
 from fractions import Fraction
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote as _urlquote
@@ -5333,6 +5334,7 @@ class _DerivativeCache:
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self.dir = archive_root / _DERIVATIVE_CACHE_DIR
+        self.read_only = False                 # a dry run saves nothing
         self.journals = archive_root / site_journal.JOURNAL_DIR
         self.damaged: set[str] = set()         # keys whose entry could not be read back
         self.write_error: str | None = None    # first failure to save; saving stops
@@ -5584,7 +5586,7 @@ class _DerivativeCache:
 
     def save_failure(self, key: str, fields: dict) -> None:
         """Note that this picture could not be made (see above)."""
-        if self.write_error is not None:
+        if self.write_error is not None or self.read_only:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -5611,7 +5613,7 @@ class _DerivativeCache:
         through a temporary name and an atomic replace, the picture before its
         note, so a crash or a second build running at once never leaves a note
         pointing at half a picture."""
-        if self.write_error is not None:
+        if self.write_error is not None or self.read_only:
             return
         note = {'fields': fields, 'bytes': len(data),
                 'sha256': hashlib.sha256(data).hexdigest()}
@@ -5627,6 +5629,8 @@ class _DerivativeCache:
             (self.dir / f'{key}.failed').unlink()   # it was made after all
 
     def _write_atomic(self, path: Path, data: bytes) -> None:
+        if self.read_only:
+            return
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix='.tmp-')
         try:
             with os.fdopen(fd, 'wb') as fh:
@@ -39677,9 +39681,12 @@ def _site_payload(
                       share. `index_first`: `fha index` must run first
       'no-swap'     - `swap`, but no finished build waits in staging, or the
                       records changed since it was made (the message says)
-      'dry-run'     - would build N pages; nothing written. Carries an extra
-                      'reset_preview' key: the existing files/subtrees a real
-                      rebuild would first remove from the output dir
+      'dry-run'     - what the same call would do without `dry_run`; nothing
+                      written. `kind` says which build ('nothing', 'quick',
+                      'full', 'resume', 'swap') and `why` why every page;
+                      see `_dry_run_payload` for the counts and names.
+                      'reset_preview' lists what would first be removed from
+                      a folder that can have no staging folder beside it
       'records-moving' - a quick build of the workbench, and a record was saved
                       while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
@@ -39725,7 +39732,7 @@ def _site_payload(
 
     # A set-aside cut off part way leaves records half changed: the family
     # site, made to be shared, is not built from them (the preview is).
-    if not linked and not workbench and not dry_run:
+    if not linked and not workbench:
         cut_off = unfinished_set_asides(archive_root)
         if cut_off:
             return {'status': 'set-aside-unfinished', 'messages': [
@@ -39741,7 +39748,7 @@ def _site_payload(
 
     # The staging folder a full build writes into (TOOLING §12, "Journal,
     # staging folder and resume"), checked like the output folder itself.
-    staging = None if (workbench or dry_run) else site_journal.staging_dir(out_dir)
+    staging = None if workbench else site_journal.staging_dir(out_dir)
     if staging is not None:
         problem = (_unsafe_output_reason(staging, archive_root, fha_config)
                    or _unowned_output_reason(staging))
@@ -39749,18 +39756,20 @@ def _site_payload(
             return {'status': 'bad-output', 'messages': [problem], 'out_dir': out_dir, 'pages': 0}
     mode = site_changes.build_mode(linked, workbench)
     journal_file = site_journal.journal_path(archive_root, out_dir)
-    if swap:
+    if swap and not dry_run:
         return _swap_payload(archive_root, out_dir, staging, journal_file, mode=mode)
+    changed = changed and not fresh     # starting over builds every page
     if fresh and not dry_run:
         refused = _clear_staging(archive_root, out_dir, staging)
         if refused:
             return refused
-    unfinished = staging is not None and staging.is_dir()
+    # `--fresh` cleared it above; a dry run only knows that it would.
+    unfinished = staging is not None and staging.is_dir() and not fresh
 
     # What the archive's own folders hold, read before the index is opened:
     # a file edited after this point is newer than the build's record of it,
     # so the next `--changed` build sees it (`site_changes`).
-    inputs = None if dry_run else site_changes.scan_inputs(archive_root)
+    inputs = site_changes.scan_inputs(archive_root)
     if both is not None:
         # `fha site --both`: the preview's build takes the family site's pages
         # only if it begins from exactly what that build began from.
@@ -39780,18 +39789,21 @@ def _site_payload(
     # is already what a build would make of it. Anything changed, missing or
     # unreadable, and the quick build carries on below.
     start = None
+    if changed and early_exit and not workbench and not fresh and not unfinished:
+        key, start = site_noop.unchanged(
+            archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
+            index_stale=index_stale,
+            photo_walk=lambda ref: _SiteBuilder._photo_name_walk(
+                types.SimpleNamespace(fha_config=fha_config, archive_root=archive_root), ref))
+        if key is not None:
+            found = _up_to_date_payload(archive_root, out_dir, key, mode=mode, both=both)
+            if dry_run:
+                found.update(status='dry-run', kind='nothing', reset_preview=[])
+            return found
+    elif not workbench and not dry_run:
+        start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
+                                      inputs=inputs)
     if not dry_run:
-        if changed and early_exit and not workbench and not fresh and not unfinished:
-            key, start = site_noop.unchanged(
-                archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
-                index_stale=index_stale,
-                photo_walk=lambda ref: _SiteBuilder._photo_name_walk(
-                    types.SimpleNamespace(fha_config=fha_config, archive_root=archive_root), ref))
-            if key is not None:
-                return _up_to_date_payload(archive_root, out_dir, key, mode=mode, both=both)
-        elif not workbench:
-            start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
-                                          inputs=inputs)
         # A build of this folder starts: until it finishes, nothing vouches
         # for it.
         site_noop.forget(archive_root, out_dir)
@@ -39871,25 +39883,6 @@ def _site_payload(
         both_ready(builder)
         builder.timings.end()
         missing_line = builder._missing_people_message()
-        if dry_run:
-            # What a real rebuild would first clear from the output dir -
-            # the preview half of _reset_output's delete (never a warning,
-            # so it lives beside 'messages', not in it).
-            reset_preview = builder.reset_preview()
-            # Counting the pages works out lists that copy their pictures. A
-            # dry run writes nothing in the site's folder, so those go into a
-            # folder of their own, deleted here.
-            spare = Path(tempfile.mkdtemp(prefix='fha-site-dry-run-'))
-            try:
-                builder._set_out_dir(spare / 'site')
-                pages = builder._page_count()
-            finally:
-                shutil.rmtree(spare, ignore_errors=True)
-            return {
-                'status': 'dry-run', 'out_dir': out_dir,
-                'messages': builder.messages + ([missing_line] if missing_line else []),
-                'pages': pages, 'reset_preview': reset_preview,
-            }
         try:
             site_css.css_names()
         except site_css.CssFolderError as exc:
@@ -39918,66 +39911,56 @@ def _site_payload(
                         found, out_dir, _display_path(out_dir, archive_root),
                         in_place=in_place, index_first=index_first)]}
 
+        def choose() -> _Choice:
+            return _choose_build(builder, changed=changed, unfinished=unfinished, mode=mode,
+                                 tools=tools, config=config_sig, decisions=decisions,
+                                 inputs=inputs, journal_file=journal_file, staging=staging,
+                                 out_dir=out_dir, archive_root=archive_root,
+                                 index_stale=index_stale)
+
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
+        if dry_run:
+            # What the build would leave behind it in place of a staging
+            # folder, for a folder that has none (`_reset_output`).
+            cleared = builder.reset_preview() if staging is None else []
+            # Working out the lists copies their pictures. A dry run writes
+            # nothing in the site's folder, so those go into a folder of
+            # their own, deleted here, and none is saved for the next build.
+            spare = Path(tempfile.mkdtemp(prefix='fha-site-dry-run-'))
+            try:
+                builder._set_out_dir(spare / 'site')
+                if builder.derivative_cache is not None:
+                    builder.derivative_cache.read_only = True
+                decisions = builder.site_decisions('before')
+                return _dry_run_payload(builder, choose(), out_dir=out_dir, mode=mode,
+                                        archive_root=archive_root, cleared=cleared,
+                                        extra=[missing_line] if missing_line else [])
+            finally:
+                shutil.rmtree(spare, ignore_errors=True)
         decisions = builder.site_decisions('before')
-        manifest = None
-        plan = None
-        how = None
         menu_note = None
         css_note = None
         unmarked_css: list[str] = []
-        journal = None
+        choice = choose()
+        plan, journal, manifest = choice.plan, choice.journal, choice.manifest
+        how = choice.how
         if unfinished:
-            journal = site_journal.read_journal(journal_file)
-            found = _resume_plan(builder, journal, inputs, mode=mode, tools=tools,
-                                 config=config_sig, decisions=decisions, staging=staging,
-                                 archive_root=archive_root, index_stale=index_stale)
-            if isinstance(found, str):
-                how = f'Started the build again from the beginning: {found}.'
-                journal = None
-            else:
-                plan = found
-                how = site_journal.where_it_stopped(journal, {
-                    's': len(builder.source_pages), 'p': len(builder.person_pages),
-                    'l': len(builder.place_pages), 'e': len(builder.event_views)})
-                if journal.built is not None and not journal.skipped:
-                    if (not site_journal.units_missing_files(journal, staging)
-                            and not site_journal.shared_files_missing(journal, staging)
-                            and _nothing_changed(builder, journal, inputs, decisions,
-                                                 archive_root)):
-                        # Finished before, but not put in place: only the swap.
-                        stopped = made_private(in_place=False)
-                        if stopped:
-                            return stopped
-                        if announce is not None:
-                            announce(how)
-                        return _finish_swap(archive_root, out_dir, staging, journal, writer,
-                                            mode=mode, how=how)
-                    how = ('The last build finished but was not put in place, and some of '
-                           'its pages are out of date. Building those again, then putting it '
-                           'in place.')
+            if choice.only_swap:
+                # Finished before, but not put in place: only the swap.
+                stopped = made_private(in_place=False)
+                if stopped:
+                    return stopped
             if announce is not None:
                 announce(how)
-        elif changed:
-            manifest = site_changes.load_manifest(archive_root, out_dir)
-            builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
-                archive_root, manifest)
-            found = ('the index is older than the records; run `fha index` first'
-                     if index_stale else
-                     site_changes.plan_changed_build(
-                         builder, manifest, inputs, mode=mode, tools=tools,
-                         decisions=decisions, out_dir=out_dir, archive_root=archive_root,
-                         photos_state=(builder.photos_sig, builder.photos_digest)))
-            if workbench and site_changes.records_moved(archive_root, inputs):
-                # Serve goes on saving while it builds. A save that landed
-                # since this build listed the records could be half in the
-                # plan: serve asks again, before anything is written.
-                return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
-            if isinstance(found, str):
-                how = f'Built every page: {found}.'
-            else:
-                plan = found
+            if choice.only_swap:
+                return _finish_swap(archive_root, out_dir, staging, journal, writer,
+                                    mode=mode, how=how)
+        elif changed and workbench and site_changes.records_moved(archive_root, inputs):
+            # Serve goes on saving while it builds. A save that landed
+            # since this build listed the records could be half in the
+            # plan: serve asks again, before anything is written.
+            return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
         if manifest is None:
             builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(archive_root)
         resume = plan is not None and plan.resume
@@ -40297,6 +40280,204 @@ def _clear_staging(archive_root: Path, out_dir: Path, staging: Path | None) -> d
             f'ERROR: could not clear the unfinished build in {where} ({why}). Close any '
             'program using a file there, then run `fha site` again: it starts the build over.']}
     return None
+
+
+@dataclass
+class _Choice:
+    """How a build goes about its work (`_choose_build`)."""
+    # The pages to build; None builds every page.
+    plan: 'site_changes.Plan | None' = None
+    journal: 'site_journal.Journal | None' = None    # the stopped build carried on
+    manifest: dict | None = None                     # the last build's record, for a quick build
+    # The plain sentence for the person running it, and the bare reason
+    # every page is built when a shorter build was asked for or was waiting.
+    how: str | None = None
+    why: str | None = None
+    only_swap: bool = False     # finished before: only put it in place
+    started_over: bool = False  # a stopped build that cannot be carried on
+
+
+def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mode: str,
+                  tools: str, config, decisions: dict, inputs: dict, journal_file: Path,
+                  staging: Path | None, out_dir: Path, archive_root: Path,
+                  index_stale: bool) -> _Choice:
+    """Decide between carrying on a stopped build, a quick build and a full
+    one. The real build and `--dry-run` both ask here, so what the dry run
+    says is what the build does. It writes nothing."""
+    if unfinished:
+        journal = site_journal.read_journal(journal_file)
+        found = _resume_plan(builder, journal, inputs, mode=mode, tools=tools,
+                             config=config, decisions=decisions, staging=staging,
+                             archive_root=archive_root, index_stale=index_stale)
+        if isinstance(found, str):
+            return _Choice(how=f'Started the build again from the beginning: {found}.', why=found,
+                           started_over=True)
+        choice = _Choice(plan=found, journal=journal, how=site_journal.where_it_stopped(journal, {
+            's': len(builder.source_pages), 'p': len(builder.person_pages),
+            'l': len(builder.place_pages), 'e': len(builder.event_views)}))
+        if journal.built is not None and not journal.skipped:
+            choice.only_swap = (
+                not site_journal.units_missing_files(journal, staging)
+                and not site_journal.shared_files_missing(journal, staging)
+                and _nothing_changed(builder, journal, inputs, decisions, archive_root))
+            if not choice.only_swap:
+                choice.how = ('The last build finished but was not put in place, and some of '
+                              'its pages are out of date. Building those again, then putting it '
+                              'in place.')
+        return choice
+    if not changed:
+        return _Choice()
+    manifest = site_changes.load_manifest(archive_root, out_dir)
+    builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
+        archive_root, manifest)
+    found = ('the index is older than the records; run `fha index` first'
+             if index_stale else
+             site_changes.plan_changed_build(
+                 builder, manifest, inputs, mode=mode, tools=tools,
+                 decisions=decisions, out_dir=out_dir, archive_root=archive_root,
+                 photos_state=(builder.photos_sig, builder.photos_digest)))
+    if isinstance(found, str):
+        return _Choice(manifest=manifest, how=f'Built every page: {found}.', why=found)
+    return _Choice(plan=found, manifest=manifest)
+
+
+def _quick_build_leaves(builder: _SiteBuilder, choice: _Choice, out_dir: Path,
+                        archive_root: Path) -> list[tuple[str, str]] | None:
+    """What this quick build would leave for the next full one, or None when
+    it would end by building every page, because a family, surname or period
+    page, a gallery or a menu item that other pages link has gone
+    (`_site_payload`, `every_page`). Worked out for the dry run from the
+    same lists, before any page is written."""
+    plan = choice.plan
+    builder._hold_photo_section(plan)
+    if builder.show_questions:
+        builder._shared_questions()
+    builder._records_differ()
+    after = builder.site_decisions('after')
+    came, went = site_changes.after_changes(
+        choice.manifest, after, site_menu.changed_keys(choice.manifest, after), plan)
+    if went and not (plan.privacy_changed
+                     or site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)):
+        return None
+    return [*plan.deferred, *((rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went),
+            *((rid, 'links') for rid in came)]
+
+
+def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, mode: str,
+                     archive_root: Path, cleared: list[str], extra: list[str]) -> dict:
+    """What `fha site --dry-run` answers: the build `choice` stands for,
+    counted and named, with nothing written. `kind` is one of 'nothing'
+    (answered before this), 'quick', 'full', 'resume' and 'swap'."""
+    plan = choice.plan
+    kind = ('full' if plan is None else 'swap' if choice.only_swap
+            else 'resume' if plan.resume else 'quick')
+    why = choice.why
+    left: list[tuple[str, str]] | None = []
+    if kind == 'quick':
+        left = _quick_build_leaves(builder, choice, out_dir, archive_root)
+        if left is None:
+            kind, why, left = 'full', 'a page many pages link to has gone', []
+    pages = builder._page_count()
+    records = _unit_keys(builder)
+    # Record pages of the last build that this one would not write.
+    manifest = choice.manifest
+    if manifest is None and kind == 'full':
+        manifest = site_changes.load_manifest(archive_root, out_dir)
+    before = {key: rec for key, rec in ((manifest or {}).get('units') or {}).items()
+              if key[:2] in ('s:', 'p:', 'l:', 'e:')}
+    gone = sorted(rel for key, rec in before.items() if key not in records
+                  for rel in rec.get('files') or () if rel.endswith('.html'))
+    rebuild = sorted(plan.rebuild & records) if plan is not None else []
+    # A page that lists a rebuilt record with its count of facts is built
+    # again only if the count comes out different, which is not known yet.
+    maybe: set[str] = set()
+    if kind == 'quick':
+        redone = {key[2:] for key in rebuild if key.startswith('s:')}
+        maybe = {key for key, rec in before.items() if key in records and key not in plan.rebuild
+                 and redone.intersection(rec.get('counts') or ())}
+    photos = len(builder._photo_page_groups()) + len(builder._galleries())
+    estimate = site_status.load_estimate(archive_root, mode)
+    return {
+        'status': 'dry-run', 'kind': kind, 'why': why, 'out_dir': out_dir,
+        'messages': builder.messages + extra, 'pages': pages, 'reset_preview': cleared,
+        'record_pages': len(records), 'rebuild': rebuild,
+        'names': [str(builder._status_name(key)) for key in rebuild[:_DRY_RUN_NAMES]],
+        'maybe': len(maybe), 'removed': gone, 'photo_pages': photos,
+        'lists': pages - len(records) - photos,
+        'waiting': len({entry for entry, _why in left}),
+        'full_after': kind == 'quick' and site_changes.full_build_waits(
+            archive_root, out_dir, left, mode=mode),
+        'full_command': site_changes.full_build_command(mode), 'mode': mode,
+        'started_over': choice.started_over,
+        'where': choice.how if kind in ('resume', 'swap') else None,
+        'first': not (out_dir / 'index.html').is_file(),
+        'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,
+    }
+
+
+_DRY_RUN_NAMES = 10
+
+
+def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
+    """The dry run's answer in plain sentences (`_dry_run_payload`)."""
+    def n(count: int, one: str, many: str | None = None) -> str:
+        return f'{count:,} {one if count == 1 else many or one + "s"}'
+
+    kind = found.get('kind')
+    head = f'(dry run - no files written) {mode_name[:1].upper()}{mode_name[1:]} in {where}:'
+    if kind == 'nothing':
+        # The first note is that line; the others say what must be run
+        # before the site is shared.
+        return [head, *found['notes']]
+    lines = [head]
+    if kind == 'quick':
+        lines.append(f'Would rebuild {len(found["rebuild"]):,} of '
+                     f'{n(found["record_pages"], "record page")}, then the lists, charts and '
+                     f'search ({n(found["lists"], "page")}). The rest of the site stays as it is.')
+        if found['names']:
+            more = len(found['rebuild']) - len(found['names'])
+            lines.append('Record pages: ' + '; '.join(found['names'])
+                         + (f'; and {more:,} more' if more else '') + '.')
+        if found['maybe']:
+            lines.append(f'Up to {n(found["maybe"], "more record page")} would be rebuilt if a '
+                         'count of facts they show comes out different.')
+        if found['photo_pages']:
+            lines.append(f'{n(found["photo_pages"], "photo and gallery page")} would be checked, '
+                         'and written only if they changed.')
+        if found['waiting']:
+            lines.append(f'{n(found["waiting"], "record")} would wait for the next full build.')
+        if found['full_after']:
+            lines.append(f'After it, run `{found["full_command"]}` '
+                         + ('before sharing the site: some pages would not be up to date yet, and '
+                            'may still show something you have since made private.'
+                            if found['mode'] == 'standalone' else 'to bring every page up to date.'))
+    elif kind == 'swap':
+        lines.append(found['where'])
+    elif kind == 'resume':
+        lines += [found['where'],
+                  f'{len(found["rebuild"]):,} of {n(found["record_pages"], "record page")} are '
+                  'left to build, then the lists, charts and search.']
+    else:
+        lines.append(f'Would build every page: {n(found["pages"], "page")}.')
+        if found['first']:
+            lines.append('There is no finished site there yet.')
+        if found['started_over']:
+            lines.append(f'The build that stopped would start again from the beginning: {found["why"]}.')
+        elif found['why'] and not found['first']:
+            lines.append(f'Why every page: {found["why"]}.')
+        if found['last_full']:
+            lines.append(f'The last full build took {site_status.fmt_took(found["last_full"])}.')
+    if found.get('removed'):
+        shown = ', '.join(found['removed'][:_DRY_RUN_NAMES])
+        more = len(found['removed']) - _DRY_RUN_NAMES
+        lines.append(f'Record pages that would go: {shown}'
+                     + (f', and {more:,} more' if more > 0 else '') + '.')
+    if found['reset_preview']:
+        lines.append(f'It would first remove these from {where}: '
+                     + ', '.join(found['reset_preview']) + '.')
+    elif kind in ('full', 'resume') and not found['first']:
+        lines.append('The site there now stays as it is until the new one is finished.')
+    return lines
 
 
 def _unit_keys(builder: _SiteBuilder) -> set[str]:
@@ -40868,6 +41049,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if refused:
         print(refused, file=sys.stderr)
         return EXIT_FAILURE
+    if getattr(args, 'swap', False) and getattr(args, 'dry_run', False):
+        print('`--swap` only puts a finished build in place, so it has no dry run. '
+              '`fha site --dry-run` says whether one is waiting.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
     if getattr(args, 'stop', False):
@@ -40886,6 +41071,18 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return site_status.cmd_status(archive_root)
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
+    if getattr(args, 'both', False) and getattr(args, 'dry_run', False):
+        # `--both` is each site's own build, one after the other, so its dry
+        # run is each site's own dry run.
+        codes = []
+        for linked in (False, True):
+            codes.append(_cmd_site_build(argparse.Namespace(**{**vars(args), 'both': False,
+                                                               'linked': linked})))
+            if codes[0] == EXIT_FAILURE:
+                print('Your private preview would not be built either: `fha site --both` stops '
+                      'when the shareable site cannot be built.', file=sys.stderr)
+                break
+        return max(codes)
     return _cmd_site_build(args)
 
 
@@ -40989,9 +41186,6 @@ def _both_refusal(args: argparse.Namespace) -> str | None:
     if getattr(args, 'swap', False):
         return ('`--swap` puts one waiting build in place. Run `fha site --swap` for the '
                 'shareable site, or `fha site --linked --swap` for the preview.')
-    if getattr(args, 'dry_run', False):
-        return ('`--dry-run` looks at one site at a time. Run `fha site --dry-run`, or '
-                '`fha site --linked --dry-run` for the preview.')
     return None
 
 
@@ -41317,12 +41511,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     mode = 'linked preview' if getattr(args, 'linked', False) else 'standalone snapshot'
     where = _display_path(result['out_dir'], archive_root)
     if status == 'dry-run':
-        print(f'(dry run - no files written) Would build {result["pages"]} pages ({mode}) in {where}')
-        preview = result.get('reset_preview') or []
-        if preview:
-            print(f'A real build would first remove these from {where}: ' + ', '.join(preview))
-        else:
-            print('Nothing from a previous build to remove there.')
+        for line in _dry_run_lines(result, mode, where):
+            print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
     if not screen or nothing_built:
@@ -41407,8 +41597,8 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                         'their usual folders. Pages that are the same on both are worked '
                         'out once.')
     p.add_argument('--dry-run', action='store_true', dest='dry_run',
-                   help='Report how many pages would be built and what a rebuild would '
-                        'first remove from the output folder, without writing anything.')
+                   help='Say what the build would do now, and why: nothing, a few pages or '
+                        'every page. Writes nothing.')
     how = p.add_mutually_exclusive_group()
     how.add_argument('--full', action='store_true', dest='full',
                      help='Build every page, not only what your edits reach. Run it before '
