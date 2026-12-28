@@ -1349,8 +1349,8 @@ rows:
         path.write_text(text, encoding='utf-8', newline='\n')
 
     def test_family_tie_rejected(self) -> None:
-        """Every person page is rebuilt, and nothing waits for a full build:
-        no page outside the relationship page says how anyone is related to
+        """The two people and their families are rebuilt, and nothing waits
+        for a full build: no page outside the relationship page says how anyone is related to
         the home person, so the 1965 census's household table
         (`s-ce19200001`) has no wording to go stale."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
@@ -1364,6 +1364,93 @@ rows:
         self.assertFalse(any('Relationship wording' in n for n in result['notes']), result['notes'])
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
         self.assert_matches_full()
+
+
+def _person_text(pid: str, name: str, more: str = '') -> str:
+    return (f'---\nid: {pid}\nname: {name}\nsex: F\nliving: false\ntier: stub\n{more}---\n\n'
+            f'# {name}\n')
+
+
+def _source_text(sid: str, title: str, claims: str, more: str = '', notes: str = '') -> str:
+    return (f'---\nid: {sid}\ntitle: {title}\nsource_type: letter\nsource_date: 1901\n'
+            f'source_class: original\n{more}---\n\n{notes}\n\n## Claims\n```yaml\n{claims}```\n')
+
+
+class TestChangedBuildOneAtATime(_ArchiveCase):
+    """New people, records and stories go onto the site a few pages at a
+    time: only the pages that show them are rebuilt, nothing waits for a
+    full build, and the folder equals one."""
+
+    AMOS = 'p-zz11111111'
+    FAR = 'p:p-0a1b2c3d4e'       # Alex Bradford, generations away
+    LETTER = 'sources/other/letter-about-amos_s-zz11111111.md'
+
+    def tie(self, parent: str, child: str, status: str = 'accepted') -> str:
+        return (f'- value: Amos was the parent in this letter\n  id: c-zz11111111\n'
+                f'  type: relationship\n  subtype: biological\n  persons: [{parent}, {child}]\n'
+                f'  roles:\n    parent: [{parent}]\n    child: [{child}]\n'
+                f'  status: {status}\n  confidence: high\n')
+
+    def add_amos(self) -> None:
+        """A parent for Arthur Penrose, with a family name nobody has."""
+        self.write(f'people/stubs/quimby__amos_{self.AMOS}.md', _person_text(self.AMOS, 'Amos Quimby'))
+        self.write(self.LETTER, _source_text('s-zz11111111', 'A letter about Amos',
+                                             self.tie(self.AMOS, 'p-scy53nxt2z')))
+
+    def assert_a_few_pages(self, result: dict, *reached: str) -> None:
+        self.assert_targeted(result)
+        people = {k for k in result['rebuilt'] if k.startswith('p:')}
+        self.assertLessEqual({f'p:{p}' for p in reached}, people)
+        self.assertNotIn(self.FAR, people)
+        self.assertFalse([e for e in self.pending() if e[1] != 'related'], self.pending())
+        self.assert_matches_full()
+
+    def test_a_new_person_with_a_family_tie(self) -> None:
+        self.add_amos()
+        result = self.changed_build()
+        self.assert_a_few_pages(result, self.AMOS, 'p-scy53nxt2z')
+        self.assertIn('surnames/quimby.html', site_files(self.out))
+
+    def test_the_last_of_a_family_name_leaves_without_a_full_build(self) -> None:
+        """His family name's page and the couple's go with him; the pages
+        that linked them are rebuilt, and nobody else's."""
+        self.add_amos()
+        self.changed_build()
+        (self.root / f'people/stubs/quimby__amos_{self.AMOS}.md').unlink()
+        (self.root / self.LETTER).unlink()
+        result = self.changed_build()
+        self.assertNotIn('surnames/quimby.html', site_files(self.out))
+        self.assert_a_few_pages(result, 'p-scy53nxt2z')
+
+    def test_a_story_reaches_whom_it_names_then_lets_them_go(self) -> None:
+        words = '---\ntitle: The bee man\nshare: true\n---\n\n[[{}]] kept bees all his life.\n'
+        self.write('notes/narratives/the-bee-man.md', words.format('p-scy53nxt2z'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.write('notes/narratives/the-bee-man.md', words.format('p-2aq2cn4t5n'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z', 'p-2aq2cn4t5n')
+        (self.root / 'notes/narratives/the-bee-man.md').unlink()
+        self.assert_a_few_pages(self.changed_build(), 'p-2aq2cn4t5n')
+
+    def test_a_record_that_becomes_a_newspaper_clipping(self) -> None:
+        self.write(self.LETTER, _source_text('s-zz11111111', 'A letter about Arthur', '',
+                                             'people:\n  - "[[p-scy53nxt2z]]"\n'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.edit(self.LETTER, 'source_type: letter', 'source_type: newspaper')
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+
+    def test_a_record_that_names_an_ancestry_tree(self) -> None:
+        self.edit(ARTHUR, 'living: false\n',
+                  'living: false\nexternal_ids:\n  ancestry: "192837465"\n')
+        self.changed_build()
+        self.write(self.LETTER, _source_text(
+            's-zz11111111', 'A saved page', '',
+            notes='https://www.ancestry.com/family-tree/person/tree/382013742/person/192837465/facts'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.assertIn(b'tree/382013742', site_files(self.out)['persons/p-scy53nxt2z.html'])
+
+
+class TestChangedBuildOneAtATimeLinked(TestChangedBuildOneAtATime):
+    linked = True
 
 
 class TestChangedBuildKeptForTheDead(_ArchiveCase):

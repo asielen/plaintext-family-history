@@ -32048,7 +32048,8 @@ class _SiteBuilder:
     def swarm_ties(self, pid: str, others: list[str]) -> str:
         """How the chart says each of `others` is related to the person, as
         a short hash. A path of any length counts ("third cousin", "other
-        family"), so after a family tie changed a quick build asks this of the charts it would keep (`site_changes`)."""
+        family"), so after a family tie changed a quick build asks this of
+        the charts it would keep (`site_changes`)."""
         return site_shared.digest([self._swarm_group(pid, other) for other in others])
 
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
@@ -37601,6 +37602,10 @@ class _SiteBuilder:
         self._no_preview_writes(path)
         if self._shared_refs is not None:
             self._shared_refs |= site_shared.refs_in(text)
+        if self._unit is not None and path.suffix == '.html':
+            links = site_changes.shared_links_in(text)
+            if links:
+                self._unit.setdefault('links', set()).update(links)
         site_shared.write_if_changed(path, site_shared.page_bytes(text, newline))
 
     def _put_both(self, path: Path, words, newline: str | None = None, where: str = 'page') -> None:
@@ -38906,7 +38911,7 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
-            for what in ('about', 'counts'):
+            for what in ('about', 'counts', 'links'):
                 if unit.get(what):
                     rec[what] = sorted(unit[what])
             if 'swarm' in unit:

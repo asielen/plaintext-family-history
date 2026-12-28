@@ -139,12 +139,13 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     last build read it, `photos_back`) or fha.yaml (what is shared). Pages
     that must go are deleted at once; the pages that named them are
     rebuilt as seeds; anything left waits for the full build;
-  - `links`: the records whose pages should link a family page (its couple)
-    or gallery (its person, place or event) that came, `*` for any other
-    shared page or menu item that came (not the items `site_menu` writes
+  - `links`: `*` for a menu item that came (not the items `site_menu` writes
     into every page: Photos, Stories & events, What's new, Questions and
-    Where the records differ); a shared page that went while a
-    privacy change waits is noted the same way under `privacy`. On the
+    Where the records differ), and the records of kept pages that show a
+    photo whose page came. A new family, surname, period, story or gallery
+    page leaves nothing: whoever should link it is rebuilt (`after_changes`).
+    A shared page that went and a kept page links, while a privacy change
+    waits, is noted the same way under `privacy`. On the
     preview only a `*` (the photo catalog, fha.yaml) or such a page that
     went waits, and the build then says so in the preview's own words
     (`PREVIEW_WAITING`, naming `fha site --linked --full`);
@@ -280,7 +281,15 @@ def after_changes(manifest: dict | None, after: dict,
     quick build writes into the other pages itself (`site_menu`): they are
     left out, since no page keeps the old menu.
 
-    `plan`, the quick build's, when it put photos back on pages built
+    With the quick build's `plan`, only the pages it kept are asked, so one
+    more or one fewer family, surname, period, story or gallery page owes no
+    full build. Whoever should link a new one is rebuilt by the change that
+    made it (`plan_changed_build` compares each person's family names, ties
+    and stories), so nothing is owed for it; a kept page that links one that
+    went is found by its own links (`units[...]['links']`), and one that
+    shows a photo whose page came or went by its photos (`seen`).
+
+    `plan` too, when it put photos back on pages built
     without the catalog (`Plan.photos_back`): a page built without the
     catalog links no photo page or gallery, and one that would now is
     rebuilt, so the photo pages and galleries that came or went are owed by
@@ -299,12 +308,41 @@ def after_changes(manifest: dict | None, after: dict,
         new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
         for keys, into in ((gone, went), (new, came)):
             for key in keys:
-                owners = _page_owners(category, key)
+                owners = (_page_owners(category, key) if plan is None or category == 'after:menu'
+                          else _kept_pages_owed(plan, category, key, went=into is went))
                 if caught_up and category in ('after:photo', 'after:gallery'):
                     owners = [] if plan.catalog_free else [
                         o for o in owners if f'{o[:1]}:{o}' not in plan.rebuild]
                 into.update(owners)
     return sorted(came), sorted(went)
+
+
+# Where the pages of each kind of shared page are, for `_kept_pages_owed`.
+_LINKED_FOLDERS = {'after:family': 'families/', 'after:surname': 'surnames/', 'after:period': '',
+                   'after:gallery': 'galleries/', 'after:story': 'stories/'}
+_SHARED_LINK_RE = re.compile(
+    r'''(?<![\w-])((?:families|surnames|born|galleries|stories)/[^/"'#?<>\s\\]+)\.html''')
+
+
+def shared_links_in(text: str) -> set[str]:
+    """The shared pages a written page links ("surnames/hartley"), kept
+    with its build record."""
+    return set(_SHARED_LINK_RE.findall(text))
+
+
+def _kept_pages_owed(plan: 'Plan', category: str, key: str, *, went: bool) -> list[str]:
+    """The records whose pages a quick build kept and that link the shared
+    page `key` that went, or show the photo whose page came or went."""
+    kept = [(unit, rec) for unit, rec in plan.units.items()
+            if unit not in plan.rebuild and unit in plan.expected]
+    if category == 'after:photo':
+        return [unit.split(':', 1)[1] for unit, rec in kept if key in (rec.get('seen') or ())]
+    if category not in _LINKED_FOLDERS:
+        return ['*']
+    if not went:
+        return []
+    page = _LINKED_FOLDERS[category] + str(key).removesuffix('.html')
+    return [unit.split(':', 1)[1] for unit, rec in kept if page in (rec.get('links') or ())]
 
 
 def _page_owners(category: str, key: str) -> list[str]:
@@ -1114,6 +1152,8 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
+    # Every record page the site has once this build is done.
+    expected: set[str] = field(default_factory=set)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -1163,7 +1203,6 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     events: set[str] = set()
     extra: set[str] = set()          # unit keys to rebuild as they are
     all_people = False
-    all_places = False
 
     # Privacy (SPEC §21): never decided here, only noted. The pages these
     # records touch keep their old wording until the next full build; until
@@ -1385,7 +1424,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events, guesses=guesses,
-                      all_people=all_people, all_places=all_places, units=units)
+                      all_people=all_people, units=units)
     # A photo strip's pop-up names the people in each photo it shows and
     # the places it was taken (its `RELATED:` places and its record's), with
     # links: a person or place renamed, or whose page came or went, and a
@@ -1511,7 +1550,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
-                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone)
+                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
+                expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
@@ -1852,7 +1892,7 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
             events: set[str] = frozenset(), guesses: list[dict] = (), all_people: bool = False,
-            all_places: bool = False, units: dict | None = None) -> set[str]:
+            units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
     docstring)."""
@@ -1973,8 +2013,6 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                     persons.add(other)
     if all_people:
         persons |= builder.person_pages
-    if all_places:
-        places |= builder.place_pages
 
     sources = set(changed_sources)
     # An event's line on its guests' pages and on its place's page names its
