@@ -164,6 +164,13 @@
   </section>
   {% endif %}
 
+  {% if own_cards %}
+  {{ section_open('own-pages', 'home-section') }}
+    <h2 class="section-heading">More pages</h2>
+    {{ parts.own_cards(own_cards) }}
+  </section>
+  {% endif %}
+
   {% if workbench and week_calendar %}
   {#- Workbench only (TOOLING_INTERFACE §1b): the week `fha report` shows,
       everyone named, each person linked to their workbench page. -#}

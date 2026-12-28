@@ -148,6 +148,7 @@ configure_utf8_stdout()
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
 import site_journal  # noqa: E402 - copying the pages on show, for a quick build
+import site_own_pages  # noqa: E402 - his own pages kept outside notes
 import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -572,6 +573,12 @@ def _input_times(state: ServeState) -> tuple[float, dict[str, float]]:
         except OSError:
             continue
         newest = max(newest, times[name])
+    for path in site_own_pages.files_elsewhere(root):     # his own pages (SPEC §12.5)
+        try:
+            times[str(path)] = os.stat(path).st_mtime
+        except OSError:
+            continue
+        newest = max(newest, times[str(path)])
     return newest, times
 
 

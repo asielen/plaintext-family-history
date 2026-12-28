@@ -198,6 +198,7 @@ from _lib import (
 )
 import site_css
 import site_journal
+import site_own_pages
 
 MANIFEST_VERSION = 3
 MANIFEST_DIR = Path('.cache') / 'site-builds'
@@ -672,6 +673,8 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
             why = _newly_fenced(rel, path, start)
         if why:
             found.append(f'{who} {why}')
+    if site_own_pages.REGISTRY_REL in changed:
+        found += site_own_pages.now_private(builder)
     return found
 
 
@@ -1309,6 +1312,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     new_reach = record_reach(builder)
     records = {**old_reach.get('records', {}), **new_reach['records']}
     attached = {**old_reach.get('attached', {}), **new_reach['attached']}
+    own_files = set(old.get('page:own') or ()) | set(decisions.get('page:own') or ())
     generated = set(old_reach.get('generated', ())) | set(new_reach['generated'])
     extra |= _pages_of_shared_names(builder, old.get('alias') or {}, decisions.get('alias') or {},
                                     new_reach['records'])
@@ -1333,6 +1337,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if rel in attached:
             sources.add(attached[rel])
             continue
+        if rel in own_files:
+            continue              # a page of the owner's own: copied by every build
         if rel.startswith(_NARRATIVES):
             # Stories list the people and places they mention.
             all_people = all_places = True
@@ -2120,10 +2126,19 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     the workbench are never shared, so they never get the file; the
     preview's last line names its own full build (`PREVIEW_WAITING`)."""
     target = log_target(out_dir)
+    if mode == 'standalone' and site_own_pages.left_behind(archive_root, out_dir):
+        # A file in `pages/` that the build did not write has the name of a
+        # page he keeps off the shared site. Nothing is deleted for him, so
+        # the folder says so until he has looked.
+        why, words = site_own_pages.NOT_READY_WHY, [site_own_pages.LEFT_BEHIND_WAITING]
+    else:
+        why, words = '', []
     if deferred is None:
         pending_rebuild_clear(archive_root, target)
         _remove_not_ready(out_dir)
-        return []
+        if why:
+            _write_not_ready(out_dir, why)
+        return words
     count = pending_rebuild_add(archive_root, target, deferred,
                                 header={'out': str(out_dir), 'mode': mode})
     header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, target))
@@ -2138,10 +2153,12 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
         _write_not_ready(out_dir,
                          'Quick updates left some pages for a full build: they may miss a\n'
                          'recent change, or a link to a new page.')
+    elif why:
+        _write_not_ready(out_dir, why)
     else:
         _remove_not_ready(out_dir)
     full = full_build_command(mode)
-    lines: list[str] = []
+    lines: list[str] = words
     if count:
         lines.append(f'{count} record(s) changed in ways this quick build left for the next '
                      f'full build; run `{full}` to bring every page up to date.')
