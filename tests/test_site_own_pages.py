@@ -140,6 +140,17 @@ class RegistryTests(_Pages, unittest.TestCase):
             self.assertEqual([p.sites for p in got.pages], ['full'])
             self.assertEqual(got.held, {'a'})
 
+    def test_an_entry_with_a_line_twice_is_not_used(self) -> None:
+        for one, two in (('both', 'full'), ('full', 'both'), ('both', 'both')):
+            got = self.read(entry('a', sites=one) + f'    sites: {two}\n', entry('b', sites='both'))
+            self.assertEqual([p.slug for p in got.pages], ['b'])
+            self.assertEqual(got.held, {'a'})
+            self.assertEqual(len(got.problems), 1)
+            self.assertIn('entry 1 ("a"): it has more than one `sites:` line', got.problems[0])
+        got = self.read(entry('a', sites='full'), 'pages:\n', entry('a', sites='both'))
+        self.assertEqual(got.pages, [])
+        self.assertIn('more than one `pages:` line', got.problems[0])
+
     def test_a_page_from_outside_the_archive_is_refused(self) -> None:
         self.put(str(self.root.parent / 'away.html'), HTML)
         self.refused(entry('a', file='../../../away.html'), 'outside the archive')
@@ -336,6 +347,18 @@ class SharedSiteTests(_Pages, _ArchiveCase):
         for build in (self.changed_build, self.full_build):
             build()
             self.assertEqual(sorted(p.name for p in (self.out / 'pages').iterdir()), ['picture.png'])
+
+    @unittest.skipUnless(os.name == 'nt', 'junctions are Windows only')
+    def test_a_folder_link_named_pages_is_kept(self) -> None:
+        import _winapi
+        his = self.root.parent / 'his-pages'
+        self.put(str(his / 'kept.txt'), 'his')
+        link = self.out / 'pages'
+        _winapi.CreateJunction(str(his), str(link))
+        self.addCleanup(lambda: os.path.lexists(link) and os.rmdir(link))
+        for build in (self.changed_build, self.full_build):
+            build()
+            self.assertEqual((link / 'kept.txt').read_text(encoding='utf-8'), 'his')
 
     def test_a_copy_he_put_there_himself_is_taken_over(self) -> None:
         self.one(sites='both')

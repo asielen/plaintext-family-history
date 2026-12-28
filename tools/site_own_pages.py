@@ -139,7 +139,8 @@ def read_registry(archive_root: Path, *, contents: bool = True) -> Registry:
         out.problems.append(f'{REGISTRY_REL} cannot be read without PyYAML, {none}.')
         return out
     try:
-        data = safe_load_yaml(path.read_text(encoding='utf-8-sig'))
+        text = path.read_text(encoding='utf-8-sig')
+        data = safe_load_yaml(text)
     except (OSError, UnicodeError):
         out.problems.append(f'{REGISTRY_REL} cannot be opened as UTF-8 text, {none}. '
                             'Save it again as UTF-8 text.')
@@ -157,15 +158,42 @@ def read_registry(archive_root: Path, *, contents: bool = True) -> Registry:
     if not isinstance(entries, list):
         out.problems.append(f'{REGISTRY_REL} has no list of pages, {none}. {example}')
         return out
+    twice_on_top, twice = _keys_written_twice(text)
+    if 'pages' in twice_on_top:
+        out.problems.append(f'{REGISTRY_REL} has more than one `pages:` line, {none}. Put every '
+                            'entry under one `pages:` line.')
+        return out
     seen: dict[str, OwnPage | None] = {}
     for n, entry in enumerate(entries, 1):
-        _read_entry(root, n, entry, seen, out, contents)
+        _read_entry(root, n, entry, seen, out, contents, twice.get(n, []))
     out.pages = [page for page in seen.values() if page is not None]
     out.held |= {page.slug for page in out.pages if page.sites != BOTH}
     return out
 
 
-def _read_entry(root: Path, n: int, entry, seen: dict, out: Registry, contents: bool) -> None:
+def _keys_written_twice(text: str) -> tuple[list[str], dict[int, list[str]]]:
+    """(the names written twice at the top of the registry, {entry number:
+    those written twice in it}). YAML keeps the last of two lines and says
+    nothing, so an old `sites: both` left below a new `sites: full` would
+    share the page."""
+    def twice(node) -> list[str]:
+        if not isinstance(node, yaml.MappingNode):
+            return []
+        names = [key.value for key, _value in node.value if isinstance(key, yaml.ScalarNode)]
+        return sorted({name for name in names if names.count(name) > 1})
+
+    top = yaml.compose(text, Loader=yaml.SafeLoader)
+    entries = top
+    if isinstance(top, yaml.MappingNode):
+        entries = next((value for key, value in top.value
+                        if isinstance(key, yaml.ScalarNode) and key.value == 'pages'), None)
+    if not isinstance(entries, yaml.SequenceNode):
+        return twice(top), {}
+    return twice(top), {n: twice(node) for n, node in enumerate(entries.value, 1)}
+
+
+def _read_entry(root: Path, n: int, entry, seen: dict, out: Registry, contents: bool,
+                twice: list[str]) -> None:
     """Read entry `n` into `seen` ({slug: page, or None when refused}) and
     `out`. A field he can do without is reported and passed over; `slug`,
     `title` and `file` are needed."""
@@ -197,6 +225,8 @@ def _read_entry(root: Path, n: int, entry, seen: dict, out: Registry, contents: 
         out.problems.append(f'{where}: `sites:` is "{_one_line(sites)}", which is not `full` or '
                             '`both`, so the page is on the full site only.')
         sites = FULL
+    if twice:
+        sites = FULL        # which line he means is his to say: nothing is shared meanwhile
     if slug in seen:
         # Two entries that disagree about sharing: the careful one holds.
         if sites != BOTH:
@@ -207,6 +237,8 @@ def _read_entry(root: Path, n: int, entry, seen: dict, out: Registry, contents: 
     seen[slug] = None
     if sites != BOTH:
         out.held.add(slug)
+    if twice:
+        return refuse(f'it has more than one `{twice[0]}:` line. Keep the one you mean.')
     if not title:
         return refuse('it has no `title:`, the words on every link to it. Add one.')
     if entry.get('file') is None or not str(entry['file']).strip():
@@ -436,8 +468,11 @@ class OwnPages:
         """The pages that went are deleted: list only what is there, and
         leave no empty folder a full build would not make."""
         self.done = True
+        folder = Path(out_dir) / SITE_FOLDER
+        if site_journal.is_link(folder):
+            return      # his: `rmdir` removes a link whatever is behind it
         try:
-            (Path(out_dir) / SITE_FOLDER).rmdir()      # only when empty
+            folder.rmdir()      # only when empty
         except OSError:
             pass
 
