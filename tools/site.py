@@ -40020,9 +40020,7 @@ def _site_payload(
             pages = builder.run(plan)
             after = builder.site_decisions('after')
             if resume:
-                came, went = site_changes.after_changes({'decisions': journal.links}, {
-                    cat: value for cat, value in after.items() if cat in journal.links})
-                if came or went:
+                if _links_moved(journal, after):
                     # A page read back from the stopped build links a shared
                     # page or menu item that came or went since: start over.
                     earlier = builder
@@ -40041,8 +40039,7 @@ def _site_payload(
                     after = builder.site_decisions('after')
                     plan = None
                     resume = False
-                    how = ('Started the build again from the beginning: the menu or the '
-                           'family, photo or story pages changed since the last build stopped.')
+                    how = f'Started the build again from the beginning: {_LINKS_MOVED}.'
             elif plan is not None:
                 if builder.css_changed:
                     # A style sheet came or went: write the new links into
@@ -40342,6 +40339,27 @@ def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mod
     return _Choice(plan=found, manifest=manifest)
 
 
+_LINKS_MOVED = 'the menu or the family, photo or story pages changed since the last build stopped'
+
+
+def _links_moved(journal: 'site_journal.Journal', after: dict) -> bool:
+    """Has a shared page or menu item that the stopped build's pages link
+    come or gone since? Then the build starts over instead of carrying on."""
+    came, went = site_changes.after_changes({'decisions': journal.links}, {
+        cat: value for cat, value in after.items() if cat in journal.links})
+    return bool(came or went)
+
+
+def _decisions_after(builder: _SiteBuilder, plan: 'site_changes.Plan') -> dict:
+    """The whole-site lists as they will stand after a build of `plan`,
+    worked out for the dry run before any page is written."""
+    builder._hold_photo_section(plan)
+    if builder.show_questions:
+        builder._shared_questions()
+    builder._records_differ()
+    return builder.site_decisions('after')
+
+
 def _quick_build_leaves(builder: _SiteBuilder, choice: _Choice, out_dir: Path,
                         archive_root: Path) -> list[tuple[str, str]] | None:
     """What this quick build would leave for the next full one, or None when
@@ -40350,11 +40368,7 @@ def _quick_build_leaves(builder: _SiteBuilder, choice: _Choice, out_dir: Path,
     (`_site_payload`, `every_page`). Worked out for the dry run from the
     same lists, before any page is written."""
     plan = choice.plan
-    builder._hold_photo_section(plan)
-    if builder.show_questions:
-        builder._shared_questions()
-    builder._records_differ()
-    after = builder.site_decisions('after')
+    after = _decisions_after(builder, plan)
     came, went = site_changes.after_changes(
         choice.manifest, after, site_menu.changed_keys(choice.manifest, after), plan)
     if went and not (plan.privacy_changed
@@ -40378,6 +40392,10 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
         left = _quick_build_leaves(builder, choice, out_dir, archive_root)
         if left is None:
             kind, why, left = 'full', 'a page many pages link to has gone', []
+    over = choice.started_over
+    if kind == 'resume' and choice.journal.links and _links_moved(
+            choice.journal, _decisions_after(builder, plan)):
+        kind, why, over = 'full', _LINKS_MOVED, True
     pages = builder._page_count()
     records = _unit_keys(builder)
     # Record pages of the last build that this one would not write.
@@ -40388,7 +40406,7 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
               if key[:2] in ('s:', 'p:', 'l:', 'e:')}
     gone = sorted(rel for key, rec in before.items() if key not in records
                   for rel in rec.get('files') or () if rel.endswith('.html'))
-    rebuild = sorted(plan.rebuild & records) if plan is not None else []
+    rebuild = sorted(plan.rebuild & records) if plan is not None and kind != 'full' else []
     # A page that lists a rebuilt record with its count of facts is built
     # again only if the count comes out different, which is not known yet.
     maybe: set[str] = set()
@@ -40409,7 +40427,7 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
         'full_after': kind == 'quick' and site_changes.full_build_waits(
             archive_root, out_dir, left, mode=mode),
         'full_command': site_changes.full_build_command(mode), 'mode': mode,
-        'started_over': choice.started_over,
+        'started_over': over,
         'where': choice.how if kind in ('resume', 'swap') else None,
         'first': not (out_dir / 'index.html').is_file(),
         'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,

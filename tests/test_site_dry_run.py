@@ -238,6 +238,19 @@ class StoppedDryRunTests(resume._Case):
         self.build(changed=True)
         self.assert_same()
 
+    def test_a_surname_corrected_after_the_stop_starts_the_build_over(self):
+        # Pages already written link the old surname's page.
+        self.stop('shared', after=2)
+        person = next(p for p in (self.root / 'people').rglob('*.md')
+                      if '\nname: Clara Mabel Frost\n' in p.read_text(encoding='utf-8'))
+        self.edit(person.relative_to(self.root).as_posix(),
+                  'name: Clara Mabel Frost\n', 'name: Clara Mabel Frostwood\n')
+        found = self.look(changed=True)
+        built = self.build(changed=True)
+        self.assertIn('Started the build again from the beginning', self.notes(built))
+        self.assertEqual((found['kind'], found['started_over'], found['rebuild']), ('full', True, []))
+        self.assertIn(found['why'], self.notes(built))
+
     def test_a_stopped_build_that_cannot_be_carried_on(self):
         self.stop('persons', after=3)
         config = self.root / 'fha.yaml'
