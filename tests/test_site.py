@@ -9761,15 +9761,14 @@ class OutputGuardTests(_Base):
         self.assertEqual(res['status'], 'ok')            # rebuilt, not refused
         self.assertTrue((out / 'index.html').exists())
 
-    def test_dry_run_lists_would_remove_and_deletes_nothing(self):
+    def test_dry_run_of_a_finished_site_says_nothing_is_removed_first(self):
+        # The new site is built beside the old one, so no page goes first.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
         self.assertEqual(self._run_to(self.out_dir)['status'], 'ok')
         before = sorted(str(p) for p in self.out_dir.rglob('*'))
         res = self._run_to(self.out_dir, dry_run=True)
         self.assertEqual(res['status'], 'dry-run')
-        preview = res['reset_preview']
-        self.assertIn('index.html', preview)
-        self.assertIn('persons/', preview)
+        self.assertEqual((res['kind'], res['reset_preview']), ('full', []))
         self.assertEqual(before, sorted(str(p) for p in self.out_dir.rglob('*')))
 
     def test_dry_run_fresh_dir_has_empty_preview(self):
@@ -15169,7 +15168,7 @@ class GravesTests(_Base):
                     for p in self.out_dir.rglob('*')}
         before = held()
         res = self._run(dry_run=True)
-        self.assertIn('persons/', res['reset_preview'])
+        self.assertEqual((res['kind'], res['reset_preview']), ('full', []))
         self.assertEqual(held(), before)
 
     def test_burial_with_only_place_text_goes_under_other_burial_places(self):

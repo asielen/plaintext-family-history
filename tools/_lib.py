@@ -4850,8 +4850,8 @@ _COMPANION_SUFFIXES = tuple(
 # v22 index has no table, and a living informant named only there would let
 # the record's words publish; bump to force the rebuild.
 # 24: claims.reviewed_by, who made the review decision (SPEC §8.4), so the
-# site can say "reviewed by AI, not yet checked by a person" instead of
-# "Facts last checked". A v23 index has no column, so bump to force the rebuild.
+# site gives only the days a person checked as "Facts last checked", never
+# an agent's. A v23 index has no column, so bump to force the rebuild.
 # 25: sources.display_title/display_note, `source_copies` and `source_named_as`
 # (SPEC §14, Appendix A.6): the title and note written for relatives, the
 # other copies of one record, and how a record prints a person's name. A v24

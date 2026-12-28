@@ -672,7 +672,7 @@ class TraceAuditTests(unittest.TestCase):
         self.assertTrue(named['timeline'], 'the timeline still names its records')
 
     def test_an_extracted_text_attachment_is_what_the_record_reads(self):
-        # The page shows a scan's extracted text as "What it reads": that
+        # The page shows a scan's extracted text as "Transcript": that
         # file is where its words are, as the site picks it.
         root = Path(self.tmp.name) / 'extracted'
         (root / '.cache').mkdir(parents=True)
@@ -961,7 +961,7 @@ class TraceAuditTests(unittest.TestCase):
         (site_dir / 'sources' / 's-4f5f215e60.html').write_text(
             '<html><body id="s-4f5f215e60" class="page page-source"><main>'
             '<section id="transcription" class="section section-transcription">'
-            '<h2 class="section-heading">What it reads</h2><p>The household of Thomas.</p>'
+            '<h2 class="section-heading">Transcript</h2><p>The household of Thomas.</p>'
             '<div data-text="translation"><h3 id="translation" data-text-head>Translation</h3>'
             '<p>Hartley household residing in Fairview, seven persons.</p></div></section>'
             '</main></body></html>', encoding='utf-8')

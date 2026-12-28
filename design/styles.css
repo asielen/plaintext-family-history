@@ -495,8 +495,6 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .featured-more { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .featured-more > a { font-weight: 700; }
 .featured-words { color: var(--muted); font-size: var(--text-sm); }
-.featured-unchecked { color: var(--muted); font-size: var(--text-xs); margin: 0 0 var(--space-2); }
-.featured-unchecked[hidden] { display: none; }
 @media (max-width: 40rem) {
   .featured-article { grid-template-columns: minmax(0, 1fr); }
   .featured-pic img { max-height: 14rem; }
@@ -578,7 +576,6 @@ ul.cal-news[hidden] { display: none; }
 .cal-news-card h3 a { color: var(--ink); text-decoration: none; }
 .cal-news-card h3 a:hover { color: var(--link); }
 .cal-news-excerpt { font-family: var(--font-serif); font-size: var(--text-sm); line-height: 1.6; margin: 0; color: var(--ink); }
-.cal-news-unchecked { font-size: var(--text-xs); color: var(--muted); margin: var(--space-1) 0 0; }
 /* A discovery as a card (Z1): the proving record's picture, the day, the
    headline, what was found and the links behind it. */
 ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); }
@@ -1723,7 +1720,7 @@ body.popup-open { overflow: hidden; }
 }
 
 /* A source page: the scan on the shared viewer's dark table in the record
-   column (see "A source page's frame", below), and "What it reads" beside it
+   column (see "A source page's frame", below), and "Transcript" beside it
    (the right column from 48rem, under the scan on a phone). */
 .source-record .ws { margin: 0; }
 /* The scan is what the reader came for: as tall as the window has room for
@@ -2129,9 +2126,6 @@ ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, trans
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
 .fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
-/* "AI review only": an AI accepted the fact and no person has checked it (#853). */
-.fact-ai { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
-  white-space: nowrap; }
 /* A Key facts line that would run on shows a few record numbers (or towns) and
    "and 11 more", a link to where all of them are. The rest wait in .fn-extra,
    hidden on screen and shown on paper, where there is nothing to click. */

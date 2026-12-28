@@ -7,7 +7,7 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{{ t.unchecked_note }}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the
@@ -142,7 +142,7 @@
     {% endfor %}
   </ul>
   {%- endmacro %}
-{#- What it reads (P2): the record's own words ("The poem" for a creative
+{#- Transcript (P2): the record's own words ("The poem" for a creative
     work, SPEC 14: its words are the work), with a switch when there is
     a translation too (both, one under the other, without script). A page
     heading that found its page of the scan says "See page 2"; with script
@@ -168,7 +168,7 @@
   <h2 class="section-heading">{{ source.words_heading }}</h2>
   {%- if source.translation %}
   <p class="text-tools" data-text-tools hidden>
-    <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">{{ source.words_heading if source.source_type == 'creative-work' else 'Transcription' }}</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
+    <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">{{ source.words_heading }}</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
   </p>
   {%- endif %}
   <div class="reads-scroll" data-reads-scroll tabindex="0" role="region" aria-label="{{ source.words_heading }}">
@@ -183,7 +183,7 @@
 </section>
 {%- endmacro %}
 {#- The record column holds the scan, or a recording's player where the
-    scan would go (P1). What it reads (P2) sits beside it, or takes the left
+    scan would go (P1). Transcript (P2) sits beside it, or takes the left
     with no scan and no player: a typed text, never a recording's, whose
     words follow along under the frame. -#}
 {% set has_record = source.scans or source.players %}
@@ -323,7 +323,7 @@
   {{ people_section() }}
   </div>
   {% endcall %}{% endif %}
-  {#- What it reads: at the right of the record, under the title and the
+  {#- Transcript: at the right of the record, under the title and the
       citation, scrolling inside itself on a wide screen and turning to the
       page in view; across the page under a wide scan or when its lines are
       too long for that column; with no record, at the left. On a phone,
@@ -343,7 +343,7 @@
   {{ section_open('household', 'household') }}
     <h2 class="section-heading">Household</h2>
     <p class="note">One row per person and one column per question the census asked.{% if hh.census %} {{ hh.census }}.{% endif %} Each name opens that person's answers below.</p>
-    {% if hh.unchecked %}<p class="note">These answers are an AI reading that has not been checked against the page yet, so the shared site leaves them out.</p>{% endif %}
+    {% if hh.unchecked %}<p class="note">The family site leaves these answers out.</p>{% endif %}
     <div class="table-scroll" tabindex="0" role="region" aria-label="Household">
     <table class="claims household-table">
       <thead><tr>{% if hh.has_line %}<th>Line</th>{% endif %}<th>Name</th>{% for c in hh.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>

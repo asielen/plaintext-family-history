@@ -823,7 +823,7 @@ class CommandTests(unittest.TestCase):
 
     def test_both_refuses_what_it_cannot_do_in_plain_words(self):
         for kw, word in (({'linked': True}, '--linked'), ({'out': 'x'}, '--out'),
-                         ({'swap': True}, '--swap'), ({'dry_run': True}, '--dry-run'),
+                         ({'swap': True}, '--swap'),
                          ({'step': 'pictures'}, 'pictures')):
             with self.subTest(kw=kw):
                 said = site._both_refusal(self.args(**kw))
@@ -832,6 +832,8 @@ class CommandTests(unittest.TestCase):
                 self.assertNotIn('—', said)
         self.assertIsNone(site._both_refusal(self.args()))
         self.assertIsNone(site._both_refusal(self.args(both=False, linked=True)))
+        # A dry run of both answers for each site in turn (test_site_dry_run).
+        self.assertIsNone(site._both_refusal(self.args(dry_run=True)))
 
     def test_the_cli_refuses_before_building(self):
         err = io.StringIO()

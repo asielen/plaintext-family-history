@@ -5,7 +5,7 @@ family site (SPEC 14 "Creative works", TOOLING 12 "Source").
 What a relative sees: the poem's page says what it is and who made it ("A
 poem by Thomas Edward Hartley") where any other record says who told it, and
 never "told by people who were there"; its words sit under "The poem", as
-the work itself, not under "What it reads"; and Thomas's own page lists it
+the work itself, not under "Transcript"; and Thomas's own page lists it
 as his own work. A drawing of a living person stays home the way a photo of
 them does; a poem that names one keeps its page the way a census does.
 
@@ -81,7 +81,7 @@ class CreativeWorkPageTests(_Work):
         self.build()
         page = self.page()
         self.assertRegex(page, r'<h2 class="section-heading"[^>]*>The poem</h2>')
-        self.assertNotIn('What it reads', page)
+        self.assertNotIn('>Transcript<', page)
         self.assertIn('Sing of the walls that would not fall', page)
 
     def test_with_no_form_written_it_is_a_creative_work(self):

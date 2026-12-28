@@ -11,7 +11,7 @@ What a relative must get:
   page of its words; on a laptop the scan stays beside the words as they
   scroll;
 - a recording plays at the top of its record, where a scan would show, its
-  words are "What it reads" as on every record, and the people heard on it
+  words are "Transcript" as on every record, and the people heard on it
   are named as speakers;
 - a front and a back are "Front" and "Back" in the viewer, as in the photo
   workshop; Files lists only what the page does not already show;
@@ -322,7 +322,7 @@ class RecordingTests(sp._SourcePage):
 
     def test_the_words_are_what_it_reads_as_on_every_record(self):
         page = self.seed_interview()
-        self.assertIn('>What it reads</h2>', page)
+        self.assertIn('>Transcript</h2>', page)
         self.assertNotIn('>Transcription</h2>', page)
 
     def test_the_people_heard_are_speakers(self):

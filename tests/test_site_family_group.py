@@ -89,14 +89,15 @@ class FamilyGroupTests(_Base):
         # Only married children: the column stays "Married".
         self.assertIn('<th>Married</th></tr></thead>', page)
 
-    def test_the_foot_says_when_an_agent_made_every_review(self):
+    def test_the_foot_gives_no_day_when_an_agent_made_every_review(self):
         # #853: an AI's bulk acceptance is not "last updated" by a person.
         self._couple()
         self.conn.execute("UPDATE claims SET reviewed_by = 'claude (owner rule 2026-03)' "
                           "WHERE id = 'c-1111111111'")
         self._run(linked=False)
         page = self._read(PAGE)
-        self.assertIn('Facts reviewed by AI on 4 March 2026; not yet checked by a person.', page)
+        self.assertNotIn('4 March 2026', page)
+        self.assertNotIn('reviewed by', page)
         self.assertNotIn('Last updated', page)
 
     def test_married_shows_the_rings_the_person_pages_show(self):

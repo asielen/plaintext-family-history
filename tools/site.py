@@ -166,7 +166,8 @@ CODE MAP
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
-    _reader_words, _reader_legend - a transcript without its file header; the key to its marks
+    _reader_words, _without_site_details, _reader_legend - a transcript without its file header;
+                                 without a website's working details; the key to its marks
     site_pictures.py           - the Pictures step (`fha site pictures`): `wanted` lists
                                  what pages could ask for, `fill` saves what is missing
     _PicturePool               - the worker processes: start lazily, fall back to
@@ -451,7 +452,6 @@ from _lib import (
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     source_text_files,  # which attached files a source page prints the words of
     transcript_words_for_publication,  # a transcript's words, its draft markers read
-    transcript_review_state,   # checked by a person, an AI draft, or neither
     split_transcript_notes,    # where a transcript's working notes start (SPEC §16c)
     transcript_working_notes,  # those notes, for the owner's preview only
     format_size,
@@ -674,7 +674,6 @@ from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build re
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
-from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
@@ -1832,31 +1831,27 @@ def _long_date(iso: str | None) -> str:
 
 
 def _checked_line(reviews, lead: str = 'Facts last checked') -> str | None:
-    """The sentence at a page's foot saying when its facts were checked, and
-    by whom (#853). `reviews` is [(day, reviewed_by)] for the accepted claims
-    the page draws on. A reader takes "checked" to mean a person looked, so
-    when an agent made the decision the line says so:
+    """The sentence at a page's foot saying when its facts were checked, or
+    None when there is nothing true to say. `reviews` is [(day, reviewed_by)]
+    for the accepted claims the page draws on. A reader takes "checked" to
+    mean a person looked, so an agent's review never lends its day to the
+    line, and the site says nothing about those reviews (the record keeps who
+    made each one):
 
-    - every claim reviewed by an agent: "Facts reviewed by AI on <day>; not
-      yet checked by a person."
-    - some by an agent, some not: "Last checked by the family on <day>. Some
-      facts have only had an AI review." (the day a person last decided)
-    - none by an agent, `reviewed_by:` absent included: `lead` and the day,
-      as before.
+    - none by an agent, `reviewed_by:` absent included: `lead` and the day.
+    - some by an agent, some not: "Last checked by the family on <day>.", the
+      day a person last decided.
+    - every one by an agent, or no dated review: None.
 
-    None when there is no dated review. Reads only the records, so two
-    builds of one archive print the same line."""
-    agent = [d for d, by in reviews if _long_date(d) and reviewer_is_agent(by)]
-    other = [d for d, by in reviews if _long_date(d) and not reviewer_is_agent(by)]
-    words = _long_date
-    if not agent and not other:
+    Reads only the records, so two builds of one archive print the same
+    line."""
+    dated = [(d, reviewer_is_agent(by)) for d, by in reviews if _long_date(d)]
+    people = [d for d, agent in dated if not agent]
+    if not people:
         return None
-    if not agent:
-        return f'{lead} {words(max(other))}.'
-    if not other:
-        return f'Facts reviewed by AI on {words(max(agent))}; not yet checked by a person.'
-    return (f'Last checked by the family on {words(max(other))}. '
-            'Some facts have only had an AI review.')
+    if len(people) < len(dated):
+        lead = 'Last checked by the family on'
+    return f'{lead} {_long_date(max(people))}.'
 
 
 # The word after a Key fact's record numbers, by `fact_certainty` level
@@ -4659,7 +4654,14 @@ def _opening_lines(text: str, limit: int) -> str:
 # copied the PDF's text). A short paragraph that says so, before any of the
 # article's own words, is the notice; the same words later in the article are
 # the article's.
-_TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
+# "Transcribed from" and "Typed out from" open a notice only when the sentence
+# names a program or a file: "Transcribed from the church book by Ruth Cole"
+# is a person's own line, and stays.
+_TR_BY_TOOL = (r'(?=(?:[^\n.;]|\.(?=\w)){0,200}?(?:\b(?:AI|OCR|whisper|computer|language\s+model)\b|'
+               r'\.(?:jpe?g|jfif|png|tiff?|webp|gif|jp2|pdf|json|mp3|m4a|wav|mp4)\b))')
+_TR_NOTICE_RE = re.compile(
+    r'\s*(?:read and typed out from|machine-extracted from|'
+    r'(?:typed out|transcribed|translated) (?:from|by)\b' + _TR_BY_TOOL + r')', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
 _TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\[\]]*\]\s*$')
 _TR_BRACKET_RE = re.compile(r'\[([^\[\]\n]*)\]')
@@ -4703,43 +4705,188 @@ def _article_word_count(text: str) -> int:
         return ' ' if _TR_BARE_MARK_RE.fullmatch(m.group(1)) else ' x '
     return _word_count(_TR_BRACKET_RE.sub(one, text or ''))
 
-# The same notice as an AI pass words it in its own file, which can open with
-# "AI transcription (model, date); not yet checked ..." and then label the
-# words: "Full text of the clipping:".
-_TR_AI_NOTICE_RE = re.compile(r'\s*(?:ai[- ]transcri|ai[- ]generated transcri)', re.I)
+# A label an AI pass puts before the words: "Full text of the clipping:".
 _TR_FULL_TEXT_LABEL_RE = re.compile(r'\bfull text of (?:the |this )?[a-z ]{3,30}:[ \t]*', re.I)
-# The title line a companion file opens with: "# Transcript - Title [s-id]".
+# The title line a companion file opens with: "# Transcript - Title", with or
+# without the record's id. "# Will of Thomas Hartley: transcript" is one only
+# when a notice follows, since a record's own heading could end that way.
 _TR_TITLE_LINE_RE = re.compile(
-    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)\b|.*\[[a-z]-[0-9a-z]{10}\])',
-    re.I)
+    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)(?:[ \t]*[-:\u2013\u2014][ \t].*)?'
+    r'|whisper transcript:.*|.*\[[a-z]-[0-9a-z]{10}\])', re.I)
+_TR_TITLE_ENDS_RE = re.compile(r'#[ \t]+.*[:,(\u2013\u2014-][ \t]*(?:transcript|transcription|translation)\)?', re.I)
 # A role label the file puts under its notice: "[Clipping]". A reading mark
 # (`[illegible]`, `[torn]`, `[word?]`) is the words' own, never a label.
 _TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription', 'text',
                              'newspaper clipping', 'letter', 'document', 'record'})
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
-# The sentences of a notice: they say an AI pass or a program read the picture.
-_TR_NOTICE_SENTENCE_RE = re.compile(
-    r'\s*(?:read\s+and\s+typed\s+out\s+from|typed\s+out\s+from|transcribed\s+(?:from|by)|machine-extracted|'
-    r'ai[- ]transcri|ai[- ]generated|the\s+image\s+is\s+the\s+evidence|this\s+text\s+is\s+an\s+index\s+into\s+it|'
-    r'uncertain\s+readings\s+are\s+marked|not\s+yet\s+checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a\s+derived\s+working\s+copy|'
-    r'unreviewed)', re.I)
-_TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
-# A sentence ends at its punctuation, or at a hard line break. A line that
-# stops mid-sentence is a soft wrap (the skill's template wraps "this text is
-# an / index into it"): the next line starts lowercase or with a backtick (the
-# template's list of marks). A next line starting with a capital, a digit, a
-# bracket or a quote is a hard break, whatever the line before ends in, so a
-# poem or a ledger under a notice line with no full stop is never swallowed.
-_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+|[ \t]*\n(?![a-z`])')
+
+# What a sentence says when it is about how the text was made, or that nobody
+# has checked it. People and AI passes word these headers in many ways, so
+# each sentence is judged by what it says and not by how the header opens.
+# Every sign is one an old record cannot hold: a will may be "laid out" or a
+# copy "not checked against the original", and a relative must still read it.
+_TR_SIGN_RE = re.compile(
+    # An AI, a reading program or a speech program did it.
+    r'(?-i:\b(?:by|with|using|from)\s+(?:an?\s+|the\s+)?AI\b)'
+    r'|(?-i:\bAI)(?:-|[ ]+|\n(?=[a-z]))(?:pass|reading|transcri|translat|generated|assisted|model)'
+    r'|\bai-generated\b'
+    r'|\bmachine[-\s]+(?:transcri|translat|extracted|generated|read\b)'
+    r'|\bfaster-whisper\b'
+    r'|(?-i:\b(?:by|from|with|using|of|the|raw)\s+OCR\b|\bOCR\s+(?:text|reading|output))'
+    # Nobody has checked it.
+    r'|\bnot\s+(?:yet\s+)?(?:been\s+)?(?:checked|reviewed|verified|proofread)\s+'
+    r'(?:by\s+(?:a|any)\s+(?:person|human)\b'
+    r'|against\s+the\s+(?:original\s+)?(?:image|audio|recording|scan|picture|photo|page\s+image|video)\b)'
+    r'|\A\W*not\s+(?:yet\s+)?checked(?:\s+(?:by|against)\b|\W*\Z)'
+    r'|\A\W*unreviewed\b'
+    # The picture is the evidence and this text only points into it.
+    r'|\bthe\s+image\s+is\s+the\s+evidence\b'
+    r'|\bthis\s+text\s+is\s+an\s+index\s+into\b'
+    r'|\buncertain\s+readings\s+are\s+marked\b'
+    r'|\A\W*read\s+and\s+typed\s+out\s+from\b'
+    r'|\A\W*(?:typed\s+out|transcribed|translated)\s+(?:from|by)\b' + _TR_BY_TOOL +
+    # It was laid out from a website's data, with no picture held.
+    r"|\bindex-only\s+source\b"
+    r"|\bno\s+image\s+of\s+the\s+original\s+was\s+captured\b"
+    r"|\bthe\s+(?:web)?sites?['\u2019]s?\s+own\s+(?:data\s+for|index\s+of|index\s+entries\s+for)\s+(?:this|the)\s+record\b"
+    r"|\A\W*laid\s+out\s+from\s+the\s+(?:\d+\s+)?site-data\s+files?\s+held\s+for\s+this\s+source\b"
+    r"|\b(?:laid\s+out|copied|typed|taken|transcribed|made|built)\b[^\n]{0,80}?\bfrom\s+"
+    r"[^\s]{0,80}(?:site-data|record-data)[^\s]{0,80}\.json\b", re.I)
+# Sentences that belong to a notice but could be a record's own words, so they
+# go only beside one that has a sign above.
+_TR_BESIDE_SIGN_RE = re.compile(
+    r'\A\W*(?:no\s+image\s+of\s+the\s+original\s+is\s+held\b|the\s+original\s+record\s+is\s+the\s+evidence\b|a\s+derived\s+working\s+copy\b'
+    r'|seen[- ]it\s+add-on\s+badges\b|(?:it\s+is\s+)?not\s+a\s+substitute\s+for\s+(?:it|the)\b'
+    r'|no\s+(?:one|person)\s+has\s+(?:yet\s+)?checked\s+(?:it|them|this)\b)', re.I)
+# A whole bracketed note that explains a website's index entry.
+_TR_INDEX_NOTE_RE = re.compile(r"index-only\s+source|the\s+(?:web)?site['\u2019]s\s+own\s+index\s+of\s+the\s+record", re.I)
+_TR_NOTE_LABEL_RE = re.compile(r"\s*(?:[A-Za-z'\u2019 ]{0,30}\bnote[^:\]\n]{0,20}:\s*)?", re.I)
+
+# A sentence ends at its punctuation (with any closing bracket or bold mark),
+# or at a hard line break. A line that stops mid-sentence is a soft wrap when
+# the next one starts lowercase or with a backtick (the skill's template wraps
+# its list of marks), or when it stops on a word no line of a notice ends on
+# ("by the / AI"), or between a day and its month. Any other next line is a
+# hard break, so a poem or a ledger under a notice with no full stop stays.
+_TR_SENTENCE_SPLIT_RE = re.compile(
+    r'(?:(?<=[.;!?])|(?<=[.;!?][\])"\u201d*_])|(?<=[.;!?]\*\*))\s+|[ \t]*\n(?![a-z`])')
+_TR_MONTH = r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*'
+_TR_SOFT_WRAP_RE = re.compile(
+    r'\b(?:the|an?|of|by|from|in|on|to|and|or|with|for|not|yet|is|as|at|this|its)[ \t]*\n'
+    r'|\b\d{1,2}[ \t]*\n[ \t]*' + _TR_MONTH + r'\b|\b' + _TR_MONTH + r'[ \t]*\n[ \t]*\d', re.I)
+# Full stops that end no sentence: inside round brackets, and after "St." or
+# an initial. Without this half a sentence of provenance would be left behind.
+_TR_NO_STOP_RE = re.compile(r'\([^()]{0,600}\)|\b(?:St|Mr|Mrs|Dr|Rev|No|vol|pp?|[A-Z])\.(?=\s)')
+# A notice begins in the first lines of its paragraph. Some transcripts have no
+# blank line at all, and what is said far into one is the record's.
+_TR_NOTICE_REACH = 1500
 
 
-def _reader_header(text: str) -> tuple[str, bool]:
-    """`(words, says_unchecked)`: `_reader_words`, and whether the notice it
-    took off says no one has checked the reading, for a file whose only
-    disclosure is that sentence (no `<!-- AI-DRAFT -->` marker)."""
+# Two headers the tools write, matched in their whole wording, so a record
+# that begins "Recording: ..." itself loses nothing.
+_TR_WHOLE_HEADERS = (
+    # `fha source extract`, with its note on pages whose words run together.
+    re.compile(
+        r"\s*Machine-extracted from the embedded text layer of [^\n]*?by `fha source extract`\."
+        r"(?: A derived working copy - the PDF stays the original\.)?"
+        r"(?: Page numbers are this PDF's own, [^\n]*?may number its pages differently\.)?"
+        r"(?:\s*Words run together on page\(s\) [^\n]*?rather than trusting an empty search\.)?"),
+    # The import-recordings skill's `transcribe_audio.py`.
+    re.compile(
+        r"\s*Recording: [^\n]*\nModel: faster-whisper[^\n]*"
+        r"(?:\s*Segments are unlabeled - speaker attribution [^\n]*?original audio file\.)?"),
+)
+
+
+def _notice_sentences(para: str) -> tuple[list[tuple[str, str]], str]:
+    """The sentences at the head of `para`, each with the space after it, and
+    whatever lies past the reach of a notice."""
+    head = para[:_TR_NOTICE_REACH * 2]
+    flat = _TR_NO_STOP_RE.sub(lambda m: re.sub(r'\S', 'x', m.group()).replace('\n', ' '), head)
+    soft = [m.span() for m in _TR_SOFT_WRAP_RE.finditer(head)]
+    found, pos = [], 0
+    for m in _TR_SENTENCE_SPLIT_RE.finditer(flat):
+        if flat[m.start() - 1:m.start()] not in tuple('.;!?') and any(
+                a < m.end() and m.start() < b for a, b in soft):
+            continue
+        found.append((para[pos:m.start()], para[m.start():m.end()]))
+        pos = m.end()
+        if pos > _TR_NOTICE_REACH:
+            return found, para[pos:]
+    if len(head) < len(para):
+        return found, para[pos:]
+    return found + [(para[pos:], '')], ''
+
+
+def _without_notice(para: str, beside: bool) -> str | None:
+    """`para` without its sentences about how the text was made, or None when
+    it holds none. `beside` says an earlier paragraph held one."""
+    if para.startswith('['):
+        depth = 0
+        for at, ch in enumerate(para):
+            depth += (ch == '[') - (ch == ']')
+            if not depth:
+                break
+        note, after = para[:at + 1], para[at + 1:]
+        if not depth:
+            label = _TR_NOTE_LABEL_RE.match(note, 1).end()
+            if label > 1 and _TR_INDEX_NOTE_RE.search(note):
+                inner = ''
+            else:
+                inner = _without_notice(note[label:-1], beside)
+            rest = _without_notice(after.lstrip(), beside or inner is not None) if after.strip() else None
+            if inner is None and rest is None:
+                return None
+            note = note if inner is None else note[:label] + inner + ']' if inner else ''
+            after = after if rest is None else after[:len(after) - len(after.lstrip())] + rest
+            return (note + after).strip()
+    sentences, far = _notice_sentences(para)
+    if not beside and not any(_TR_SIGN_RE.search(said) for said, _gap in sentences):
+        return None
+    kept, cut, gone = '', False, False
+    for n, (said, gap) in enumerate(sentences):
+        if not (_TR_SIGN_RE.search(said) or _TR_BESIDE_SIGN_RE.match(said)):
+            label = _TR_FULL_TEXT_LABEL_RE.match(said.lstrip()) if gone else None
+            kept += (said.lstrip()[label.end():] if label else said) + gap
+            gone = gone and not said.strip()
+            continue
+        cut = gone = True
+        # The record's own words may follow the notice after a colon, on its
+        # line: "Full text of the clipping: DIED. ..."
+        label = _TR_FULL_TEXT_LABEL_RE.search(said)
+        colon = label.end() if label else next(
+            (m.end() for m in re.finditer(r':\s+(?=["\u201c\dA-Z])', said)
+             if _TR_SIGN_RE.search(said[:m.start()]) and not _TR_SIGN_RE.search(said[m.end():])), None)
+        if colon is not None:
+            kept += said[colon:] + gap
+            gone = not said[colon:].strip()
+            continue
+        if kept.rstrip().endswith(';'):
+            space = kept[len(kept.rstrip()):]
+            kept = kept.rstrip()[:-1] + '.' + space
+        if '\n' in gap and kept:
+            kept = kept.rstrip() + '\n'
+    if not cut:
+        return None
+    left = kept + far
+    return left.strip() if re.search(r'\w', left) else ''
+
+
+def _reader_words(text: str) -> str:
+    """A companion transcript's words without its header, for a page's reader
+    and for the home card. A relative opening a record reads the record; how
+    the text was made, and whether anyone has checked it, stays in the file
+    for the owner and the tools.
+
+    What goes: the file's title line, then in each paragraph from the top
+    every sentence that says how the text was made (`_TR_SIGN_RE`), quote
+    blocks and bracketed notes included, up to the first paragraph that has
+    none, and a known role label like `[Clipping]`. What the file says of
+    where the record came from stays, and so do a document's own heading
+    ("# Letter from Ruth"), its own `[Seal]` line, a lone mark in its words
+    ("[illegible]") and every word past the header."""
     lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
     i, n = 0, len(lines)
-    unchecked = False
 
     def skip_blank():
         nonlocal i
@@ -4747,128 +4894,112 @@ def _reader_header(text: str) -> tuple[str, bool]:
             i += 1
 
     skip_blank()
-    start = i
+    top = i                      # what is kept so far ends before this line
+    out: list[str] = []          # kept from the header: a heading, provenance
+    dropped = False
     if i < n and _TR_TITLE_LINE_RE.fullmatch(lines[i].strip()):
         i += 1
+        dropped = True
         skip_blank()
-    if i < n and (_TR_NOTICE_RE.match(lines[i]) or _TR_AI_NOTICE_RE.match(lines[i])):
+        top = i
+    elif i < n and re.match(r'#[ \t]', lines[i]):
+        # The record's own heading, or a title only the notice can tell.
+        i += 1
+        skip_blank()
+    heading = lines[top:i]
+    beside = False
+    rest = '\n'.join(lines[i:])
+    whole = next(filter(None, (rx.match(rest) for rx in _TR_WHOLE_HEADERS)), None)
+    if whole:
+        lines[i:] = rest[whole.end():].lstrip(' \t').split('\n')
+        n = len(lines)
+        skip_blank()
+        beside = True
+    while i < n:
         j = i
-        while j < n and lines[j].strip():
+        quoted = lines[i].startswith('>')
+        while j < n and lines[j].strip() and (not quoted or lines[j].strip('> \t')):
             j += 1
-        para = '\n'.join(lines[i:j])
-        # Only the notice's own sentences go; the record's words that follow
-        # in the same paragraph stay. A sentence that holds the label
-        # "Full text of the clipping:" ends the notice at the label.
-        pos, dropped = 0, []
-        while pos < len(para):
-            m = _TR_SENTENCE_SPLIT_RE.search(para, pos)
-            end = m.start() if m else len(para)
-            nxt = m.end() if m else len(para)
-            sentence = para[pos:end]
-            if not sentence.strip():
-                pos = nxt
-                continue
-            label = _TR_FULL_TEXT_LABEL_RE.search(sentence)
-            if label and _TR_NOTICE_SENTENCE_RE.match(sentence):
-                dropped.append(sentence[:label.end()])
-                pos += label.end()
-                break
-            if not _TR_NOTICE_SENTENCE_RE.match(sentence):
-                break
-            dropped.append(sentence)
-            pos = nxt
-        if dropped:
-            unchecked = bool(_TR_UNCHECKED_SAY_RE.search(' '.join(dropped)))
-            rest = para[pos:]
-            if not dropped[-1].rstrip().endswith(':'):
-                label = _TR_FULL_TEXT_LABEL_RE.match(rest.lstrip())
-                if label:
-                    rest = rest.lstrip()[label.end():]
-            if rest.strip():
-                lines[i:j] = rest.split('\n')
-            else:
-                i = j
-                skip_blank()
-    if i < n and lines[i].strip() and i > start:
+        block = lines[i:j]
+        if quoted:
+            block = [re.sub(r'^>[ \t]?', '', ln) for ln in block]
+        if not block or re.match(r'#+[ \t]', block[0]):
+            break
+        left = _without_notice('\n'.join(block), beside)
+        if left is None:
+            break
+        if not beside:
+            beside = True
+        if left:
+            out += [('> ' + ln if quoted else ln) for ln in left.split('\n')]
+        i = j
+        while i < n and not lines[i].strip('> \t' if quoted else None):
+            if left:
+                out.append(lines[i])
+            i += 1
+    if beside and not out:
+        # A rule drawn under the notice parts nothing once the notice is gone.
+        while i < n and re.fullmatch(r'\s*(?:-{3,}|\*{3,}|_{3,})?\s*', lines[i]):
+            i += 1
+    if not beside:
+        i = top
+    elif heading and not _TR_TITLE_ENDS_RE.fullmatch(heading[0].strip()):
+        out = heading + out
+    if (beside or dropped) and i < n:
         label = _TR_ROLE_LABEL_RE.fullmatch(lines[i].strip())
         if (label and label.group(1).strip().lower() in _TR_ROLE_LABELS
                 and (i + 1 >= n or not lines[i + 1].strip())):
             i += 1
             skip_blank()
-    return '\n'.join(lines[i:]), unchecked
+    return '\n'.join(out + lines[i:]) if beside or dropped else '\n'.join(lines[top:])
 
 
-def _reader_words(text: str) -> str:
-    """A companion transcript's words without its header, for a page's reader
-    and for the home card: the title line that repeats the record's title with
-    its id, the sentences saying an AI pass read the picture (and the legend of
-    marks inside them) and a known role label like `[Clipping]`. The page says
-    in its own words that a computer read it (`unchecked`); what is left is what
-    the clipping, letter or register says. Only the file's own header goes, and
-    only before its first words, and never a word of the record that shares a
-    paragraph with the notice. A document's own heading ("# Letter from Ruth"),
-    its own `[Seal]` line and a lone mark in its words ("[illegible]") stay."""
-    return _reader_header(text)[0]
+# Fields a website keeps for itself, which a captured index entry carries among
+# the record's own ("Vis Status: VISIBLE" says FamilySearch shows the entry).
+# Only a field that can say nothing about the record belongs here; when in
+# doubt it is left on the page.
+_SITE_OWN_FIELDS = ('Vis Status', 'System Of Origin', 'Unique Id', 'Forward To Unique Id',
+                    'Ude Batch Number')
+_SITE_OWN_NAMES = '|'.join(name.replace(' ', r'[ _]?') for name in _SITE_OWN_FIELDS)
+# Every field FamilySearch names "Fs ..." is its own ("Fs Model Ver", "Fs Person Ark Fw").
+_SITE_OWN_NAMES += r'|(?-i:Fs|FS)[ _][A-Za-z _]{2,30}?'
+_SITE_OWN_FIELD_RE = re.compile(
+    r'\s*(?:[-*+][ \t]+)?[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*:.*\S.*'
+    r'|\s*\|[ \t]*[*_]*(?:' + _SITE_OWN_NAMES + r')[*_]*[ \t]*\|[^|]*\|?\s*', re.I)
+_INDEX_ENTRY_LINE_RE = re.compile(
+    r'[\s#>*_\[(]*(?:index entry \d+ of \d+\b|[\w .&]{1,40} index entry [-\u2013\u2014] )', re.I)
+# The captured data file's name, with the punctuation that led to it.
+_DATA_FILE_NAME_RE = re.compile(
+    r"[ \t]*(?:[-,:;][ \t]*)?(?:from[ \t]+)?`?[^\s()\[\]`,;:|\"']+\.(?:json|html?)\b`?"
+    r"(?:[ \t]+and[ \t]+its[ \t]+page[ \t]+snapshot)?", re.I)
 
 
-# Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
-# same extras), so "no picture held" is never said of a .webp or .jfif scan.
-_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jp2', '.pdf'}
+# "[note: from record-data.json]", a line of its own.
+_DATA_NOTE_RE = re.compile(r'\s*\[note:[ \t]+from[ \t]+\S+\.(?:json|html?)\]\s*', re.I)
+# "## Photographs (AI reading by ..., 2026-12-26; not checked by a person)": the
+# heading stays, without the brackets that say how its words were made.
+_HEADING_HOW_RE = re.compile(r'(#{1,6}[ \t].*?\S)[ \t]*\(([^()]*)\)[ \t]*')
 
 
-def _reading_basis(files) -> str:
-    """What the record holds that an AI reading was made from, from its
-    `source_files` rows: 'image' (a picture or scan of the record), 'recording'
-    (audio or video and no picture), 'index' (only a saved website page or its
-    data, no picture and no recording), 'mixed' (a recording with a picture, or
-    with a page copy: the files do not say which one the words came from), or
-    '' when the files say none of these. The disclosure line is chosen from this,
-    never guessed (#871). A saved page is told by its suffix (`.html`, as
-    `_lib.file_entry_is_page_copy` does), whatever role a capture gave it; a
-    page's screenshot or data file is never "the record's picture"."""
-    picture = recording = page = False
-    for f in files:
-        role = (f['role'] or '').strip().lower()
-        path = f['path'] or ''
-        suffix = Path(path).suffix.lower()
-        if file_entry_is_page_copy(role, path) or role in ('site-data', 'webpage') or suffix == '.json':
-            page = True
-        elif suffix in _PICTURE_SUFFIXES:
-            picture = picture or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
-        elif suffix in _RECORDING_SUFFIXES:
-            recording = True
-    if recording:
-        return 'mixed' if (picture or page) else 'recording'
-    if picture:
-        return 'image'
-    return 'index' if page else ''
-
-
-def _unchecked_note(basis: str, which: str = 'transcript') -> str:
-    """The line above the words of an AI reading no one has checked, on a
-    source page: it says what the reading was made from. A translation's line
-    is the same whatever the record holds. A basis the record does not state
-    keeps the line the page always had."""
-    if which != 'transcript':
-        return 'A computer wrote this translation. No one has checked it yet.'
-    if basis == 'index':
-        return ("A computer laid this out from the website's index entry. The original record "
-                'has not been seen, and no one has checked this yet.')
-    if basis == 'recording':
-        return 'A computer wrote this from the recording. No one has checked it against the recording yet.'
-    if basis == 'mixed':
-        return 'A computer wrote this. No one has checked it yet.'
-    return 'A computer read this from the image. No one has checked it against the original yet.'
-
-
-def _unchecked_home_line(basis: str) -> str:
-    """The same disclosure, short, under the home page's featured article
-    (a mixed record gets the plain line, which claims no source)."""
-    if basis == 'index':
-        return "AI copy of a website's index entry, not yet checked."
-    if basis == 'recording':
-        return 'AI transcription of the recording, not yet checked.'
-    return 'AI transcription, not yet checked.'
+def _without_site_details(text: str) -> str:
+    """The words of a record laid out from a website's index entry, without
+    the website's working details: a field the site keeps for itself
+    (`_SITE_OWN_FIELDS`) and the name of the captured file in an "Index entry
+    1 of 2" or "FamilySearch index entry - ..." line. A relative reads who died and when, not how the entry was
+    stored. The file keeps both."""
+    out = []
+    for line in text.split('\n'):
+        if _SITE_OWN_FIELD_RE.fullmatch(line) or _DATA_NOTE_RE.fullmatch(line):
+            continue
+        heading = _HEADING_HOW_RE.fullmatch(line)
+        if heading and _TR_SIGN_RE.search(heading.group(2)):
+            line = heading.group(1)
+        if _INDEX_ENTRY_LINE_RE.match(line) and _DATA_FILE_NAME_RE.search(line):
+            line = _DATA_FILE_NAME_RE.sub('', line)
+            line = re.sub(r'([(\[])[ \t]*[,;:][ \t]*', r'\1', line)
+            line = re.sub(r'[ \t]*\([ \t]*\)', '', line)
+        out.append(line)
+    return '\n'.join(out)
 
 
 # The marks a transcript uses and what each means, for the small print under
@@ -5334,6 +5465,7 @@ class _DerivativeCache:
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self.dir = archive_root / _DERIVATIVE_CACHE_DIR
+        self.read_only = False                 # a dry run saves nothing
         self.journals = archive_root / site_journal.JOURNAL_DIR
         self.damaged: set[str] = set()         # keys whose entry could not be read back
         self.write_error: str | None = None    # first failure to save; saving stops
@@ -5585,7 +5717,7 @@ class _DerivativeCache:
 
     def save_failure(self, key: str, fields: dict) -> None:
         """Note that this picture could not be made (see above)."""
-        if self.write_error is not None:
+        if self.write_error is not None or self.read_only:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -5612,7 +5744,7 @@ class _DerivativeCache:
         through a temporary name and an atomic replace, the picture before its
         note, so a crash or a second build running at once never leaves a note
         pointing at half a picture."""
-        if self.write_error is not None:
+        if self.write_error is not None or self.read_only:
             return
         note = {'fields': fields, 'bytes': len(data),
                 'sha256': hashlib.sha256(data).hexdigest()}
@@ -5628,6 +5760,8 @@ class _DerivativeCache:
             (self.dir / f'{key}.failed').unlink()   # it was made after all
 
     def _write_atomic(self, path: Path, data: bytes) -> None:
+        if self.read_only:
+            return
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix='.tmp-')
         try:
             with os.fdopen(fd, 'wb') as fh:
@@ -15244,7 +15378,7 @@ class _SiteBuilder:
             'related': self._note_related_sources(sid, row, shown_rows),
             'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
-            'words_heading': f'The {work_noun}' if creative else 'What it reads',
+            'words_heading': f'The {work_noun}' if creative else 'Transcript',
             'text_dir': _text_direction(language),
             # A proof argument's written parts (SPEC §14: its body is the
             # argument), each under its own heading.
@@ -16451,7 +16585,7 @@ class _SiteBuilder:
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
 
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
-        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path', 'notes'}`
+        """(transcription, translation) of a source, as `{'text', 'path', 'notes'}`
         or None: the first file the record lists with `role: transcript`
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
@@ -16461,7 +16595,8 @@ class _SiteBuilder:
         left out of the words, and on a shared build so are `<!-- private -->`
         fences. A transcript an AI wrote and no one has checked (a well-formed
         `<!-- AI-DRAFT … -->`, one line or an opening and a closing line)
-        shows, with `unchecked` set so the page says so right above the words.
+        shows like any other: the page says nothing about how the words were
+        made, and the file keeps its marker for the owner and the tools.
         A damaged marker withholds the whole file with a warning. A
         `## Transcriber's notes` heading (`_lib.split_transcript_notes`) ends
         the words on every build: the family site leaves the notes out, and
@@ -16525,15 +16660,10 @@ class _SiteBuilder:
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
             # The companion file's own header (its title with the record's id,
-            # the line saying an AI pass read it, a role label) is not the
-            # record's words on any site (`_reader_words`).
-            kept, says_unchecked = _reader_header(re.sub(r'<!--.*?-->', '', kept, flags=re.S))
-            kept = kept.strip()
-            # A file whose only disclosure is its own sentence ("not yet
-            # checked") is an unchecked reading too, unless a person has
-            # accepted it (`<!-- AI-ACCEPTED -->`).
-            unchecked = marks.unchecked or (says_unchecked
-                                            and transcript_review_state(text) == 'unmarked')
+            # the lines saying how the text was made, a role label) and a
+            # website's working details are not the record's words.
+            kept = _reader_words(re.sub(r'<!--.*?-->', '', kept, flags=re.S))
+            kept = _without_site_details(kept).strip()
             # Working notes under `## Transcriber's notes` are never in
             # `kept`; the preview shows them apart, labelled, and the family
             # site leaves them out (in `fha site --both` the page differs).
@@ -16554,13 +16684,8 @@ class _SiteBuilder:
                     "words, so the record's page shows none of them (a title at most). Move "
                     'the notes to the end of the file, then rebuild.')
             if kept:
-                # The line above an unchecked reading says what the record
-                # holds that it was read from (#871).
-                basis = _reading_basis(files)
-                out[slot] = {'text': kept, 'unchecked': unchecked, 'path': rel,
-                             'notes': notes, 'legend': _reader_legend(kept),
-                             'unchecked_note': _unchecked_note(basis, 'transcript' if slot == 'transcript' else 'translation'),
-                             'home_line': _unchecked_home_line(basis)}
+                out[slot] = {'text': kept, 'path': rel, 'notes': notes,
+                             'legend': _reader_legend(kept)}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -17461,7 +17586,7 @@ class _SiteBuilder:
             'given': _invite_name(row['name'] or ''),
             'thin': thin,
             # The foot's whole sentence ("Facts last checked 12 June 2026.",
-            # or the AI wording of `_checked_line`).
+            # or None; see `_checked_line`).
             'last_updated': self._person_last_reviewed(pid),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
@@ -18217,9 +18342,9 @@ class _SiteBuilder:
 
     def _person_last_reviewed(self, pid: str) -> str | None:
         """The page's "facts last checked" line (`_checked_line`): the
-        latest day an accepted claim about this person was reviewed, and
-        whether a person or an agent decided (#853). Read from the records,
-        so two builds of one archive print the same line."""
+        latest day a person reviewed an accepted claim about this person.
+        Read from the records, so two builds of one archive print the same
+        line."""
         rows = self.conn.execute(
             'SELECT c.id, c.source_id, c.reviewed, c.reviewed_by FROM claim_persons cp '
             'JOIN claims c ON cp.claim_id = c.id '
@@ -19384,9 +19509,6 @@ class _SiteBuilder:
             word = _FACT_WORDS.get(found['level'])
             # A note lists the records only when they differ; a settled one names the one it rests on.
             html_out = self._cite_line(cites, f'#note-{fkey}' if found['level'] == CERTAINTY_DISAGREE else '#records')
-            if self._fact_ai_only(found):
-                html_out += (' <span class="fact-ai" title="An AI accepted this fact; '
-                             'a person has not checked it yet.">AI review only</span>')
             if word:
                 note = self._fact_note(fkey, row['label'], picked, found, page_dir)
                 notes.append(note)
@@ -19399,20 +19521,6 @@ class _SiteBuilder:
             row.pop('folded_ids', None)
             row.pop('fact_key', None)
         return notes
-
-    def _fact_ai_only(self, found: dict) -> bool:
-        """Whether every record a Key fact cites was accepted by an agent and
-        by nobody else (`reviewed_by:`, `_lib.reviewer_is_agent`, #853): the
-        fact then carries a small "AI review only" mark, so a reader does
-        not take it as checked by a person. A record with no `reviewed_by:`
-        (an older one) counts as a person's."""
-        ids = [rec['id'] for rec in self._fact_cited(found) if rec.get('id')]
-        if not ids:
-            return False
-        marks = ','.join('?' * len(ids))
-        by = [r[0] for r in self.conn.execute(
-            f'SELECT reviewed_by FROM claims WHERE id IN ({marks})', ids)]
-        return bool(by) and all(reviewer_is_agent(b) for b in by)
 
     @staticmethod
     def _cite_line(cites: list[tuple], more_href: str) -> str:
@@ -24869,9 +24977,9 @@ class _SiteBuilder:
         return rows, private
 
     def _family_updated(self, husband: str, wife: str) -> str | None:
-        """The page's "last updated" line: the newest review date of an
-        accepted claim naming the husband or the wife that the build may
-        show, and who made those reviews (`_checked_line`, #853). A date
+        """The page's "last updated" line: the newest day a person reviewed
+        an accepted claim naming the husband or the wife that the build may
+        show (`_checked_line`). A date
         from the records, never the build's own date, so two builds of one
         archive write the same page."""
         reviews = []
@@ -34543,8 +34651,7 @@ class _SiteBuilder:
         """The clippings "This week in the family" may show, as one short
         record each for `data/calendar-data.js` (`news`):
         `[month-day "12-20", year, title, paper, "20 December 1883",
-        excerpt, page address, note]`, `note` the short "not yet checked"
-        line for an unchecked AI reading and '' otherwise.
+        excerpt, page address]`.
 
         A relative opening the home page on 20 December sees the clippings
         printed on 20 December in any year, in the clipping's own words. A
@@ -34555,8 +34662,7 @@ class _SiteBuilder:
         day to fall on. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
         words of the article itself (`_article_words`, the transcriber's
         heading, notice and page labels left out, and the headline the paper
-        printed when the title repeats it); an unchecked AI reading is quoted
-        too, with its note; a clipping with no transcription has an empty
+        printed when the title repeats it); a clipping with no transcription has an empty
         excerpt and is still a card. The paper is `_paper_or_holder`. Ordered by day of
         the year, then year, then id, so two builds write the same file."""
         out = []
@@ -34574,7 +34680,6 @@ class _SiteBuilder:
                 continue
             transcript, _translation = self._source_texts(sid)
             excerpt = ''
-            note = ''
             if transcript:
                 # The headline the paper printed is the filing title, which
                 # a reader title may have replaced.
@@ -34583,14 +34688,11 @@ class _SiteBuilder:
                 excerpt = site_punct.Typed(_opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
                     _WEEK_NEWS_OPENING_WORDS))
-                # An AI reading no one has checked is quoted with the short
-                # note the source page's home line uses (owner ruling).
-                note = transcript['home_line'] if transcript['unchecked'] else ''
             out.append(([f'{month:02d}-{day:02d}', year,
                          self._plain_line(row['title']) or fmt_id_display(sid),
                          self._paper_or_holder(sid),
                          _humanize_edtf(row['date_edtf']), excerpt,
-                         _rel_href(self.sources_dir / _page_filename(sid), page_dir), note], sid))
+                         _rel_href(self.sources_dir / _page_filename(sid), page_dir)], sid))
         out.sort(key=lambda t: (t[0][0], t[0][1], t[1]))
         return [rec for rec, _sid in out]
 
@@ -39756,9 +39858,12 @@ def _site_payload(
                       share. `index_first`: `fha index` must run first
       'no-swap'     - `swap`, but no finished build waits in staging, or the
                       records changed since it was made (the message says)
-      'dry-run'     - would build N pages; nothing written. Carries an extra
-                      'reset_preview' key: the existing files/subtrees a real
-                      rebuild would first remove from the output dir
+      'dry-run'     - what the same call would do without `dry_run`; nothing
+                      written. `kind` says which build ('nothing', 'quick',
+                      'full', 'resume', 'swap') and `why` why every page;
+                      see `_dry_run_payload` for the counts and names.
+                      'reset_preview' lists what would first be removed from
+                      a folder that can have no staging folder beside it
       'records-moving' - a quick build of the workbench, and a record was saved
                       while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
@@ -39804,7 +39909,7 @@ def _site_payload(
 
     # A set-aside cut off part way leaves records half changed: the family
     # site, made to be shared, is not built from them (the preview is).
-    if not linked and not workbench and not dry_run:
+    if not linked and not workbench:
         cut_off = unfinished_set_asides(archive_root)
         if cut_off:
             return {'status': 'set-aside-unfinished', 'messages': [
@@ -39820,7 +39925,7 @@ def _site_payload(
 
     # The staging folder a full build writes into (TOOLING §12, "Journal,
     # staging folder and resume"), checked like the output folder itself.
-    staging = None if (workbench or dry_run) else site_journal.staging_dir(out_dir)
+    staging = None if workbench else site_journal.staging_dir(out_dir)
     if staging is not None:
         problem = (_unsafe_output_reason(staging, archive_root, fha_config)
                    or _unowned_output_reason(staging))
@@ -39828,18 +39933,20 @@ def _site_payload(
             return {'status': 'bad-output', 'messages': [problem], 'out_dir': out_dir, 'pages': 0}
     mode = site_changes.build_mode(linked, workbench)
     journal_file = site_journal.journal_path(archive_root, out_dir)
-    if swap:
+    if swap and not dry_run:
         return _swap_payload(archive_root, out_dir, staging, journal_file, mode=mode)
+    changed = changed and not fresh     # starting over builds every page
     if fresh and not dry_run:
         refused = _clear_staging(archive_root, out_dir, staging)
         if refused:
             return refused
-    unfinished = staging is not None and staging.is_dir()
+    # `--fresh` cleared it above; a dry run only knows that it would.
+    unfinished = staging is not None and staging.is_dir() and not fresh
 
     # What the archive's own folders hold, read before the index is opened:
     # a file edited after this point is newer than the build's record of it,
     # so the next `--changed` build sees it (`site_changes`).
-    inputs = None if dry_run else site_changes.scan_inputs(archive_root)
+    inputs = site_changes.scan_inputs(archive_root)
     if both is not None:
         # `fha site --both`: the preview's build takes the family site's pages
         # only if it begins from exactly what that build began from.
@@ -39859,18 +39966,21 @@ def _site_payload(
     # is already what a build would make of it. Anything changed, missing or
     # unreadable, and the quick build carries on below.
     start = None
+    if changed and early_exit and not workbench and not fresh and not unfinished:
+        key, start = site_noop.unchanged(
+            archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
+            index_stale=index_stale,
+            photo_walk=lambda ref: _SiteBuilder._photo_name_walk(
+                types.SimpleNamespace(fha_config=fha_config, archive_root=archive_root), ref))
+        if key is not None:
+            found = _up_to_date_payload(archive_root, out_dir, key, mode=mode, both=both)
+            if dry_run:
+                found.update(status='dry-run', kind='nothing', reset_preview=[])
+            return found
+    elif not workbench and not dry_run:
+        start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
+                                      inputs=inputs)
     if not dry_run:
-        if changed and early_exit and not workbench and not fresh and not unfinished:
-            key, start = site_noop.unchanged(
-                archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
-                index_stale=index_stale,
-                photo_walk=lambda ref: _SiteBuilder._photo_name_walk(
-                    types.SimpleNamespace(fha_config=fha_config, archive_root=archive_root), ref))
-            if key is not None:
-                return _up_to_date_payload(archive_root, out_dir, key, mode=mode, both=both)
-        elif not workbench:
-            start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
-                                          inputs=inputs)
         # A build of this folder starts: until it finishes, nothing vouches
         # for it.
         site_noop.forget(archive_root, out_dir)
@@ -39951,25 +40061,6 @@ def _site_payload(
         both_ready(builder)
         builder.timings.end()
         missing_line = builder._missing_people_message()
-        if dry_run:
-            # What a real rebuild would first clear from the output dir -
-            # the preview half of _reset_output's delete (never a warning,
-            # so it lives beside 'messages', not in it).
-            reset_preview = builder.reset_preview()
-            # Counting the pages works out lists that copy their pictures. A
-            # dry run writes nothing in the site's folder, so those go into a
-            # folder of their own, deleted here.
-            spare = Path(tempfile.mkdtemp(prefix='fha-site-dry-run-'))
-            try:
-                builder._set_out_dir(spare / 'site')
-                pages = builder._page_count()
-            finally:
-                shutil.rmtree(spare, ignore_errors=True)
-            return {
-                'status': 'dry-run', 'out_dir': out_dir,
-                'messages': builder.messages + ([missing_line] if missing_line else []),
-                'pages': pages, 'reset_preview': reset_preview,
-            }
         try:
             site_css.css_names()
         except site_css.CssFolderError as exc:
@@ -39998,66 +40089,56 @@ def _site_payload(
                         found, out_dir, _display_path(out_dir, archive_root),
                         in_place=in_place, index_first=index_first)]}
 
+        def choose() -> _Choice:
+            return _choose_build(builder, changed=changed, unfinished=unfinished, mode=mode,
+                                 tools=tools, config=config_sig, decisions=decisions,
+                                 inputs=inputs, journal_file=journal_file, staging=staging,
+                                 out_dir=out_dir, archive_root=archive_root,
+                                 index_stale=index_stale)
+
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
+        if dry_run:
+            # What the build would leave behind it in place of a staging
+            # folder, for a folder that has none (`_reset_output`).
+            cleared = builder.reset_preview() if staging is None else []
+            # Working out the lists copies their pictures. A dry run writes
+            # nothing in the site's folder, so those go into a folder of
+            # their own, deleted here, and none is saved for the next build.
+            spare = Path(tempfile.mkdtemp(prefix='fha-site-dry-run-'))
+            try:
+                builder._set_out_dir(spare / 'site')
+                if builder.derivative_cache is not None:
+                    builder.derivative_cache.read_only = True
+                decisions = builder.site_decisions('before')
+                return _dry_run_payload(builder, choose(), out_dir=out_dir, mode=mode,
+                                        archive_root=archive_root, cleared=cleared,
+                                        extra=[missing_line] if missing_line else [])
+            finally:
+                shutil.rmtree(spare, ignore_errors=True)
         decisions = builder.site_decisions('before')
-        manifest = None
-        plan = None
-        how = None
         menu_note = None
         css_note = None
         unmarked_css: list[str] = []
-        journal = None
+        choice = choose()
+        plan, journal, manifest = choice.plan, choice.journal, choice.manifest
+        how = choice.how
         if unfinished:
-            journal = site_journal.read_journal(journal_file)
-            found = _resume_plan(builder, journal, inputs, mode=mode, tools=tools,
-                                 config=config_sig, decisions=decisions, staging=staging,
-                                 archive_root=archive_root, index_stale=index_stale)
-            if isinstance(found, str):
-                how = f'Started the build again from the beginning: {found}.'
-                journal = None
-            else:
-                plan = found
-                how = site_journal.where_it_stopped(journal, {
-                    's': len(builder.source_pages), 'p': len(builder.person_pages),
-                    'l': len(builder.place_pages), 'e': len(builder.event_views)})
-                if journal.built is not None and not journal.skipped:
-                    if (not site_journal.units_missing_files(journal, staging)
-                            and not site_journal.shared_files_missing(journal, staging)
-                            and _nothing_changed(builder, journal, inputs, decisions,
-                                                 archive_root)):
-                        # Finished before, but not put in place: only the swap.
-                        stopped = made_private(in_place=False)
-                        if stopped:
-                            return stopped
-                        if announce is not None:
-                            announce(how)
-                        return _finish_swap(archive_root, out_dir, staging, journal, writer,
-                                            mode=mode, how=how)
-                    how = ('The last build finished but was not put in place, and some of '
-                           'its pages are out of date. Building those again, then putting it '
-                           'in place.')
+            if choice.only_swap:
+                # Finished before, but not put in place: only the swap.
+                stopped = made_private(in_place=False)
+                if stopped:
+                    return stopped
             if announce is not None:
                 announce(how)
-        elif changed:
-            manifest = site_changes.load_manifest(archive_root, out_dir)
-            builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
-                archive_root, manifest)
-            found = ('the index is older than the records; run `fha index` first'
-                     if index_stale else
-                     site_changes.plan_changed_build(
-                         builder, manifest, inputs, mode=mode, tools=tools,
-                         decisions=decisions, out_dir=out_dir, archive_root=archive_root,
-                         photos_state=(builder.photos_sig, builder.photos_digest)))
-            if workbench and site_changes.records_moved(archive_root, inputs):
-                # Serve goes on saving while it builds. A save that landed
-                # since this build listed the records could be half in the
-                # plan: serve asks again, before anything is written.
-                return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
-            if isinstance(found, str):
-                how = f'Built every page: {found}.'
-            else:
-                plan = found
+            if choice.only_swap:
+                return _finish_swap(archive_root, out_dir, staging, journal, writer,
+                                    mode=mode, how=how)
+        elif changed and workbench and site_changes.records_moved(archive_root, inputs):
+            # Serve goes on saving while it builds. A save that landed
+            # since this build listed the records could be half in the
+            # plan: serve asks again, before anything is written.
+            return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
         if manifest is None:
             builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(archive_root)
         resume = plan is not None and plan.resume
@@ -40118,9 +40199,7 @@ def _site_payload(
             pages = builder.run(plan)
             after = builder.site_decisions('after')
             if resume:
-                came, went = site_changes.after_changes({'decisions': journal.links}, {
-                    cat: value for cat, value in after.items() if cat in journal.links})
-                if came or went:
+                if _links_moved(journal, after):
                     # A page read back from the stopped build links a shared
                     # page or menu item that came or went since: start over.
                     earlier = builder
@@ -40139,8 +40218,7 @@ def _site_payload(
                     after = builder.site_decisions('after')
                     plan = None
                     resume = False
-                    how = ('Started the build again from the beginning: the menu or the '
-                           'family, photo or story pages changed since the last build stopped.')
+                    how = f'Started the build again from the beginning: {_LINKS_MOVED}.'
             elif plan is not None:
                 if builder.css_changed:
                     # A style sheet came or went: write the new links into
@@ -40378,6 +40456,227 @@ def _clear_staging(archive_root: Path, out_dir: Path, staging: Path | None) -> d
             f'ERROR: could not clear the unfinished build in {where} ({why}). Close any '
             'program using a file there, then run `fha site` again: it starts the build over.']}
     return None
+
+
+class _Choice:
+    """How a build goes about its work (`_choose_build`)."""
+
+    def __init__(self, plan: 'site_changes.Plan | None' = None, *,
+                 journal: 'site_journal.Journal | None' = None, manifest: dict | None = None,
+                 how: str | None = None, why: str | None = None, started_over: bool = False):
+        self.plan = plan            # the pages to build; None builds every page
+        self.journal = journal      # the stopped build carried on
+        self.manifest = manifest    # the last build's record, for a quick build
+        # The plain sentence for the person running it, and the bare reason
+        # every page is built when a shorter build was asked for or was waiting.
+        self.how = how
+        self.why = why
+        self.only_swap = False      # finished before: only put it in place
+        self.started_over = started_over    # a stopped build that cannot be carried on
+
+
+def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mode: str,
+                  tools: str, config, decisions: dict, inputs: dict, journal_file: Path,
+                  staging: Path | None, out_dir: Path, archive_root: Path,
+                  index_stale: bool) -> _Choice:
+    """Decide between carrying on a stopped build, a quick build and a full
+    one. The real build and `--dry-run` both ask here, so what the dry run
+    says is what the build does. It writes nothing."""
+    if unfinished:
+        journal = site_journal.read_journal(journal_file)
+        found = _resume_plan(builder, journal, inputs, mode=mode, tools=tools,
+                             config=config, decisions=decisions, staging=staging,
+                             archive_root=archive_root, index_stale=index_stale)
+        if isinstance(found, str):
+            return _Choice(how=f'Started the build again from the beginning: {found}.', why=found,
+                           started_over=True)
+        choice = _Choice(plan=found, journal=journal, how=site_journal.where_it_stopped(journal, {
+            's': len(builder.source_pages), 'p': len(builder.person_pages),
+            'l': len(builder.place_pages), 'e': len(builder.event_views)}))
+        if journal.built is not None and not journal.skipped:
+            choice.only_swap = (
+                not site_journal.units_missing_files(journal, staging)
+                and not site_journal.shared_files_missing(journal, staging)
+                and _nothing_changed(builder, journal, inputs, decisions, archive_root))
+            if not choice.only_swap:
+                choice.how = ('The last build finished but was not put in place, and some of '
+                              'its pages are out of date. Building those again, then putting it '
+                              'in place.')
+        return choice
+    if not changed:
+        return _Choice()
+    manifest = site_changes.load_manifest(archive_root, out_dir)
+    builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
+        archive_root, manifest)
+    found = ('the index is older than the records; run `fha index` first'
+             if index_stale else
+             site_changes.plan_changed_build(
+                 builder, manifest, inputs, mode=mode, tools=tools,
+                 decisions=decisions, out_dir=out_dir, archive_root=archive_root,
+                 photos_state=(builder.photos_sig, builder.photos_digest)))
+    if isinstance(found, str):
+        return _Choice(manifest=manifest, how=f'Built every page: {found}.', why=found)
+    return _Choice(plan=found, manifest=manifest)
+
+
+_LINKS_MOVED = 'the menu or the family, photo or story pages changed since the last build stopped'
+
+
+def _links_moved(journal: 'site_journal.Journal', after: dict) -> bool:
+    """Has a shared page or menu item that the stopped build's pages link
+    come or gone since? Then the build starts over instead of carrying on."""
+    came, went = site_changes.after_changes({'decisions': journal.links}, {
+        cat: value for cat, value in after.items() if cat in journal.links})
+    return bool(came or went)
+
+
+def _decisions_after(builder: _SiteBuilder, plan: 'site_changes.Plan') -> dict:
+    """The whole-site lists as they will stand after a build of `plan`,
+    worked out for the dry run before any page is written."""
+    builder._hold_photo_section(plan)
+    if builder.show_questions:
+        builder._shared_questions()
+    builder._records_differ()
+    return builder.site_decisions('after')
+
+
+def _quick_build_leaves(builder: _SiteBuilder, choice: _Choice, out_dir: Path,
+                        archive_root: Path) -> list[tuple[str, str]] | None:
+    """What this quick build would leave for the next full one, or None when
+    it would end by building every page, because a family, surname or period
+    page, a gallery or a menu item that other pages link has gone
+    (`_site_payload`, `every_page`). Worked out for the dry run from the
+    same lists, before any page is written."""
+    plan = choice.plan
+    after = _decisions_after(builder, plan)
+    came, went = site_changes.after_changes(
+        choice.manifest, after, site_menu.changed_keys(choice.manifest, after), plan)
+    if went and not (plan.privacy_changed
+                     or site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)):
+        return None
+    return [*plan.deferred, *((rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went),
+            *((rid, 'links') for rid in came)]
+
+
+def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, mode: str,
+                     archive_root: Path, cleared: list[str], extra: list[str]) -> dict:
+    """What `fha site --dry-run` answers: the build `choice` stands for,
+    counted and named, with nothing written. `kind` is one of 'nothing'
+    (answered before this), 'quick', 'full', 'resume' and 'swap'."""
+    plan = choice.plan
+    kind = ('full' if plan is None else 'swap' if choice.only_swap
+            else 'resume' if plan.resume else 'quick')
+    why = choice.why
+    left: list[tuple[str, str]] | None = []
+    if kind == 'quick':
+        left = _quick_build_leaves(builder, choice, out_dir, archive_root)
+        if left is None:
+            kind, why, left = 'full', 'a page many pages link to has gone', []
+    over = choice.started_over
+    if kind == 'resume' and choice.journal.links and _links_moved(
+            choice.journal, _decisions_after(builder, plan)):
+        kind, why, over = 'full', _LINKS_MOVED, True
+    pages = builder._page_count()
+    records = _unit_keys(builder)
+    # Record pages of the last build that this one would not write.
+    manifest = choice.manifest
+    if manifest is None and kind == 'full':
+        manifest = site_changes.load_manifest(archive_root, out_dir)
+    before = {key: rec for key, rec in ((manifest or {}).get('units') or {}).items()
+              if key[:2] in ('s:', 'p:', 'l:', 'e:')}
+    gone = sorted(rel for key, rec in before.items() if key not in records
+                  for rel in rec.get('files') or () if rel.endswith('.html'))
+    rebuild = sorted(plan.rebuild & records) if plan is not None and kind != 'full' else []
+    # A page that lists a rebuilt record with its count of facts is built
+    # again only if the count comes out different, which is not known yet.
+    maybe: set[str] = set()
+    if kind == 'quick':
+        redone = {key[2:] for key in rebuild if key.startswith('s:')}
+        maybe = {key for key, rec in before.items() if key in records and key not in plan.rebuild
+                 and redone.intersection(rec.get('counts') or ())}
+    photos = len(builder._photo_page_groups()) + len(builder._galleries())
+    estimate = site_status.load_estimate(archive_root, mode)
+    return {
+        'status': 'dry-run', 'kind': kind, 'why': why, 'out_dir': out_dir,
+        'messages': builder.messages + extra, 'pages': pages, 'reset_preview': cleared,
+        'record_pages': len(records), 'rebuild': rebuild,
+        'names': [str(builder._status_name(key)) for key in rebuild[:_DRY_RUN_NAMES]],
+        'maybe': len(maybe), 'removed': gone, 'photo_pages': photos,
+        'lists': pages - len(records) - photos,
+        'waiting': len({entry for entry, _why in left}),
+        'full_after': kind == 'quick' and site_changes.full_build_waits(
+            archive_root, out_dir, left, mode=mode),
+        'full_command': site_changes.full_build_command(mode), 'mode': mode,
+        'started_over': over,
+        'where': choice.how if kind in ('resume', 'swap') else None,
+        'first': not (out_dir / 'index.html').is_file(),
+        'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,
+    }
+
+
+_DRY_RUN_NAMES = 10
+
+
+def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
+    """The dry run's answer in plain sentences (`_dry_run_payload`)."""
+    def n(count: int, one: str, many: str | None = None) -> str:
+        return f'{count:,} {one if count == 1 else many or one + "s"}'
+
+    kind = found.get('kind')
+    head = f'(dry run - no files written) {mode_name[:1].upper()}{mode_name[1:]} in {where}:'
+    if kind == 'nothing':
+        # The first note is that line; the others say what must be run
+        # before the site is shared.
+        return [head, *found['notes']]
+    lines = [head]
+    if kind == 'quick':
+        lines.append(f'Would rebuild {len(found["rebuild"]):,} of '
+                     f'{n(found["record_pages"], "record page")}, then the lists, charts and '
+                     f'search ({n(found["lists"], "page")}). The rest of the site stays as it is.')
+        if found['names']:
+            more = len(found['rebuild']) - len(found['names'])
+            lines.append('Record pages: ' + '; '.join(found['names'])
+                         + (f'; and {more:,} more' if more else '') + '.')
+        if found['maybe']:
+            lines.append(f'Up to {n(found["maybe"], "more record page")} would be rebuilt if a '
+                         'count of facts they show comes out different.')
+        if found['photo_pages']:
+            lines.append(f'{n(found["photo_pages"], "photo and gallery page")} would be checked, '
+                         'and written only if they changed.')
+        if found['waiting']:
+            lines.append(f'{n(found["waiting"], "record")} would wait for the next full build.')
+        if found['full_after']:
+            lines.append(f'After it, run `{found["full_command"]}` '
+                         + ('before sharing the site: some pages would not be up to date yet, and '
+                            'may still show something you have since made private.'
+                            if found['mode'] == 'standalone' else 'to bring every page up to date.'))
+    elif kind == 'swap':
+        lines.append(found['where'])
+    elif kind == 'resume':
+        lines += [found['where'],
+                  f'{len(found["rebuild"]):,} of {n(found["record_pages"], "record page")} are '
+                  'left to build, then the lists, charts and search.']
+    else:
+        lines.append(f'Would build every page: {n(found["pages"], "page")}.')
+        if found['first']:
+            lines.append('There is no finished site there yet.')
+        if found['started_over']:
+            lines.append(f'The build that stopped would start again from the beginning: {found["why"]}.')
+        elif found['why'] and not found['first']:
+            lines.append(f'Why every page: {found["why"]}.')
+        if found['last_full']:
+            lines.append(f'The last full build took {site_status.fmt_took(found["last_full"])}.')
+    if found.get('removed'):
+        shown = ', '.join(found['removed'][:_DRY_RUN_NAMES])
+        more = len(found['removed']) - _DRY_RUN_NAMES
+        lines.append(f'Record pages that would go: {shown}'
+                     + (f', and {more:,} more' if more > 0 else '') + '.')
+    if found['reset_preview']:
+        lines.append(f'It would first remove these from {where}: '
+                     + ', '.join(found['reset_preview']) + '.')
+    elif kind in ('full', 'resume') and not found['first']:
+        lines.append('The site there now stays as it is until the new one is finished.')
+    return lines
 
 
 def _unit_keys(builder: _SiteBuilder) -> set[str]:
@@ -40952,6 +41251,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if refused:
         print(refused, file=sys.stderr)
         return EXIT_FAILURE
+    if getattr(args, 'swap', False) and getattr(args, 'dry_run', False):
+        print('`--swap` only puts a finished build in place, so it has no dry run. '
+              '`fha site --dry-run` says whether one is waiting.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
     if getattr(args, 'stop', False):
@@ -40970,6 +41273,18 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return site_status.cmd_status(archive_root)
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
+    if getattr(args, 'both', False) and getattr(args, 'dry_run', False):
+        # `--both` is each site's own build, one after the other, so its dry
+        # run is each site's own dry run.
+        codes = []
+        for linked in (False, True):
+            codes.append(_cmd_site_build(argparse.Namespace(**{**vars(args), 'both': False,
+                                                               'linked': linked})))
+            if codes[0] == EXIT_FAILURE:
+                print('Your private preview would not be built either: `fha site --both` stops '
+                      'when the shareable site cannot be built.', file=sys.stderr)
+                break
+        return max(codes)
     return _cmd_site_build(args)
 
 
@@ -41073,9 +41388,6 @@ def _both_refusal(args: argparse.Namespace) -> str | None:
     if getattr(args, 'swap', False):
         return ('`--swap` puts one waiting build in place. Run `fha site --swap` for the '
                 'shareable site, or `fha site --linked --swap` for the preview.')
-    if getattr(args, 'dry_run', False):
-        return ('`--dry-run` looks at one site at a time. Run `fha site --dry-run`, or '
-                '`fha site --linked --dry-run` for the preview.')
     return None
 
 
@@ -41402,12 +41714,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     mode = 'linked preview' if getattr(args, 'linked', False) else 'standalone snapshot'
     where = _display_path(result['out_dir'], archive_root)
     if status == 'dry-run':
-        print(f'(dry run - no files written) Would build {result["pages"]} pages ({mode}) in {where}')
-        preview = result.get('reset_preview') or []
-        if preview:
-            print(f'A real build would first remove these from {where}: ' + ', '.join(preview))
-        else:
-            print('Nothing from a previous build to remove there.')
+        for line in _dry_run_lines(result, mode, where):
+            print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
     if not screen or nothing_built:
@@ -41492,8 +41800,8 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                         'their usual folders. Pages that are the same on both are worked '
                         'out once.')
     p.add_argument('--dry-run', action='store_true', dest='dry_run',
-                   help='Report how many pages would be built and what a rebuild would '
-                        'first remove from the output folder, without writing anything.')
+                   help='Say what the build would do now, and why: nothing, a few pages or '
+                        'every page. Writes nothing.')
     how = p.add_mutually_exclusive_group()
     how.add_argument('--full', action='store_true', dest='full',
                      help='Build every page, not only what your edits reach. Run it before '
