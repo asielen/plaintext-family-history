@@ -906,6 +906,86 @@ class NothingSaysHowTheWordsWereMadeTests(_SourcePage):
         said = '**[00:00:01]** We came in the spring.'
         self.assertEqual(site._reader_words(script.md_header('talk', 'talk.mp3', 'medium') + said), said)
 
+    IMAGE_NOTICE = ('Read and typed out from will.jpg by an AI pass. The image is the evidence of record; this '
+                    'text is an\nindex into it, not a substitute for it. Uncertain readings are marked in line: '
+                    '`[illegible]`,\n`[word?]`, `[sic]`.')
+
+    def test_a_notice_goes_whatever_it_opens_with(self):
+        # Hand-written headers vary, so the rule is by sentence: at the top of
+        # the file, one that says how the text was made goes.
+        words = 'In the name of God amen, I Thomas Hartley of Easton.\n\nItem, to my son Caleb.'
+        json_name = 'record-data-site-data_s-eeeeeeeeee.json'
+        for what, header in {
+            'a title with no id': '# Transcript - Will of Thomas Hartley, 1724/5\n\n' + self.IMAGE_NOTICE,
+            'a title after a colon': '# Transcript: Will of Thomas Hartley\n\n' + self.IMAGE_NOTICE,
+            'a title that ends in transcript': '# Will of Thomas Hartley: transcript\n\n' + self.IMAGE_NOTICE,
+            'laid out from a named file':
+                f"Laid out from {json_name} (the site's own data for this record, as captured). No image of the\n"
+                'original is held, so the original record is the evidence and this text is an index into what the '
+                'site shows, not a substitute for it.',
+            'an index-only note after it':
+                f"Laid out from {json_name} (the site's own data for this record, as captured).\n\n"
+                "[note: index-only source. No image of the original was captured; what follows is the website's own\n"
+                'index of the record, field by field as the captured page and its site data give it (labels are the\n'
+                "site's). Where the site gives a value twice, the second is left out.]",
+            'a page reading helped by OCR':
+                'AI reading of the page image (helped by OCR), not checked by a '
+                'person.',
+            'copied from a website':
+                'Copied from Example Records results pages by an AI pass on 2026-11-19 (no screenshot: the browser '
+                'would not capture one).',
+            'a quote block':
+                '> **Unreviewed.** Machine transcription (faster-whisper `medium`, run locally on 2026-11-29), not\n'
+                '> checked against the audio by a person. Speaker names are an AI reading of what each caller\n'
+                '> says.',
+            'opening with other words':
+                'Transcribed line by line (page image; the page numbers come from its TOML metadata) by an AI pass. '
+                'The image is the evidence of record; this text is an index into it, not a substitute for it. '
+                'Uncertain readings are marked in line: `[illegible]`.',
+            'wrapped before a capital': 'AI reading of the image by the\nAI on 22\nNov 2026, not yet\nchecked by a person.',
+            'a rule drawn under it': 'Read by the AI from the image.\n\n---',
+            'its legend in a paragraph of its own':
+                'Read by the AI from the image.\n\nUncertain readings are marked in line: `[sic]`.',
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(site._reader_words(f'{header}\n\n{words}'), words)
+
+    def test_where_a_record_came_from_stays_when_its_notice_goes(self):
+        for text, want in (
+                ('Death certificate of Caleb Hartley, from the State Archives (images.example.org/1.gif). Read by '
+                 'the AI from the image on 22 Nov 2026; not yet checked by a person.\n\nName: Caleb Hartley',
+                 'Death certificate of Caleb Hartley, from the State Archives (images.example.org/1.gif).\n\n'
+                 'Name: Caleb Hartley'),
+                ('A page of the Cole Bible (the name the attachment was titled as). AI reading of the image by '
+                 'some-model on 2 Dec 2026, not yet checked by a person. The names are written Cole and Coale in '
+                 'the book.\n\nRuth Cole',
+                 'A page of the Cole Bible (the name the attachment was titled as). The names are written Cole and '
+                 'Coale in the book.\n\nRuth Cole'),
+                ('AI reading of the page image (helped by OCR), not checked by a person. Only the family passage '
+                 'is copied.\n\nRuth Cole', 'Only the family passage is copied.\n\nRuth Cole'),
+                ('Copy of a deed; read by the AI from the image.\n\nKnow all men', 'Copy of a deed.\n\nKnow all men'),
+                ('[note: The left edge is torn. Read by the AI from the image.]\n\nKnow all men',
+                 '[note: The left edge is torn.]\n\nKnow all men'),
+                ('AI transcription (some-model): Dear sister, the wheat is in.', 'Dear sister, the wheat is in.'),
+                ('# Letter from Ruth\n\nRead by the AI from the image.\n\nDear sister,',
+                 '# Letter from Ruth\n\nDear sister,'),
+                ('> Read by the AI from the image.\n>\n> Dear sister,\n> the wheat is in.',
+                 '> Dear sister,\n> the wheat is in.')):
+            with self.subTest(text[:40]):
+                self.assertEqual(site._reader_words(text), want)
+
+    def test_only_the_top_of_the_file_is_read_for_a_notice(self):
+        for words in ('His farm was laid out on the east of the plain.\n\nRead by the AI from the image.',
+                      'Page 1 of the will.\n\n' + self.IMAGE_NOTICE,
+                      '# Letter from Ruth\n\nDear sister.',
+                      '# Translation of the Psalms, a poem\n\nThe Lord is my shepherd.',
+                      'This copy was not checked against the original. No image of the original is held.',
+                      'Whereas his farm was laid out on the east of the plain, and not yet checked by the surveyor.',
+                      'Ai Tanaka read the letter aloud. It was not checked by the teller.',
+                      '## Index entry 1 of 1 (record-data.json)\nName: Caleb'):
+            with self.subTest(words[:40]):
+                self.assertEqual(site._reader_words(words), words)
+
     def test_a_persons_own_line_that_reads_like_a_notice_stays(self):
         for words in ('Transcribed from the church book by Ruth Cole, 1931.',
                       'Translated by Pastor Lindqvist. The AI marks are the clerk\'s.',

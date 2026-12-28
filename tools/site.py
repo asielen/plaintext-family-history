@@ -1830,31 +1830,27 @@ def _long_date(iso: str | None) -> str:
 
 
 def _checked_line(reviews, lead: str = 'Facts last checked') -> str | None:
-    """The sentence at a page's foot saying when its facts were checked, and
-    by whom (#853). `reviews` is [(day, reviewed_by)] for the accepted claims
-    the page draws on. A reader takes "checked" to mean a person looked, so
-    when an agent made the decision the line says so:
+    """The sentence at a page's foot saying when its facts were checked, or
+    None when there is nothing true to say. `reviews` is [(day, reviewed_by)]
+    for the accepted claims the page draws on. A reader takes "checked" to
+    mean a person looked, so an agent's review never lends its day to the
+    line, and the site says nothing about those reviews (the record keeps who
+    made each one):
 
-    - every claim reviewed by an agent: "Facts reviewed by AI on <day>; not
-      yet checked by a person."
-    - some by an agent, some not: "Last checked by the family on <day>. Some
-      facts have only had an AI review." (the day a person last decided)
-    - none by an agent, `reviewed_by:` absent included: `lead` and the day,
-      as before.
+    - none by an agent, `reviewed_by:` absent included: `lead` and the day.
+    - some by an agent, some not: "Last checked by the family on <day>.", the
+      day a person last decided.
+    - every one by an agent, or no dated review: None.
 
-    None when there is no dated review. Reads only the records, so two
-    builds of one archive print the same line."""
-    agent = [d for d, by in reviews if _long_date(d) and reviewer_is_agent(by)]
-    other = [d for d, by in reviews if _long_date(d) and not reviewer_is_agent(by)]
-    words = _long_date
-    if not agent and not other:
+    Reads only the records, so two builds of one archive print the same
+    line."""
+    dated = [(d, reviewer_is_agent(by)) for d, by in reviews if _long_date(d)]
+    people = [d for d, agent in dated if not agent]
+    if not people:
         return None
-    if not agent:
-        return f'{lead} {words(max(other))}.'
-    if not other:
-        return f'Facts reviewed by AI on {words(max(agent))}; not yet checked by a person.'
-    return (f'Last checked by the family on {words(max(other))}. '
-            'Some facts have only had an AI review.')
+    if len(people) < len(dated):
+        lead = 'Last checked by the family on'
+    return f'{lead} {_long_date(max(people))}.'
 
 
 # The word after a Key fact's record numbers, by `fact_certainty` level
@@ -4708,47 +4704,86 @@ def _article_word_count(text: str) -> int:
         return ' ' if _TR_BARE_MARK_RE.fullmatch(m.group(1)) else ' x '
     return _word_count(_TR_BRACKET_RE.sub(one, text or ''))
 
-# The same notice as an AI pass words it in its own file, which can open with
-# "AI transcription (model, date); not yet checked ..." and then label the
-# words: "Full text of the clipping:".
-_TR_AI_NOTICE_RE = re.compile(r'\s*ai[- ](?:generated )?(?:transcri|translat)', re.I)
+# A label an AI pass puts before the words: "Full text of the clipping:".
 _TR_FULL_TEXT_LABEL_RE = re.compile(r'\bfull text of (?:the |this )?[a-z ]{3,30}:[ \t]*', re.I)
-# The title line a companion file opens with: "# Transcript - Title [s-id]".
+# The title line a companion file opens with: "# Transcript - Title", with or
+# without the record's id. "# Will of Thomas Hartley: transcript" is one only
+# when a notice follows, since a record's own heading could end that way.
 _TR_TITLE_LINE_RE = re.compile(
-    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)\b|whisper transcript:.*|.*\[[a-z]-[0-9a-z]{10}\])',
-    re.I)
+    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)(?:[ \t]*[-:\u2013\u2014][ \t].*)?'
+    r'|whisper transcript:.*|.*\[[a-z]-[0-9a-z]{10}\])', re.I)
+_TR_TITLE_ENDS_RE = re.compile(r'#[ \t]+.*[:,(\u2013\u2014-][ \t]*(?:transcript|transcription|translation)\)?', re.I)
 # A role label the file puts under its notice: "[Clipping]". A reading mark
 # (`[illegible]`, `[torn]`, `[word?]`) is the words' own, never a label.
 _TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription', 'text',
                              'newspaper clipping', 'letter', 'document', 'record'})
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
-# The sentences of a notice: they say an AI pass or a program read the picture.
-_TR_NOTICE_SENTENCE_RE = re.compile(
-    r'\s*(?:read\s+and\s+typed\s+out\s+from|machine-extracted|'
-    r'(?:typed\s+out|transcribed|translated)\s+(?:from|by)\b' + _TR_BY_TOOL + r'|'
-    r'ai[- ]transcri|ai[- ]translat|ai[- ]generated|the\s+image\s+is\s+the\s+evidence|this\s+text\s+is\s+an\s+index\s+into\s+it|'
-    r'uncertain\s+readings\s+are\s+marked|not\s+yet\s+checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a\s+derived\s+working\s+copy|'
-    r'unreviewed)', re.I)
-# A sentence ends at its punctuation, or at a hard line break. A line that
-# stops mid-sentence is a soft wrap (the skill's template wraps "this text is
-# an / index into it"): the next line starts lowercase or with a backtick (the
-# template's list of marks). A next line starting with a capital, a digit, a
-# bracket or a quote is a hard break, whatever the line before ends in, so a
-# poem or a ledger under a notice line with no full stop is never swallowed.
-_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+|[ \t]*\n(?![a-z`])')
+
+# What a sentence says when it is about how the text was made, or that nobody
+# has checked it. People and AI passes word these headers in many ways, so
+# each sentence is judged by what it says and not by how the header opens.
+# Every sign is one an old record cannot hold: a will may be "laid out" or a
+# copy "not checked against the original", and a relative must still read it.
+_TR_SIGN_RE = re.compile(
+    # An AI, a reading program or a speech program did it.
+    r'(?-i:\b(?:by|with|using|from)\s+(?:an?\s+|the\s+)?AI\b)'
+    r'|(?-i:\bAI)(?:-|[ ]+|\n(?=[a-z]))(?:pass|reading|transcri|translat|generated|assisted|model)'
+    r'|\bai-generated\b'
+    r'|\bmachine[-\s]+(?:transcri|translat|extracted|generated|read\b)'
+    r'|\bfaster-whisper\b'
+    r'|(?-i:\b(?:by|from|with|using|of|the|raw)\s+OCR\b|\bOCR\s+(?:text|reading|output))'
+    # Nobody has checked it.
+    r'|\bnot\s+(?:yet\s+)?(?:been\s+)?(?:checked|reviewed|verified|proofread)\s+'
+    r'(?:by\s+(?:a|any)\s+(?:person|human)\b'
+    r'|against\s+the\s+(?:original\s+)?(?:image|audio|recording|scan|picture|photo|page\s+image|video)\b)'
+    r'|\A\W*not\s+(?:yet\s+)?checked(?:\s+(?:by|against)\b|\W*\Z)'
+    r'|\A\W*unreviewed\b'
+    # The picture is the evidence and this text only points into it.
+    r'|\bthe\s+image\s+is\s+the\s+evidence\b'
+    r'|\bthis\s+text\s+is\s+an\s+index\s+into\b'
+    r'|\buncertain\s+readings\s+are\s+marked\b'
+    r'|\A\W*read\s+and\s+typed\s+out\s+from\b'
+    r'|\A\W*(?:typed\s+out|transcribed|translated)\s+(?:from|by)\b' + _TR_BY_TOOL +
+    # It was laid out from a website's data, with no picture held.
+    r"|\bindex-only\s+source\b"
+    r"|\bno\s+image\s+of\s+the\s+original\s+was\s+captured\b"
+    r"|\bthe\s+(?:web)?sites?['\u2019]s?\s+own\s+(?:data\s+for|index\s+of)\s+(?:this|the)\s+record\b"
+    r"|\A\W*laid\s+out\s+from\s+the\s+(?:\d+\s+)?site-data\s+files?\s+held\s+for\s+this\s+source\b"
+    r"|\b(?:laid\s+out|copied|typed|taken|transcribed|made|built)\b[^\n]{0,80}?\bfrom\s+"
+    r"[^\s]{0,80}(?:site-data|record-data)[^\s]{0,80}\.json\b", re.I)
+# Sentences that belong to a notice but could be a record's own words, so they
+# go only beside one that has a sign above.
+_TR_BESIDE_SIGN_RE = re.compile(
+    r'\A\W*(?:no\s+image\s+of\s+the\s+original\s+is\s+held\b|a\s+derived\s+working\s+copy\b'
+    r'|seen[- ]it\s+add-on\s+badges\b|(?:it\s+is\s+)?not\s+a\s+substitute\s+for\s+(?:it|the)\b'
+    r'|no\s+(?:one|person)\s+has\s+(?:yet\s+)?checked\s+(?:it|them|this)\b)', re.I)
+# A whole bracketed note that explains a website's index entry.
+_TR_INDEX_NOTE_RE = re.compile(r"index-only\s+source|the\s+(?:web)?site['\u2019]s\s+own\s+index\s+of\s+the\s+record", re.I)
+_TR_NOTE_LABEL_RE = re.compile(r"\s*(?:[A-Za-z'\u2019 ]{0,30}\bnote[^:\]\n]{0,20}:\s*)?", re.I)
+
+# A sentence ends at its punctuation (with any closing bracket or bold mark),
+# or at a hard line break. A line that stops mid-sentence is a soft wrap when
+# the next one starts lowercase or with a backtick (the skill's template wraps
+# its list of marks), or when it stops on a word no line of a notice ends on
+# ("by the / AI"), or between a day and its month. Any other next line is a
+# hard break, so a poem or a ledger under a notice with no full stop stays.
+_TR_SENTENCE_SPLIT_RE = re.compile(
+    r'(?:(?<=[.;!?])|(?<=[.;!?][\])"\u201d*_])|(?<=[.;!?]\*\*))\s+|[ \t]*\n(?![a-z`])')
+_TR_MONTH = r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*'
+_TR_SOFT_WRAP_RE = re.compile(
+    r'\b(?:the|an?|of|by|from|in|on|to|and|or|with|for|not|yet|is|as|at|this|its)[ \t]*\n'
+    r'|\b\d{1,2}[ \t]*\n[ \t]*' + _TR_MONTH + r'\b|\b' + _TR_MONTH + r'[ \t]*\n[ \t]*\d', re.I)
+# Full stops that end no sentence: inside round brackets, and after "St." or
+# an initial. Without this half a sentence of provenance would be left behind.
+_TR_NO_STOP_RE = re.compile(r'\([^()]{0,600}\)|\b(?:St|Mr|Mrs|Dr|Rev|No|vol|pp?|[A-Z])\.(?=\s)')
+# A notice begins in the first lines of its paragraph. Some transcripts have no
+# blank line at all, and what is said far into one is the record's.
+_TR_NOTICE_REACH = 1500
 
 
-# Three headers matched in the whole wording they are written in, so a record
-# whose own words begin the same way ("Laid out the body of ...", "Recording:
-# ...") loses nothing.
+# Two headers the tools write, matched in their whole wording, so a record
+# that begins "Recording: ..." itself loses nothing.
 _TR_WHOLE_HEADERS = (
-    # A record known only from a website's index entry, one data file or
-    # several merged into one source.
-    re.compile(
-        r"\s*laid\s+out\s+from\s+the\s+(?:\d+\s+)?site-data\s+files?\s+held\s+for\s+this\s+source"
-        r"(?:\s*\([^()]*\))?\s*\."
-        r"(?:\s+no\s+image\s+of\s+the\s+original\s+is\s+held\b[^.]*\.)?"
-        r"(?:\s+seen[- ]it\s+add-on\s+badges\s+captured\s+into\s+the\s+data\s+are\s+left\s+out\.)?", re.I),
     # `fha source extract`, with its note on pages whose words run together.
     re.compile(
         r"\s*Machine-extracted from the embedded text layer of [^\n]*?by `fha source extract`\."
@@ -4762,17 +4797,93 @@ _TR_WHOLE_HEADERS = (
 )
 
 
+def _notice_sentences(para: str) -> tuple[list[tuple[str, str]], str]:
+    """The sentences at the head of `para`, each with the space after it, and
+    whatever lies past the reach of a notice."""
+    head = para[:_TR_NOTICE_REACH * 2]
+    flat = _TR_NO_STOP_RE.sub(lambda m: re.sub(r'\S', 'x', m.group()).replace('\n', ' '), head)
+    soft = [m.span() for m in _TR_SOFT_WRAP_RE.finditer(head)]
+    found, pos = [], 0
+    for m in _TR_SENTENCE_SPLIT_RE.finditer(flat):
+        if flat[m.start() - 1:m.start()] not in tuple('.;!?') and any(
+                a < m.end() and m.start() < b for a, b in soft):
+            continue
+        found.append((para[pos:m.start()], para[m.start():m.end()]))
+        pos = m.end()
+        if pos > _TR_NOTICE_REACH:
+            return found, para[pos:]
+    if len(head) < len(para):
+        return found, para[pos:]
+    return found + [(para[pos:], '')], ''
+
+
+def _without_notice(para: str, beside: bool) -> str | None:
+    """`para` without its sentences about how the text was made, or None when
+    it holds none. `beside` says an earlier paragraph held one."""
+    if para.startswith('['):
+        depth = 0
+        for at, ch in enumerate(para):
+            depth += (ch == '[') - (ch == ']')
+            if not depth:
+                break
+        note, after = para[:at + 1], para[at + 1:]
+        if not depth:
+            label = _TR_NOTE_LABEL_RE.match(note, 1).end()
+            if label > 1 and _TR_INDEX_NOTE_RE.search(note):
+                inner = ''
+            else:
+                inner = _without_notice(note[label:-1], beside)
+            rest = _without_notice(after.lstrip(), beside or inner is not None) if after.strip() else None
+            if inner is None and rest is None:
+                return None
+            note = note if inner is None else note[:label] + inner + ']' if inner else ''
+            after = after if rest is None else after[:len(after) - len(after.lstrip())] + rest
+            return (note + after).strip()
+    sentences, far = _notice_sentences(para)
+    if not beside and not any(_TR_SIGN_RE.search(said) for said, _gap in sentences):
+        return None
+    kept, cut, gone = '', False, False
+    for n, (said, gap) in enumerate(sentences):
+        if not (_TR_SIGN_RE.search(said) or _TR_BESIDE_SIGN_RE.match(said)):
+            label = _TR_FULL_TEXT_LABEL_RE.match(said.lstrip()) if gone else None
+            kept += (said.lstrip()[label.end():] if label else said) + gap
+            gone = gone and not said.strip()
+            continue
+        cut = gone = True
+        # The record's own words may follow the notice after a colon, on its
+        # line: "Full text of the clipping: DIED. ..."
+        label = _TR_FULL_TEXT_LABEL_RE.search(said)
+        colon = label.end() if label else next(
+            (m.end() for m in re.finditer(r':\s+(?=["\u201c\dA-Z])', said)
+             if _TR_SIGN_RE.search(said[:m.start()]) and not _TR_SIGN_RE.search(said[m.end():])), None)
+        if colon is not None:
+            kept += said[colon:] + gap
+            gone = not said[colon:].strip()
+            continue
+        if kept.rstrip().endswith(';'):
+            space = kept[len(kept.rstrip()):]
+            kept = kept.rstrip()[:-1] + '.' + space
+        if '\n' in gap and kept:
+            kept = kept.rstrip() + '\n'
+    if not cut:
+        return None
+    left = kept + far
+    return left.strip() if re.search(r'\w', left) else ''
+
+
 def _reader_words(text: str) -> str:
     """A companion transcript's words without its header, for a page's reader
-    and for the home card: the title line that repeats the record's title with
-    its id, the sentences saying how the text was made (and the legend of
-    marks inside them) and a known role label like `[Clipping]`. A relative
-    opening a record reads the record; how the text was made, and whether
-    anyone has checked it, stays in the file for the owner and the tools. Only
-    the file's own header goes, and only before its first words, and never a
-    word of the record that shares a paragraph with the notice. A document's
-    own heading ("# Letter from Ruth"), its own `[Seal]` line and a lone mark
-    in its words ("[illegible]") stay."""
+    and for the home card. A relative opening a record reads the record; how
+    the text was made, and whether anyone has checked it, stays in the file
+    for the owner and the tools.
+
+    What goes: the file's title line, then in each paragraph from the top
+    every sentence that says how the text was made (`_TR_SIGN_RE`), quote
+    blocks and bracketed notes included, up to the first paragraph that has
+    none, and a known role label like `[Clipping]`. What the file says of
+    where the record came from stays, and so do a document's own heading
+    ("# Letter from Ruth"), its own `[Seal]` line, a lone mark in its words
+    ("[illegible]") and every word past the header."""
     lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
     i, n = 0, len(lines)
 
@@ -4782,65 +4893,64 @@ def _reader_words(text: str) -> str:
             i += 1
 
     skip_blank()
-    start = i
+    top = i                      # what is kept so far ends before this line
+    out: list[str] = []          # kept from the header: a heading, provenance
+    dropped = False
     if i < n and _TR_TITLE_LINE_RE.fullmatch(lines[i].strip()):
         i += 1
+        dropped = True
         skip_blank()
-    # Its paragraph may go on with a sentence a notice also uses ("Not yet
-    # checked by a person."); a new paragraph is the record's.
-    goes_on = False
+        top = i
+    elif i < n and re.match(r'#[ \t]', lines[i]):
+        # The record's own heading, or a title only the notice can tell.
+        i += 1
+        skip_blank()
+    heading = lines[top:i]
+    beside = False
     rest = '\n'.join(lines[i:])
     whole = next(filter(None, (rx.match(rest) for rx in _TR_WHOLE_HEADERS)), None)
     if whole:
-        rest = rest[whole.end():]
-        goes_on = not re.match(r'[ \t]*(?:\n[ \t]*(?:\n|\Z)|\Z)', rest)
-        lines[i:] = rest.lstrip(' \t').split('\n')
+        lines[i:] = rest[whole.end():].lstrip(' \t').split('\n')
         n = len(lines)
         skip_blank()
-    if i < n and (goes_on or _TR_NOTICE_RE.match(lines[i]) or _TR_AI_NOTICE_RE.match(lines[i])):
+        beside = True
+    while i < n:
         j = i
-        while j < n and lines[j].strip():
+        quoted = lines[i].startswith('>')
+        while j < n and lines[j].strip() and (not quoted or lines[j].strip('> \t')):
             j += 1
-        para = '\n'.join(lines[i:j])
-        # Only the notice's own sentences go; the record's words that follow
-        # in the same paragraph stay. A sentence that holds the label
-        # "Full text of the clipping:" ends the notice at the label.
-        pos, dropped = 0, []
-        while pos < len(para):
-            m = _TR_SENTENCE_SPLIT_RE.search(para, pos)
-            end = m.start() if m else len(para)
-            nxt = m.end() if m else len(para)
-            sentence = para[pos:end]
-            if not sentence.strip():
-                pos = nxt
-                continue
-            label = _TR_FULL_TEXT_LABEL_RE.search(sentence)
-            if label and _TR_NOTICE_SENTENCE_RE.match(sentence):
-                dropped.append(sentence[:label.end()])
-                pos += label.end()
-                break
-            if not _TR_NOTICE_SENTENCE_RE.match(sentence):
-                break
-            dropped.append(sentence)
-            pos = nxt
-        if dropped:
-            rest = para[pos:]
-            if not dropped[-1].rstrip().endswith(':'):
-                label = _TR_FULL_TEXT_LABEL_RE.match(rest.lstrip())
-                if label:
-                    rest = rest.lstrip()[label.end():]
-            if rest.strip():
-                lines[i:j] = rest.split('\n')
-            else:
-                i = j
-                skip_blank()
-    if i < n and lines[i].strip() and (whole or i > start):
+        block = lines[i:j]
+        if quoted:
+            block = [re.sub(r'^>[ \t]?', '', ln) for ln in block]
+        if not block or re.match(r'#+[ \t]', block[0]):
+            break
+        left = _without_notice('\n'.join(block), beside)
+        if left is None:
+            break
+        if not beside:
+            beside = True
+        if left:
+            out += [('> ' + ln if quoted else ln) for ln in left.split('\n')]
+        i = j
+        while i < n and not lines[i].strip('> \t' if quoted else None):
+            if left:
+                out.append(lines[i])
+            i += 1
+    if beside and not out:
+        # A rule drawn under the notice parts nothing once the notice is gone.
+        while i < n and re.fullmatch(r'\s*(?:-{3,}|\*{3,}|_{3,})?\s*', lines[i]):
+            i += 1
+    if not beside:
+        i = top
+    elif heading and not _TR_TITLE_ENDS_RE.fullmatch(heading[0].strip()):
+        out = heading + out
+    if (beside or dropped) and i < n:
         label = _TR_ROLE_LABEL_RE.fullmatch(lines[i].strip())
         if (label and label.group(1).strip().lower() in _TR_ROLE_LABELS
                 and (i + 1 >= n or not lines[i + 1].strip())):
             i += 1
             skip_blank()
-    return '\n'.join(lines[i:])
+    return '\n'.join(out + lines[i:]) if beside or dropped else '\n'.join(lines[top:])
 
 
 # Fields a website keeps for itself, which a captured index entry carries among
@@ -17422,7 +17532,7 @@ class _SiteBuilder:
             'given': _invite_name(row['name'] or ''),
             'thin': thin,
             # The foot's whole sentence ("Facts last checked 12 June 2026.",
-            # or the AI wording of `_checked_line`).
+            # or None; see `_checked_line`).
             'last_updated': self._person_last_reviewed(pid),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
@@ -18178,9 +18288,9 @@ class _SiteBuilder:
 
     def _person_last_reviewed(self, pid: str) -> str | None:
         """The page's "facts last checked" line (`_checked_line`): the
-        latest day an accepted claim about this person was reviewed, and
-        whether a person or an agent decided (#853). Read from the records,
-        so two builds of one archive print the same line."""
+        latest day a person reviewed an accepted claim about this person.
+        Read from the records, so two builds of one archive print the same
+        line."""
         rows = self.conn.execute(
             'SELECT c.id, c.source_id, c.reviewed, c.reviewed_by FROM claim_persons cp '
             'JOIN claims c ON cp.claim_id = c.id '
@@ -19345,9 +19455,6 @@ class _SiteBuilder:
             word = _FACT_WORDS.get(found['level'])
             # A note lists the records only when they differ; a settled one names the one it rests on.
             html_out = self._cite_line(cites, f'#note-{fkey}' if found['level'] == CERTAINTY_DISAGREE else '#records')
-            if self._fact_ai_only(found):
-                html_out += (' <span class="fact-ai" title="An AI accepted this fact; '
-                             'a person has not checked it yet.">AI review only</span>')
             if word:
                 note = self._fact_note(fkey, row['label'], picked, found, page_dir)
                 notes.append(note)
@@ -19360,20 +19467,6 @@ class _SiteBuilder:
             row.pop('folded_ids', None)
             row.pop('fact_key', None)
         return notes
-
-    def _fact_ai_only(self, found: dict) -> bool:
-        """Whether every record a Key fact cites was accepted by an agent and
-        by nobody else (`reviewed_by:`, `_lib.reviewer_is_agent`, #853): the
-        fact then carries a small "AI review only" mark, so a reader does
-        not take it as checked by a person. A record with no `reviewed_by:`
-        (an older one) counts as a person's."""
-        ids = [rec['id'] for rec in self._fact_cited(found) if rec.get('id')]
-        if not ids:
-            return False
-        marks = ','.join('?' * len(ids))
-        by = [r[0] for r in self.conn.execute(
-            f'SELECT reviewed_by FROM claims WHERE id IN ({marks})', ids)]
-        return bool(by) and all(reviewer_is_agent(b) for b in by)
 
     @staticmethod
     def _cite_line(cites: list[tuple], more_href: str) -> str:
@@ -24830,9 +24923,9 @@ class _SiteBuilder:
         return rows, private
 
     def _family_updated(self, husband: str, wife: str) -> str | None:
-        """The page's "last updated" line: the newest review date of an
-        accepted claim naming the husband or the wife that the build may
-        show, and who made those reviews (`_checked_line`, #853). A date
+        """The page's "last updated" line: the newest day a person reviewed
+        an accepted claim naming the husband or the wife that the build may
+        show (`_checked_line`). A date
         from the records, never the build's own date, so two builds of one
         archive write the same page."""
         reviews = []
