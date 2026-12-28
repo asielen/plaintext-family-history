@@ -2,7 +2,7 @@
  * follow-along bar under a recording's words and the citation button.
  *
  * The scan itself is the shared viewer (vendor/fha-viewer.js: zoom, turn,
- * pages, the page kept in the address). Here, "What it reads" sits beside an
+ * pages, the page kept in the address). Here, "Transcript" sits beside an
  * upright scan on a wide screen, scrolling inside its own box: turning a page
  * of the scan moves the words to that page's part, and reading down the words
  * turns the scan to the page being read. "See page 2" beside a page heading
@@ -79,7 +79,7 @@
     return roomy(window.innerWidth, rem);
   }
 
-  /* "What it reads" beside the scan: its page links, the Transcription /
+  /* "Transcript" beside the scan: its page links, the Transcript /
    * Translation switch, and the words turning with the scan. */
   function reads(section, scan) {
     var tools = section.querySelector('[data-text-tools]');

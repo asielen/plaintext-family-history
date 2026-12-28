@@ -41,6 +41,18 @@ site = base.site
 SOURCE_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-source.js'
 FIELDS_DIR = ROOT / 'tools' / 'census_fields'
 
+HOW_IT_WAS_READ = re.compile(
+    r'computer|\bAI\b|\bAI-|unchecked|No one has|not (?:yet |been )*checked|laid (?:this )?out|typed out from', re.I)
+
+
+def assert_says_nothing_of_how_it_was_read(case, page: str) -> None:
+    """No text, tooltip or label on the page says a computer made the words
+    or that nobody has checked them (scripts and styles aside)."""
+    shown = re.sub(r'<(script|style)\b.*?</\1>|<!--.*?-->', '', page, flags=re.S)
+    found = HOW_IT_WAS_READ.search(shown)
+    case.assertIsNone(found, shown[max(0, found.start() - 80):found.end() + 80] if found else '')
+
+
 THOMAS, MARGARET, LIVE, UNK, SECRET, QUIET, STUB, EDITH = (
     base.THOMAS, base.MARGARET, base.LIVE, base.UNK, base.SECRET, base.QUIET, base.STUB,
     base.EDITH)
@@ -258,7 +270,8 @@ class HouseholdPrivacyTests(_SourcePage):
         self.build(linked=True, out=out)
         linked = self.page(out=out)
         self.assertIn('household-table', linked)
-        self.assertIn('has not been checked against the page yet', linked)
+        self.assertIn('The family site leaves these answers out.', linked)
+        assert_says_nothing_of_how_it_was_read(self, linked)
 
     def test_a_household_of_only_withheld_people_shows_no_section(self):
         household = ('\n## Household\n\n```yaml\ncolumns: [Name, Age]\nrows:\n'
@@ -292,7 +305,7 @@ class TranscriptionTests(_SourcePage):
                   text='Dear sister,\nThe wheat is in.\n<!-- private -->Aunt owes us money.<!-- /private -->\n')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('>What it reads</h2>', page)
+        self.assertIn('>Transcript</h2>', page)
         self.assertIn('Dear sister,\nThe wheat is in.', page)
         self.assertNotIn('owes us money', page)
 
@@ -310,7 +323,6 @@ class TranscriptionTests(_SourcePage):
         return [m for m in res['messages'] if 'draft marker' in m and 'damaged' in m]
 
     ACCEPTED = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
-    NOTE = 'A computer read this from the image. No one has checked it against the original yet.'
 
     def both_sites(self):
         shared = self.build()
@@ -319,14 +331,13 @@ class TranscriptionTests(_SourcePage):
         return (shared, self.page('s-eeeeeeeeee'),
                 linked, self.page('s-eeeeeeeeee', out=linked_dir))
 
-    def test_an_unchecked_ai_reading_shows_with_a_note_on_both_sites(self):
+    def test_an_unchecked_ai_reading_shows_as_the_records_words_on_both_sites(self):
         # The marker the tools write: one line after the words.
         self.put_transcript(f'# Transcript\n\nDear sister, the wheat is in.\n\n{self.OPEN}\n')
         shared, shared_page, linked, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('Dear sister, the wheat is in.', page)
-            self.assertEqual(page.count(self.NOTE), 1)
-            self.assertLess(page.index(self.NOTE), page.index('Dear sister'))
+            assert_says_nothing_of_how_it_was_read(self, page)
             self.assertNotIn('AI-DRAFT', page)
             self.assertNotIn('&lt;!--', page)
         self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
@@ -338,7 +349,7 @@ class TranscriptionTests(_SourcePage):
               '[Letter]\n\n')
 
     def test_the_companion_files_header_is_not_printed_as_the_words(self):
-        # A reader sees the disclosure the site writes, then the letter: not
+        # A reader sees the letter: not
         # the title again with an archive id, the file's name or its role.
         self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n\n' + self.OPEN + '\n')
         _s, shared_page, _l, linked_page = self.both_sites()
@@ -349,7 +360,7 @@ class TranscriptionTests(_SourcePage):
             for stray in ('Transcript - ', 's-eeeeeeeeee', 'letter.jpg', 'Read and typed out',
                           'evidence of record', '[Letter]', 'Uncertain readings'):
                 self.assertNotIn(stray, box)
-            self.assertEqual(page.count(self.NOTE), 1)
+            assert_says_nothing_of_how_it_was_read(self, page)
 
     def test_the_legend_shows_only_when_a_mark_is_in_the_words(self):
         self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n')
@@ -362,43 +373,43 @@ class TranscriptionTests(_SourcePage):
         self.assertIn('[word?]', legend)
         self.assertNotIn('[sic]', legend)
 
-    def test_a_marker_on_the_first_line_shows_with_the_note_too(self):
+    def test_a_marker_on_the_first_line_is_never_printed(self):
         self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
         _s, shared_page, _l, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('Dear sister, the wheat is in.', page)
-            self.assertEqual(page.count(self.NOTE), 1)
+            assert_says_nothing_of_how_it_was_read(self, page)
 
-    def test_a_pair_shows_with_the_note_and_no_closing_line(self):
+    def test_a_pair_shows_with_no_closing_line(self):
         # An opening line, the words, a closing line: a well-formed unchecked
         # reading, shown like the one-line form, never reported as damaged.
         self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n<!-- /AI-DRAFT -->\n')
         shared, shared_page, linked, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('Dear sister, the wheat is in.', page)
-            self.assertEqual(page.count(self.NOTE), 1)
+            assert_says_nothing_of_how_it_was_read(self, page)
             self.assertNotIn('AI-DRAFT', page)
             self.assertNotIn('&lt;!--', page)
         self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
 
-    def test_a_pair_on_each_page_shows_every_page_under_one_note(self):
+    def test_a_pair_on_each_page_shows_every_page(self):
         self.put_transcript(f'{self.OPEN}\n[Page 1]\nFirst words.\n<!-- /AI-DRAFT -->\n\n'
                             f'{self.OPEN}\n[Page 2]\nSecond words.\n<!-- /AI-DRAFT -->\n')
         shared, shared_page, _l, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('First words.', page)
             self.assertIn('Second words.', page)
-            self.assertEqual(page.count(self.NOTE), 1)
+            assert_says_nothing_of_how_it_was_read(self, page)
         self.assertEqual(self.damage_warnings(shared), [])
 
-    def test_a_pair_around_page_one_only_still_labels_the_whole_reading(self):
+    def test_a_pair_around_page_one_only_shows_the_whole_reading(self):
         self.put_transcript(f'{self.OPEN}\n[Page 1]\nFirst words.\n<!-- /AI-DRAFT -->\n\n'
                             '[Page 2]\nSecond words.\n')
         _s, shared_page, _l, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('First words.', page)
             self.assertIn('Second words.', page)
-            self.assertEqual(page.count(self.NOTE), 1)
+            assert_says_nothing_of_how_it_was_read(self, page)
 
     def test_a_checked_or_unmarked_transcript_has_no_note(self):
         for text in (f'{self.ACCEPTED}\nDear sister.\n', 'Dear sister.\n'):
@@ -408,7 +419,7 @@ class TranscriptionTests(_SourcePage):
                 _s, shared_page, _l, linked_page = self.both_sites()
                 for page in (shared_page, linked_page):
                     self.assertIn('Dear sister.', page)
-                    self.assertNotIn('No one has checked it', page)
+                    assert_says_nothing_of_how_it_was_read(self, page)
                     self.assertNotIn('AI-ACCEPTED', page)
 
     def test_a_pair_the_owner_accepted_by_hand_shows_with_no_note(self):
@@ -421,7 +432,7 @@ class TranscriptionTests(_SourcePage):
                 shared, shared_page, linked, linked_page = self.both_sites()
                 for page in (shared_page, linked_page):
                     self.assertIn('Dear sister, the wheat is in.', page)
-                    self.assertNotIn('No one has checked it', page)
+                    assert_says_nothing_of_how_it_was_read(self, page)
                     self.assertNotIn('AI-ACCEPTED', page)
                     self.assertNotIn('AI-DRAFT', page)
                     self.assertNotIn('&lt;!--', page)
@@ -504,11 +515,11 @@ class TranscriptionTests(_SourcePage):
                 self.assertIn('Dear sister, the wheat is in.', page)
                 self.assertNotIn('Aunt Rose', page)
 
-    def test_an_unchecked_reading_with_notes_keeps_its_note_and_drops_the_notes(self):
+    def test_an_unchecked_reading_with_notes_drops_the_notes(self):
         self.put_transcript(f'Dear sister, the wheat is in.\n\n{self.OPEN}\n\n'
                             "## Notes on this transcript\n\nc-0000000001 re-read.\n")
         shared, shared_page, _l, _lp = self.both_sites()
-        self.assertIn(self.NOTE, shared_page)
+        assert_says_nothing_of_how_it_was_read(self, shared_page)
         self.assertIn('Dear sister, the wheat is in.', shared_page)
         self.assertNotIn('c-0000000001', shared_page)
         self.assertEqual(self.damage_warnings(shared), [])
@@ -520,7 +531,7 @@ class TranscriptionTests(_SourcePage):
         self.assertIn('Dear sister.', shared_page)
         self.assertNotIn('owes us money', shared_page)
         self.assertIn('owes us money', linked_page)
-        self.assertIn(self.NOTE, shared_page)
+        assert_says_nothing_of_how_it_was_read(self, shared_page)
 
     def test_the_words_of_a_recording_that_may_not_play_stay_home_whatever_the_marker(self):
         self.seed_letter()
@@ -532,12 +543,11 @@ class TranscriptionTests(_SourcePage):
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         self.assertIn('We moved to Fairview', self.page('s-eeeeeeeeee', out=out))
-        # The record holds a recording and no picture, so the line says so (#871).
-        self.assertIn('A computer wrote this from the recording.', self.page('s-eeeeeeeeee', out=out))
+        assert_says_nothing_of_how_it_was_read(self, self.page('s-eeeeeeeeee', out=out))
 
-    def test_the_forms_a_person_might_write_never_show_without_the_note(self):
-        # Each shows WITH the note (a well-formed unchecked reading) or is
-        # reported as damaged; none may show unlabelled.
+    def test_the_forms_a_person_might_write_never_show_the_marker(self):
+        # Each shows its words alone (a well-formed unchecked reading) or is
+        # reported as damaged; none may print the marker.
         o, c = self.OPEN, '<!-- /AI-DRAFT -->'
         forms = {
             'plain pair': f'{o}\nDear sister.\n{c}\n',
@@ -565,8 +575,7 @@ class TranscriptionTests(_SourcePage):
                 self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
                 shared, shared_page, _l, linked_page = self.both_sites()
                 for page in (shared_page, linked_page):
-                    if 'Dear sister.' in page:
-                        self.assertIn(self.NOTE, page, what)
+                    assert_says_nothing_of_how_it_was_read(self, page)
                     self.assertNotIn('AI-DRAFT', page, what)
                 if what in ('bare words in the text', 'a closer and nothing else'):
                     self.assertNotIn('Dear sister.', shared_page)
@@ -608,32 +617,17 @@ class TranscriptionTests(_SourcePage):
                         self.assertNotIn(words, page, what)
                 self.assertEqual(len(self.damage_warnings(shared)), 1, what)
 
-    def test_a_marker_split_over_lines_shows_with_the_note_and_no_marker_text(self):
+    def test_a_marker_split_over_lines_shows_no_marker_text(self):
         # A marker comment may span lines when its "-->" ends the line.
         self.put_transcript('Dear sister.\n\n<!--\n  AI-DRAFT 2026-08-16 some-model\n'
                             '  transcript of letter.jpg, pages 1-1\n-->\n')
         shared, shared_page, linked, linked_page = self.both_sites()
         for page in (shared_page, linked_page):
             self.assertIn('Dear sister.', page)
-            self.assertIn(self.NOTE, page)
+            assert_says_nothing_of_how_it_was_read(self, page)
             self.assertNotIn('AI-DRAFT', page)
             self.assertNotIn('some-model', page)
         self.assertEqual(self.damage_warnings(shared), [])
-
-    def test_the_note_sits_inside_the_text_it_belongs_to(self):
-        # fha-source.js hides a text's box when the other text is chosen, so a
-        # note outside the box would stay above the wrong one.
-        self.put_transcript(f'Dear sister.\n\n{self.OPEN}\n')
-        self.file('s-eeeeeeeeee', 'documents/letters/letter-translation_s-eeeeeeeeee.md', 'translation',
-                  text='Liebe Schwester.\n')
-        _s, shared_page, _l, _lp = self.both_sites()
-        box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
-                        shared_page, re.S).group(1)
-        self.assertTrue(box.startswith('<p class="note unchecked-note">'), box[:80])
-        translation = re.search(r'<div class="transcript" data-text-body="translation-text"[^>]*>(.*?)</div>',
-                                shared_page, re.S).group(1)
-        self.assertNotIn('unchecked-note', translation)
-        self.assertEqual(shared_page.count('unchecked-note'), 1)
 
     def test_a_damaged_marker_is_still_left_off_with_the_build_warning(self):
         self.seed_letter()
@@ -756,17 +750,14 @@ class TranscriptionTests(_SourcePage):
         self.assertNotIn('Not transcribed yet', page)
         self.assertNotIn('id="transcription"', page)
 
-@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-class DisclosureSaysWhatTests(_SourcePage):
-    """The line above an AI reading says what the record holds (#871): a
-    picture, a website's index entry with no picture, or a recording."""
+class NothingSaysHowTheWordsWereMadeTests(_SourcePage):
+    """No page of either site says a computer read, laid out or translated the
+    words, or that no one has checked them, whatever the record holds: the
+    owner wants the record there, and the file keeps its marker (#1017). An
+    index entry's page also leaves out the website's working details."""
 
     SID = 's-eeeeeeeeee'
     OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - not yet checked -->'
-    IMAGE_LINE = 'A computer read this from the image. No one has checked it against the original yet.'
-    INDEX_LINE = ("A computer laid this out from the website's index entry. The original record "
-                  'has not been seen, and no one has checked this yet.')
-    RECORDING_LINE = 'A computer wrote this from the recording. No one has checked it against the recording yet.'
 
     def setUp(self):
         super().setUp()
@@ -779,83 +770,249 @@ class DisclosureSaysWhatTests(_SourcePage):
         for rel, role in others:
             self.file(self.SID, rel, role)
 
-    def note(self, page):
-        found = re.search(r'<p class="note unchecked-note">(.*?)</p>', page, re.S)
-        return html.unescape(found.group(1)) if found else None
+    def words(self, page):
+        return re.search(r'<div class="transcript"[^>]*>(.*?)</div>', page, re.S).group(1)
 
-    def test_an_index_entry_with_no_picture_says_it_was_laid_out_from_the_index(self):
-        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
-                 ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'),
-                 ('documents/index/entry-page_s-eeeeeeeeee.html', 'webpage'))
-        self.build()
-        page = self.page(self.SID)
-        self.assertEqual(self.note(page), self.INDEX_LINE)
-        self.assertNotIn('from the image', page)
+    def test_no_kind_of_record_says_how_its_words_were_made(self):
+        kinds = {
+            'a picture': ('documents/index/entry-record_s-eeeeeeeeee.jpg', 'record'),
+            'a recording': ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'),
+            'an index entry': ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'),
+            'a saved page': ('documents/index/entry_s-eeeeeeeeee.html', 'webpage'),
+        }
+        combos = {**{k: (v,) for k, v in kinds.items()},
+                  'a recording and a picture': (kinds['a recording'], kinds['a picture']),
+                  'nothing else': ()}
+        for what, others in combos.items():
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(f'Margarethe Hartley, gestorben 1920.\n\n{self.OPEN}\n', *others)
+                self.file(self.SID, 'documents/index/entry-translation_s-eeeeeeeeee.md', 'translation',
+                          text=f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n')
+                for linked in (False, True):
+                    out = self.root / ('linked' if linked else 'shared')
+                    self.build(linked=linked, out=out)
+                    page = self.page(self.SID, out=out)
+                    assert_says_nothing_of_how_it_was_read(self, page)
+                    if linked or 'recording' not in what:
+                        self.assertIn('<p>Margarethe Hartley, gestorben 1920.</p>', page)
+                        self.assertIn('<p>Margaret Hartley, died 1920.</p>', page)
 
-    def test_a_record_with_its_picture_keeps_the_image_line(self):
-        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
-                 ('documents/index/entry-record_s-eeeeeeeeee.jpg', 'record'),
+    MERGED = ('Laid out from the 2 site-data files held for this source (the sites\' own data for the '
+              'record, as captured; several index entries were merged into this one source). No image of '
+              'the original is held, so the original record is the evidence and this text is an index '
+              'into what the sites show, not a substitute for it. Seen-It add-on badges captured into '
+              'the data are left out.')
+
+    def test_a_merged_index_entry_opens_with_the_records_own_words(self):
+        self.put(f'# Transcript - Hartley death index entry [s-eeeeeeeeee]\n\n{self.MERGED}\n\n'
+                 '## Index entry 1 of 2 (entry-site-data_s-eeeeeeeeee.json)\n\n'
+                 'Name: Margaret Hartley\nVis Status: VISIBLE\nDeath Date: 1920\n\n'
+                 '## Index entry 2 of 2 (entry-site-data-b_s-eeeeeeeeee.json)\n\n'
+                 f'Name: Margaret Cole Hartley\n\n{self.OPEN}\n',
                  ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
-        self.build()
-        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+        rel = 'documents/index/entry-transcript_s-eeeeeeeeee.md'
+        before = (self.root / rel).read_bytes()
+        for linked in (False, True):
+            out = self.root / ('linked' if linked else 'shared')
+            self.build(linked=linked, out=out)
+            page = self.page(self.SID, out=out)
+            words = self.words(page)
+            self.assertTrue(words.startswith('<h3 dir="auto">Index entry 1 of 2</h3>'), words[:120])
+            self.assertIn('<h3 dir="auto">Index entry 2 of 2</h3>', words)
+            self.assertIn('Name: Margaret Hartley\nDeath Date: 1920', words)
+            for left_out in ('Laid out', 'Seen-It', 'Vis Status', '.json'):
+                self.assertNotIn(left_out, words)
+        self.assertEqual((self.root / rel).read_bytes(), before)
 
-    def test_a_reading_of_a_recording_says_it_was_written_from_the_recording(self):
-        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
-                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'))
-        self.build(linked=True)
-        page = self.page(self.SID)
-        self.assertEqual(self.note(page), self.RECORDING_LINE)
-        self.assertNotIn('from the image', page)
+    def test_every_form_of_the_index_header_goes_and_the_words_stay(self):
+        words = 'Laid out in the parlor, she was buried Friday.'
+        single = ("Laid out from the site-data file held for this source (the site's own data for the "
+                  'record, as captured). No image of the original is held, so the original record is the '
+                  'evidence and this text is an index into what the site shows, not a substitute for it.')
+        forms = {
+            'merged, with the badges sentence': self.MERGED,
+            'merged, without it': self.MERGED[:self.MERGED.index(' Seen-It')],
+            'one file': single,
+            'one file, counted': single.replace('the site-data file', 'the 1 site-data file'),
+            'the first sentence alone': 'Laid out from the 3 site-data files held for this source.',
+            'wrapped': self.MERGED.replace('No image of the original', 'No image of\nthe original')
+                                  .replace(' (the sites', '\n(the sites'),
+        }
+        for what, header in forms.items():
+            for gap in ('\n\n', '\n', ' '):
+                with self.subTest(what, gap=gap):
+                    self.assertEqual(site._reader_words(header + gap + words), words)
 
-    NEUTRAL_LINE = 'A computer wrote this. No one has checked it yet.'
+    def test_a_record_that_begins_laid_out_loses_nothing(self):
+        for words in ('Laid out the body of Margaret Hartley, 1920.',
+                      'Laid out from the 2 surveys held for this county. No image of the original is held.',
+                      'Laid out from the site-data files. Fairview, Kansas.',
+                      'The plat was laid out from the 2 site-data files held for this source.',
+                      'Seen-It add-on badges captured into the data are left out.\n\nMore.'):
+            with self.subTest(words):
+                self.assertEqual(site._reader_words(words), words)
 
-    def test_a_page_copy_is_an_index_entry_whatever_its_role(self):
-        for role in ('', 'record'):
-            with self.subTest(role=role):
-                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
-                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
-                         ('documents/index/entry_s-eeeeeeeeee.html', role))
-                self.build()
-                self.assertEqual(self.note(self.page(self.SID)), self.INDEX_LINE)
+    def test_the_data_files_name_goes_from_the_index_entry_line_only(self):
+        for line, want in (
+                ('## Index entry 1 of 2: `hartley-site-data_s-eeeeeeeeee.json`', '## Index entry 1 of 2'),
+                ('[Index entry 1 of 2: record-data.json]', '[Index entry 1 of 2]'),
+                ('Index entry 2 of 2 (from record-data.json): FamilySearch', 'Index entry 2 of 2: FamilySearch'),
+                ('Index entry 2 of 2 (record-data.json, FamilySearch)', 'Index entry 2 of 2 (FamilySearch)'),
+                ('**Index entry 2 of 2** - record-data.json', '**Index entry 2 of 2**'),
+                ('## Index entry 1 of 2 (Ancestry)', '## Index entry 1 of 2 (Ancestry)'),
+                ('Filed as record-data.json', 'Filed as record-data.json')):
+            with self.subTest(line):
+                self.assertEqual(site._without_site_details(line), want)
 
-    def test_a_webp_or_jfif_picture_is_a_picture(self):
-        for name in ('entry_s-eeeeeeeeee.webp', 'entry_s-eeeeeeeeee.jfif'):
-            with self.subTest(name=name):
-                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
-                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
-                         ('documents/index/' + name, 'record'),
-                         ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
-                self.build()
-                self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+    def test_only_a_websites_own_housekeeping_field_goes(self):
+        self.assertEqual(
+            site._without_site_details(
+                '[FamilySearch index entry - Kansas, Census, 1895, AB1C-2DE; from '
+                'record-data-site-data_S-1a2b3c4d5e.json and its page snapshot]\n'
+                'System Of Origin: VR\nFs Model Ver: 1\nFs Vis Status: SHOWN\nUnique Id: 12\n'
+                '[note: from record-data-site-data_S-1a2b3c4d5e.json]\nName: Margaret Hartley'),
+            '[FamilySearch index entry - Kansas, Census, 1895, AB1C-2DE]\nName: Margaret Hartley')
+        self.assertEqual(site._reader_words(
+            "# Transcript - Margaret Hartley\n\nRead and typed out from a.html by an AI pass. These are the "
+            "websites' own index entries for\nthe record, as captured.\n\nName: Margaret Hartley"),
+            'Name: Margaret Hartley')
+        self.assertEqual(site._without_site_details(
+            '## Photographs (AI reading by a program, 2026-12-26; not checked by a person)\n## Deed (copy)'),
+            '## Photographs\n## Deed (copy)')
+        self.assertEqual(site._reader_words(
+            '# Transcript - Margaret Hartley\n\nRead and typed out from a.html by an AI pass. The original '
+            'record is the evidence;\nthis text is an index into it.\n\nName: Margaret Hartley'),
+            'Name: Margaret Hartley')
+        for line in ('Vis Status: VISIBLE', '- Vis Status: VISIBLE', '- **Vis Status:** VISIBLE',
+                     '**Vis Status**: VISIBLE', '| Vis Status | VISIBLE |', 'VIS_STATUS: VISIBLE'):
+            with self.subTest(line):
+                self.assertEqual(site._without_site_details(f'Name: Margaret\n{line}\nAge: 75'),
+                                 'Name: Margaret\nAge: 75')
+        for line in ('Marital Status: Widowed', 'Status: VISIBLE', 'Vis Status', 'Film Number: 5505',
+                     'Her vis status: visible to all'):
+            with self.subTest(line):
+                self.assertEqual(site._without_site_details(line), line)
 
-    def test_a_recording_with_a_picture_claims_neither(self):
-        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
-                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'),
-                 ('documents/interviews/cover_s-eeeeeeeeee.jpg', 'front'))
-        self.build(linked=True)
-        self.assertEqual(self.note(self.page(self.SID)), self.NEUTRAL_LINE)
+    def test_the_headers_the_tools_write_go_whole(self):
+        dump = ('# Extracted text - Deed [s-eeeeeeeeee]\n\nMachine-extracted from the embedded text layer '
+                "of deed_s-eeeeeeeeee.pdf (copy: b) by `fha source extract`. A derived working copy - the PDF "
+                "stays the original. Page numbers are this PDF's own, so claim anchors (`anchor: \"page N\"`) "
+                'point at its pages; another copy of the same work may number its pages differently.\n\n')
+        run_on = ("Words run together on page(s) 2, 3: the PDF's text layer gives no spaces between words "
+                  'there, so `fha find --text` will miss phrases on those pages. Read them in the PDF itself '
+                  '(or with vision) rather than trusting an empty search.\n\n')
+        whisper = ('# Whisper transcript: talk\n\nRecording: talk_s-eeeeeeeeee.mp3\nModel: faster-whisper '
+                   "medium\n\nSegments are unlabeled - speaker attribution is a human's (or a review pass's) "
+                   'job, matched against the recording. Timestamps reference the original audio file.\n\n')
+        words = '[Page 1]\nKnow all men by these presents.'
+        for what, header in (('a PDF dump', dump), ('one with words run together', dump + run_on),
+                             ('a whisper transcript', whisper),
+                             ('typed from a file', 'Transcribed from deed.jpg by an AI pass; not yet checked by a person.\n\n'),
+                             ('a file alone', 'Typed out from deed_s-eeeeeeeeee.jpg.\n\n'),
+                             ('an AI translation', 'AI translation (some-model, 2026-11-23); unreviewed.\n\n'),
+                             ('translated by an AI', 'Translated from the transcript by an AI pass.\n\n')):
+            with self.subTest(what):
+                self.assertEqual(site._reader_words(header + words), words)
 
-    def test_a_file_list_that_says_nothing_keeps_the_image_line(self):
-        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n')
-        self.build()
-        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+    def test_the_import_recordings_script_still_writes_the_header_the_page_drops(self):
+        import importlib.util
+        path = ROOT / '.claude/skills/import-recordings/scripts/transcribe_audio.py'
+        spec = importlib.util.spec_from_file_location('transcribe_audio_for_site', path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        said = '**[00:00:01]** We came in the spring.'
+        self.assertEqual(site._reader_words(script.md_header('talk', 'talk.mp3', 'medium') + said), said)
 
-    def test_a_checked_or_typed_index_entry_prints_no_line(self):
-        accepted = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
-        for body in (f'Margaret Hartley, died 1920.\n\n{accepted}\n', 'Margaret Hartley, died 1920.\n'):
-            with self.subTest(body=body):
-                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
-                self.put(body, ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
-                self.build()
-                self.assertIsNone(self.note(self.page(self.SID)))
+    IMAGE_NOTICE = ('Read and typed out from will.jpg by an AI pass. The image is the evidence of record; this '
+                    'text is an\nindex into it, not a substitute for it. Uncertain readings are marked in line: '
+                    '`[illegible]`,\n`[word?]`, `[sic]`.')
 
-    def test_the_home_card_line_follows_what_the_record_holds(self):
-        self.assertEqual(site._unchecked_home_line('image'), 'AI transcription, not yet checked.')
-        self.assertEqual(site._unchecked_home_line(''), 'AI transcription, not yet checked.')
-        self.assertEqual(site._unchecked_home_line('index'),
-                         "AI copy of a website's index entry, not yet checked.")
-        self.assertEqual(site._unchecked_home_line('recording'),
-                         'AI transcription of the recording, not yet checked.')
+    def test_a_notice_goes_whatever_it_opens_with(self):
+        # Hand-written headers vary, so the rule is by sentence: at the top of
+        # the file, one that says how the text was made goes.
+        words = 'In the name of God amen, I Thomas Hartley of Easton.\n\nItem, to my son Caleb.'
+        json_name = 'record-data-site-data_s-eeeeeeeeee.json'
+        for what, header in {
+            'a title with no id': '# Transcript - Will of Thomas Hartley, 1724/5\n\n' + self.IMAGE_NOTICE,
+            'a title after a colon': '# Transcript: Will of Thomas Hartley\n\n' + self.IMAGE_NOTICE,
+            'a title that ends in transcript': '# Will of Thomas Hartley: transcript\n\n' + self.IMAGE_NOTICE,
+            'laid out from a named file':
+                f"Laid out from {json_name} (the site's own data for this record, as captured). No image of the\n"
+                'original is held, so the original record is the evidence and this text is an index into what the '
+                'site shows, not a substitute for it.',
+            'an index-only note after it':
+                f"Laid out from {json_name} (the site's own data for this record, as captured).\n\n"
+                "[note: index-only source. No image of the original was captured; what follows is the website's own\n"
+                'index of the record, field by field as the captured page and its site data give it (labels are the\n'
+                "site's). Where the site gives a value twice, the second is left out.]",
+            'a page reading helped by OCR':
+                'AI reading of the page image (helped by OCR), not checked by a '
+                'person.',
+            'copied from a website':
+                'Copied from Example Records results pages by an AI pass on 2026-11-19 (no screenshot: the browser '
+                'would not capture one).',
+            'a quote block':
+                '> **Unreviewed.** Machine transcription (faster-whisper `medium`, run locally on 2026-11-29), not\n'
+                '> checked against the audio by a person. Speaker names are an AI reading of what each caller\n'
+                '> says.',
+            'opening with other words':
+                'Transcribed line by line (page image; the page numbers come from its TOML metadata) by an AI pass. '
+                'The image is the evidence of record; this text is an index into it, not a substitute for it. '
+                'Uncertain readings are marked in line: `[illegible]`.',
+            'wrapped before a capital': 'AI reading of the image by the\nAI on 22\nNov 2026, not yet\nchecked by a person.',
+            'a rule drawn under it': 'Read by the AI from the image.\n\n---',
+            'its legend in a paragraph of its own':
+                'Read by the AI from the image.\n\nUncertain readings are marked in line: `[sic]`.',
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(site._reader_words(f'{header}\n\n{words}'), words)
+
+    def test_where_a_record_came_from_stays_when_its_notice_goes(self):
+        for text, want in (
+                ('Death certificate of Caleb Hartley, from the State Archives (images.example.org/1.gif). Read by '
+                 'the AI from the image on 22 Nov 2026; not yet checked by a person.\n\nName: Caleb Hartley',
+                 'Death certificate of Caleb Hartley, from the State Archives (images.example.org/1.gif).\n\n'
+                 'Name: Caleb Hartley'),
+                ('A page of the Cole Bible (the name the attachment was titled as). AI reading of the image by '
+                 'some-model on 2 Dec 2026, not yet checked by a person. The names are written Cole and Coale in '
+                 'the book.\n\nRuth Cole',
+                 'A page of the Cole Bible (the name the attachment was titled as). The names are written Cole and '
+                 'Coale in the book.\n\nRuth Cole'),
+                ('AI reading of the page image (helped by OCR), not checked by a person. Only the family passage '
+                 'is copied.\n\nRuth Cole', 'Only the family passage is copied.\n\nRuth Cole'),
+                ('Copy of a deed; read by the AI from the image.\n\nKnow all men', 'Copy of a deed.\n\nKnow all men'),
+                ('[note: The left edge is torn. Read by the AI from the image.]\n\nKnow all men',
+                 '[note: The left edge is torn.]\n\nKnow all men'),
+                ('AI transcription (some-model): Dear sister, the wheat is in.', 'Dear sister, the wheat is in.'),
+                ('# Letter from Ruth\n\nRead by the AI from the image.\n\nDear sister,',
+                 '# Letter from Ruth\n\nDear sister,'),
+                ('> Read by the AI from the image.\n>\n> Dear sister,\n> the wheat is in.',
+                 '> Dear sister,\n> the wheat is in.')):
+            with self.subTest(text[:40]):
+                self.assertEqual(site._reader_words(text), want)
+
+    def test_only_the_top_of_the_file_is_read_for_a_notice(self):
+        for words in ('His farm was laid out on the east of the plain.\n\nRead by the AI from the image.',
+                      'Page 1 of the will.\n\n' + self.IMAGE_NOTICE,
+                      '# Letter from Ruth\n\nDear sister.',
+                      '# Translation of the Psalms, a poem\n\nThe Lord is my shepherd.',
+                      'This copy was not checked against the original. No image of the original is held.',
+                      'Whereas his farm was laid out on the east of the plain, and not yet checked by the surveyor.',
+                      'Ai Tanaka read the letter aloud. It was not checked by the teller.',
+                      '## Index entry 1 of 1 (record-data.json)\nName: Caleb'):
+            with self.subTest(words[:40]):
+                self.assertEqual(site._reader_words(words), words)
+
+    def test_a_persons_own_line_that_reads_like_a_notice_stays(self):
+        for words in ('Transcribed from the church book by Ruth Cole, 1931.',
+                      'Translated by Pastor Lindqvist. The AI marks are the clerk\'s.',
+                      'Recording: the Hartley deed.\nModel: Ford, 1921.',
+                      'Typed out from the original by the clerk of court.'):
+            with self.subTest(words):
+                self.assertEqual(site._reader_words(words), words)
+        kept = 'Transcribed by the clerk, May 2, 1891.'
+        self.assertEqual(site._reader_words('Read and typed out from c.jpg by an AI pass. ' + kept), kept)
 
 
 class ReadAlongsideTests(_SourcePage):
@@ -895,7 +1052,7 @@ class ReadAlongsideTests(_SourcePage):
         # on a wide screen the facts sit under both columns, full width.
         self.assertLess(frame.index('class="source-record"'), frame.index('id="says"'))
         self.assertLess(frame.index('id="says"'), frame.index('class="section section-transcription source-reads"'))
-        self.assertIn('>What it reads</h2>', frame)
+        self.assertIn('>Transcript</h2>', frame)
         self.assertIn('class="transcript"', frame)
         self.assertNotIn('class="source-top', page)
 
@@ -909,7 +1066,7 @@ class ReadAlongsideTests(_SourcePage):
         page = self.page('s-eeeeeeeeee')
         self.assertIn('source-frame has-record has-reads reads-left facts-below', page)
         self.assertNotIn('class="source-record"', page)
-        self.assertIn('>What it reads</h2>', page)
+        self.assertIn('>Transcript</h2>', page)
         # What the record says comes before its words in the page.
         self.assertLess(page.index('id="says"'), page.index('id="transcription"'))
         self.assertNotIn('data-viewer', page)
@@ -923,7 +1080,7 @@ class ReadAlongsideTests(_SourcePage):
         page = self.page('s-eeeeeeeeee')
         self.assertNotIn('has-record', page)
         self.assertNotIn('class="source-record"', page)
-        self.assertNotIn('What it reads', page)
+        self.assertNotIn('>Transcript<', page)
 
     def _claims_in_page(self, page):
         says = page[page.index('id="says"'):]
@@ -1019,7 +1176,7 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('<h3 id="translation" data-text-head>Translation</h3>', top)
         self.assertEqual(page.count('id="translation"'), 1)
         # One fixed heading; the switch under it does the choosing.
-        self.assertIn('>What it reads</h2>', top)
+        self.assertIn('>Transcript</h2>', top)
         self.assertIn('role="group" aria-label="Which text to show"', top)
         self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 

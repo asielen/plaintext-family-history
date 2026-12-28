@@ -210,7 +210,7 @@ class RecordViewerPageTests(_Record):
         self.assertLess(page.index('class="source-record"'), page.index('class="section section-transcription source-reads"'))
         self.assertEqual(len(re.findall(r'data-scan-goto="\d"', page)), 3)
         self.assertRegex(page, r'<div class="reads-scroll" data-reads-scroll tabindex="0" role="region" '
-                               r'aria-label="What it reads">')
+                               r'aria-label="Transcript">')
 
     def test_a_record_with_no_scan_has_no_viewer(self):
         self.seed_couple()
@@ -974,7 +974,7 @@ class RecordOnAPhoneTests(_Record):
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
 class WordsBoxLooksLikeThePageTests(_Record):
-    """The scroll shadows at the ends of "What it reads" are cut from the
+    """The scroll shadows at the ends of "Transcript" are cut from the
     colour the words sit on, in light and in dark, so no grey band shows."""
 
     def test_the_covers_are_the_colour_of_the_sheet(self):
