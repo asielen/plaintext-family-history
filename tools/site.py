@@ -14751,6 +14751,8 @@ class _SiteBuilder:
             cover = self._preview_pdf_cover(resolve_path(f['path'], self.fha_config, self.archive_root))
             pdfs.append({
                 'href': f['link_href'], 'words': w, 'path': f['path'],
+                # The line under it on paper, where only this page prints.
+                'sheet': f'{title} \u00b7 first page of {w.removeprefix("Open ")}',
                 'cover': self._asset_href(cover, page_dir) if cover else None,
                 'size': _drawn_size(cover, 10**9, 10**9) if cover else None,
                 'alt': f'First page of {title}' + (f', {role.lower()}' if role else '')})
