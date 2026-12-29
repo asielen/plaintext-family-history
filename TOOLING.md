@@ -2899,12 +2899,14 @@ Unbuilt ideas live in `BACKLOG.md`.
 ## 14a. `fha xref`: cross-reference pass
 
 ```
-fha xref [--around ID [ID ...]] [--root PATH]
+fha xref [--around ID [ID ...]] [--include-suggested] [--root PATH]
 ```
 
 Run by the `review-claims` skill once at the end of a review session (`--around` the sources reviewed), and by the workbench: its pairs page, a few people at a time, and its Review page, for the open facts on the page being drawn. Never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
 
 **Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it. `run_xref(around=…, with_drafts=True)` also holds the facts asked about against the others when nobody has looked at them yet, for the Review page; two such drafts are never paired.
+
+**`--include-suggested`: facts nobody has reviewed yet.** By default a `suggested` claim without a `reviewed:` date is left out, and the output says in one line how many were and names the flag (with `--around`: how many about the same people). The flag compares them too, by the same rules, with each other as well as with the rest, so he can see whether another record already backs a new fact. Rejected, superseded and disputed claims stay out. A pair with such a claim is never shown as settled: its heading says which side has not been reviewed, the claim itself is marked `[suggested, not yet reviewed]`, and a closing line counts these pairs and says to review the claim first. In the Result the claim and the pair carry `unreviewed: true`, and `unreviewed_left_out` is the count. No tool writes a link, a question or a conflict from such a pair by itself.
 
 **Corroboration candidates.** Same person, same type, overlapping EDTF bounds, different sources, not already linked. Two copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source here: their claims are never offered as corroborating each other. Copies that disagree (one typed 1922 where the other says 1921) are still offered as a contradiction, or as `may disagree`.
 - `relationship`, `divorce`: overlap is enough. A vital type also needs places that agree, or a side that names none.
