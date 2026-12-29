@@ -218,6 +218,7 @@ from _lib import (
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _replace_retries_permission_errors  # Windows: no rename onto an open file
 from _lib import SQLITE_PAGE_BYTES  # large pages: fewer trips to the disk
+from _lib import EXTERNAL_DUPLICATES, external_pages  # a person's pages on other sites
 from _lib import read_text_waiting  # a read refused mid-swap waits it out
 from word_list import fill_word_list  # which words are in which file, for searches
 
@@ -379,6 +380,9 @@ CREATE TABLE IF NOT EXISTS person_files(
 );
 -- person_external: outside-system identifiers attached to people.
 CREATE TABLE IF NOT EXISTS person_external(person_id TEXT, system TEXT, ext_id TEXT);
+-- person_other_pages: a person's other pages on a site (`external_duplicates:`,
+-- SPEC A.7), kept apart so links and exports go on using the main page.
+CREATE TABLE IF NOT EXISTS person_other_pages(person_id TEXT, system TEXT, ext_id TEXT);
 
 -- sources: one row per source record and its searchable metadata.
 CREATE TABLE IF NOT EXISTS sources(
@@ -757,6 +761,7 @@ CREATE INDEX IF NOT EXISTS idx_person_files_path ON person_files(path);
 CREATE INDEX IF NOT EXISTS idx_person_variants_person_id ON person_variants(person_id);
 CREATE INDEX IF NOT EXISTS idx_person_face_tags_person_id ON person_face_tags(person_id);
 CREATE INDEX IF NOT EXISTS idx_person_external_person_id ON person_external(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_other_pages_person_id ON person_other_pages(person_id);
 CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path);
 CREATE INDEX IF NOT EXISTS idx_source_places_source_id ON source_places(source_id);
 -- A place page asks for the sources at its place; it reads every source's
@@ -920,7 +925,7 @@ def _parse_error_recorder(
 _TABLES = (
     'meta',
     'persons', 'person_variants', 'person_face_tags', 'person_files',
-    'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
+    'person_external', 'person_other_pages', 'sources', 'source_files', 'claims', 'claim_persons',
     'claim_role_people', 'open_names', 'claim_links', 'source_people', 'source_places',
     'source_copies', 'source_named_as', 'relationships',
     'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
@@ -1946,6 +1951,11 @@ def _index_person(
                     'INSERT INTO person_external(person_id, system, ext_id) VALUES (?,?,?)',
                     (pid, system, str(ext_id)),
                 )
+        if meta.get(EXTERNAL_DUPLICATES):
+            conn.executemany(
+                'INSERT INTO person_other_pages(person_id, system, ext_id) VALUES (?,?,?)',
+                [(pid, system, page['id']) for system, pages in external_pages(meta)[0].items()
+                 for page in pages if not page['main']])
 
     # Always record the file association.  Generated views have no frontmatter id
     # (their id comes from the filename fallback above) so mark them generated=1.
@@ -4894,7 +4904,7 @@ def folders_away(archive_root: Path, fha_config: dict) -> list[str]:
 _PARTS = 30
 
 # The tables that hold more of a person, a source and a claim, by its id.
-_PERSON_TABLES = ('person_variants', 'person_face_tags', 'person_external')
+_PERSON_TABLES = ('person_variants', 'person_face_tags', 'person_external', 'person_other_pages')
 _SOURCE_TABLES = ('source_files', 'source_people', 'source_places', 'source_copies',
                   'source_named_as', 'names_in_sources', 'open_names')
 _CLAIM_TABLES = ('claim_persons', 'claim_role_people', 'claim_links')

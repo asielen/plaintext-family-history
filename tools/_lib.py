@@ -4867,7 +4867,10 @@ _COMPANION_SUFFIXES = tuple(
 # 28: open_names, the names in `people:` and on claims that mean no one person.
 # A v27 index has none, and a shared site would read that as "no name here can
 # mean a living person"; bump to force the rebuild that fills it.
-INDEX_SCHEMA_VERSION = 28
+# 29: person_other_pages, a person's second page on another site (SPEC A.7
+# `external_duplicates:`). A v28 index has none, and a shared site would link a
+# living person's other WikiTree page from a record; bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 29
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -16828,10 +16831,12 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
 
 class AsidePerson(NamedTuple):
     """Somebody set aside, as their record in the folder has them: `living`
-    unless it says that they have died, and the `restricted:` values that
-    count for them (`by-request` for a record that cannot be read)."""
+    unless it says that they have died, the `restricted:` values that count
+    for them (`by-request` for a record that cannot be read), and the pages
+    other sites have about them, as (site, id) (SPEC A.7)."""
     living: bool
     markers: tuple
+    pages: tuple = ()
 
 
 def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> dict[str, AsidePerson]:
@@ -16841,7 +16846,7 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
     that they are living or private, so a copy to share asks here. A record
     merged into another is one person with it, as in the archive
     (`person_is_living`, `restricted_with_survivors`)."""
-    living, marker, into = {}, {}, {}
+    living, marker, into, pages = {}, {}, {}, {}
     for pid, entry in aside.items():
         if pid.startswith('p-'):
             path = Path(archive_root) / entry.folder / entry.path
@@ -16849,6 +16854,8 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
             meta = {} if trouble else read_record(path)['meta']
             marker[pid] = 'by-request' if trouble else marker[pid]
             living[pid] = normalize_living(meta.get('living'))
+            pages[pid] = tuple((site, page['id']) for site, found in external_pages(meta)[0].items()
+                               for page in found if page['id'])
             into[pid] = merge_pointer(meta.get('status'), meta.get('merged_into'))
     survivors = merge_survivor_map({pid: kept for pid, kept in into.items() if kept}, set(living))
     same: dict[str, list[str]] = {}
@@ -16856,7 +16863,7 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
         same.setdefault(survivors.get(pid, pid), []).append(pid)
     return {pid: AsidePerson('false' != living[pid] or 'false' != living[kept]
                              or any(living[one] == 'true' for one in pids),
-                             tuple(marker[one] for one in pids))
+                             tuple(marker[one] for one in pids), pages[pid])
             for kept, pids in same.items() for pid in pids}
 
 
@@ -19319,6 +19326,45 @@ _ANCESTRY_PERSON_URL = ('https://www.ancestry.com/family-tree/person/tree/{tree}
 # An Ancestry tree person's page address: its tree and person numbers.
 ANCESTRY_PERSON_URL_RE = re.compile(
     r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)
+
+
+# A page that is one person's own page on a site (SPEC A.7 `external_ids`):
+# its id is in the address. Only these four shapes: a record or search page
+# names no one person, so it gets none.
+_SITE_PERSON_ID_RES = (
+    ('findagrave', re.compile(r'findagrave\.com/memorial/(\d+)', re.I)),
+    ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([^\W\d_][^/?#\s:]*-\d+)\b', re.I)),
+    ('familysearch', re.compile(
+        r'familysearch\.org/(?:[a-z]{2}/)?tree/person/(?:[a-z]+/)?([A-Z0-9]{4}-[A-Z0-9]{2,4})\b', re.I)),
+    # An Ancestry person is only findable with its tree, so both go in:
+    # `ancestry: "<tree>/<person>"`.
+    ('ancestry', re.compile(r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)),
+)
+
+
+def site_person_ids(links) -> dict[str, str]:
+    """`{site: id}` for the web links that are one person's own page on a
+    site (`external_links:` entries or bare addresses), the first for each
+    site; an Ancestry id with its tree, as `external_ids:` holds it (SPEC A.7).
+
+    `fha capture` notes it on the inbox stub, about the first name under
+    `people:`; `fha process` carries it into the source's notes so it reaches
+    that person's `external_ids` when the person is linked. `fha site` asks it
+    whose page a link opens. An address copied from a browser writes an
+    accented letter as %-codes ("M%C3%BCller-1"); the id has the letter.
+    """
+    found: dict[str, str] = {}
+    for link in links or []:
+        url = link.get('url') if isinstance(link, dict) else link
+        url = urllib.parse.unquote(str(url or '')).replace(' ', '_')
+        for site, rx in _SITE_PERSON_ID_RES:
+            m = rx.search(url)
+            if m and site not in found:
+                if site == 'ancestry':
+                    found[site] = f'{m.group(1)}/{m.group(2)}'
+                else:
+                    found[site] = m.group(1).upper() if site == 'familysearch' else m.group(1)
+    return found
 
 
 def ancestry_trees_in_text(text: str) -> dict[str, str]:
