@@ -12,6 +12,8 @@ mistyped is named in plain words without holding up the rest.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 import types
 import unittest
@@ -541,6 +543,23 @@ class LintTests(_Pages, _ArchiveCase):
         said = str(found)
         for word in (AMY, *_amy(self.root).split()):
             self.assertNotIn(word, said)
+
+    @unittest.skipUnless(shutil.which('git'), 'git is not installed')
+    def test_the_quick_check_after_an_edit_to_the_page_alone_says_so_too(self) -> None:
+        def git(*args: str) -> None:
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=t@example.com',
+                            '-c', 'commit.gpgsign=false', '-c', 'core.longpaths=true', *args],
+                           cwd=self.root, check=True, capture_output=True)
+
+        self.one(sites='both')
+        git('init', '-q')
+        git('add', 'notes', 'people', 'sources', 'fha.yaml')
+        git('commit', '-q', '-m', 'start')
+        _quiet(__import__('index').update_index, self.root, {}, changed=True)
+        self.put('notes/site-pages/lines.html', f'<p>{_amy(self.root)}</p>')
+        config = _lib.load_fha_yaml(self.root)
+        result = _quiet(lint.run_lint, self.root, config, changed_ref='HEAD')
+        self.assertIn('W221', {m.code for m in result.messages})
 
 
 def _amy(root: Path) -> str:

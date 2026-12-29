@@ -10110,8 +10110,12 @@ def whole_check(
 #               an archive keeps out of git (a deleted or moved scan).
 #   E012, W131  keywords embedded in those files (`--with-exif`).
 #   W137        prose naming a file that is really on disk and unowned.
+# And the three about the owner's own site pages (W220-W222), which any change
+# can cause: a page's HTML, its entry in pages.yaml, or a record somewhere
+# else marked private. There are few of them, and he has to hear of a private
+# name on a shared page from the check he runs after editing it.
 _ALWAYS_KEPT_WITH_CHANGED = frozenset(
-    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204', 'W205'})
+    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204', 'W205', 'W220', 'W221', 'W222'})
 
 # Files that hold no record but that records anywhere depend on: a change to
 # one can change findings on records git does not see as changed (a mistyped
