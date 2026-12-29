@@ -178,6 +178,21 @@ class OnePageTests(_PageCase):
         self.assertEqual((self.out / self.rel(f'p:{margaret}')).read_bytes(), want[self.rel(f'p:{margaret}')])
         self.catches_up()
 
+    def test_a_new_name_in_the_words_of_a_fact(self) -> None:
+        """A letter says Arthur worked for Thomas, with a link. Thomas has a
+        new name: Arthur's page updated alone says it."""
+        self.write(LETTER, _source_text('s-zz11111111', 'A letter from the mill', (
+            f'- value: "teamster for [[{THOMAS}]]"\n  id: c-zz11111111\n  type: occupation\n'
+            f'  persons: [{ARTHUR}]\n  date: 1901\n  status: accepted\n  confidence: high\n')))
+        self.index()
+        self.full_build()
+        self.edit(THOMAS_FILE, 'name: Thomas Edward Hartley', 'name: Thomas Renamed Hartley')
+        self.paged(ARTHUR, page_only=True)
+        self.assertIn('Thomas Renamed Hartley', self.shown(f'p:{ARTHUR}'))
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual((self.out / self.rel(f'p:{ARTHUR}')).read_bytes(), want[self.rel(f'p:{ARTHUR}')])
+        self.catches_up()
+
     def test_a_corrected_fact_on_the_page_alone(self) -> None:
         """Arthur's page is updated alone, after his record was corrected and
         after the record's own page was updated: it shows the new words."""
