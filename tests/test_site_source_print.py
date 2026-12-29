@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+import test_site_source_files as sf    # noqa: E402  (its record of files)
 import test_site_source_viewer as sv   # noqa: E402  (its record of scans)
 from _cdp import Cdp                    # noqa: E402
 
@@ -40,7 +41,7 @@ STUB = """window.asked = []; window.print = function () {
       return i.complete && i.naturalWidth; }).length}); };"""
 
 
-class _Printed(sv._Record):
+class _Sheets:
     def tab(self, name=f'{SID}.html', width=1050, height=900):
         cdp = Cdp(CHROME, width, height, shared=True)
         self.addCleanup(cdp.close)
@@ -63,6 +64,10 @@ class _Printed(sv._Record):
             text = page.extract_text(visitor_operand_before=seen)
             out.append({'text': re.sub(r'\s+', ' ', text).strip(), 'pictures': drawn})
         return out
+
+
+class _Printed(_Sheets, sv._Record):
+    pass
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
@@ -188,6 +193,86 @@ class RecordSheetsTests(_Printed):
         # Print gives the whole record again.
         cdp.value("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Control'}))")
         self.assertEqual(sum(len(s['pictures']) for s in self.sheets(cdp)), 7)
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME and importlib.util.find_spec('pypdf'),
+                     'Pillow, Chrome or pypdf is not installed')
+class RecordFilesOnPaperTests(_Sheets, sf._Files):
+    """A PDF, a video or a typed letter on the owner's preview: a PDF's first
+    page prints as a scan does, and nothing that only works on a screen is on
+    the paper."""
+    TITLE = 'Interview with Walter Hartley, 1998'
+    CITED = 'Walter Hartley, interviewed 1998.'
+
+    def printed(self, *files, wide=False):
+        def drawn(src, max_px):
+            from PIL import Image
+            buf = io.BytesIO()
+            Image.new('RGB', (1500, 1000) if wide else (900, 1200), (200, 190, 170)).save(buf, format='JPEG')
+            return buf.getvalue()
+        self.letter(*files)
+        if any(rel.endswith('.pdf') for rel, _role in files) and wide is not None:
+            self.save_pictures(drawn)
+        self.build(linked=True)
+        sheets = self.sheets(self.tab(f'{sf.SID}.html'))
+        everything = ' '.join(s['text'] for s in sheets)
+        self.assertNotRegex(everything, r'Open (the|PDF)|Print this page')
+        self.assertIn(self.TITLE, everything)
+        self.assertIn(self.CITED, everything)
+        return sheets
+
+    def pdf(self, name='deed'):
+        return self.doc(f'{name}_{sf.SID}.pdf', sf.small_pdf())
+
+    def test_a_pdfs_first_page_has_a_sheet_like_a_scan(self):
+        first, *rest = self.printed((self.pdf(), None))
+        self.assertEqual(first['text'], f'{self.TITLE} · first page of the PDF')
+        (width, height), = first['pictures']
+        self.assertGreater(height, 8.8)
+        self.assertAlmostEqual(width / height, 0.75, delta=0.02)
+        self.assertTrue(rest[0]['text'].count(self.TITLE) == 1 and self.CITED in rest[0]['text'], rest)
+
+    def test_a_wide_first_page_is_turned(self):
+        (width, height), = self.printed((self.pdf(), None), wide=True)[0]['pictures']
+        self.assertGreater(height, 8.8)
+        self.assertAlmostEqual(height / width, 1.5, delta=0.02)
+
+    def test_scans_come_first_then_each_pdf_then_the_words(self):
+        sheets = self.printed(
+            (self.picture(f'scan_{sf.SID}.jpg'), 'page-1'), (self.pdf('will'), 'will'), (self.pdf('map'), 'map'),
+            (self.doc(f'words_{sf.SID}.txt', b'Dear Thomas\n'), 'transcript'))
+        self.assertEqual([s['text'] for s in sheets[:3]],
+                         [self.TITLE, f'{self.TITLE} · first page of the PDF: Will',
+                          f'{self.TITLE} · first page of the PDF: Map'])
+        self.assertEqual([len(s['pictures']) for s in sheets[:3]], [1, 1, 1])
+        self.assertIn('Dear Thomas', sheets[3]['text'])
+
+    def test_a_pdf_with_no_picture_leaves_only_the_words(self):
+        sheets = self.printed((self.pdf(), None), wide=None)
+        self.assertEqual(len(sheets), 1, sheets)
+
+    def test_a_typed_letter_leaves_only_the_words(self):
+        sheets = self.printed((self.doc(f'will_{sf.SID}.docx'), None))
+        self.assertEqual(len(sheets), 1, sheets)
+
+    def test_a_video_leaves_its_name_and_no_box(self):
+        film = self.recording(f'documents/interviews/film_{sf.SID}.mp4')
+        self.assertEqual(len(self.printed((film, None))), 1)
+        cdp = self.tab(f'{sf.SID}.html')
+        cdp.send('Emulation.setEmulatedMedia', media='print')
+        self.assertEqual(cdp.value("""(function () { var f = document.querySelector('.source-player'), c = getComputedStyle(f);
+            return [getComputedStyle(f.querySelector('video')).display, c.borderTopWidth, c.paddingTop,
+                    c.backgroundColor].join('|'); })()"""), 'none|0px|0px|rgba(0, 0, 0, 0)')
+        # Beside a scan, whose sheet comes first, it is named over the words.
+        sheets = self.printed((self.picture(f'scan_{sf.SID}.jpg'), 'page-1'), (film, None))
+        self.assertEqual(len(sheets), 2, sheets)
+        self.assertIn(f'film_{sf.SID}.mp4', sheets[1]['text'])
+
+    def test_the_choice_counts_a_pdfs_page_too(self):
+        self.letter(*[(self.picture(f'scan{n}_{sf.SID}.jpg'), f'page-{n}') for n in range(1, 7)], (self.pdf(), None))
+        self.save_pictures()
+        self.build(linked=True)
+        self.assertIn('Print everything (7 sheets of pictures)', self.page())
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')

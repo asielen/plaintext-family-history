@@ -3,9 +3,10 @@
 {% import "_parts.html" as parts %}
 {% import "_viewer.html" as viewer %}
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
-{#- A record with pictures prints them first, each on a sheet of its own, and
-    its words from a new sheet (styles.css, "A record's pictures on paper"). -#}
-{% block body_class %}{% if source.scans %} has-sheets{% endif %}{% endblock %}
+{#- A record with pictures (scans, or the first page of a PDF) prints them
+    first, each on a sheet of its own, and its words from a new sheet
+    (styles.css, "A record's pictures on paper"). -#}
+{% block body_class %}{% if source.scans or source.pdfs | selectattr('cover') | list %} has-sheets{% endif %}{% endblock %}
 {% block content %}
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
@@ -193,7 +194,7 @@
   {%- endfor %}
   {%- for p in source.pdfs %}
   {%- if p.cover %}
-  <p class="record-open pdf-page"><a href="{{ p.href }}" target="_blank" rel="noopener"><img src="{{ p.cover }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.alt }}"> <span>{{ p.words }}</span></a></p>
+  <p class="record-open pdf-page{% if p.size and p.size[0] >= 1.1 * p.size[1] %} lies-wide{% endif %}" data-sheet="{{ p.sheet }}"><a href="{{ p.href }}" target="_blank" rel="noopener"><img src="{{ p.cover }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.alt }}"> <span>{{ p.words }}</span></a></p>
   {%- else %}
   <p class="record-open"><a href="{{ p.href }}" target="_blank" rel="noopener">{{ p.words }}</a></p>
   {%- endif %}
@@ -203,7 +204,8 @@
     scan would go (P1). Transcript (P2) sits beside it, or takes the left
     with no scan and no player: a typed text, never a recording's, whose
     words follow along under the frame. -#}
-{% set has_record = source.scans or source.players or source.videos or (source.pdfs | selectattr('cover') | list) %}
+{% set covers = source.pdfs | selectattr('cover') | list %}
+{% set has_record = source.scans or source.players or source.videos or covers %}
 {#- A link alone is no picture to set the words beside: it goes under the
     title, across the page, and the words keep the record's place. -#}
 {% set opens_only = (source.unplayed or source.pdfs) and not has_record %}
@@ -257,7 +259,7 @@
       sheets without knowing. Without script the browser's own Print works. #}
   <noscript><style>.print-page { display: none; }</style></noscript>
   <p class="print-page"><button type="button" class="ctl" data-print-record>{{ icon('print') }}Print this page</button></p>
-  {%- set sheet_count = source.pictures | length if source.scans else 0 %}
+  {%- set sheet_count = (source.pictures | length if source.scans else 0) + covers | length %}
   {%- if sheet_count > 6 %}
   <div class="print-page print-choice" data-print-choice role="group" aria-label="What to print" hidden>
     <p>Each of this record's {{ sheet_count }} pictures prints on a sheet of its own.</p>
@@ -324,7 +326,7 @@
   {#- On paper the pictures come first, so the title is written again here to
       head the sheet the words start on, and the one over the scan stays off
       paper. -#}
-  {% if source.scans %}
+  {% if source.scans or covers %}
   <div class="paper-head print-only">
   <p class="page-kind">{{ source.kind_line }}</p>
   <p class="paper-title">{{ source.title }}</p>
@@ -332,7 +334,7 @@
   <p class="note">{{ source.lead_line }}</p>{% endif %}
   {%- if source.note %}
   <p class="source-note">{{ source.note }}</p>{% endif %}
-  {%- for f in source.players %}
+  {%- for f in source.videos + source.players %}
   <p class="note">{{ f.label }}{% if f.note %}, {{ f.note }}{% endif %}</p>{% endfor %}
   </div>
   {% endif %}

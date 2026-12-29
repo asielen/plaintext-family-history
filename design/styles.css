@@ -3744,30 +3744,34 @@ table.family-children th:nth-child(2) { width: 38%; }
      is; the words start on the sheet after the last. It does not depend on
      what the reader turned or zoomed on the screen. 9.4in is what both Letter
      and A4 hold inside the margins: a taller box would be cut in two on one of
-     them, and `vh` is not the sheet's height in every browser. */
+     them, and `vh` is not the sheet's height in every browser. The first page
+     of a PDF (.pdf-page) prints as a scan does, without the words of its link. */
   .source-record .ws { overflow: visible; }
   .source-record .ws-item, .source-record .ws-item[hidden] { display: block !important; }
-  .source-record .ws-item { --sheet-h: 9.4in; --line-h: 0.4in; position: relative; box-sizing: border-box;
+  .source-record .ws-item, .source-record .pdf-page { --sheet-h: 9.4in; --line-h: 0.4in; position: relative; box-sizing: border-box;
                             width: auto !important; height: var(--sheet-h) !important; max-width: none; margin: 0;
                             padding: 0 0 var(--line-h); break-inside: avoid; break-after: page; }
-  .source-record .ws-item::after { content: attr(data-sheet); position: absolute; left: 0; right: 0; bottom: 0;
+  .source-record .ws-item::after, .source-record .pdf-page::after { content: attr(data-sheet); position: absolute; left: 0; right: 0; bottom: 0;
                                    max-height: calc(var(--line-h) - 0.08in); overflow: hidden; text-align: center;
                                    font-size: 9pt; line-height: 1.25; color: var(--muted); }
-  .source-record .ws-item .ws-frame { position: relative !important; transform: none !important; overflow: hidden;
+  .pdf-page a > span { display: none; }
+  .source-record .pdf-page a { padding: 0; border: 0; background: none; }
+  .source-record .ws-item .ws-frame, .source-record .pdf-page a { position: relative !important; transform: none !important; overflow: hidden;
                                       width: 100% !important; height: 100% !important; max-width: none; }
-  main .source-record .ws-item .ws-frame img { width: 100% !important; height: 100% !important; max-width: none !important;
-                                               max-height: none !important; object-fit: contain; }
+  main .source-record .pdf-page img { margin: 0; border: 0; }
+  main .source-record .ws-item .ws-frame img, main .source-record .pdf-page img {
+        width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; object-fit: contain; }
   /* A wide page, such as a census, is turned a quarter on an upright sheet: it
      prints as large as on a sideways one, and the reader turns the paper. The
      whole print keeps one direction of paper, since a browser that cannot mix
      them would print it small or cut. */
   @media (orientation: portrait) {
-    main .source-record .ws-item.lies-wide .ws-frame img { position: absolute; left: 50%; top: 50%;
+    main .source-record .ws-item.lies-wide .ws-frame img, main .source-record .pdf-page.lies-wide img { position: absolute; left: 50%; top: 50%;
         width: calc(var(--sheet-h) - var(--line-h)) !important; height: 7in !important;
         transform: translate(-50%, -50%) rotate(-90deg); }
   }
   @media (orientation: landscape) {
-    .source-record .ws-item { --sheet-h: 6.9in; }
+    .source-record .ws-item, .source-record .pdf-page { --sheet-h: 6.9in; }
   }
   /* The title, a player and the notes on the scans would each start a sheet
      of their own before or after the pictures; .paper-head says them again
@@ -3775,6 +3779,10 @@ table.family-children th:nth-child(2) { width: 38%; }
   .has-sheets .site-header, .has-sheets .crumbs, .has-sheets .source-head, .has-sheets .source-player, .has-sheets .record-photo-link,
   .source-record .ws-caption { display: none !important; }
   .has-sheets .source-record { margin: 0; }
+  /* A player prints as its name alone: the soft box it stands in would look
+     like a picture that did not print. */
+  .source-player { padding: 0; border: 0; background: none; }
+  .source-player figcaption { margin: 0; }
   .paper-title { font-family: var(--font-display); font-size: 20pt; font-weight: 900; line-height: 1.2; margin: 0 0 var(--space-3); max-width: none; }
   /* "Words only" (vendor/fha-source.js): no picture, no empty sheet. */
   .print-words .source-record { display: none; }

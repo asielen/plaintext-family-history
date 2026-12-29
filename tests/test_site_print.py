@@ -262,7 +262,7 @@ class PrintSiteTests(unittest.TestCase):
         # record's scan is the record (test_site_source_print prints one).
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
-        self.assertRegex(block, r'main \.source-record \.ws-item \.ws-frame img\s*\{[^}]*max-height:\s*none !important')
+        self.assertRegex(block, r'main \.source-record \.ws-item \.ws-frame img(?:,[^{]*)?\s*\{[^}]*max-height:\s*none !important')
 
     def test_a_turned_scan_prints_as_the_file_is(self):
         # Rotate is for reading on the screen: on paper every page comes out
@@ -270,8 +270,8 @@ class PrintSiteTests(unittest.TestCase):
         # turned frame the screen drew for it nor hidden because it was not
         # the page in view.
         block = re.sub(r'/\*.*?\*/', '', _print_block(STYLES.read_text(encoding='utf-8')), flags=re.S)
-        self.assertRegex(block, r'\.ws-item \.ws-frame\s*\{[^}]*transform:\s*none !important')
-        self.assertRegex(block, r'\.ws-item\s*\{[^}]*width:\s*auto !important')
+        self.assertRegex(block, r'\.ws-item \.ws-frame(?:,[^{]*)?\s*\{[^}]*transform:\s*none !important')
+        self.assertRegex(block, r'\.ws-item(?:,[^{]*)?\s*\{[^}]*width:\s*auto !important')
         self.assertRegex(block, r'\.source-record \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
 
     def test_a_record_says_what_it_is_before_its_scan(self):
@@ -281,7 +281,7 @@ class PrintSiteTests(unittest.TestCase):
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'\.source-frame\s*\{[^}]*display:\s*block')
         self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
-        self.assertRegex(block, r'\.source-record \.ws-item::after\s*\{[^}]*attr\(data-sheet\)')
+        self.assertRegex(block, r'\.source-record \.ws-item::after(?:,[^{]*)?\s*\{[^}]*attr\(data-sheet\)')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
         self.assertLess(src.index('class="source-head"'), src.index('class="source-record"'))
         self.assertIn('<p class="page-kind{% if page_symbol %} has-symbol{% endif %}">', src)

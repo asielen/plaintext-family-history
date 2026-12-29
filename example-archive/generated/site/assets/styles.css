@@ -2598,10 +2598,36 @@ table.family-children th:nth-child(2) { width: 38%; }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
   .ws-viewport, .ws-arrow ~ .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
-  .source-record [data-viewer-on] .ws-item[hidden] { display: block !important; }
-  .source-record .ws-item { width: auto !important; height: auto !important; margin: 0 0 var(--space-3); break-inside: avoid; }
-  .source-record .ws-item .ws-frame { position: static !important; transform: none !important; }
-  .source-record .ws-item .ws-frame img { width: auto !important; max-width: 100% !important; max-height: 8.5in !important; }
+  .source-record .ws { overflow: visible; }
+  .source-record .ws-item, .source-record .ws-item[hidden] { display: block !important; }
+  .source-record .ws-item, .source-record .pdf-page { --sheet-h: 9.4in; --line-h: 0.4in; position: relative; box-sizing: border-box;
+                            width: auto !important; height: var(--sheet-h) !important; max-width: none; margin: 0;
+                            padding: 0 0 var(--line-h); break-inside: avoid; break-after: page; }
+  .source-record .ws-item::after, .source-record .pdf-page::after { content: attr(data-sheet); position: absolute; left: 0; right: 0; bottom: 0;
+                                   max-height: calc(var(--line-h) - 0.08in); overflow: hidden; text-align: center;
+                                   font-size: 9pt; line-height: 1.25; color: var(--muted); }
+  .pdf-page a > span { display: none; }
+  .source-record .pdf-page a { padding: 0; border: 0; background: none; }
+  .source-record .ws-item .ws-frame, .source-record .pdf-page a { position: relative !important; transform: none !important; overflow: hidden;
+                                      width: 100% !important; height: 100% !important; max-width: none; }
+  main .source-record .pdf-page img { margin: 0; border: 0; }
+  main .source-record .ws-item .ws-frame img, main .source-record .pdf-page img {
+        width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; object-fit: contain; }
+  @media (orientation: portrait) {
+    main .source-record .ws-item.lies-wide .ws-frame img, main .source-record .pdf-page.lies-wide img { position: absolute; left: 50%; top: 50%;
+        width: calc(var(--sheet-h) - var(--line-h)) !important; height: 7in !important;
+        transform: translate(-50%, -50%) rotate(-90deg); }
+  }
+  @media (orientation: landscape) {
+    .source-record .ws-item, .source-record .pdf-page { --sheet-h: 6.9in; }
+  }
+  .has-sheets .site-header, .has-sheets .crumbs, .has-sheets .source-head, .has-sheets .source-player, .has-sheets .record-photo-link,
+  .source-record .ws-caption { display: none !important; }
+  .has-sheets .source-record { margin: 0; }
+  .source-player { padding: 0; border: 0; background: none; }
+  .source-player figcaption { margin: 0; }
+  .paper-title { font-family: var(--font-display); font-size: 20pt; font-weight: 900; line-height: 1.2; margin: 0 0 var(--space-3); max-width: none; }
+  .print-words .source-record { display: none; }
   .insp { border: 0; padding: var(--space-3) 0 0; background: none; }
   html:root {
     --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
@@ -2634,7 +2660,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   .source-head { break-after: avoid; }
   .source-step { display: none; }
   .source-frame > * + * { margin-top: var(--space-4); }
-  .source-record .ws-item:first-child .ws-frame img { max-height: 6.4in !important; }
   .ptree-body svg { break-inside: avoid; }
   .life-tl { display: block; }
   .tl-place { border: 0; padding: 0; margin: var(--space-3) 0 0; font-weight: 700;
@@ -2691,4 +2716,8 @@ table.event-people .ep-age { width: 25%; }
 .event-people-rest table.event-people { border-top: 0; }
 .record-top .drawn-map { max-width: 20rem; }
 .source-lead { margin: 0.25rem 0; font-weight: 600; }
+.source-head .print-page { margin: var(--space-3) 0 0; }
+.print-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.print-choice[hidden] { display: none; }
+.print-choice p { flex: 1 0 100%; margin: 0; font-size: var(--text-sm); }
 .source-note { margin: 0.25rem 0 0.75rem; }
