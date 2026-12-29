@@ -1167,6 +1167,10 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
+    # A new photo scan was compared with the last build's, photo by photo,
+    # and the pages that use a changed photo are in `rebuild`
+    # (`_pages_with_changed_photos`).
+    photos_compared: bool = False
     # Every record page the site has once this build is done.
     expected: set[str] = field(default_factory=set)
     # `fha site page` (`site_page.Asked`): build only `rebuild` and the new
@@ -1250,6 +1254,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if photos_state is None:
         photos_state = photo_catalog_state(archive_root, manifest)
     photos_sig, photos_digest = photos_state
+    said, says = manifest.get('photo_facts'), builder.photo_facts
+    compared = bool(not resume and builder.photos_conn is not None and said and says)
     if manifest.get('photos') != photos_sig:
         # Face tags and "share this photo" marks live in the photo catalog,
         # and a strip on any page may show a photo: every page, noted. A
@@ -1257,8 +1263,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         # no page of the last build read the catalog, the catch-up above
         # rebuilds every page it changes, checking their pictures against
         # its tags: nothing waits.
+        # Otherwise the scan is compared photo by photo, and the pages that
+        # use a photo that changed are built now, below.
         if ((photos_digest is None or manifest.get('photos_digest') != photos_digest)
-                and not catalog_free):
+                and not catalog_free and not compared):
             deferred.append(('*', PENDING_REBUILD_PRIVACY))
     gone = photos_gone(builder, units) if workbench else None
 
@@ -1467,6 +1475,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 rebuild.add(key)
     if builder.photos_conn is not None:
         rebuild |= _pages_of_moved_photos(builder, units, old)
+    if compared and said.get('digest') != says.get('digest'):
+        rebuild |= _pages_with_changed_photos(builder, units, said['groups'], says['groups'])
     # A source page ends with its main person's records before and after it
     # in date order: a changed record's own neighbours, and every page that
     # steps to it, last build or now, are rebuilt with it (the main person
@@ -1579,7 +1589,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
                 catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
-                expected=expected)
+                photos_compared=compared, expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
@@ -1599,7 +1609,8 @@ def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
     def moved(category: str) -> set:
         return set(old.get(category) or {}) ^ set(after.get(category) or {})
     return bool(moved('after:menu') - set(patched_menu)
-                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None))
+                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None
+                    and not plan.photos_compared))
 
 
 def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
@@ -1870,6 +1881,33 @@ def photos_back_note(plan: 'Plan') -> str | None:
         return None
     return (f'Put the photos back on {n} page{"s" if n != 1 else ""} built without the '
             'photo catalog.')
+
+
+def _pages_with_changed_photos(builder, units: dict, before: dict, now: dict) -> set[str]:
+    """The record pages that use a photo the new scan says something else of
+    (`site_shared.photo_facts` then and now): the owner tagged his aunt's
+    face, corrected a caption, marked a picture for the family site or took
+    the mark off. They are the pages that show the photo, that asked the
+    catalog about somebody or something it is tied to, then or now, and that
+    print a file of its group (whose tags decide whether it may be shown).
+    So a photo that must go is off every page in this build, and nothing
+    waits for a full one."""
+    moved = {key for key in before.keys() | now.keys()
+             if (before.get(key) or [None])[0] != (now.get(key) or [None])[0]}
+    if not moved:
+        return set()
+    tied: set[str] = set()
+    paths: set[str] = set()
+    for key in moved:
+        for _hash, files, ids in filter(None, (before.get(key), now.get(key))):
+            paths.update(files)
+            for rid in ids:
+                tied |= {rid, normalize_id(builder._merge_survivor(rid))}
+    files, names = builder._photo_files(paths)
+    tied |= names
+    return {key for key, rec in units.items()
+            if moved.intersection(rec.get('seen') or ())
+            or _uses_catalog(rec, rec.get('asked') or rec.get('no_catalog') or (), tied, files)}
 
 
 def _pages_of_moved_photos(builder, units: dict, old: dict) -> set[str]:
@@ -2166,6 +2204,28 @@ def photo_catalog_state(archive_root: Path,
         return sig, manifest['photos_digest']
     import site_shared   # noqa: PLC0415 - site_shared needs nothing from here
     return sig, site_shared.catalog_digest(path)
+
+
+def read_photo_catalog(builder, archive_root: Path, manifest: dict | None = None) -> None:
+    """Give `builder` the photo catalog's state for the build's record:
+    `photos_sig` and `photos_digest` (`photo_catalog_state`) and
+    `photo_facts`, what it says of each photo (`site_shared.photo_facts`).
+
+    `photo_facts` are of the scan the pages were built from. While the
+    catalog is out of date no page is built from it, so a quick build keeps
+    the last build's, and the first build that can read a new scan compares
+    it with those."""
+    import site_shared   # noqa: PLC0415 - site_shared needs nothing from here
+    builder.photos_sig, builder.photos_digest = photo_catalog_state(archive_root, manifest)
+    kept = (manifest or {}).get('photo_facts')
+    if builder.photos_conn is None:
+        builder.photo_facts = kept if manifest else {'digest': None, 'groups': {}}
+    elif kept and builder.photos_digest and kept.get('digest') == builder.photos_digest:
+        builder.photo_facts = kept
+    else:
+        builder.photo_facts = site_shared.photo_facts(Path(archive_root) / '.cache' / 'photos.sqlite')
+        if builder.photo_facts:
+            builder.photos_digest = builder.photo_facts['digest']
 
 
 # - what a quick build leaves for the next full one -

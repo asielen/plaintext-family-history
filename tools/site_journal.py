@@ -353,6 +353,7 @@ def _record(journal: Journal, *, outputs) -> dict:
         'inputs': head.get('inputs') or {},
         'photos': head.get('photos'),
         'photos_digest': head.get('photos_digest'),
+        'photo_facts': head.get('photo_facts'),
         'external': external,
         'decisions': {**(head.get('decisions') or {}), **(built.get('decisions') or {})},
         'reach': head.get('reach') or {},
