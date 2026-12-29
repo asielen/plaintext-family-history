@@ -31,15 +31,16 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 PACKAGE = 'pypdfium2'
-SECONDS = 60          # a first page that takes longer is left as a link
+SECONDS = 60          # a first page that takes longer is left without a picture
+FAILURE_START = 'NOTE: could not make a picture of the first page of '
 SLOW_NOTE = '.slow'   # the saved note of a PDF that took too long once
 _JPEG_QUALITY = 85
 _works: bool | None = None
 
 
 class Result(NamedTuple):
-    """What a pass over the PDFs did. `failed` have no picture and keep
-    their link, and `failed_files` says which they are; `missing` could have
+    """What a pass over the PDFs did. `failed` have no picture (a link in
+    the preview, nothing on the family site), and `failed_files` says which they are; `missing` could have
     one if the package were installed; `later` are left for the next pass
     (one was being saved, took too long once, or the computer was too busy
     to start on it)."""
@@ -121,12 +122,15 @@ def wanted(conn: sqlite3.Connection, resolve: Callable[[str], Path]) -> list[Pat
 
 def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable,
          tick: Callable[[int, int], None] | None = None,
-         check_stop: Callable[[], None] | None = None) -> Result:
+         check_stop: Callable[[], None] | None = None,
+         unsaved: Callable[[bytes], None] | None = None) -> Result:
     """Save the first pages `cache` lacks. Only what is missing is made, so a
     pass that is stopped and run again carries on where it was. A PDF that
     could not be drawn is left alone until the file changes. One that took
     too long gets one more try, in the next pass, and is then left alone too,
-    so a single bad file never costs every build a minute."""
+    so a single bad file never costs every build a minute. A PDF saved a
+    moment ago is left for the next pass, or, when `unsaved` is given, drawn
+    and handed to it, and not kept."""
     saved = made = missing = later = 0
     failed: list[Path] = []
     for done, src in enumerate(pdfs, start=1):
@@ -148,6 +152,9 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
                 missing += 1
             elif not settled(src, st):
                 later += 1
+                data = first_page(src, max_px) if unsaved is not None else None
+                if data is not None:
+                    unsaved(data)
             else:
                 with open(src, 'rb'):
                     pass   # a file another program holds is an OSError here, not a bad PDF
@@ -167,7 +174,7 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
                 else:
                     cache.save_failure(key, fields)
                     failed.append(src)
-        except OSError:
+        except (OSError, TooSlow):
             later += 1
     return Result(len(pdfs), saved, made, len(failed), missing, later, tuple(failed))
 
@@ -175,9 +182,13 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
 def failure_notes(result: Result, shown_name: Callable[[Path], str]) -> list[str]:
     """A line naming each PDF that could not be drawn, so the owner can open
     it and see for himself. A note, not a warning: its page still opens it."""
-    return [f'NOTE: could not make a picture of the first page of {shown_name(src)}. The file may be '
-            'damaged, locked with a password, or too slow to draw. The family site does not show it; its '
-            'page in the preview has a link that opens it.' for src in result.failed_files]
+    return [failure_note(shown_name(src)) for src in result.failed_files]
+
+
+def failure_note(name: str) -> str:
+    """The line for one PDF that could not be drawn."""
+    return (f'{FAILURE_START}{name}. The file may be damaged, locked with a password, or too slow to '
+            'draw. The family site does not show it; its page in the preview has a link that opens it.')
 
 
 def _draw(path: str, max_px: int) -> bytes:

@@ -1047,7 +1047,8 @@ _PICTURES_BEFORE_POOL = 8
 # The warnings a picture that cannot be made brings to each page that wanted it.
 _PICTURE_WARNING_STARTS = ('WARNING: could not build a web image for ',
                            'WARNING: could not build a small picture for ',
-                           'WARNING: could not make the web copy of ')
+                           'WARNING: could not make the web copy of ',
+                           site_pdf.FAILURE_START)
 # How many pictures may wait on the workers at once, per worker. It keeps the
 # workers busy while bounding the finished pictures held in memory.
 _PICTURE_QUEUE_PER_WORKER = 4
@@ -14746,17 +14747,19 @@ class _SiteBuilder:
 
     def _shared_pdf_cover(self, sid: str, rel: str) -> Path | None:
         """The family site's own copy, in media/, of a picture of a PDF's
-        first page, or None: its page then has no word of the PDF. The same
-        check that keeps a scan at home (`_source_file_withheld`) comes
-        first. Only the picture leaves the archive, never the PDF.
+        first page, or None: its page then has no word of the PDF. The caller
+        has left out one that stays home (`_source_file_entries`). Only the
+        picture leaves the archive, never the PDF.
 
         A full build has drawn the pictures already (`_pictures_step`); a
-        quick build draws the one it needs here. When there is none yet (the
-        package is not installed, say) the page notes the saved picture among
+        quick build draws the one it needs here. A PDF that took too long
+        once is left for the next `fha site pictures` or full build: its one
+        more try is not spent in the same busy minute. When there is none yet
+        (the package is not installed, say) the page notes the saved picture among
         the files it looked for, so the next quick build after `fha site
         pictures` shows it."""
         cache = self.derivative_cache
-        if cache is None or self._source_file_withheld(rel):
+        if cache is None:
             return None
         try:
             src = resolve_path(rel, self.fha_config, self.archive_root)
@@ -14768,13 +14771,17 @@ class _SiteBuilder:
         key = cache.entry_key(fields)
         data = cache.fetch(key, fields)
         if data is None:
-            if not cache.failed_before(key, fields):
-                drawn = site_pdf.fill(cache, [src], max_px=_DERIVATIVE_MAX_PX,
-                                      suffix=site_pictures.SUFFIX, settled=_settled_and_unchanged)
-                self.messages += site_pdf.failure_notes(drawn, cache.shown_name)
-                data = cache.fetch(key, fields)
-                if data is None and not drawn.failed:
-                    self.messages.append(f'{_WAITING_PDF_START}{self._display_path(src)}')
+            failed = cache.failed_before(key, fields)
+            if not failed and not cache.failed_before(key, fields, site_pdf.SLOW_NOTE):
+                kept: list[bytes] = []   # the picture, also of a PDF too new to save one for
+                failed = bool(site_pdf.fill(
+                    cache, [src], max_px=_DERIVATIVE_MAX_PX, suffix=site_pictures.SUFFIX,
+                    settled=_settled_and_unchanged, unsaved=kept.append).failed)
+                data = kept[0] if kept else cache.fetch(key, fields)
+            if failed:   # said by the page, so a quick build that keeps it says it too
+                self.messages.append(site_pdf.failure_note(cache.shown_name(src)))
+            elif data is None:
+                self.messages.append(f'{_WAITING_PDF_START}{self._display_path(src)}')
         if data is None:
             for ext in ('.json', site_pictures.SUFFIX, '.failed'):
                 self._note_external(cache.dir / f'{key}{ext}')
@@ -14799,7 +14806,7 @@ class _SiteBuilder:
         if not self._for_preview():
             shown = [(f, cover) for f in files
                      if Path(f.get('path') or '').suffix.lower() == '.pdf'
-                     and (cover := self._shared_pdf_cover(sid, f['path'])) is not None]
+                     and not f.get('kept_home') and (cover := self._shared_pdf_cover(sid, f['path'])) is not None]
             pdfs = []
             for (f, cover), w in zip(shown, _open_words([('PDF', f) for f, _cover in shown])):
                 role = '' if len(shown) == 1 or f.get('kind_by_type') else f['kind']
@@ -16970,8 +16977,10 @@ class _SiteBuilder:
             # Standalone: skip images co-tagged to a living person in the photo catalog.
             # The page then has no word of the picture: who is on it, or that it
             # is there at all, is not said.
-            if self._source_file_withheld(f['path']):
+            if (self._source_file_withheld(f['path'])
+                    or self._words_file_kept_home(sid, f['path'], f['role'])):
                 entries.append({
+                    'kept_home': True,
                     # Named by what it is below (`_name_files`); never by
                     # its file name, which may carry a name.
                     'label': '',
@@ -17069,6 +17078,17 @@ class _SiteBuilder:
             scans.append(best)
         return scans
 
+    def _words_file_kept_home(self, sid: str, path: str, role: str | None) -> bool:
+        """Does a shared build keep this file at home because it may hold
+        the words of a recording that may not play (SPEC §14, "neither its
+        transcript nor its summary")? A picture whose role says transcript
+        or translation, and every PDF of such a record: an interview is
+        often typed up as one, and nothing in the file says so."""
+        base = scan_variant(role)[0]
+        if Path(path).suffix.lower() != '.pdf' and not base.startswith(('transcri', 'translat')):
+            return False
+        return self._withholds(lambda: self._words_kept_home(sid))
+
     def _source_file_withheld(self, path: str) -> bool:
         """Does a shared build keep this record's picture at home? Yes when
         the photo catalog tags a living person on it, or its photo is
@@ -17159,7 +17179,8 @@ class _SiteBuilder:
             path = f['path']
             if not path or Path(path).suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
-            if not linked and self._source_file_withheld(path):
+            if not linked and (self._source_file_withheld(path)
+                               or self._words_file_kept_home(sid, path, f['role'])):
                 continue
             try:
                 resolved = resolve_path(path, self.fha_config, self.archive_root)
@@ -41907,12 +41928,12 @@ def _cmd_site_pictures(args: argparse.Namespace) -> int:
           + '.')
     p = out['pdfs']
     if p.missing:
-        print(f'PDFs: {p.missing:,} without a picture of the first page. Their pages in the preview have '
-              f'a link instead. For the pictures, run `{pip_command(site_pdf.PACKAGE)}`, then '
+        print(f'PDFs: {p.missing:,} without a picture of the first page. The family site leaves them out '
+              f'and the preview has a link instead. For the pictures, run `{pip_command(site_pdf.PACKAGE)}`, then '
               '`fha site pictures` again.')
     elif p.total:
         print(f'First pages of PDFs: {p.total:,} wanted, {p.saved:,} already saved, {p.made:,} made now'
-              + (f', {p.failed:,} could not be made (their pages have a link)' if p.failed else '')
+              + (f', {p.failed:,} could not be made (the preview has a link, the family site leaves them out)' if p.failed else '')
               + (f', {p.later:,} left for the next run (in use, just changed, or slow to draw)' if p.later else '')
               + '.')
     return EXIT_WARNINGS if r.failed else EXIT_CLEAN

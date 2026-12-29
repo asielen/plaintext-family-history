@@ -7,8 +7,9 @@ hunt for it in a list of working files (TOOLING §12, "A record's files on its
 page"). Only the workbench, where the owner works with the files, lists them.
 
 What each page may show comes from TOOLING §12 and SPEC §19 and §21: the
-family site never carries an original, so a PDF, a Word document or a
-spreadsheet is reached from the owner's own copies alone, and no name of a
+family site never carries an original, so it shows a PDF by a picture of its
+first page, a Word document or a spreadsheet is reached from the owner's own
+copies alone, and no name of a
 file the family site leaves out is on it anywhere.
 
 The picture of a PDF's first page needs the optional package pypdfium2. The
@@ -248,6 +249,46 @@ class FamilySiteFirstPageTests(_Files):
         self.assertEqual(self.media(), [])
         self.assertNotIn('PDF', self.page())
         self.assertEqual(len([m for m in res['messages'] if 'the first page of' in m]), 1, res['messages'])
+
+    def test_the_words_of_a_recording_kept_home_stay_home_with_it(self):
+        files = [(self.recording(f'{FOLDER}/talk_{SID}.m4a'), None), (self.doc(f'typed_{SID}.pdf', small_pdf()), None, 'transcript'),
+                 (self.doc(f'more_{SID}.pdf', small_pdf()), None),
+                 (self.picture(f'typed_{SID}.jpg'), None, 'transcript')]
+        for ok, pictures in ((None, 0), (True, 3)):
+            self.source(files=files, recording_ok=ok)
+            with self._drawing():
+                self.build()
+            self.assertEqual(len([m for m in self.media() if m.parent.name == SID and m.suffix == '.jpg']),
+                             pictures, ok)
+            self.assertEqual('First page of' in self.page(), bool(pictures), ok)
+
+    def test_a_busy_minute_costs_a_pdf_one_try_not_its_picture(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        tried = []
+
+        def slow(*a):
+            tried.append(a)
+            raise site_pdf.TooSlow
+        with self._drawing(slow):
+            self.build()
+        self.assertEqual(len(tried), 1)
+        with self._drawing():
+            self.build()
+        self.assertIsNotNone(self._cover())
+
+    def test_a_quick_build_still_names_one_that_cannot_be_drawn(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', b'not a PDF'), None))
+        with self._drawing(lambda *_a: None):
+            self.build()
+            self.source(tr.SID2, files=[], claims=[{'id': 'c-bbbbbbbb01', 'persons': [tr.GRANDPA]}])
+            res = self._quick()
+        self.assertEqual(len([m for m in res['messages'] if 'the first page of' in m]), 1, res['messages'])
+
+    def test_one_saved_a_moment_ago_is_shown_at_once(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        with self._drawing(), mock.patch.object(site, '_DERIVATIVE_SETTLE_SECONDS', 3600):
+            self.build()
+        self.assertIsNotNone(self._cover())
 
     def test_a_quick_build_draws_a_new_one_and_a_changed_one(self):
         self.letter((self.doc(f'typed_{SID}.docx'), None))
