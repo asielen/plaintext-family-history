@@ -61,9 +61,14 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     and, for a changed person, everyone whose "who shares records" chart
     named them last build, and everyone who shares a record with them
     before or after (only those whose chart names them now, its first
-    `_SWARM_CAP`, when the change was a rename that kept their records);
-    every person page when a family tie, the home person, an Ancestry tree
-    number or `notes/research-log.md` changed;
+    `_SWARM_CAP`, when the change was a rename that kept their records).
+    A family tie counts as a change of both people it joins; what it can
+    change far from them is compared for itself (`row:family_number`,
+    `row:surname_groups`, `swarm_ties`), so a person added to the tree
+    rebuilds the pages that show them. A story, a line in
+    `notes/research-log.md`, a newspaper clipping and an Ancestry tree number
+    reach the people they name. Only another home person, or a new name for
+    that person, rebuilds every person page;
   - source pages: the changed sources and the other copies of their
     records (`copy_of:`, as the index now has it and as the last build
     had it), every source whose claims, `people:` or interview `speakers:`
@@ -73,7 +78,7 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
     every place above (`within:`), the one it was moved out of too; every
-    place page when a story changed;
+    place a changed story mentions;
   - what an event says of its records, people and place on other pages: when
     a record it lists, one of its people or its place changed, its guests'
     pages and its place's page, with the places above;
@@ -134,12 +139,13 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     last build read it, `photos_back`) or fha.yaml (what is shared). Pages
     that must go are deleted at once; the pages that named them are
     rebuilt as seeds; anything left waits for the full build;
-  - `links`: the records whose pages should link a family page (its couple)
-    or gallery (its person, place or event) that came, `*` for any other
-    shared page or menu item that came (not the items `site_menu` writes
+  - `links`: `*` for a menu item that came (not the items `site_menu` writes
     into every page: Photos, Stories & events, What's new, Questions and
-    Where the records differ); a shared page that went while a
-    privacy change waits is noted the same way under `privacy`. On the
+    Where the records differ), and the records of kept pages that show a
+    photo whose page came. A new family, surname, period, story or gallery
+    page leaves nothing: whoever should link it is rebuilt (`after_changes`).
+    A shared page that went and a kept page links, while a privacy change
+    waits, is noted the same way under `privacy`. On the
     preview only a `*` (the photo catalog, fha.yaml) or such a page that
     went waits, and the build then says so in the preview's own words
     (`PREVIEW_WAITING`, naming `fha site --linked --full`);
@@ -188,7 +194,7 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    _PRIVATE_MARK_RE, RECORDING_SUFFIXES, TEXT_READ, alias_key_text, citation_rows, claim_status,
+    _PRIVATE_MARK_RE, RECORDING_SUFFIXES, TEXT_READ, alias_key_text, ancestry_id_parts, citation_rows, claim_status,
     db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id, NotingNames,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
     person_file_kind, person_other_name_entries, person_restricted_names, place_marker_withholds,
@@ -276,7 +282,16 @@ def after_changes(manifest: dict | None, after: dict,
     quick build writes into the other pages itself (`site_menu`): they are
     left out, since no page keeps the old menu.
 
-    `plan`, the quick build's, when it put photos back on pages built
+    With the quick build's `plan`, only the pages it kept are asked, so one
+    more or one fewer family, surname, period, story or gallery page owes no
+    full build. Whoever should link a new one is rebuilt by the change that
+    made it (`plan_changed_build` compares each person's family names, ties
+    and stories, and `_pages_of_moved_photos` the photos and galleries), so
+    nothing is owed for it; a kept page that links one that
+    went is found by its own links (`units[...]['links']`), and one that
+    shows a photo whose page came or went by its photos (`seen`).
+
+    `plan` too, when it put photos back on pages built
     without the catalog (`Plan.photos_back`): a page built without the
     catalog links no photo page or gallery, and one that would now is
     rebuilt, so the photo pages and galleries that came or went are owed by
@@ -295,12 +310,41 @@ def after_changes(manifest: dict | None, after: dict,
         new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
         for keys, into in ((gone, went), (new, came)):
             for key in keys:
-                owners = _page_owners(category, key)
+                owners = (_page_owners(category, key) if plan is None or category == 'after:menu'
+                          else _kept_pages_owed(plan, category, key, went=into is went))
                 if caught_up and category in ('after:photo', 'after:gallery'):
                     owners = [] if plan.catalog_free else [
                         o for o in owners if f'{o[:1]}:{o}' not in plan.rebuild]
                 into.update(owners)
     return sorted(came), sorted(went)
+
+
+# Where the pages of each kind of shared page are, for `_kept_pages_owed`.
+_LINKED_FOLDERS = {'after:family': 'families/', 'after:surname': 'surnames/', 'after:period': '',
+                   'after:gallery': 'galleries/', 'after:story': 'stories/'}
+_SHARED_LINK_RE = re.compile(
+    r'''(?<![\w-])((?:families|surnames|born|galleries|stories)/[^/"'#?<>\s\\]+)\.html''')
+
+
+def shared_links_in(text: str) -> set[str]:
+    """The shared pages a written page links ("surnames/hartley"), kept
+    with its build record."""
+    return set(_SHARED_LINK_RE.findall(text))
+
+
+def _kept_pages_owed(plan: 'Plan', category: str, key: str, *, went: bool) -> list[str]:
+    """The records whose pages a quick build kept and that link the shared
+    page `key` that went, or show the photo whose page came or went."""
+    kept = [(unit, rec) for unit, rec in plan.units.items()
+            if unit not in plan.rebuild and unit in plan.expected]
+    if category == 'after:photo':
+        return [unit.split(':', 1)[1] for unit, rec in kept if key in (rec.get('seen') or ())]
+    if category not in _LINKED_FOLDERS:
+        return ['*']
+    if not went:
+        return []
+    page = _LINKED_FOLDERS[category] + str(key).removesuffix('.html')
+    return [unit.split(':', 1)[1] for unit, rec in kept if page in (rec.get('links') or ())]
 
 
 def _page_owners(category: str, key: str) -> list[str]:
@@ -1112,6 +1156,8 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
+    # Every record page the site has once this build is done.
+    expected: set[str] = field(default_factory=set)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -1161,7 +1207,6 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     events: set[str] = set()
     extra: set[str] = set()          # unit keys to rebuild as they are
     all_people = False
-    all_places = False
 
     # Privacy (SPEC §21): never decided here, only noted. The pages these
     # records touch keep their old wording until the next full build; until
@@ -1269,23 +1314,33 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
-    if changed_in('row:newspapers'):
-        all_people = True
+    # A clipping that joins or leaves the newspaper list is on the page of
+    # everyone it is about, as a changed record's are.
+    sources |= changed_in('row:newspapers')
+    # A story is on the page of everyone and every place it mentions, before
+    # the edit and after it (every event page is rebuilt anyway).
+    stories = [old.get('row:story') or {}, decisions.get('row:story') or {}]
+    for slug in changed_in('row:story'):
+        for told in stories:
+            if slug in told:
+                extra |= {f'p:{pid}' for pid in told[slug]['people']}
+                extra |= {f'l:{lid}' for lid in told[slug]['places']}
 
-    # Family ties and the home person: every person page is rebuilt (its
-    # tree, its family-tree number and charts). No other page says how
-    # anyone is related to the home person; the relationship page, which
-    # does when asked, is a shared page and always rebuilt.
-    # The workbench compares each person's number (below), so there a tie
-    # reaches the two people it joins and their family, like an edit of both.
+    # A family tie reaches the two people it joins and their family, like an
+    # edit of both, so adding one person rebuilds the pages that show them
+    # and not everybody's. What a tie can change far from it is compared for
+    # itself: each person's family-tree number and family names (below), and
+    # how each "who shares records" chart says its people are related
+    # (`swarm_ties`). Another home person renumbers the whole tree. No
+    # record page says how anyone is related to the home person; the
+    # relationship page, which does when asked, is always rebuilt.
     tied = changed_in('kin:edge')
-    if workbench:
-        people |= tied
-    if changed_in('kin:anchor') or (tied and not workbench):
+    people |= tied
+    if changed_in('kin:anchor'):
         all_people = True
 
-    # What only the workbench's pages say (`_SiteBuilder.workbench_decisions`).
-    # A family guess names two people; a page shows its family name's own
+    # A family guess names two people (the workbench only,
+    # `_SiteBuilder.workbench_decisions`); a page shows its family name's own
     # page above its title, and a place page groups its people by it.
     guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
     for pid in changed_in('row:guess'):
@@ -1339,15 +1394,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             continue
         if rel in own_files:
             continue              # a page of the owner's own: copied by every build
-        if rel.startswith(_NARRATIVES):
-            # Stories list the people and places they mention.
-            all_people = all_places = True
-            continue
-        if rel == _RESEARCH_LOG:
-            # "searched on …" lines on person pages; the workbench knows whose.
-            all_people = all_people or not workbench
-            continue
         if rel.startswith('notes/'):
+            # The stories and the research log ("searched on …" lines on
+            # person pages) are compared by whom they name, above.
             # Every other note the site reads feeds a shared page only (the
             # discoveries, questions, surname pages), rebuilt every time; on
             # the linked preview a question's people are seeded above.
@@ -1369,21 +1418,20 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # Ancestry tree numbers read from the source records (person pages link
     # a bare Ancestry person number to the tree a source names for it): read
     # back from the last build, and read again only from the sources that
-    # changed. When those changed the numbers, every person page is rebuilt.
+    # changed. Whoever's number has another tree now has their page rebuilt.
     known = None
     old_trees = manifest.get('ancestry')
     if old_trees is not None:
         known = {sid: trees for sid, trees in old_trees.items() if sid not in sources}
         for sid in sorted(sources):
             trees = builder._ancestry_trees_of(sid) if sid in builder.source_meta else {}
-            if trees != old_trees.get(sid, {}):
-                all_people = True
             if trees:
                 known[sid] = trees
+        extra |= _pages_with_ancestry_numbers(builder, old_trees, known)
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events, guesses=guesses,
-                      all_people=all_people, all_places=all_places, units=units)
+                      all_people=all_people, units=units)
     # A photo strip's pop-up names the people in each photo it shows and
     # the places it was taken (its `RELATED:` places and its record's), with
     # links: a person or place renamed, or whose page came or went, and a
@@ -1398,6 +1446,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             if key[:2] in ('s:', 'p:', 'l:', 'e:') and (
                     groups is None or groups.intersection(rec.get('seen') or ())):
                 rebuild.add(key)
+    if builder.photos_conn is not None:
+        rebuild |= _pages_of_moved_photos(builder, units, old)
     # A source page ends with its main person's records before and after it
     # in date order: a changed record's own neighbours, and every page that
     # steps to it, last build or now, are rebuilt with it (the main person
@@ -1471,7 +1521,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
     rebuild |= (back or set()) | (gone or set())
-    if workbench and tied:
+    if tied:
         rebuild |= {key for key, rec in units.items()
                     if key not in rebuild and rec.get('swarm') and key[2:] in builder.person_pages
                     and builder.swarm_ties(key[2:], rec['swarm']) != rec.get('swarm_ties')}
@@ -1509,7 +1559,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
-                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone)
+                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
+                expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
@@ -1547,6 +1598,27 @@ def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
             out.add(f'l:{lid}')
             lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
     return out
+
+
+def _pages_with_ancestry_numbers(builder, before: dict[str, dict], now: dict[str, dict]) -> set[str]:
+    """The pages of the people whose own Ancestry number (`external_ids:`)
+    links another tree now. `before` and `now` are what each record names
+    ({source id: {person number: tree}}); of two records naming one number,
+    the first by id decides (`_SiteBuilder._ancestry_url_trees`)."""
+    def trees(by_source: dict[str, dict]) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for sid in sorted(by_source):
+            for number, tree in by_source[sid].items():
+                found.setdefault(number, tree)
+        return found
+    was, is_now = trees(before), trees(now)
+    moved = {n for n in set(was) | set(is_now) if was.get(n) != is_now.get(n)}
+    if not moved:
+        return set()
+    return {f'p:{one}' for pid, value in builder.conn.execute(
+                "SELECT person_id, ext_id FROM person_external WHERE LOWER(TRIM(system)) = 'ancestry'")
+            if (parts := ancestry_id_parts(value)) and parts[1] in moved
+            for one in _both_ids(builder, pid)}
 
 
 def _both_ids(builder, pid: str) -> set[str]:
@@ -1781,6 +1853,27 @@ def photos_back_note(plan: 'Plan') -> str | None:
             'photo catalog.')
 
 
+def _pages_of_moved_photos(builder, units: dict, old: dict) -> set[str]:
+    """The record pages that should now show or link a photo they did not:
+    the person, place or event whose gallery came, went or changed, and
+    every page that prints a picture (in its writing, a portrait, a scan)
+    which has a photo page of its own now and had none last build. A page's
+    `seen` cannot say so: it lists only the photos that had a page then.
+    Read from the catalog and the records, so it is known before any page
+    is written."""
+    before, now = old.get('after:gallery') or {}, builder._galleries()
+    moved = {gid for gid in set(before) | set(now)
+             if gid not in now or before.get(gid) != builder._gallery_decision(now[gid])}
+    out = {f'{gid[:1]}:{gid}' for gid in moved if re.fullmatch(r'[pel]-[0-9a-z]+', str(gid))}
+    came = set(builder._photo_page_groups()) - set(old.get('after:photo') or {})
+    if came:
+        files, names = builder._photo_group_files(came)
+        out |= {key for key, rec in units.items()
+                if any(os.path.normcase(os.path.abspath(p)) in files for p in rec.get('reads') or ())
+                or any(catalog_name_key(ref) in names for ref in rec.get('walks') or ())}
+    return out & set(units)
+
+
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
     """The photo groups whose pop-up shows any of `ids`: a person the
     catalog ties to the photo (a keyword, face or name), the photo's own
@@ -1829,7 +1922,7 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
             events: set[str] = frozenset(), guesses: list[dict] = (), all_people: bool = False,
-            all_places: bool = False, units: dict | None = None) -> set[str]:
+            units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
     docstring)."""
@@ -1950,8 +2043,6 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                     persons.add(other)
     if all_people:
         persons |= builder.person_pages
-    if all_places:
-        places |= builder.place_pages
 
     sources = set(changed_sources)
     # An event's line on its guests' pages and on its place's page names its

@@ -4590,6 +4590,12 @@ def _life_words(dates: dict | None) -> str:
     return _lifespan_words(spelled(b), spelled(d))
 
 
+def _chart_key_order(key: str) -> tuple:
+    """Sorts the keys of the chart data (`_SiteBuilder._chart_people`):
+    people by id, then the Private cards by number, `x2` before `x10`."""
+    return (1, int(key[1:]), key) if re.fullmatch(r'x\d+', key) else (0, 0, key)
+
+
 def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str, list[str]]:
     """The couples the descendants chart draws for `key` with no marriage
     recorded: {other parent's key: [child keys]}. The same rule as
@@ -25353,7 +25359,7 @@ class _SiteBuilder:
         if self._chart_kids is None:
             kids: dict[str, list[str]] = {}
             data = self._chart_people() or {'people': {}}
-            for key, person in sorted(data['people'].items()):
+            for key, person in sorted(data['people'].items(), key=lambda kp: _chart_key_order(kp[0])):
                 for tie in person.get('p') or []:
                     kids.setdefault(tie[0], []).append(key)
             self._chart_kids = kids
@@ -25367,7 +25373,11 @@ class _SiteBuilder:
         tie to someone outside it dropped. {'start', 'people'} in the data
         file's own shape, or None when the person is not in it. In `fha site
         --both` checked against the preview's (`_twin_checked`), so a page
-        reads only its own part of the whole family's data."""
+        reads only its own part of the whole family's data.
+
+        The page numbers its Private cards for itself (`x1`, `x2` in the
+        data file's order), so a living person added at the far end of the
+        family renumbers no page but those that show the card."""
         return self._twin_checked('_chart_slice_here', pid)
 
     def _chart_slice_here(self, pid: str) -> dict | None:
@@ -25395,16 +25405,19 @@ class _SiteBuilder:
                          for c in kids.get(k, [])]
                 keep.update(level)
         out = {}
-        for key in sorted(keep):
+        ordered = sorted(keep, key=_chart_key_order)
+        own = {key: f'x{n}' for n, key in enumerate(
+            (k for k in ordered if people[k].get('pv')), 1)}
+        for key in ordered:
             person = dict(people[key])
             for field in ('p', 'sp'):
                 if field in person:
-                    ties = [t for t in person[field] if t[0] in keep]
+                    ties = [[own.get(t[0], t[0]), *t[1:]] for t in person[field] if t[0] in keep]
                     if ties:
                         person[field] = ties
                     else:
                         del person[field]
-            out[key] = person
+            out[own.get(key, key)] = person
         return {'start': pid, 'people': out}
 
     @staticmethod
@@ -26055,6 +26068,23 @@ class _SiteBuilder:
                 except sqlite3.DatabaseError:
                     self._rows_by_key = {}
         return self._rows_by_key
+
+    def _photo_group_files(self, groups) -> tuple[set[str], set[str]]:
+        """(the files of these photo groups, as a page's build record lists
+        what it read; their names, as it lists what it looked for by name):
+        for the pages that print one (`site_changes._pages_of_moved_photos`)."""
+        files: set[str] = set()
+        names: set[str] = set()
+        by_key = self._catalog_rows_by_key()
+        for key in groups:
+            for row in by_key.get(key, ()):
+                names.add(site_changes.catalog_name_key(row['path']))
+                try:
+                    found = resolve_path(row['path'], self.fha_config, self.archive_root)
+                except Exception:  # noqa: BLE001 (an unresolvable row names no file)
+                    continue
+                files.add(os.path.normcase(os.path.abspath(found)))
+        return files, names
 
     def _related_photo_rows(self, targets) -> list:
         """Catalog rows of every photo group carrying `RELATED:` one of
@@ -32227,8 +32257,8 @@ class _SiteBuilder:
     def swarm_ties(self, pid: str, others: list[str]) -> str:
         """How the chart says each of `others` is related to the person, as
         a short hash. A path of any length counts ("third cousin", "other
-        family"), so after a family tie changed the workbench's quick build
-        asks this of the charts it would keep (`site_changes`)."""
+        family"), so after a family tie changed a quick build asks this of
+        the charts it would keep (`site_changes`)."""
         return site_shared.digest([self._swarm_group(pid, other) for other in others])
 
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
@@ -32258,8 +32288,7 @@ class _SiteBuilder:
         count, nodes = self._twin_checked('_swarm_nodes', pid)
         if self._unit is not None:
             self._unit['swarm'] = [n['id'] for n in nodes]
-            if self.workbench:
-                self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
+            self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
         if not count:
             return None
         nodes = [dict(n, u=(_rel_href(self.persons_dir / _page_filename(n['id']), page_dir)
@@ -33233,7 +33262,8 @@ class _SiteBuilder:
             # Marriages in the order the person page reads them
             # (`_marriage_rank_of`), those with no year to go by last.
             people[keys[pid]]['sp'] = [r for _k, _s, r in sorted(
-                rows, key=lambda x: (x[0] is None, x[0] or (0, 0), x[1] == '', x[1], x[2][0]))]
+                rows, key=lambda x: (x[0] is None, x[0] or (0, 0), x[1] == '', x[1],
+                                     _chart_key_order(x[2][0])))]
         start = self._kinship_anchor()
         start = canon.get(start) if start else None
         if start not in included or kind(start) != 'shown' or start not in self.person_pages:
@@ -37789,6 +37819,10 @@ class _SiteBuilder:
         self._no_preview_writes(path)
         if self._shared_refs is not None:
             self._shared_refs |= site_shared.refs_in(text)
+        if self._unit is not None and path.suffix == '.html':
+            links = site_changes.shared_links_in(text)
+            if links:
+                self._unit.setdefault('links', set()).update(links)
         site_shared.write_if_changed(path, site_shared.page_bytes(text, newline))
 
     def _put_both(self, path: Path, words, newline: str | None = None, where: str = 'page') -> None:
@@ -39126,7 +39160,7 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
-            for what in ('about', 'counts'):
+            for what in ('about', 'counts', 'links'):
                 if unit.get(what):
                     rec[what] = sorted(unit[what])
             if 'swarm' in unit:
@@ -39665,7 +39699,17 @@ class _SiteBuilder:
             'row:place_read': self._place_read_decisions(),
             'row:vital_lead': self._vital_lead_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
-            'row:newspapers': {'list': h(list(self._public_newspapers()))},
+            'row:newspapers': flags(self._public_newspapers()),
+            # Each story: whom and where it is about, kept whole, since a
+            # person it stops naming must lose it, and a hash of the rest.
+            'row:story': {slug: {'people': list(v['people']), 'places': list(v['places']),
+                                 'text': h(sorted(v.items()))}
+                          for slug, v in self._story_views().items()},
+            # What a family tie or a name can change on pages far from it.
+            'row:surname_groups': self._surname_group_decisions(),
+            'row:family_number': {pid: n for pid in self.person_pages
+                                  if (n := self._ancestor_number_here(pid))},
+            'row:search_log': self._search_log_decisions(),
             'alias': {k: v for k, v in aliases.items()},
             # With the kind of tie its record gives ("step", "adoptive").
             'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '
@@ -39683,21 +39727,10 @@ class _SiteBuilder:
 
     def workbench_decisions(self) -> dict[str, dict]:
         """`site_decisions` for what only the workbench's pages show, whose
-        quick build leaves nothing for a full one, or what it asks more
-        closely: the family-name pages each person is on, their number in the
-        family tree (it counts from the home person, so it can change far
-        from the edit), the searches logged for them, the owner's family
+        quick build leaves nothing for a full one: the owner's family
         guesses (`relationships:` with `status: hypothesis`, kept whole, since
         a guess taken back must still reach the person it named), and the
         year, which the completeness ring counts ages from."""
-        groups: dict[str, list] = {}
-        for g in self._surname_groups():
-            for pid in g['pids']:
-                groups.setdefault(pid, []).append([g['display'], g['slug']])
-        searches: dict[str, list] = {}
-        for r in self.conn.execute(
-                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
-            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
         guesses: dict[str, list] = {}
         for pid, row in self.person_meta.items():
             path = self.archive_root / row['path']
@@ -39710,10 +39743,25 @@ class _SiteBuilder:
             ties = self._hypothesis_tie_ids_from_meta(meta, pid)
             if ties:
                 guesses[pid] = [list(tie) for tie in ties]
-        numbers = {pid: self._ancestor_number_here(pid) for pid in self.person_pages}
-        return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
-                'row:family_number': {pid: n for pid, n in numbers.items() if n},
-                'row:year': {'year': _today()[:4]}}
+        return {'row:guess': guesses, 'row:year': {'year': _today()[:4]}}
+
+    def _surname_group_decisions(self) -> dict[str, list]:
+        """`site_decisions`' 'row:surname_groups': the family-name pages each
+        person is on."""
+        groups: dict[str, list] = {}
+        for g in self._surname_groups():
+            for pid in g['pids']:
+                groups.setdefault(pid, []).append([g['display'], g['slug']])
+        return groups
+
+    def _search_log_decisions(self) -> dict[str, list]:
+        """`site_decisions`' 'row:search_log': the searches logged for each
+        person."""
+        searches: dict[str, list] = {}
+        for r in self.conn.execute(
+                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
+            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
+        return searches
 
     def _life_decisions(self) -> dict[str, dict]:
         """`site_decisions`' 'row:life': `_family_life` of everyone with a
