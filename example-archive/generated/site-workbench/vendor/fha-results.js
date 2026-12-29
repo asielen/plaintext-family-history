@@ -14,7 +14,8 @@
  * narrow the list to people, places, records or events; "Show 50 more" grows
  * it. The box, pills and rows are the shared parts of _parts.html run by
  * FhaIndex.lister (docs/DESIGN.md, "Building a list"). Rows are built with
- * text nodes, never as HTML. Nothing is fetched or stored. */
+ * text nodes, never as HTML. Nothing is fetched or stored but the parts of a
+ * long site's lists (vendor/fha-parts.js). */
 (function () {
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined' || !window.FhaIndex) return;
@@ -45,8 +46,12 @@
   }
 
   function searchPage(root) {
-    var names = window.FHA_SEARCH;
-    var records = window.FHA_SOURCES;
+    // A long site's lists come in parts; `find` then has the spelling
+    // table, the faces and the tags the two whole files would.
+    var find = window.FHA_FIND;
+    var parts = find && find.parts && window.FhaParts;
+    var names = parts ? find : window.FHA_SEARCH;
+    var records = parts ? find : window.FHA_SOURCES;
     if (!names) {
       var missing = document.getElementById('search-missing');
       if (missing) missing.hidden = false;
@@ -69,7 +74,8 @@
     }
 
     var rows = [];
-    KINDS.forEach(function (kind) {
+    if (parts) rows = KINDS.filter(function (kind) { return find.kinds[kind]; });
+    else KINDS.forEach(function (kind) {
       var list = kind === 'sources' ? (records && records.sources) : names[kind];
       (list || []).forEach(function (e) { rows.push({ kind: kind, e: e }); });
     });
@@ -135,6 +141,31 @@
       }
     };
 
+    /* The same page over the parts: a row is {kind, key, close}, and its
+     * entry is fetched when it is shown. */
+    function inParts(cfg) {
+      var drawRow = cfg.render;
+      cfg.parts = parts;
+      cfg.files = parts.files;
+      var last = {};
+      cfg.query = function (list, q) {
+        // The list is asked for several times as it is drawn; the order
+        // within a part can still change until that part is in.
+        var held = Object.keys(parts.got).length;
+        if (last.q !== q || last.held !== held) {
+          var out = [];
+          KINDS.forEach(function (kind) { out = out.concat(parts.matches(kind, q)); });
+          ['people', 'places'].forEach(function (kind) { out = out.concat(parts.near(kind, q)); });
+          last = { q: q, held: Object.keys(parts.got).length, rows: out };
+        }
+        return last.rows;
+      };
+      cfg.render = function (row) {
+        var q = Fi.parseHash(window.location.hash).q || '';
+        return drawRow({ kind: row.kind, e: parts.entries([row], q)[0], close: row.close });
+      };
+    }
+
     /* One result as a row: the shared person row, its picture in the face
      * place, then what kind of thing it is, with the matched words bold. */
     function resultRow(row, query) {
@@ -167,6 +198,7 @@
       return li;
     }
 
+    if (parts) inParts(cfg);
     var made = Fi.lister(root, rows, cfg);
     var input = root.querySelector('[data-index-q]');
     if (input && !input.value && window.matchMedia && window.matchMedia('(min-width: 40.01rem)').matches) {

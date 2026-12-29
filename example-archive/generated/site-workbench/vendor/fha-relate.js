@@ -1500,7 +1500,8 @@
    * family tie is recorded), false when it did not load (the same, with a
    * note to reload);
    * sources: window.FHA_SOURCES, undefined before data/sources-data.js is
-   * asked for, null when it did not load}. A pair with no family tie gets
+   * asked for, null when it did not load; on a site whose lists are in parts
+   * {at: function giving one record}}. A pair with no family tie gets
    * "How they are connected" once `cg` is there, and once the titles are
    * there when its answer names a record. `needConnect` and
    * `needSources` say which file the page should load next. */
@@ -1520,7 +1521,7 @@
     }
     var acc = newAcc(), html = '', direct = false, any = false;
     var needConnect = false, needSources = false;
-    var recordOf = conn.sources ? function (at) { return (conn.sources.sources || [])[at] || null; } : null;
+    var recordOf = conn.sources ? conn.sources.at || function (at) { return (conn.sources.sources || [])[at] || null; } : null;
     pairs.forEach(function (pair, i) {
       var d = describe(g, pair[0], pair[1], life);
       var shown = i === 0 && !state.c ? state.r : 0;
@@ -1588,6 +1589,8 @@
     var conn = {};
     if (global.FHA_CONNECT) conn.cg = connectGraph(g, global.FHA_CONNECT);
     if (global.FHA_SOURCES) conn.sources = global.FHA_SOURCES;
+    var parts = global.FHA_FIND && global.FHA_FIND.parts && global.FhaParts;
+    if (parts) conn.sources = { at: parts.sourceAt };
     var asked = {};
     function load(name, done) {
       if (asked[name]) return;
@@ -1598,8 +1601,18 @@
       doc.head.appendChild(tag);
     }
 
+    /* The answer; on a site whose lists are in parts, once the titles it
+     * names are in. */
+    var job = null;
     function show() {
-      var out = render(chart, extra, g, state, conn);
+      if (!parts) { draw(render(chart, extra, g, state, conn)); return; }
+      if (job) job.stop();
+      job = parts.work(function () { draw(render(chart, extra, g, state, conn)); }, function () {
+        draw(render(chart, extra, g, state, { cg: conn.cg, sources: null }));
+      });
+    }
+
+    function draw(out) {
       if (out.needConnect) {
         load('connect-data.js', function () {
           conn.cg = global.FHA_CONNECT ? connectGraph(g, global.FHA_CONNECT) : false;

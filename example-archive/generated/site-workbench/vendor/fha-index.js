@@ -21,7 +21,8 @@
  * The pages (each <article class="index-page" data-index="...">):
  *   people   - people.html: nobody is listed until she types a name; the
  *              family names below are plain links with JavaScript off.
- *   sources  - sources.html: every record, from data/sources-data.js, in
+ *   sources  - sources.html: every record, from data/sources-data.js (a
+ *              long list from its parts, vendor/fha-parts.js), in
  *              the filter bar's reference form: kind pills, person and
  *              place pickers, decade and order drop-downs, search, pages.
  *   any other word (places, events, surname, a person's records): a list
@@ -314,7 +315,11 @@
     if (!api || !names || !api.longEnough(query)) return [];
     var data = { fold: names.fold };
     data[kind] = list;
-    var found = api.search(data, query)[kind].slice(0, PICKER_LIMIT);
+    return asOptions(api.search(data, query)[kind].slice(0, PICKER_LIMIT), kind);
+  }
+
+  function asOptions(found, kind) {
+    var api = searchApi();
     return found.map(function (entry) {
       return { text: entry.name || entry.title, detail: api.detailOf(entry, kind),
                value: idOf(entry.href), entry: entry };
@@ -380,7 +385,7 @@
               countText: countText, rangeText: rangeText, groupCounts: groupCounts,
               sourceConfig: sourceConfig, peopleConfig: peopleConfig,
               pickerOptions: pickerOptions, idOf: idOf,
-              peopleWords: peopleWords, heldKey: heldKey, facets: facets,
+              peopleWords: peopleWords, sourceRowData: sourceRowData, heldKey: heldKey, facets: facets,
               scoped: scoped, unscoped: unscoped, readAddress: readAddress,
               localOptions: localOptions, chosenKeys: chosenKeys,
               keepOnClear: keepOnClear, pageHolding: pageHolding,
@@ -588,6 +593,12 @@
    *   after(state, list, counts) runs after each redraw
    *   noun                 ['record', 'records']
    *   emptyText            the sentence when nothing matches
+   *   parts                a list that comes in parts (vendor/fha-parts.js:
+   *                        FhaParts). filters, sorts, query and render may
+   *                        then ask for a part that is not in; the list is
+   *                        drawn when it is, and the old rows stay until
+   *                        then. ready(state) asks for what the choices
+   *                        need, files(rows) names the parts of some rows
    * The root may set data-ns (its address keys' prefix), data-page-size
    * and data-display ("view tiles"); the filter bar's own data-ns,
    * data-page-size and data-display count the same. */
@@ -649,7 +660,50 @@
       return emptyEl;
     }
 
+    /* Draw the list for the choices in the address: at once, or when the
+     * parts it needs are in. Only the newest choice is ever drawn. */
+    var job = null;
+    var slow = null;
+    var stuckEl = null;
     function apply() {
+      if (!cfg.parts) { draw(); return; }
+      if (job) job.stop();
+      clearTimeout(slow);
+      if (stuckEl) stuckEl.hidden = true;
+      job = cfg.parts.work(function () {
+        draw();
+        clearTimeout(slow);
+        listEl.removeAttribute('aria-busy');
+        started();
+        cfg.parts.quietly(function () { return cfg.files(at.list.slice(0, at.paper)); });
+      }, stuck);
+      if (job.waiting) {
+        listEl.setAttribute('aria-busy', 'true');
+        slow = setTimeout(function () { if (countEl) countEl.textContent = 'Getting the list…'; }, 400);
+      }
+    }
+
+    /* A part did not arrive (a phone that lost its signal). Never a wrong
+     * count: the list says so, with a button that fetches it again. */
+    function stuck() {
+      clearTimeout(slow);
+      listEl.removeAttribute('aria-busy');
+      if (countEl) countEl.textContent = 'This part of the list did not arrive.';
+      if (!stuckEl) {
+        stuckEl = el('p', 'list-stuck');
+        var again = el('button', 'ctl', 'Load it again');
+        again.type = 'button';
+        again.addEventListener('click', function () {
+          apply();
+          toTheList();
+        });
+        stuckEl.appendChild(again);
+        listEl.parentNode.insertBefore(stuckEl, listEl);
+      }
+      stuckEl.hidden = false;
+    }
+
+    function draw() {
       var state = view.get();
       if (qEl && document.activeElement !== qEl) qEl.value = state.q || '';
       if (cfg.idle && cfg.idle(state)) {
@@ -657,6 +711,7 @@
         if (emptyEl) emptyEl.hidden = true;
         return;
       }
+      if (cfg.ready) cfg.ready(state);
       var done = facets(rows, state, cfg);
       var list = done.list;
       var size = sizeOf(state);
@@ -677,6 +732,8 @@
         last = Math.min(own || whole, Math.max(size, parseInt(state.show, 10) || size));
         if (last === own) last = whole;
       }
+      at.paper = cfg.printLimit ? Math.min(list.length, cfg.printLimit) : whole;
+      if (cfg.parts) cfg.parts.all(cfg.files(list.slice(first, last)));
       at.closeLeft = own && last >= own ? list.length - last : 0;
       at.first = first;
       at.list = list;
@@ -835,7 +892,7 @@
      * page, then scroll to it. Anything else on the page is left to the
      * browser. */
     function reveal(id) {
-      if (!id || document.getElementById(id)) return false;
+      if (!id || cfg.parts || document.getElementById(id)) return false;
       var holds = cfg.anchor || function (row) { return row && row.id === id; };
       var state = view.get();
       var list = facets(rows, state, cfg).list;
@@ -1047,8 +1104,26 @@
     // of pictures says cfg.printAll false (a gallery): pictures not yet
     // fetched would print as empty boxes, so paper shows the tiles drawn.
     if (cfg.printAll !== false) {
-      window.addEventListener('beforeprint', function () { printing = true; apply(); });
-      window.addEventListener('afterprint', function () { printing = false; apply(); });
+      var shortEl = null;
+      window.addEventListener('beforeprint', function () {
+        printing = true;
+        // Paper cannot wait for a part: it is read at once where the browser
+        // can, else the paper holds the rows on the screen and says so. (The
+        // bar with the count is not printed.)
+        if (!cfg.parts) { apply(); return; }
+        if (cfg.parts.now(draw) || shortEl) return;
+        shortEl = document.createElement('p');
+        shortEl.className = 'print-short';
+        shortEl.textContent = (countEl ? countEl.textContent.replace(/\.?$/, '. ') : '') +
+          'Only the rows that were on the screen are printed here, because the rest of the list had not been ' +
+          'read yet. For the whole list, wait a minute and print again.';
+        listEl.parentNode.insertBefore(shortEl, listEl);
+      });
+      window.addEventListener('afterprint', function () {
+        printing = false;
+        if (shortEl) { shortEl.remove(); shortEl = null; }
+        apply();
+      });
     }
     root.querySelectorAll('[data-index-tools]').forEach(function (t) {
       t.hidden = false;
@@ -1066,13 +1141,17 @@
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
+    if (!cfg.parts) started();
     // The first view is on the screen, after the address's page, filter and
     // footnote have all had their say: a script that waits to act on the rows
     // shown (a person page's "What this record says") listens for this, or
     // reads the mark if it came late.
-    root.setAttribute('data-drawn', '');
-    if (root.dispatchEvent && typeof Event === 'function') {
-      root.dispatchEvent(new Event('fha-list-drawn', { bubbles: true }));
+    function started() {
+      if (root.hasAttribute && root.hasAttribute('data-drawn')) return;
+      root.setAttribute('data-drawn', '');
+      if (root.dispatchEvent && typeof Event === 'function') {
+        root.dispatchEvent(new Event('fha-list-drawn', { bubbles: true }));
+      }
     }
     return { apply: apply, view: view, reveal: reveal };
   }
@@ -1083,8 +1162,10 @@
    * the page's own when it gives them (a <script type="application/json"
    * data-picker-options="key"> of [{value, text, detail}] inside `root`,
    * matched by `localOptions`), else the search file's people (or places,
-   * for key "place"). With neither the picker hides. */
-  function bindPickers(root, names, ns) {
+   * for key "place"), else `parts` (FhaParts and the Records page's
+   * `nameOf`), on a site whose lists are in parts. With none of them the
+   * picker hides. */
+  function bindPickers(root, names, ns, parts) {
     var view = addressView(ns === undefined ? nsOf(root) : ns);
     root.querySelectorAll('[data-picker]').forEach(function (input) {
       var key = input.getAttribute('data-picker');
@@ -1096,7 +1177,7 @@
       }
       var kind = key === 'place' ? 'places' : 'people';
       var list = local || (names && names[kind]);
-      if (!list) { if (wrap) wrap.hidden = true; return; }
+      if (!list && !parts) { if (wrap) wrap.hidden = true; return; }
       function nameOf(id) {
         if (local) {
           var o = local.filter(function (x) { return x.value === id; })[0];
@@ -1106,11 +1187,22 @@
         return entry ? entry.name : '';
       }
       function show() {
-        if (document.activeElement !== input) input.value = nameOf(view.get()[key]);
+        if (document.activeElement === input) return;
+        var id = view.get()[key];
+        if (list || !id) { input.value = id ? nameOf(id) : ''; return; }
+        parts.api.work(function () {
+          var name = parts.nameOf(id);
+          if (view.get()[key] === id && document.activeElement !== input) input.value = name;
+        });
       }
       show();
       var options = local ? function (query) { return localOptions(local, query); }
-                          : function (query) { return pickerOptions(names, list, kind, query); };
+                  : list ? function (query) { return pickerOptions(names, list, kind, query); }
+                  : function (query, again) {
+                    return parts.api.ask(function () {
+                      return asOptions(parts.api.choices(kind, query, PICKER_LIMIT), kind);
+                    }, again);
+                  };
       comboPicker(input, options, {
         choose: function (id) {
           var next = view.get();
@@ -1246,9 +1338,23 @@
       tag: tags && row.g !== undefined ? tags[row.g] || '' : ''
     };
   }
-  api.sourceRowData = sourceRowData;
+  /* The Records page of a site whose list is in parts: the same page, its
+   * rows fetched as they are shown (vendor/fha-parts.js, api.records). */
+  function sourcesInParts(root) {
+    var parts = window.FhaParts;
+    var list = parts.records();
+    var cfg = list.cfg;
+    cfg.parts = parts;
+    cfg.ready = list.ready;
+    cfg.files = list.files;
+    cfg.render = function (row) { return recordRow(list.row(row)); };
+    var view = lister(root, list.rows, cfg);
+    bindPickers(root, null, undefined, window.FHA_FIND ? { api: parts, nameOf: list.nameOf } : null);
+    return view;
+  }
 
   function sourcesPage(root) {
+    if (window.FhaParts && window.FhaParts.got['records/index']) return sourcesInParts(root);
     var names = window.FHA_SEARCH || null;
     var records = window.FHA_SOURCES;
     if (!records) return;
