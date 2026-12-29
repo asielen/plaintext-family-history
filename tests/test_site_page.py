@@ -126,8 +126,10 @@ class OnePageTests(_PageCase):
     def test_the_named_page_only_and_any_new_page_it_links(self) -> None:
         self.add_amos()
         result = self.paged(ARTHUR, page_only=True)
-        # The letter names both, and Amos is on Arthur's page.
-        self.assertEqual(result['rebuilt'], [f'p:{ARTHUR}', f'p:{AMOS}', 's:s-zz11111111'])
+        # The letter names both, and Amos is on Arthur's page. A new fact of
+        # Arthur's can make his other record differ.
+        self.assertEqual(result['rebuilt'],
+                         [f'p:{ARTHUR}', f'p:{AMOS}', 's:s-7xzcj5506r', 's:s-zz11111111'])
         want = full_build_files(site, self.root, self.out, linked=self.linked)
         self.assertEqual((self.out / f'persons/{ARTHUR}.html').read_bytes(),
                          want[f'persons/{ARTHUR}.html'])
@@ -153,6 +155,29 @@ class OnePageTests(_PageCase):
         self.assertEqual((self.out / self.rel(f'e:{WEDDING}')).read_bytes(), want[self.rel(f'e:{WEDDING}')])
         self.catches_up()
 
+    def test_a_corrected_record_among_the_related_ones(self) -> None:
+        """The notice and the notes of one wedding list each other: the
+        notice's page updated alone calls the notes what they are now."""
+        notice = 's-ea61339378'
+        self.assertIn('s-fa1234567b.html', self.shown(f's:{notice}'))
+        self.edit('sources/other/hartley-family-notes_s-fa1234567b.md', 'source_type: other\n', 'source_type: letter\n')
+        result = self.paged(notice, page_only=True)
+        # And another record of the same people, listed there too.
+        self.assertEqual(result['rebuilt'], ['s:s-4f5f215e60', f's:{notice}', 's:s-fa1234567b'])
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual((self.out / self.rel(f's:{notice}')).read_bytes(), want[self.rel(f's:{notice}')])
+        self.catches_up()
+
+    def test_a_renamed_place_beside_a_fact(self) -> None:
+        """Margaret's page updated alone has the town's new name beside every
+        fact there, though none of her records was edited."""
+        margaret = 'p-cd795c61e0'
+        self.edit('places/places.yaml', '  name: Fairview\n', '  name: Fairview City\n')
+        self.paged(margaret, page_only=True)
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual((self.out / self.rel(f'p:{margaret}')).read_bytes(), want[self.rel(f'p:{margaret}')])
+        self.catches_up()
+
     def test_a_corrected_fact_on_the_page_alone(self) -> None:
         """Arthur's page is updated alone, after his record was corrected and
         after the record's own page was updated: it shows the new words."""
@@ -168,7 +193,8 @@ class OnePageTests(_PageCase):
             if first:
                 self.paged('s-zz11111111', page_only=True)
             result = self.paged(ARTHUR, page_only=True)
-            self.assertEqual(result['rebuilt'], [f'p:{ARTHUR}', 's:s-zz11111111'])
+            # And his other record, whose fact the correction can make differ.
+            self.assertEqual(result['rebuilt'], [f'p:{ARTHUR}', 's:s-7xzcj5506r', 's:s-zz11111111'])
             want = full_build_files(site, self.root, self.out, linked=self.linked)
             self.assertEqual((self.out / f'persons/{ARTHUR}.html').read_bytes(),
                              want[f'persons/{ARTHUR}.html'])

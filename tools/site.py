@@ -16297,6 +16297,7 @@ class _SiteBuilder:
                         rows.append(r)
                 finally:
                     self._unit = None
+                self.facts_read.setdefault(f's:{sid}', set()).update(unit.get('facts', ()))
                 rec = self.unit_log.get(f's:{sid}')
                 if rec is not None:
                     rec['files'] = sorted(set(rec['files'])

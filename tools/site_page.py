@@ -42,8 +42,9 @@ class Asked:
     # What takes the shared folder's "not ready to share" file away again,
     # once this run has put it there (`site_changes.mark_pages_updated`).
     marked: str | None = None
-    # The records corrected since the last whole build (`narrow`): a page
-    # that shows a fact of one needs its page built first (`_facts_from`).
+    # The records whose facts can read differently since the last whole build
+    # (`narrow`): a page that shows a fact of one needs its page built first
+    # (`_facts_from`).
     corrected: frozenset[str] = frozenset()
 
     def command(self, archive_root, out_dir, linked: bool, *, again: bool = False) -> str:
@@ -92,7 +93,7 @@ def narrow(builder, choice, asked: Asked, out_dir) -> str | None:
     todo = set(named)
     if not asked.page_only:
         todo |= site_changes.reach_of(builder, choice.manifest, named) & plan.rebuild
-    asked.corrected = frozenset({f's:{sid}' for sid in plan.changed_sources} & plan.rebuild)
+    asked.corrected = frozenset({f's:{sid}' for sid in plan.facts_moved} & plan.rebuild)
     plan.rebuild = todo
     plan.only = asked
     return None
