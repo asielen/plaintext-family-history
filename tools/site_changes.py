@@ -1548,8 +1548,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     cited = {**(old_reach.get('cited_by') or {})}
     for rid, keys in new_reach['cited_by'].items():
         cited[rid] = sorted(set(cited.get(rid, ())) | set(keys))
-    for rid in people | sources | places | events:
-        rebuild.update(cited.get(rid, ()))
+    linking = {key for rid in people | sources | places | events for key in cited.get(rid, ())}
+    rebuild |= linking
     # A person's page says of a record that does not name them whom it is
     # about, and keeps whom it named (`_about_others`).
     rebuild |= {key for key, rec in units.items() if people.intersection(rec.get('about') or ())}
@@ -1603,7 +1603,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 facts_moved=frozenset(
                     _records_reading_differently(builder, sources, places, changed_in('row:vital_lead'),
                                                  old_reach, new_reach)
-                    | {key[2:] for key in read_differently if key[0] == 's'}), expected=expected)
+                    # `linking`: its words link a changed record by its name.
+                    | {key[2:] for key in read_differently | linking if key[0] == 's'}), expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
