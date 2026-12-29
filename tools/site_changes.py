@@ -1172,8 +1172,9 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
-    # The records whose own file, transcript or people and places changed.
-    changed_sources: frozenset[str] = frozenset()
+    # The records whose facts can read differently now
+    # (`_records_reading_differently`).
+    facts_moved: frozenset[str] = frozenset()
     # Every record page the site has once this build is done.
     expected: set[str] = field(default_factory=set)
     # `fha site page` (`site_page.Asked`): build only `rebuild` and the new
@@ -1331,7 +1332,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # another record leads the fact now, the family's charts and lists show
     # its date too, so the person counts as changed.
     people |= changed_in('row:vital_lead')
-    extra |= _place_reading_pages(builder, changed_in('row:place_read'))
+    read_differently = _place_reading_pages(builder, changed_in('row:place_read'))
+    extra |= read_differently
     if places or moved:
         # A place read as another town, or as no home at all, also starts or
         # ends a stay on the page of every other place those people lived.
@@ -1586,7 +1588,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
                 catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
-                changed_sources=frozenset(sources), expected=expected)
+                facts_moved=frozenset(
+                    _records_reading_differently(builder, sources, places, changed_in('row:vital_lead'),
+                                                 old_reach, new_reach)
+                    | {key[2:] for key in read_differently if key[0] == 's'}), expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
@@ -1898,6 +1903,28 @@ def _pages_of_moved_photos(builder, units: dict, old: dict) -> set[str]:
                 if any(os.path.normcase(os.path.abspath(p)) in files for p in rec.get('reads') or ())
                 or any(catalog_name_key(ref) in names for ref in rec.get('walks') or ())}
     return out & set(units)
+
+
+def _records_reading_differently(builder, sources: set[str], places: set[str], people: set[str],
+                                 old_reach: dict, new_reach: dict) -> set[str]:
+    """The records whose facts can read differently on the pages that show
+    them: the changed `sources`; those naming one of the same people, since
+    a fact corrected in one can make another's "differ" or agree, as can
+    another record leading a fact of `people`; and those at a changed place
+    or a place inside it, whose name stands beside the fact."""
+    inside: dict[str, set[str]] = {}
+    for lid, row in builder.place_meta.items() if places else ():
+        if row['within']:
+            inside.setdefault(normalize_id(str(row['within'])), set()).add(lid)
+    below, stack = set(places), list(places)
+    while stack:
+        new = inside.get(stack.pop(), set()) - below
+        below |= new
+        stack.extend(new)
+    reaches = [reach.get('sources') or {} for reach in (old_reach, new_reach)]
+    people = people.union(*(reach[sid][0] for reach in reaches for sid in sources if sid in reach))
+    return sources | {sid for reach in reaches for sid, (named, held_at) in reach.items()
+                      if people.intersection(named) or below.intersection(held_at)}
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
