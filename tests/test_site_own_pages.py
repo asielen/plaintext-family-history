@@ -553,12 +553,13 @@ class LintTests(_Pages, _ArchiveCase):
 
         self.one(sites='both')
         git('init', '-q')
-        git('add', 'notes', 'people', 'sources', 'fha.yaml')
+        git('add', 'notes', 'people', 'places', 'sources', 'events', 'fha.yaml')
         git('commit', '-q', '-m', 'start')
         _quiet(__import__('index').update_index, self.root, {}, changed=True)
         self.put('notes/site-pages/lines.html', f'<p>{_amy(self.root)}</p>')
         config = _lib.load_fha_yaml(self.root)
         result = _quiet(lint.run_lint, self.root, config, changed_ref='HEAD')
+        self.assertIn('Reporting on the', result.data['changed_note'])
         self.assertIn('W221', {m.code for m in result.messages})
 
 
