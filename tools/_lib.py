@@ -19321,6 +19321,43 @@ ANCESTRY_PERSON_URL_RE = re.compile(
     r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)
 
 
+# A page that is one person's own page on a site (SPEC A.7 `external_ids`):
+# its id is in the address. Only these four shapes: a record or search page
+# names no one person, so it gets none.
+_SITE_PERSON_ID_RES = (
+    ('findagrave', re.compile(r'findagrave\.com/memorial/(\d+)', re.I)),
+    ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([A-Za-z][^/?#\s:]*-\d+)\b', re.I)),
+    ('familysearch', re.compile(
+        r'familysearch\.org/(?:[a-z]{2}/)?tree/person/(?:[a-z]+/)?([A-Z0-9]{4}-[A-Z0-9]{2,4})\b', re.I)),
+    # An Ancestry person is only findable with its tree, so both go in:
+    # `ancestry: "<tree>/<person>"`.
+    ('ancestry', re.compile(r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)),
+)
+
+
+def site_person_ids(links) -> dict[str, str]:
+    """`{site: id}` for the web links that are one person's own page on a
+    site (`external_links:` entries or bare addresses), the first for each
+    site; an Ancestry id with its tree, as `external_ids:` holds it (SPEC A.7).
+
+    `fha capture` notes it on the inbox stub, about the first name under
+    `people:`; `fha process` carries it into the source's notes so it reaches
+    that person's `external_ids` when the person is linked. `fha site` asks it
+    whose page a link opens.
+    """
+    found: dict[str, str] = {}
+    for link in links or []:
+        url = link.get('url') if isinstance(link, dict) else link
+        for site, rx in _SITE_PERSON_ID_RES:
+            m = rx.search(str(url or ''))
+            if m and site not in found:
+                if site == 'ancestry':
+                    found[site] = f'{m.group(1)}/{m.group(2)}'
+                else:
+                    found[site] = m.group(1).upper() if site == 'familysearch' else m.group(1)
+    return found
+
+
 def ancestry_trees_in_text(text: str) -> dict[str, str]:
     """{person number: tree number} for each Ancestry person page address
     in `text` (a captured source's `external_links:` or notes), the first

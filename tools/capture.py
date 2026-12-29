@@ -61,7 +61,6 @@ library (the project adds no dependency before Jinja2 in M8).
 #
 #  Stub assembly
 #    _slugify / _yaml_inline   - slug + safe single-line YAML scalar
-#    site_person_ids           - a person page's own site id (SPEC A.7), from its URL
 #    _render_stub              - RecipeResult + body → the inbox notes.md text
 #    _unique_stub_stem         - collision-free {stem} for the stub (+ its asset)
 #
@@ -125,6 +124,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     name_items,
+    site_person_ids,
     ResearchLogSweep,
     EXIT_CLEAN,
     BARE_FILE_BODY,
@@ -551,41 +551,6 @@ def _slugify(text: str) -> str:
 # The one quoting rule every writer shares (`_lib.yaml_inline`): a title or
 # name holding ` #` comes out quoted, so YAML never reads its tail as a comment.
 _yaml_inline = yaml_inline
-
-
-# A page that is one person's own page on a site (SPEC A.7 `external_ids`):
-# its id is in the address. Only these four shapes - a record or search page
-# names no one person, so it gets none.
-_SITE_PERSON_ID_RES = (
-    ('findagrave', re.compile(r'findagrave\.com/memorial/(\d+)', re.I)),
-    ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([A-Za-z][^/?#\s:]*-\d+)\b', re.I)),
-    ('familysearch', re.compile(
-        r'familysearch\.org/(?:[a-z]{2}/)?tree/person/(?:[a-z]+/)?([A-Z0-9]{4}-[A-Z0-9]{2,4})\b', re.I)),
-    # An Ancestry person is only findable with its tree, so both go in:
-    # `ancestry: "<tree>/<person>"`.
-    ('ancestry', re.compile(r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)),
-)
-
-
-def site_person_ids(links) -> dict[str, str]:
-    """`{site: id}` for a captured page that is one person's own page.
-
-    Capture creates an inbox stub, not a person, so the id is a hint on the
-    stub (`external_ids:`) about the person the page is about - the first
-    name under `people:`. `fha process` carries it into the source's notes so
-    it reaches that person's `external_ids` when the person is linked.
-    """
-    found: dict[str, str] = {}
-    for link in links or []:
-        url = link.get('url') if isinstance(link, dict) else link
-        for site, rx in _SITE_PERSON_ID_RES:
-            m = rx.search(str(url or ''))
-            if m and site not in found:
-                if site == 'ancestry':
-                    found[site] = f'{m.group(1)}/{m.group(2)}'
-                else:
-                    found[site] = m.group(1).upper() if site == 'familysearch' else m.group(1)
-    return found
 
 
 def _external_ids_lines(result: 'RecipeResult') -> list[str]:
