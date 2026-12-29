@@ -112,7 +112,7 @@ class _Words(sv._Record):
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class RecordPageOrderTests(_Words):
-    def test_files_lists_only_what_the_page_does_not_already_show(self):
+    def test_the_page_shows_everything_so_there_is_no_files_list(self):
         page = self.seed(pages=2)
         # The scans are in the viewer, whose Download button saves each;
         # the transcript's words are on the page.
@@ -121,16 +121,14 @@ class RecordPageOrderTests(_Words):
         self.assertIn('data-viewer-download', page)
         self.assertNotIn('Transcript', page[page.index('</article>') - 400:])
 
-    def test_the_owners_preview_keeps_every_file_by_name(self):
+    def test_the_owners_preview_opens_every_scan_from_the_viewer(self):
         self.seed(pages=2)
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         page = self.page(SID, out=out)
-        files = page[page.index('>Files</h2>'):]
-        files = files[:files.index('</ul>')]
+        self.assertNotIn('>Files</h2>', page)
         for n in range(2):
-            self.assertIn(f'letter-{n}_{SID}.jpg', files)
-        self.assertIn(f'letter-transcript_{SID}.txt', files)
+            self.assertIn(f'letter-{n}_{SID}.jpg', page)
 
     def test_a_record_with_nothing_drawn_from_it_leaves_the_section_out(self):
         self.seed_couple()
@@ -313,10 +311,8 @@ class RecordingTests(sp._SourcePage):
         page = self.seed_interview()
         record = page[page.index('class="source-record"'):page.index('id="says"')]
         self.assertIn('<audio id="rec-1"', record)
-        # The owner's preview lists the recording by its file name, as a
-        # link: one player on the page.
-        files = page[page.index('>Files</h2>'):]
-        self.assertIn(f'talk_{SID}.mp3', files[:files.index('</ul>')])
+        # The owner's preview names it by its file name, under its one player.
+        self.assertIn(f'talk_{SID}.mp3', record)
         self.assertEqual(page.count('<audio '), 1)
         self.assertIn('href="#transcription"', record)
 

@@ -165,12 +165,9 @@ class PageMarkupTests(unittest.TestCase):
         for p in pages:
             html = p.read_text(encoding='utf-8')
             self.assertNotIn('role: ', html, p.name)
-            if '<ul class="files">' not in html:
-                continue
-            block = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0]
-            words = re.sub(r'<[^>]+>', ' ', block)
-            self.assertNotRegex(words, r'\S+\.(?:jpe?g|png|tiff?|pdf|txt|md|gif|webp)\b', p.name)
-            for alt in re.findall(r'alt="([^"]*)"', block):
+            shown = re.sub(r'<[^>]+>', ' ', html.split('<article', 1)[1].split('</article>', 1)[0])
+            self.assertNotRegex(shown, r'_s-[0-9a-z]{10}\.\w+', p.name)
+            for alt in re.findall(r'alt="([^"]*)"', html):
                 self.assertNotRegex(alt, r'\.(?:jpe?g|png|tiff?|gif|webp)\b', p.name)
 
     def test_one_photo_is_not_see_all_one_photo(self):
