@@ -36,6 +36,18 @@ class Asked:
     """What `fha site page` was asked for."""
     ids: list[str]
     page_only: bool = False
+    # Asked with `--both`: this site and the other one are both updated.
+    both: bool = False
+    # What takes the shared folder's "not ready to share" file away again,
+    # once this run has put it there (`site_changes.mark_pages_updated`).
+    marked: str | None = None
+
+    def command(self, archive_root, out_dir, linked: bool, *, again: bool = False) -> str:
+        """The command that builds the whole of this site, or (`again`) the
+        one that was typed."""
+        page = ' '.join([*self.ids, *(['--page-only'] if self.page_only else [])]) if again else ''
+        return site_changes.site_command(archive_root, out_dir, linked=linked, both=self.both,
+                                         page=page)
 
 
 def refusal(ids: list[str]) -> str | None:
@@ -50,18 +62,28 @@ def refusal(ids: list[str]) -> str | None:
     return None
 
 
-def narrow(builder, choice, asked: Asked) -> str | None:
+def narrow(builder, choice, asked: Asked, out_dir) -> str | None:
     """Cut the quick build's plan down to the pages asked for, or say why
     it cannot be done. Nothing is written."""
     plan = choice.plan
+    linked = builder.linked
+    site = asked.command(builder.archive_root, out_dir, linked)
+    if plan is None and choice.why == site_changes.INDEX_FIRST:
+        return ('One page cannot be updated yet: your records changed since the index was made. '
+                'Run `fha index`, then the same command again.')
+    built = (choice.manifest or {}).get('mode')
+    if plan is None and built in ('linked', 'standalone') and (built == 'linked') != linked:
+        return ('That folder holds the private preview. Add `--linked` to update a page of it.'
+                if built == 'linked' else
+                'That folder holds the shared site. Leave out `--linked` to update a page of it.')
     if plan is None:
-        return (f'One page cannot be updated on its own: {choice.why}. Run `fha site` to build the '
+        return (f'One page cannot be updated on its own: {choice.why}. Run `{site}` to build the '
                 'site, then try again.')
     named = set()
     for rid in map(normalize_id, asked.ids):
         key = f'{_KINDS[id_type_of(rid)]}:{rid}'
         if key not in plan.expected:
-            return _no_page(builder, rid)
+            return _no_page(builder, rid, site)
         named.add(key)
     todo = set(named)
     if not asked.page_only:
@@ -71,7 +93,7 @@ def narrow(builder, choice, asked: Asked) -> str | None:
     return None
 
 
-def _no_page(builder, rid: str) -> str:
+def _no_page(builder, rid: str, site: str) -> str:
     known = (any(rid in found for found in (builder.person_meta, builder.source_meta,
                                             builder.place_meta))
              or builder.conn.execute('SELECT 1 FROM events WHERE LOWER(id) = ?', (rid,)).fetchone())
@@ -82,7 +104,7 @@ def _no_page(builder, rid: str) -> str:
     if survivor != rid:
         return f'{name} was merged into {fmt_id_display(survivor)}. Name that one.'
     return (f'{name} has no page on this site: it is kept private, or left out by a setting. '
-            'If an old page of it is still there, `fha site` takes it off.')
+            f'If an old page of it is still there, `{site}` takes it off.')
 
 
 def build(builder, plan) -> int:
@@ -110,11 +132,17 @@ def build(builder, plan) -> int:
             done.add(f'{kind}:{rid}')
         return mine
 
+    def expect() -> None:
+        for name, kind, _ids, _page in steps:
+            builder.status.expect(name, sum(1 for key in plan.rebuild if key[0] == kind))
+
     while todo:
         done.clear()
         for name, kind, ids, page in steps:
+            if not any(key[0] == kind for key in todo):
+                continue
+            expect()
             builder._stage(name)
-            builder.status.expect(name, sum(1 for key in plan.rebuild if key[0] == kind))
             built = build_all(kind, ids, page)
             if kind == 's':
                 if not plan.only.page_only:
@@ -125,7 +153,6 @@ def build(builder, plan) -> int:
                 builder._fill_related_sources()
         todo = _links_to_new_pages(builder, plan, todo)
         plan.rebuild |= todo
-    builder._stage('finish')
     builder._save_file_meta()
     builder._say_pictures_waiting()
     builder.messages[:] = dict.fromkeys(builder.messages)
@@ -164,13 +191,18 @@ def payload(builder, plan, out_dir, *, dry_run: bool = False) -> dict:
     """The command's answer, `lines` in plain sentences."""
     n = len(plan.rebuild)
     pages = f'{n:,} page{"s" if n != 1 else ""}'
+    command = plan.only.command(builder.archive_root, out_dir, builder.linked)
     if dry_run:
         lines = [f'(dry run - no files written) Would rebuild {pages}: {_named(builder, plan)}.',
                  'A new record they link that has no page yet would get one too.']
     else:
         lines = [f'Rebuilt {pages}: {_named(builder, plan)}.',
-                 'The lists, charts and search are as they were. Run `fha site` when you are done, to '
-                 'bring them and any other page up to date.']
+                 'The lists, charts and search are as they were. Run '
+                 f'`{command}` when you are done, to bring them and any other page up to date.']
+        if plan.only.marked:
+            until = 'then' if ' --full' not in plan.only.marked else f'`{plan.only.marked}` has run'
+            lines.append(f'The shared folder is marked NOT READY TO SHARE until {until}.')
     return {'status': 'dry-run' if dry_run else 'ok', 'kind': 'page', 'out_dir': out_dir,
             'messages': builder.messages, 'pages': n, 'rebuilt': sorted(plan.rebuild),
-            'lines': lines, 'notes': [], 'skipped': list(builder.skipped), 'swapped': True}
+            'lines': lines, 'next': '' if dry_run else ' '.join(lines[1:]), 'notes': [],
+            'skipped': list(builder.skipped), 'swapped': True}

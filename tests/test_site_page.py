@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import sys
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -29,8 +31,11 @@ from test_site_changed import (  # noqa: E402
 import fha  # noqa: E402
 import site_changes  # noqa: E402
 import site_journal  # noqa: E402
+import site_status  # noqa: E402
+import site_trace  # noqa: E402
 import site_page  # noqa: E402
 import site_touched  # noqa: E402
+import undo  # noqa: E402
 
 THOMAS = 'p-de957bcda1'
 WEDDING = 'e-5h4rq3mh5j'        # his; event pages are always made again
@@ -63,6 +68,9 @@ class _PageCase(_ArchiveCase):
         self.assertEqual(result['status'], 'no-page')
         self.assertIn(says, result['messages'][0])
         self.assertEqual(self.file_times(), before)
+
+    def trace_state(self, page: str) -> dict:
+        return site_trace.trace(self.root, page, out_dir=self.out)['build']
 
     @staticmethod
     def rel(key: str) -> str:
@@ -112,7 +120,7 @@ class OnePageTests(_PageCase):
         self.assertEqual((self.out / site_changes.NOT_READY_FILE).exists(), not self.linked)
         if not self.linked:
             said = (self.out / site_changes.NOT_READY_FILE).read_text(encoding='utf-8')
-            self.assertIn('Run `fha site` before', said)
+            self.assertRegex(said, r'Run `fha site --out .*` before')
         self.catches_up()
 
     def test_the_named_page_only_and_any_new_page_it_links(self) -> None:
@@ -182,7 +190,7 @@ class OnePageTests(_PageCase):
     def test_what_cannot_be_updated_is_refused_and_changes_nothing(self) -> None:
         self.refused('p-zz99999999', says='not in the index')
         site_journal.forget(self.root, self.out)
-        self.refused(THOMAS, says='Run `fha site`')
+        self.refused(THOMAS, says='Run `fha site')
         self.full_build()
         staging = site_journal.staging_dir(self.out)
         staging.mkdir()
@@ -192,6 +200,14 @@ class OnePageTests(_PageCase):
 
 class OnePageLinkedTests(OnePageTests):
     linked = True
+
+    def test_a_stale_index_asks_for_the_index_and_no_build(self) -> None:
+        self.edit(LODGE_ROSTER, 'status: accepted', 'status: rejected')
+        result = _quiet(site.run_site, self.root, self.out, linked=True, changed=True,
+                        only=site_page.Asked([THOMAS]))
+        self.assertEqual(result['status'], 'no-page')
+        self.assertIn('Run `fha index`, then the same command again.', result['messages'][0])
+        self.assertNotIn('fha site', result['messages'][0])
 
 
 class PrivateTests(_PageCase):
@@ -208,6 +224,42 @@ class PrivateTests(_PageCase):
         result = self.changed_build()
         self.assertFalse((self.out / f'persons/{THOMAS}.html').exists())
         self.assert_privacy_waiting(result, THOMAS)
+
+    def test_the_file_in_the_folder_asks_for_the_full_build_when_one_waits(self) -> None:
+        text = next((self.root / 'people').rglob(f'*_{THOMAS}.md'))
+        self.edit(text.relative_to(self.root).as_posix(), 'living: false', 'living: true')
+        result = self.paged(ARTHUR, page_only=True)
+        said = (self.out / site_changes.NOT_READY_FILE).read_text(encoding='utf-8')
+        self.assertRegex(said, r'Run `fha site --full --out .*` before')
+        self.assertRegex(' '.join(result['lines']), r'until `fha site --full --out .*` has run')
+
+    def test_undo_says_the_site_still_shows_what_was_taken_back(self) -> None:
+        path = next((self.root / 'people').rglob(f'*_{AMY}.md'))
+        rel, old, st = path.relative_to(self.root).as_posix(), path.read_bytes(), path.stat()
+        item = types.SimpleNamespace(base=None, rel=rel, path=path)
+
+        def published(build) -> bool:
+            self.edit(rel, 'living: true', 'living: false')
+            build()
+            shown = (self.out / f'persons/{AMY}.html').is_file()
+            path.write_bytes(old)
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            return shown
+        self.assertFalse(undo._shown_otherwise(self.root, [item]))
+        self.assertTrue(published(lambda: self.paged(AMY)))
+        self.assertTrue(undo._shown_otherwise(self.root, [item]))
+        self.changed_build()
+        self.assertFalse((self.out / f'persons/{AMY}.html').exists())
+        self.assertFalse(undo._shown_otherwise(self.root, [item]))
+
+        def stopped() -> None:
+            self.index()
+            with unittest.mock.patch.object(site._SiteBuilder, 'build_index_page',
+                                            side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                _quiet(site.run_site, self.root, self.out, changed=True)
+        self.assertTrue(published(stopped))
+        self.assertTrue(undo._shown_otherwise(self.root, [item]))
 
 
 class StoppedQuickBuildTests(_PageCase):
@@ -255,6 +307,23 @@ class StoppedQuickBuildTests(_PageCase):
         self.paged(ARTHUR)
         self.catches_up()
 
+    def test_trace_knows_a_page_updated_on_its_own_from_a_stopped_build(self) -> None:
+        roster = 'sources/s-3m7k9n2p4q.html'
+        self.assertEqual(self.trace_state(roster)['state'], 'ok')
+        self.edit(LODGE_ROSTER, 'status: accepted', 'status: rejected')
+        self.assertEqual(self.trace_state(roster)['state'], 'stale')
+        self.paged('s-3m7k9n2p4q')
+        got = self.trace_state(roster)
+        self.assertEqual(got['state'], 'updated')
+        self.assertIn('updated on its own after the last whole build', got['words'])
+        self.assertIn('wait for `fha site' + (' --linked' if self.linked else ''), got['words'])
+        self.edit(LODGE_ROSTER, 'status: rejected', 'status: accepted')
+        self.assertEqual(self.trace_state(roster)['state'], 'stale')
+        self.stop_at('build_index_page', after=False)
+        self.assertEqual(self.trace_state(roster)['state'], 'unfinished')
+        self.full_build()
+        self.assertEqual(self.trace_state(roster)['state'], 'ok')
+
     def test_every_file_a_quick_build_changes_is_on_its_list(self) -> None:
         listed: set[str] = set()
         real = site_touched.Touched.done
@@ -294,7 +363,76 @@ class CommandTests(_PageCase):
         code, out, _err = self.run_it(THOMAS.upper(), '--out', str(self.out))
         self.assertIn(code, (0, 1))
         self.assertIn('Rebuilt 2 pages: Thomas Edward Hartley; Hartley-Cole wedding', out)
-        self.assertIn('Run `fha site` when you are done', out)
+        self.assertRegex(out, r'Run `fha site --out .*` when you are done')
+
+    def status(self) -> str:
+        return ' '.join(' '.join(site_status.status_lines(
+            site_status.read_status(self.root), now=0)).split())
+
+    def test_the_status_and_the_words_after_an_update(self) -> None:
+        self.index()
+        code, _out, _err = self.run_site_command('--quiet')
+        self.assertIn(code, (0, 1))
+        code, out, err = self.run_it(ARTHUR, '--page-only')
+        self.assertIn('The shared folder is marked NOT READY TO SHARE until then.', out)
+        # Progress names only what it does.
+        self.assertIn('Person pages: 0 of 1', err)
+        for other in ('Source pages', 'Place and family pages', 'Lists, charts', '%', 'estimating'):
+            self.assertNotIn(other, err)
+        said = self.status()
+        self.assertIn('Done. Family site: 1 page updated', said)
+        self.assertIn('Run `fha site` when you are done', said)
+        self.assertIn('NOT READY TO SHARE', said)
+        self.assertNotIn('Nothing needs you', said)
+
+    def run_site_command(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fha.main(['site', *args, '--root', str(self.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_refusal_is_no_crash_and_names_the_right_command(self) -> None:
+        self.index()
+        self.run_site_command('--quiet')
+        status = self.root / site_status.STATUS_FILE
+        before = status.read_bytes()
+        for args, says in (((AMY,), 'kept private'),
+                           ((THOMAS, '--linked'), 'Run `fha site --linked` to build'),
+                           ((THOMAS, '--out', 'generated/other'),
+                            'Run `fha site --out generated/other` to build'),
+                           ((THOMAS, '--linked', '--out', 'generated/site'), 'Leave out `--linked`')):
+            code, out, err = self.run_it(*args)
+            self.assertEqual((code, out), (3, ''))
+            self.assertIn(says, err)
+            self.assertNotIn('because of an error', err)
+            self.assertNotIn('to build again', err)
+            self.assertEqual(status.read_bytes(), before)
+        _code, out, err = self.run_it(THOMAS, '--both')
+        self.assertIn('Run `fha site --both` when you are done', out)
+        self.assertIn('Run `fha site --both` to build', err)
+        self.assertIn('pages updated', self.status())
+
+    def test_an_unreadable_css_folder_is_no_crash(self) -> None:
+        import site_css
+        self.index()
+        self.run_site_command('--quiet')
+        status = self.root / site_status.STATUS_FILE
+        before = status.read_bytes()
+        with unittest.mock.patch.object(site_css, 'css_names', side_effect=site_css.CssFolderError(
+                13, 'denied', 'css')):
+            code, _out, err = self.run_site_command('--full')
+        self.assertEqual(code, 3)
+        self.assertNotIn('because of an error', err)
+        self.assertEqual(status.read_bytes(), before)
+
+    def test_stopped_part_way_it_names_the_whole_command(self) -> None:
+        self.index()
+        self.run_site_command('--quiet')
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_person_page',
+                                        side_effect=KeyboardInterrupt):
+            with contextlib.suppress(KeyboardInterrupt, SystemExit):
+                self.run_it(ARTHUR, '--page-only')
+        self.assertIn(f'Run `fha site page {ARTHUR} --page-only` to build again', self.status())
 
     def test_what_makes_no_sense_is_said(self) -> None:
         for args, says in (((), 'Say which page'), (('thomas',), 'is not the ID'),

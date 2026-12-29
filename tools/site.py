@@ -40005,10 +40005,12 @@ def _site_payload(
     unfinished = staging is not None and staging.is_dir() and not fresh
 
     def no_page(why: str) -> dict:
-        return {'status': 'no-page', 'out_dir': out_dir, 'pages': 0, 'messages': [f'ERROR: {why}']}
+        return {'status': 'no-page', 'out_dir': out_dir, 'pages': 0, 'refused': True,
+                'messages': [f'ERROR: {why}']}
     if only is not None and unfinished:
         return no_page('One page cannot be updated on its own: a build of this site was stopped part '
-                       'way. Run `fha site` to finish it, then try again.')
+                       f'way. Run `{only.command(archive_root, out_dir, linked)}` to finish it, '
+                       'then try again.')
 
     # What the archive's own folders hold, read before the index is opened:
     # a file edited after this point is newer than the build's record of it,
@@ -40134,7 +40136,7 @@ def _site_payload(
         except site_css.CssFolderError as exc:
             # Before anything is written: the site stays exactly as it was,
             # sheets and links included.
-            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
+            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0, 'refused': True,
                     'messages': [f'ERROR: {exc.plain()}']}
 
         def between_pages() -> None:
@@ -40181,7 +40183,7 @@ def _site_payload(
                 decisions = builder.site_decisions('before')
                 if only is not None:
                     choice = choose()
-                    why = site_page.narrow(builder, choice, only)
+                    why = site_page.narrow(builder, choice, only, out_dir)
                     return (no_page(why) if why else
                             site_page.payload(builder, choice.plan, out_dir, dry_run=True))
                 return _dry_run_payload(builder, choose(), out_dir=out_dir, mode=mode,
@@ -40197,13 +40199,14 @@ def _site_payload(
         plan, journal, manifest = choice.plan, choice.journal, choice.manifest
         how = choice.how
         if only is not None:
-            why = site_page.narrow(builder, choice, only)
+            why = site_page.narrow(builder, choice, only, out_dir)
             if why:
                 return no_page(why)
             site_noop.forget(archive_root, out_dir)
             touched = site_touched.Touched(archive_root, out_dir)
             touched.start()
-            site_changes.mark_pages_updated(archive_root, out_dir, mode)
+            only.marked = (site_changes.mark_pages_updated(archive_root, out_dir, mode, plan.deferred)
+                           or only.marked)
             builder.between_pages = None if linked else between_pages
             builder.run(plan)
             return made_private(in_place=True) or site_page.payload(builder, plan, out_dir)
@@ -40619,7 +40622,7 @@ def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mod
     manifest = site_changes.load_manifest(archive_root, out_dir)
     builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
         archive_root, manifest)
-    found = ('the index is older than the records; run `fha index` first'
+    found = (site_changes.INDEX_FIRST
              if index_stale else
              site_changes.plan_changed_build(
                  builder, manifest, inputs, mode=mode, tools=tools,
@@ -41432,7 +41435,8 @@ def _cmd_site_page(args: argparse.Namespace) -> int:
         print(why, file=sys.stderr)
         return EXIT_FAILURE
     only = site_page.Asked([normalize_id(rid) for rid in args.words],
-                           bool(getattr(args, 'page_only', False)))
+                           bool(getattr(args, 'page_only', False)),
+                           both=bool(getattr(args, 'both', False)))
     sites = (False, True) if getattr(args, 'both', False) else (getattr(args, 'linked', False),)
     # A person kept off the shared site still has a page on the preview.
     return max(_cmd_site_build(argparse.Namespace(
@@ -41502,6 +41506,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
         'index_first': bool(raw['shared'].get('index_first')),
+        'refused': raw['linked'] is None and bool(raw['shared'].get('refused')),
         'swapped': all(part.get('swapped') is not False for part, _name in ok),
         'parts': ok,
         'both': raw['both'],
@@ -41713,8 +41718,10 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     # over, and `--changed` is the default's older name. A stopped build
     # waiting in staging is carried on whichever is asked (`_site_payload`).
     quick = not getattr(args, 'full', False) and not getattr(args, 'fresh', False)
-    command = 'fha site' + (f' page {" ".join(only.ids)}' if only is not None else '') + (' --both' if both else '') + (' --linked' if linked else '') + (
+    command = 'fha site' + (' --both' if both else '') + (' --linked' if linked else '') + (
         f' --out {getattr(args, "out")}' if getattr(args, 'out', None) else '')
+    if only is not None:
+        command = only.command(archive_root, out_dir, linked, again=True)
     reporter, screen, captured = None, False, None
     if not getattr(args, 'dry_run', False):
         quiet = getattr(args, 'quiet', False)
@@ -41723,7 +41730,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                   and shutil.get_terminal_size((80, 24)).lines >= site_status.VIEW_LINES + 1)
         reporter = site_status.StatusReporter(
             archive_root, mode=site_changes.build_mode(linked, False), command=command,
-            kind='quick build' if quick else 'full build',
+            kind=(site_status.PAGE_UPDATE if only is not None else
+                  'quick build' if quick else 'full build'),
             view='none' if quiet else ('screen' if screen else 'lines'),
             stream=stream, out_dir=out_dir, both=both)
         if screen:
@@ -41770,10 +41778,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                              captured.getvalue() if captured is not None else '',
                              error='Stopped on request with `fha site --stop`.')
         # A full build carries on from its journal (its staging folder is
-        # there); a quick build wrote in place, so the next build is a full
-        # one. Which it was is known only now: a quick build can turn into a
-        # full one when the last build's record does not allow it.
-        then = ('carry on from where it stopped' if site_journal.staging_dir(out_dir).is_dir()
+        # there); a quick build or a page update wrote in place, and the next
+        # one plans from the last finished build (`site_touched`). Which it was
+        # is known only now: a quick build can turn into a full one when the
+        # last build's record does not allow it.
+        then = ('update the pages again' if only is not None else
+                'carry on from where it stopped' if site_journal.staging_dir(out_dir).is_dir()
                 else 'build the site again')
         print(f'The site build stopped on request. Run `{command}` to {then}.', file=stream)
         return EXIT_FAILURE
@@ -41822,11 +41832,17 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     # its one line is printed below, and it leaves no build log.
     nothing_built = ok and all(part.get('up_to_date')
                                for part in [p for p, _n in result.get('parts') or []] or [result])
-    if reporter is not None:
+    refused = bool(result.get('refused'))
+    if reporter is not None and refused:
+        # Nothing was built and nothing broke: the reason is printed below,
+        # and the status and log stay those of the last build.
+        reporter.withdraw()
+    elif reporter is not None:
         private = result['status'] == 'made-private'
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
                         notes=notes, reason='made-private' if private else '',
                         index_first=bool(result.get('index_first')),
+                        next_words=result.get('next') or '',
                         warnings=[_plain_note(m, full=True) for m in loud + held])
         if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
             why = [m for m in messages if private and str(m).startswith('ERROR')]

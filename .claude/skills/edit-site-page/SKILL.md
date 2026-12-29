@@ -188,7 +188,7 @@ fha site                                    # a quick update; builds what the ch
 fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/after
 ```
 
-On a large archive `fha site page` is the quicker way to look at a change to one record; add `--linked` for the preview. The lists, charts and search wait, so run `fha site` once when he is done with his changes. A change to a setting or a style needs `fha site`.
+On a large archive `fha site page` is the quicker way to look at a change to one record; add `--linked` for the preview. The lists, charts and search wait, so run `fha site` once when he is done with his changes (`fha site --linked` after updating pages of the preview, `fha site --both` after both). The command's last line names it, and says when `fha site --full` is needed before he shares the folder. A change to a setting or a style needs `fha site`.
 
 Show the after pictures beside the before ones and ask whether it is what he meant. For a colour or a font, look at dark screens too when the dial has a dark value. Check the part you changed first, then glance at the rest of the page.
 

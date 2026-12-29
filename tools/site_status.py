@@ -197,6 +197,7 @@ LOG_FILE = Path('.cache') / 'site-builds' / 'last-build.log'
 STOP_FILE = Path('.cache') / 'site-builds' / 'stop-request.json'
 STOP_CHECK_EVERY = 0.5     # seconds between looks for a request to stop
 STATUS_VERSION = 1
+PAGE_UPDATE = 'page update'     # the kind of an `fha site page` run
 JOIN_WAIT = 3.0           # seconds finish waits for each helper thread
 WRITE_EVERY = 2.0          # seconds between writes of status.json
 DRAW_EVERY = 1.0           # seconds between redraws of the view
@@ -372,8 +373,8 @@ def read_status(archive_root: Path) -> dict | None:
 
 def next_step(command: str, build_kind: str = 'full build') -> str:
     """What to run after a build stopped. A full build keeps a journal and
-    the next one carries on from it; a quick build wrote in place, so the
-    next build is a whole one."""
+    the next one carries on from it; a quick build or a page update wrote in
+    place, and the next one does what is still to do (`site_touched`)."""
     if str(build_kind or '').startswith('full build'):
         return f'Run `{command}` to carry on from where it stopped.'
     return f'Run `{command}` to build again.'
@@ -559,7 +560,9 @@ def render_view(status: dict, *, now: float, width: int = VIEW_WIDTH,
 
     # How far, and when done.
     percent, finish = status.get('percent'), status.get('finish')
-    if percent is None:
+    if status.get('kind') == PAGE_UPDATE:
+        lines.append(' ' + _fit('Updating the pages you named.', width - 1, st))
+    elif percent is None:
         lines.append(' ' + _fit('First build, estimating.', width - 1, st))
     else:
         pct = f'{percent}%'
@@ -633,13 +636,18 @@ def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False
     s = status.get('summary') or {}
     out: list[str] = []
     if status.get('state') == 'finished':
-        out.append(st.good(f'Done. {status.get("title") or "Family site"} built, '
-                           f'{status.get("kind") or "build"}.'))
         pages, took = s.get('pages'), s.get('seconds')
+        title = status.get('title') or 'Family site'
+        if status.get('kind') == PAGE_UPDATE:
+            out.append(st.good(f'Done. {title}: {_plural(pages or 0, "page")} updated.'))
+            pages = None
+        else:
+            out.append(st.good(f'Done. {title} built, {status.get("kind") or "build"}.'))
         bits = ([_plural(pages, 'page')] if pages is not None else []) + (
             [f'in {fmt_took(took)}'] if took is not None else [])
         if bits:
-            out.append(' '.join(bits) + '.')
+            line = ' '.join(bits) + '.'
+            out.append(line[0].upper() + line[1:])
         pics = status.get('pictures') or {}
         if any(pics.get(k) for k in ('made', 'reused', 'failed')):
             line = (f'Pictures: {fmt_count(pics.get("made", 0))} made, '
@@ -664,7 +672,9 @@ def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False
                 out.extend(_wrap('- ' + n, width, indent='  '))
             if len(notes) > 6:
                 out.append(f'  and {len(notes) - 6} more, in the log.')
-        if not notes and not warnings:
+        if s.get('next'):
+            out.extend(_wrap(s['next'], width))
+        elif not notes and not warnings:
             out.append('Nothing needs you.')
     else:
         text = (status.get('attention') or {}).get('text') or 'The build did not finish.'
@@ -692,6 +702,8 @@ def render_line(status: dict) -> str:
         head += f': {fmt_count(cur["done"])} of {fmt_count(cur["expected"])}'
     elif cur and cur.get('done'):
         head += f': {fmt_count(cur["done"])}'
+    if status.get('kind') == PAGE_UPDATE:
+        return head
     if percent is None:
         tail = 'first build, estimating'
     else:
@@ -842,7 +854,9 @@ class StatusReporter:
         self.stream = stream if stream is not None else sys.stderr
         self.out_dir = out_dir
         self.clock = clock
-        self.estimate = load_estimate(self.root, mode)
+        # A few pages are no part of a full build's time.
+        self.estimate = None if kind == PAGE_UPDATE else load_estimate(self.root, mode)
+        self._before: bytes | None = None    # the last build's status file
         # `fha site --both` builds the family site, then the preview: one
         # build in two parts, each named in the title (`next_site`).
         self.both = both
@@ -907,6 +921,11 @@ class StatusReporter:
             if label:
                 self._now, self._now_at = label, now
             first, self._began = not self._began, True
+            if first:
+                try:
+                    self._before = (self.root / STATUS_FILE).read_bytes()
+                except OSError:
+                    self._before = None
         if self.view == 'lines' and PHASE_GROUP[key] != self._last_group_line:
             self._last_group_line = PHASE_GROUP[key]
             self._write_line(render_line(self.snapshot()))
@@ -1022,22 +1041,14 @@ class StatusReporter:
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,
                notes: list[str] | None = None, warnings: list[str] | None = None,
-               reason: str = '', index_first: bool = False) -> None:
+               reason: str = '', index_first: bool = False, next_words: str = '') -> None:
         """The build ended: 'finished', 'stopped' (Ctrl+C) or 'failed'. Writes
         the last status and, on a terminal, replaces the view with the summary.
         `reason` is the `attention_sentence` kind for a build that failed
         without an error ('made-private'), and `index_first` says that `fha
-        index` must run before the next build."""
-        self._closed = True    # no frame is drawn after this
-        self._stop.set()
-        asked = read_stop_request(self.root)
-        if asked and asked[0] == os.getpid():
-            clear_stop_request(self.root)   # answered: a later build must not read it
-        for name in ('_thread', '_draw_thread'):
-            thread = getattr(self, name)
-            if thread is not None:
-                thread.join(timeout=JOIN_WAIT)   # a draw stuck in a frozen console is left behind
-                setattr(self, name, None)
+        index` must run before the next build. `next_words` says what is still
+        to do after a page update."""
+        self._end_threads()
         with self._lock:
             now = self.clock()
             self._close_stage(now)
@@ -1052,6 +1063,7 @@ class StatusReporter:
                     'slowest': ({'group': slow['name'], 'seconds': slow['seconds']}
                                 if slow else None),
                     'notes': list(notes or []), 'warnings': list(warnings or []),
+                    'next': next_words,
                     'log': LOG_FILE.as_posix(),
                     'open': self._open_path(),
                 }
@@ -1079,6 +1091,39 @@ class StatusReporter:
         elif self.view == 'lines' and state != 'finished':
             # A finished build is followed by the usual "Site built" line.
             self._write_line(render_line(status) + ': ' + status['attention']['text'])
+
+    def _end_threads(self) -> None:
+        self._closed = True    # no frame is drawn after this
+        self._stop.set()
+        asked = read_stop_request(self.root)
+        if asked and asked[0] == os.getpid():
+            clear_stop_request(self.root)   # answered: a later build must not read it
+        for name in ('_thread', '_draw_thread'):
+            thread = getattr(self, name)
+            if thread is not None:
+                thread.join(timeout=JOIN_WAIT)   # a draw stuck in a frozen console is left behind
+                setattr(self, name, None)
+
+    def withdraw(self) -> None:
+        """The build was refused before it changed anything, and the command
+        says why: the last build's status is put back, and nothing is said of
+        a build that stopped."""
+        self._end_threads()
+        if not self._began:
+            return
+        path = self.root / STATUS_FILE
+        try:
+            before = json.loads(self._before) if self._before is not None else None
+        except ValueError:
+            before = None
+        try:
+            if before is None or not write_json_atomically(path, before):
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if self._drawer is not None:
+            with self._draw_lock:
+                self._drawer.clear('fha site')
 
     # -- drawing and writing ----------------------------------------------------
 
@@ -1223,6 +1268,10 @@ class StatusReporter:
             if name == 'Pictures' and not seen and not any(
                     self._stages[k]['expected'] for k in keys):
                 continue    # nothing to make in this build
+            if self.kind == PAGE_UPDATE:
+                expected = sum(self._stages[k]['expected'] or 0 for k in keys) or None
+                if not seen and not expected:
+                    continue    # only the parts it has pages in
             if name not in _ALWAYS and expected == 0 and done == 0 and gi != cur_idx:
                 continue    # nothing to do in this build (the group being built always shows)
             secs = sum(self._stages[k]['seconds'] + (

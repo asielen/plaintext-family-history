@@ -2138,9 +2138,12 @@ def _shown_otherwise(archive_root: Path, items: list[_Item]) -> bool:
     for target, mode in _site_targets(archive_root).items() if on_it else ():
         if mode not in ('standalone', None):
             continue
+        key = target.removeprefix('site-')
+        if (archive_root / site_journal.JOURNAL_DIR / f'touched-{key}.txt').exists():
+            return True      # pages were changed since the build the journal is of (`site_touched`)
         noted, last = {}, b''
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError), open(
-                archive_root / site_journal.JOURNAL_DIR / f'journal-{target.removeprefix("site-")}.jsonl', 'rb') as fh:
+                archive_root / site_journal.JOURNAL_DIR / f'journal-{key}.jsonl', 'rb') as fh:
             noted = dict(json.loads(fh.readline())['inputs'])
             for last in fh:                   # (its last line says that it was finished)
                 pass

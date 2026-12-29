@@ -332,7 +332,7 @@ The site `fha site` builds is the **safe-to-share** version by default: living p
 fha site --full
 ```
 
-A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - run fha site --full.txt`, and `fha site` ends by saying so. The full build removes that file.
+A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - open this to see why.txt`, and `fha site` ends by saying so. The full build removes that file.
 
 Your own private preview, the copy that shows everything, is built with `fha site --linked` into `generated/site-linked/`. To bring both up to date in one go, run:
 

@@ -100,11 +100,14 @@ class Touched:
 
 
 def forget(archive_root: Path, out_dir: Path) -> None:
-    """A full build has taken the folder's place: nothing is listed."""
-    try:
-        site_journal.touched_path(archive_root, out_dir).unlink()
-    except OSError:
-        pass
+    """A full build has taken the folder's place: nothing is listed, and no
+    stopped quick build is waiting."""
+    for path in (site_journal.touched_path(archive_root, out_dir),
+                 site_journal.unfinished_path(archive_root, out_dir)):
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
 
 def read(archive_root: Path, out_dir: Path) -> set[str] | None:
