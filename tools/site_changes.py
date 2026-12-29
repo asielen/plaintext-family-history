@@ -285,7 +285,8 @@ def after_changes(manifest: dict | None, after: dict,
     more or one fewer family, surname, period, story or gallery page owes no
     full build. Whoever should link a new one is rebuilt by the change that
     made it (`plan_changed_build` compares each person's family names, ties
-    and stories), so nothing is owed for it; a kept page that links one that
+    and stories, and `_pages_of_moved_photos` the photos and galleries), so
+    nothing is owed for it; a kept page that links one that
     went is found by its own links (`units[...]['links']`), and one that
     shows a photo whose page came or went by its photos (`seen`).
 
@@ -1439,6 +1440,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             if key[:2] in ('s:', 'p:', 'l:', 'e:') and (
                     groups is None or groups.intersection(rec.get('seen') or ())):
                 rebuild.add(key)
+    if builder.photos_conn is not None:
+        rebuild |= _pages_of_moved_photos(builder, units, old)
     # A source page ends with its main person's records before and after it
     # in date order: a changed record's own neighbours, and every page that
     # steps to it, last build or now, are rebuilt with it (the main person
@@ -1842,6 +1845,27 @@ def photos_back_note(plan: 'Plan') -> str | None:
         return None
     return (f'Put the photos back on {n} page{"s" if n != 1 else ""} built without the '
             'photo catalog.')
+
+
+def _pages_of_moved_photos(builder, units: dict, old: dict) -> set[str]:
+    """The record pages that should now show or link a photo they did not:
+    the person, place or event whose gallery came, went or changed, and
+    every page that prints a picture (in its writing, a portrait, a scan)
+    which has a photo page of its own now and had none last build. A page's
+    `seen` cannot say so: it lists only the photos that had a page then.
+    Read from the catalog and the records, so it is known before any page
+    is written."""
+    before, now = old.get('after:gallery') or {}, builder._galleries()
+    moved = {gid for gid in set(before) | set(now)
+             if gid not in now or before.get(gid) != builder._gallery_decision(now[gid])}
+    out = {f'{gid[:1]}:{gid}' for gid in moved if re.fullmatch(r'[pel]-[0-9a-z]+', str(gid))}
+    came = set(builder._photo_page_groups()) - set(old.get('after:photo') or {})
+    if came:
+        files, names = builder._photo_group_files(came)
+        out |= {key for key, rec in units.items()
+                if any(os.path.normcase(os.path.abspath(p)) in files for p in rec.get('reads') or ())
+                or any(catalog_name_key(ref) in names for ref in rec.get('walks') or ())}
+    return out & set(units)
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:

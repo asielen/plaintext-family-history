@@ -25624,8 +25624,12 @@ class IndexedPrivacyFacts:
         if self._opens is None:
             from concurrent.futures import ThreadPoolExecutor   # few commands need it
             keys = [k for k in self._rows if self._unchanged(k)]
-            with ThreadPoolExecutor(self._OPEN_THREADS) as pool:
+            pool = ThreadPoolExecutor(self._OPEN_THREADS)
+            try:
                 self._opens = dict(zip(keys, pool.map(self._opens_now, keys)))
+            finally:
+                # Ctrl+C stops at the few files being opened, not after them all.
+                pool.shutdown(cancel_futures=True)
         if not self._opens.get(key):
             return None
         row = self._rows[key]
