@@ -228,6 +228,20 @@ class SharedCopyTests(_Links):
         page = (self.root / 'shared/sources' / f'{SID}.html').read_text(encoding='utf-8')
         self.assertEqual([x[0] for x in shown(page)], [PAGE])
 
+    def test_a_living_persons_page_is_known_however_its_address_is_written(self):
+        # A browser copies an accented letter or a space as %-codes.
+        wiki = 'https://www.wikitree.com/wiki/'
+        for ext_id, written in (('M\u00fcller-1', ('M\u00fcller-1', 'M%C3%BCller-1', 'm%c3%bcller-1',
+                                                 'Mu\u0308ller-1', 'Profile%3AM%C3%BCller-1')),
+                                ('\u00d6stman-3', ('\u00d6stman-3', '%C3%96stman-3')),
+                                ('M%C3%BCller-1', ('M\u00fcller-1',)),
+                                ('Van Dyke-12', ('Van_Dyke-12', 'Van%20Dyke-12'))):
+            self.person(tr.LIVE, 'Carol Hartley', living='true',
+                        extra=f'external_ids:\n  wikitree: "{ext_id}"\n')
+            self.record('\n'.join(f'  - "{wiki}{w}"' for w in written) + f'\n  - {PAGE}')
+            self.build()
+            self.assertEqual([x[0] for x in shown(self.page())], [PAGE], ext_id)
+
     def test_a_deceased_persons_page_is_linked(self):
         self.person(tr.GRANDPA, 'Walter Hartley', extra='external_ids:\n  wikitree: Hartley-6084\n')
         self.record(f'  - {PROFILE}')

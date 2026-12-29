@@ -19329,7 +19329,7 @@ ANCESTRY_PERSON_URL_RE = re.compile(
 # names no one person, so it gets none.
 _SITE_PERSON_ID_RES = (
     ('findagrave', re.compile(r'findagrave\.com/memorial/(\d+)', re.I)),
-    ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([A-Za-z][^/?#\s:]*-\d+)\b', re.I)),
+    ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([^\W\d_][^/?#\s:]*-\d+)\b', re.I)),
     ('familysearch', re.compile(
         r'familysearch\.org/(?:[a-z]{2}/)?tree/person/(?:[a-z]+/)?([A-Z0-9]{4}-[A-Z0-9]{2,4})\b', re.I)),
     # An Ancestry person is only findable with its tree, so both go in:
@@ -19346,13 +19346,15 @@ def site_person_ids(links) -> dict[str, str]:
     `fha capture` notes it on the inbox stub, about the first name under
     `people:`; `fha process` carries it into the source's notes so it reaches
     that person's `external_ids` when the person is linked. `fha site` asks it
-    whose page a link opens.
+    whose page a link opens. An address copied from a browser writes an
+    accented letter as %-codes ("M%C3%BCller-1"); the id has the letter.
     """
     found: dict[str, str] = {}
     for link in links or []:
         url = link.get('url') if isinstance(link, dict) else link
+        url = urllib.parse.unquote(str(url or '')).replace(' ', '_')
         for site, rx in _SITE_PERSON_ID_RES:
-            m = rx.search(str(url or ''))
+            m = rx.search(url)
             if m and site not in found:
                 if site == 'ancestry':
                     found[site] = f'{m.group(1)}/{m.group(2)}'

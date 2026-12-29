@@ -437,7 +437,7 @@ from collections import Counter, deque
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote as _urlquote, urlsplit as _urlsplit
+from urllib.parse import quote as _urlquote, unquote as _urlunquote, urlsplit as _urlsplit
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -8213,11 +8213,16 @@ _ONE_OF_RANGE_RE = re.compile(r'\[(\d{4}(?:-\d\d){0,2})\.\.(\d{4}(?:-\d\d){0,2})
 
 def _profile_key(site: object, ext_id: object) -> str:
     """One name for a person's page on another site, however its id is typed
-    ("wikitree:hartley-6084"). An Ancestry person goes by the person number
-    alone, since a record may give it without its tree (SPEC A.7)."""
+    ("wikitree:hartley-6084"): %-codes, capitals, a space for "_", and the two
+    ways a computer stores an accented letter make no difference. An Ancestry
+    person goes by the person number alone, since a record may give it without
+    its tree (SPEC A.7)."""
     site = str(site or '').strip().lower()
     parts = ancestry_id_parts(ext_id) if site == 'ancestry' else None
-    return f'{site}:{parts[1] if parts else str(ext_id or "").strip().casefold()}'
+    if parts:
+        return f'{site}:{parts[1]}'
+    name = unicodedata.normalize('NFC', _urlunquote(str(ext_id or '')).strip())
+    return f'{site}:{name.replace(" ", "_").casefold()}'
 
 
 def _unless_unknown(value: object) -> str:
