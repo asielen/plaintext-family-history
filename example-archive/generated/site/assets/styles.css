@@ -1351,6 +1351,7 @@ article.source .source-reads h2 { margin-top: 0; }
 .source-about > :first-child { margin-top: 0; }
 .source-about > :last-child { margin-bottom: 0; }
 .source-about dl.meta { margin: 0 0 var(--space-4); max-width: none; }
+.web-link { display: block; overflow-wrap: anywhere; }
 .source-facts, .source-reads { margin-top: calc(var(--space-6) - var(--space-5)); }
 .source-facts > .section > :last-child { margin-bottom: 0; }
 @media screen and (min-width: 48rem) {

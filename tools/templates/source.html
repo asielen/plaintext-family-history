@@ -346,6 +346,10 @@
     {%- if source.newspaper %}
     <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
     {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
+    {#- Where the record is online, a line for each link, and the day it was
+        captured there: which version the facts came from, apart from Date. -#}
+    {%- if source.web_links %}
+    <dt>{{ icon('online') }}Online</dt><dd>{% for l in source.web_links %}<span class="web-link"><a href="{{ l.url }}" rel="external noopener">{{ l.name }}</a>{{ l.said }}</span>{% endfor %}</dd>{% endif %}
     {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
     {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(' · ') }}</dd>{% endif %}
     {#- Every other place it names, folded away when there are many (#872). -#}

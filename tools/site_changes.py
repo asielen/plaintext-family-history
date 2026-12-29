@@ -101,6 +101,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     after, every page whose words link by that name, which links nobody
     while two have it, and both holders' pages (`_pages_of_shared_names`);
     a record that names its people or places so counts as changed;
+  - the record pages with a web link to another site's page about a person
+    whose `external_ids:` or living mark changed, since the shared site
+    leaves out a link to a living relative's page (`units[...]['profiles']`,
+    `row:private_profile`);
   - the pages of people that name a changed person as the one a record is
     about ("About Margaret Cole", in the page's list of records), kept in
     the page's build record (`units[...]['about']`);
@@ -1553,6 +1557,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # A person's page says of a record that does not name them whom it is
     # about, and keeps whom it named (`_about_others`).
     rebuild |= {key for key, rec in units.items() if people.intersection(rec.get('about') or ())}
+    # A record's page leaves out a link to another site's page about someone
+    # not shown here (`_shown_web_links`): built again when that changes.
+    profiles = changed_in('row:private_profile')
+    rebuild |= {key for key, rec in units.items() if profiles.intersection(rec.get('profiles') or ())}
     rebuild |= extra | privacy_extra
     # A record page built while the photo catalog was out of date has no row
     # of photos (`site._SiteBuilder._hold_photo_section`): built again once

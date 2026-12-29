@@ -437,7 +437,7 @@ from collections import Counter, deque
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote as _urlquote
+from urllib.parse import quote as _urlquote, unquote as _urlunquote, urlsplit as _urlsplit
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -675,6 +675,7 @@ from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build re
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
+from _lib import ancestry_id_parts, site_person_ids  # noqa: E402 - whose page on another site a link opens
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
@@ -1839,6 +1840,124 @@ def _long_date(iso: str | None) -> str:
     if not m or not 1 <= int(m.group(2)) <= 12:
         return ''
     return f'{int(m.group(3))} {_MONTH_NAMES[int(m.group(2)) - 1]} {m.group(1)}'
+
+
+# When the Internet Archive saved a page: the 14 digits in its address
+# (`/web/20131210084419/...`), with or without a letter code (`if_`, `id_`).
+_ARCHIVE_SAVED_RE = re.compile(r'/web/(\d{14})(?:[a-z]{2}_)?/')
+# A citation that already says when the page was looked at ("accessed 3 May
+# 2020"). Web pages begin in the 1990s, so "captured 1945" is no such date.
+_LOOKED_AT_RE = re.compile(
+    r'\b(?:access(?:ed| date)|viewed|retrieved|captured|consulted|visited|downloaded)\b'
+    r'[^()\[\];]{0,40}?\b(?:199\d|20\d\d)\b', re.I)
+
+
+def _website_name(url: str) -> str:
+    """The website an address is on ("example.org"), or '' for an address no
+    page may link: anything but http and https, one with no website in it,
+    or one holding a space or another character no address has."""
+    if re.search(r'[\s\x00-\x1f\x7f\\<>"]', url):
+        return ''
+    try:
+        parts = _urlsplit(url)
+        host = (parts.hostname or '').rstrip('.')
+        parts.port      # raises for a port that is no number
+    except ValueError:
+        return ''
+    if parts.scheme not in ('http', 'https') or not re.fullmatch(r'[^.]+(?:\.[^.]+)+', host):
+        return ''
+    return host.removeprefix('www.')
+
+
+def _archive_saved_day(url: str) -> str:
+    """The day the Internet Archive saved the copy at `url`, as '2013-12-10',
+    or '' when the address gives no full, possible date. It is the date of
+    the version the facts were read from."""
+    m = _ARCHIVE_SAVED_RE.match(_urlsplit(url).path)
+    try:
+        saved = datetime.datetime.strptime(m.group(1), '%Y%m%d%H%M%S') if m else None
+    except ValueError:
+        return ''
+    # The Archive's first copies are from 1996.
+    return saved.date().isoformat() if saved and saved.year >= 1996 else ''
+
+
+def _web_links(meta: dict) -> list[dict]:
+    """A source record's `external_links:` (SPEC §14) as its page lists them:
+    [{'url', 'name', 'said', 'site', 'captured', 'day'}], each address once.
+    `name` is the link's words, `said` what follows it (", captured 10 June
+    2026"), `captured` the date in words and `day` as the record has it. A bare
+    address is a link with no date. A date comes from `accessed:` alone, never
+    from `created:`, which is the day the record was filed."""
+    entries = meta.get('external_links')
+    if isinstance(entries, (str, dict)):
+        entries = [entries]
+    out: list[dict] = []
+    for entry in entries if isinstance(entries, list) else []:
+        url, seen = (entry.get('url'), entry.get('accessed')) if isinstance(entry, dict) else (entry, None)
+        url = url.strip() if isinstance(url, str) else ''
+        site = _website_name(url)
+        if not site:
+            continue
+        # A date typed with a time of day is that day.
+        day = '' if isinstance(seen, (dict, list, bool)) else re.sub(
+            r'^(\d{4}-\d{2}-\d{2})[T ]\d.*$', r'\1', _unless_unknown(seen))
+        same = next((x for x in out if x['url'] == url), None)
+        if same is not None and (same['day'] or not day):
+            continue
+        captured = _humanize_edtf(day) if day else ''
+        name, said = site, ''
+        if site == 'web.archive.org':
+            name, site = 'Internet Archive copy', 'the Internet Archive'
+            if saved := _archive_saved_day(url):
+                said = f' saved {_long_date(saved)}'
+        if captured:
+            said += f', captured {captured}'
+        link = {'url': url, 'name': name, 'said': said, 'site': site,
+                'captured': captured, 'day': day}
+        if same is None:
+            out.append(link)
+        else:
+            same.update(link)      # written twice, dated the second time
+    return out
+
+
+# A web address in a citation, with or without its "https://".
+_CITED_ADDRESS_RE = re.compile(r'(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+/\S*', re.I)
+
+
+def _citation_gives(citation: str, link: dict) -> bool:
+    """Does the citation already say the day this link was captured, as the
+    record has it, in words, or the way Americans write it?"""
+    ways = [re.escape(link['day']), re.escape(link['captured'])]
+    if m := re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', link['day']):
+        if 1 <= int(m.group(2)) <= 12:
+            name = _MONTH_NAMES[int(m.group(2)) - 1]
+            month = f'(?:{name}|{name[:3]}t?\\.?)'
+            day = f'0?{int(m.group(3))}(?:st|nd|rd|th)?'
+            ways += [rf'{day}\s+{month},?\s+{m.group(1)}', rf'{month}\s+{day},?\s+{m.group(1)}']
+    return re.search(rf'(?<!\w)(?:{"|".join(ways)})(?!\w)', citation, re.I) is not None
+
+
+def _citation_with_capture(citation: str, links: list[dict]) -> str:
+    """The citation a reader copies, with the day the web page was captured
+    added when the citation gives none, since a web page changes and the date
+    says which version was read. Several links with different days each name
+    their website. A record with no citation gets none."""
+    # A date inside an address ("example.org/2020/06/10/history") is the page's own.
+    said = _CITED_ADDRESS_RE.sub(' ', citation)
+    if not citation or _LOOKED_AT_RE.search(said):
+        return citation
+    missing = [x for x in links if x['captured'] and not _citation_gives(said, x)]
+    if not missing:
+        return citation
+    if len({x['captured'] for x in links}) == 1:
+        when = missing[0]['captured']
+    else:
+        when = _and_list(list(dict.fromkeys(f"{x['captured']} at {x['site']}" for x in missing)))
+    if re.search(r'[.!?][\'"\u2019\u201d)\]]*$', citation):
+        return f'{citation} Accessed {when}.'
+    return f'{citation} (accessed {when}).'
 
 
 def _checked_line(reviews, lead: str = 'Facts last checked') -> str | None:
@@ -8093,6 +8212,20 @@ _OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 _ONE_OF_RANGE_RE = re.compile(r'\[(\d{4}(?:-\d\d){0,2})\.\.(\d{4}(?:-\d\d){0,2})\]')
 
 
+def _profile_key(site: object, ext_id: object) -> str:
+    """One name for a person's page on another site, however its id is typed
+    ("wikitree:hartley-6084"): %-codes, capitals, a space for "_", and the two
+    ways a computer stores an accented letter make no difference. An Ancestry
+    person goes by the person number alone, since a record may give it without
+    its tree (SPEC A.7)."""
+    site = str(site or '').strip().lower()
+    parts = ancestry_id_parts(ext_id) if site == 'ancestry' else None
+    if parts:
+        return f'{site}:{parts[1]}'
+    name = unicodedata.normalize('NFC', _urlunquote(str(ext_id or '')).strip())
+    return f'{site}:{name.replace(" ", "_").casefold()}'
+
+
 def _unless_unknown(value: object) -> str:
     """A field's words on one line, or '' when it holds none or only a
     stand-in (`unknown`, `none`): a page leaves that row out and never
@@ -11455,6 +11588,8 @@ class _SiteBuilder:
         # build reads back the sources it did not change
         # (`site_changes`), and None means read every one.
         self.ancestry_by_source: dict[str, dict[str, str]] | None = None
+        # Other sites' pages about people the shared site does not show.
+        self._private_profile_keys: set[str] | None = None
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
@@ -15359,12 +15494,15 @@ class _SiteBuilder:
         page_dir = self.sources_dir
 
         citation = ''
+        web_links: list[dict] = []
         record_body = ''
         language = ''
         try:
             rec = read_record(self.archive_root / row['path'],
                                on_decode_error=_raise_friendly_decode_error)
-            citation = _unless_unknown(rec['meta'].get('citation'))
+            web_links = self._shown_web_links(rec['meta'])
+            citation = _citation_with_capture(
+                _unless_unknown(rec['meta'].get('citation')), web_links)
             record_body = rec.get('body') or ''
             # The paper's name, from the record already read here, so the
             # home card and the Stories list do not read the file again.
@@ -15589,6 +15727,9 @@ class _SiteBuilder:
             # is `newspaper:` (SPEC §14).
             'repository_label': 'Held at',
             'newspaper': self._paper_name(sid),
+            # Where the record is online and the day it was captured there,
+            # which is never the record's own date above.
+            'web_links': web_links,
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
             'reliability': self._slot(
@@ -18005,6 +18146,39 @@ class _SiteBuilder:
             return []
         return external_profile_links(ext, self.ancestry_tree,
                                       known_trees=self._ancestry_url_trees())
+
+    def _shown_web_links(self, meta: dict) -> list[dict]:
+        """A source page's web links (`_web_links`) this site may carry. A
+        withheld record has no page, so its links are nowhere; and as under
+        "Elsewhere" (`_person_elsewhere`), the shared site links the page
+        another site has about a person only when that person is shown here,
+        so a link to a living relative's WikiTree page stays home. The page
+        notes whose pages it links (`profiles`), so a quick build brings it up
+        to date when that changes."""
+        shown = []
+        for link in _web_links(meta):
+            whose = [_profile_key(site, ext) for site, ext in site_person_ids([link]).items()]
+            for key in whose:
+                self._note_on_page('profiles', key)
+            if not self._withholds(lambda: any(key in self._private_profiles() for key in whose)):
+                shown.append(link)
+        return shown
+
+    def _private_profiles(self) -> set[str]:
+        """The pages other sites have about people the shared site does not
+        show, from their `external_ids:` and `external_duplicates:` (SPEC
+        A.7), as `_profile_key`s, somebody set aside included. Read once a
+        build."""
+        if self._private_profile_keys is None:
+            self._photos_listed_aside()     # reads who was set aside
+            self._private_profile_keys = {
+                _profile_key(r['system'], r['ext_id']) for r in self.conn.execute(
+                    'SELECT person_id, system, ext_id FROM person_external '
+                    'UNION ALL SELECT person_id, system, ext_id FROM person_other_pages')
+                if self._pid_is_redacted(r['person_id'])} | {
+                _profile_key(place, ext_id) for pid, gone in self._set_aside_people.items()
+                if gone.pages and self._pid_is_redacted(pid) for place, ext_id in gone.pages}
+        return self._private_profile_keys
 
     def _ancestry_url_trees(self) -> dict[str, str]:
         """{Ancestry person number: tree number} from every Ancestry person
@@ -39470,7 +39644,7 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
-            for what in ('about', 'counts', 'links'):
+            for what in ('about', 'counts', 'links', 'profiles'):
                 if unit.get(what):
                     rec[what] = sorted(unit[what])
             if 'swarm' in unit:
@@ -40015,6 +40189,9 @@ class _SiteBuilder:
             'row:vital_lead': self._vital_lead_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': flags(self._public_newspapers()),
+            # Other sites' pages about people not shown here: a record's
+            # page that links one leaves the link out (`_shown_web_links`).
+            'row:private_profile': flags(self._private_profiles()),
             # Each story: whom and where it is about, kept whole, since a
             # person it stops naming must lose it, and a hash of the rest.
             'row:story': {slug: {'people': list(v['people']), 'places': list(v['places']),

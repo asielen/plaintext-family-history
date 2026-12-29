@@ -14059,7 +14059,7 @@ A postcard kept in the family album.
                     (self._REORDER_SID.lower(),))]
             finally:
                 conn.close()
-            self.assertEqual(len(lookup), 36, lookup)
+            self.assertEqual(len(lookup), 37, lookup)
             self.assertEqual(len(files), 3)
             self.assertNotEqual(files, sorted(files))
 
