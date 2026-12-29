@@ -2401,6 +2401,19 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
         )
         checks.append({'id': 'pillow', 'status': 'info', 'detail': 'not installed (optional)',
                        'next_step': pip_command('pillow')})
+    # Without pypdfium2 a record kept as a PDF opens from a plain link in his
+    # own preview, so its absence is worth knowing and never a warning.
+    if _ilu.find_spec('pypdfium2') is not None:
+        lines.append(f'pypdfium2 (first pages of PDFs in the preview): {_OK}  next: no action needed')
+        checks.append({'id': 'pypdfium2', 'status': 'ok', 'detail': 'installed', 'next_step': None})
+    else:
+        lines.append(
+            'pypdfium2 (first pages of PDFs in the preview): not installed (optional)  '
+            f'next: `{pip_command("pypdfium2")}`, then `fha site pictures`, to see a PDF\'s first '
+            'page on its record\'s page'
+        )
+        checks.append({'id': 'pypdfium2', 'status': 'info', 'detail': 'not installed (optional)',
+                       'next_step': pip_command('pypdfium2')})
     # pypdf mirrors Pillow's posture: purely optional (`fha source extract`
     # PDF text layers, TOOLING §3d) - absence is informational, never a warning.
     # A pypdf at or past PYPDF_FIRST_BAD splits words in his PDF text apart,

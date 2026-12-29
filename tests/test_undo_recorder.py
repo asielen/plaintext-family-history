@@ -344,6 +344,7 @@ class TestAnotherProgram(SmallArchive):
         ('serve.py', '_os_open'): 'it opens a file or folder for him to look at',
         ('serve.py', 'run_api_pickfile'): 'it shows a window to choose a file in',
         ('site_background.py', 'launch'): 'it builds the site, in generated/',
+        ('site_pdf.py', '_helper'): 'it draws the first page of a PDF and hands the picture back',
         ('site_snapshot.py', '__init__'): 'it draws a page of the site',
         ('source.py', '_run'): READS,
     }

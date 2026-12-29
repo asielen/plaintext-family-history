@@ -204,6 +204,7 @@ from _lib import (
     place_page_search_text, private_fence_spans, public_events, read_event, read_narrative,
     read_places_registry, read_record, read_restriction_marker, read_text_exact,
     record_freshness_snapshot, record_manifest_is_stale, open_name_people, publication_marker, recording_ok_marked, same_name_key,
+    shell_quote,
 )
 import site_css
 import site_journal
@@ -230,10 +231,14 @@ _RESEARCH_LOG = 'notes/research-log.md'
 _PLACES_YAML = 'places/places.yaml'
 # The file a shared site folder carries while anything waits for a full
 # build, and while a quick build is writing into it (see `finish_build`).
-NOT_READY_FILE = 'NOT READY TO SHARE - run fha site --full.txt'
-# Its name before the quick build became the default: removed with it, and
-# never carried into a new folder as one of the owner's files.
-OLD_NOT_READY_FILES = ('NOT READY TO SHARE - run fha site.txt',)
+NOT_READY_FILE = 'NOT READY TO SHARE - open this to see why.txt'
+# Its names before (which command is needed differs, so the file says it, not
+# its name): removed with it, and never carried into a new folder as one of
+# the owner's files.
+OLD_NOT_READY_FILES = ('NOT READY TO SHARE - run fha site --full.txt',
+                       'NOT READY TO SHARE - run fha site.txt')
+# Why neither a quick build nor `fha site page` can use the index as it is.
+INDEX_FIRST = 'the index is older than the records; run `fha index` first'
 # The note a quick build leaves when a privacy change waits for a full build.
 # The end-of-build summary shows it among the warnings, never cut off.
 PRIVACY_WAITING = ('A change to what the shared site may show is waiting: run `fha site --full` '
@@ -2263,6 +2268,29 @@ def full_build_command(mode: str) -> str:
     return 'fha site --linked --full' if mode == 'linked' else 'fha site --full'
 
 
+def site_command(archive_root: Path, out_dir: Path, *, linked: bool, both: bool = False,
+                 full: bool = False, page: str = '') -> str:
+    """The command that builds the site in `out_dir`, as the owner types it:
+    `--linked` for the preview, `--out` for a folder that is not the usual one,
+    `--both` for both usual ones. `page`: the words after `fha site page`."""
+    words = 'fha site' + (f' page {page}' if page else '')
+    if both:
+        words += ' --both'
+    elif linked:
+        words += ' --linked'
+    if full:
+        words += ' --full'
+    root, out = os.path.abspath(archive_root), os.path.abspath(out_dir)
+    usual = os.path.join(root, 'generated', 'site-linked' if linked else 'site')
+    if not both and os.path.normcase(out) != os.path.normcase(usual):
+        try:
+            shown = Path(out).relative_to(root).as_posix()
+        except ValueError:
+            shown = out
+        words += f' --out {shell_quote(shown)}'
+    return words
+
+
 def _remove_not_ready(out_dir: Path) -> None:
     for name in (NOT_READY_FILE, *OLD_NOT_READY_FILES):
         site_touched.before(out_dir / name)
@@ -2272,7 +2300,8 @@ def _remove_not_ready(out_dir: Path) -> None:
             pass
 
 
-def _write_not_ready(out_dir: Path, why: str, *, full: bool = True) -> None:
+def _write_not_ready(out_dir: Path, why: str, *, run: str = 'fha site --full',
+                     full: bool = True) -> None:
     for name in (NOT_READY_FILE, *OLD_NOT_READY_FILES):
         site_touched.before(out_dir / name)
     for name in OLD_NOT_READY_FILES:
@@ -2282,8 +2311,9 @@ def _write_not_ready(out_dir: Path, why: str, *, full: bool = True) -> None:
             pass
     (out_dir / NOT_READY_FILE).write_text(
         'This copy of the family site is not ready to share.\n\n' + why + '\n\n'
-        f'Run `fha site{" --full" if full else ""}` before you copy, upload or send this folder.\n'
-        f'{"That full build" if full else "It"} removes this file.\n',
+        f'Run `{run}` before you copy, upload or send this folder.\n'
+        + ('That full build removes this file.\n' if full else
+           'It removes this file, or says what is still to do.\n'),
         encoding='utf-8', newline='\n')
 
 
@@ -2298,17 +2328,21 @@ def mark_quick_build_started(out_dir: Path, mode: str) -> None:
                               'so some pages may be out of date.')
 
 
-def mark_pages_updated(archive_root: Path, out_dir: Path, mode: str) -> None:
+def mark_pages_updated(archive_root: Path, out_dir: Path, mode: str, deferred=()) -> str | None:
     """`fha site page` is about to write a few pages of a shared folder: it
-    is not ready to share until `fha site` has done the rest (a full build
-    when pages were already waiting for one)."""
+    is not ready to share until `fha site` has done the rest, or a full build
+    when pages wait for one, from an earlier build or among what the next
+    quick build would leave (`deferred`). The command that is needed, or None
+    for the preview."""
     if mode != 'standalone':
-        return
+        return None
     header, entries = pending_rebuild_read(
         pending_rebuild_path(archive_root, log_target(out_dir)))
+    full = bool(entries) or bool(deferred) or bool(header.get(PENDING_REBUILD_DAMAGED))
+    run = site_command(archive_root, out_dir, linked=False, full=full)
     _write_not_ready(out_dir, 'Some pages were updated on their own (`fha site page`). The lists, the\n'
-                              'charts and other pages may be out of date.',
-                     full=bool(entries) or bool(header.get(PENDING_REBUILD_DAMAGED)))
+                              'charts and other pages may be out of date.', run=run, full=full)
+    return run
 
 
 def skipped_entries(skipped: list[dict]) -> list[tuple[str, str]]:

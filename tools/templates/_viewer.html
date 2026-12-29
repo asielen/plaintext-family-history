@@ -36,6 +36,11 @@
     noun    what one item is ("version", "page"), for the arrows' names
     faces   draw the Face tags button (the pictures have faces)
     rotate  draw the Rotate button (key R); a turn is for reading only
+    sheet_title  the record's title, for a page whose pictures each print on
+            a sheet of their own: the small line at the foot of each says
+            it, with "page 2 of 4" when there are several ("Back · 2 of 2"
+            for one with a name of its own, as the chip says), and a picture
+            wider than tall is marked `lies-wide`, to be turned on paper
 
     Two tools close the row. "Make the viewer full width" (script only)
     breaks the box out of the page's column to the window's width, in place
@@ -65,7 +70,7 @@
 {%- if it.size and it.size[0] and it.size[1] %}{{ it.size[0] }} / {{ it.size[1] }}{% else %}4 / 3{% endif -%}
 {%- endmacro %}
 
-{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false) -%}
+{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false, sheet_title='') -%}
 <div class="ws-table">
 <div class="ws-bar">
   {%- if items | length > 1 %}
@@ -92,7 +97,7 @@
   {%- endif %}
   <div class="ws-viewport" data-viewer-viewport tabindex="0" role="group" aria-label="{{ label }}">
     {%- for it in items %}
-    <figure class="ws-item{% if it.crowded %} {{ it.crowded }}{% endif %}" data-viewer-item="{{ it.index }}" data-label="{{ it.label }}" data-ar="{{ _ar(it) }}"{% if not loop.first %} hidden{% endif %}>
+    <figure class="ws-item{% if it.crowded %} {{ it.crowded }}{% endif %}{% if sheet_title and it.size and it.size[0] and it.size[0] >= 1.1 * it.size[1] %} lies-wide{% endif %}"{% if sheet_title %} data-sheet="{{ sheet_title }}{% if items | length > 1 %} · {% if it.label == 'Page ' ~ loop.index %}page {% else %}{{ it.label }} · {% endif %}{{ loop.index }} of {{ items | length }}{% endif %}"{% endif %} data-viewer-item="{{ it.index }}" data-label="{{ it.label }}" data-ar="{{ _ar(it) }}"{% if not loop.first %} hidden{% endif %}>
       <div class="ws-frame"><img src="{{ it.src }}"{% if it.full %} data-full="{{ it.full }}"{% endif %} alt="{{ it.alt }}"{% if it.size and it.size[0] %} width="{{ it.size[0] }}" height="{{ it.size[1] }}"{% endif %}{% if not loop.first %} loading="lazy"{% endif %}>
         {%- for f in it.faces or [] %}
         <span class="face-box{% if f.unknown %} face-unknown{% endif %}" data-face="{{ f.face }}" style="left:{{ f.left }}%;top:{{ f.top }}%;width:{{ f.width }}%;height:{{ f.height }}%"><span class="face-name">{{ f.label }}</span></span>

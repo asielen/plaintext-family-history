@@ -349,7 +349,7 @@ class PypdfVersionTests(unittest.TestCase):
              unittest.mock.patch('importlib.metadata.version', side_effect=fake_version):
             result = doctor.run_doctor(self.root, {})
         check = next(c for c in result.data['checks'] if c['id'] == 'pypdf')
-        line = next(l for l in result.data['lines'] if l.startswith('pypdf'))
+        line = next(l for l in result.data['lines'] if l.startswith('pypdf ('))
         return result, check, line
 
     def test_pypdf_7_2_warns_that_words_split_and_gives_the_capped_command(self) -> None:
@@ -441,6 +441,19 @@ class MediaOptionalDependencyTests(unittest.TestCase):
             result = doctor.run_doctor(self.root, {})
         check = self._check(result, 'pyav')
         self.assertEqual(check['status'], 'info')
+
+    def test_no_first_pages_of_pdfs_is_information_with_the_command_for_them(self) -> None:
+        import importlib.util as real_ilu
+        real_find_spec = real_ilu.find_spec
+        with unittest.mock.patch(
+                'importlib.util.find_spec',
+                side_effect=lambda name, *a, **kw: None if name == 'pypdfium2'
+                else real_find_spec(name, *a, **kw)):
+            result = doctor.run_doctor(self.root, {})
+        check = self._check(result, 'pypdfium2')
+        self.assertEqual((check['status'], check['next_step']), ('info', pip_command('pypdfium2')))
+        line = next(x for x in result.data['lines'] if x.startswith('pypdfium2'))
+        self.assertIn('`fha site pictures`', line)
 
     def test_pyav_present_is_ok(self) -> None:
         with unittest.mock.patch('doctor.shutil.which',

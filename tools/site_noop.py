@@ -72,7 +72,7 @@ import site_journal
 KEY_VERSION = 1
 
 # The libraries whose versions can change the bytes of a page.
-_LIBRARIES = ('Jinja2', 'MarkupSafe', 'PyYAML', 'Pillow', 'Markdown')
+_LIBRARIES = ('Jinja2', 'MarkupSafe', 'PyYAML', 'Pillow', 'Markdown', 'pypdfium2')
 
 
 def _sig(path: Path) -> list[int] | None:

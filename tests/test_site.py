@@ -326,7 +326,7 @@ class SourcePageTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
             ('s-1111111111', 'documents/census/ghost.txt', 'page-1'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('file not available', html)
 
@@ -349,7 +349,7 @@ class SourcePageTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role, copy) VALUES (?,?,?,?)',
             ('s-1111111111', 'documents/ledger/entry-b.pdf', 'entry', 'b'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('role: entry · copy: b', html)
         # The un-lettered sibling keeps the original, shorter note - no
@@ -378,7 +378,7 @@ class SourcePageTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role, copy, date_edtf) VALUES (?,?,?,?,?)',
             ('s-1111111111', 'documents/ledger/entry-b.pdf', 'entry', 'b', '1916-06-03'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         # Undated-copy sibling: date first, no copy letter.
         self.assertIn('26 February 1916 · role: entry</span>', html)
@@ -402,7 +402,7 @@ class SourcePageTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role, date_edtf) VALUES (?,?,?,?)',
             ('s-1111111111', 'documents/newspaper/clipping-a.pdf', 'clipping', '1916?'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('1916 (unconfirmed) · role: clipping</span>', html)
         self.assertNotIn('about 1916', html)
@@ -417,46 +417,14 @@ class SourcePageTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role, copy, date_edtf) VALUES (?,?,?,?,?)',
             ('s-1111111111', 'documents/newspaper/ghost.pdf', 'clipping', 'b', '1916-02-26'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         self.assertIn(
             '26 February 1916 · role: clipping · copy: b · file not available in this build',
             html)
 
-    def test_no_pillow_note_keeps_date_and_role(self):
-        # Codex review on PR #149 (P2): a standalone build with Pillow
-        # unavailable used to replace a dated photo's note with the fixed
-        # 'image omitted (Pillow not installed)' message alone - a common,
-        # supported configuration, not an edge case - dropping the date/role
-        # the index still carries for it.
-        self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
-        img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
-        img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
-        self.conn.execute(
-            'INSERT INTO source_files(source_id, path, role, date_edtf) VALUES (?,?,?,?)',
-            ('s-1111111111', 'photos/1880/pic.jpg', 'front', '1916-02-26'))
-        original = site._PIL_AVAILABLE
-        site._PIL_AVAILABLE = False
-        try:
-            self._run(linked=False)
-        finally:
-            site._PIL_AVAILABLE = original
-        html = self._read('sources/s-1111111111.html')
-        # The family site names the file in words ('Front') and keeps the
-        # date in the note; the `role:` key itself never shows there.
-        self.assertIn(
-            '26 February 1916 · image omitted (Pillow not installed)',
-            html)
-        self.assertIn('Front', html)
-        self.assertNotIn('role: front', html)
-
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_failed_derivative_note_keeps_date_and_role(self):
-        # Codex review on PR #149 (P2): the other standalone-image fallback -
-        # Pillow present but the derivative fails (corrupt image, unsupported
-        # format, locked file) - had the same bug: 'image could not be
-        # processed' replaced the whole note instead of joining it.
+    def test_a_picture_that_cannot_be_made_is_left_off_and_the_owner_is_told(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
         img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
@@ -468,10 +436,8 @@ class SourcePageTests(_Base):
         self.assertTrue(
             any('could not build a web image' in m for m in res['messages']), res['messages'])
         html = self._read('sources/s-1111111111.html')
-        self.assertIn(
-            '26 February 1916 · image could not be processed',
-            html)
-        self.assertNotIn('role: front', html)
+        self.assertNotIn('data-viewer', html)
+        self.assertNotIn('pic.jpg', html)
 
     def test_claims_table_value_scrubbed_but_workbench_prefill_keeps_raw(self):
         # #144 review finding 4: build_source_page passed the raw claim
@@ -2556,7 +2522,8 @@ class AssetTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('image kept in the archive', html)
+        self.assertNotIn('data-viewer', html)
+        self.assertNotIn('media/', html)
 
     def test_a_photo_folder_that_will_not_open_stops_the_bare_name_guess(self):
         # The bare-filename guess is allowed to publish a photo ONLY when
@@ -2737,7 +2704,8 @@ class AssetTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('original kept in the archive', html)      # not copied out of the archive
+        self.assertNotIn('note_s-1111111111', html)      # neither copied out nor named
+        self.assertFalse((self.out_dir / 'media' / 's-1111111111').exists())
 
     def test_source_portrait_honors_living_tagged_gate(self):
         # Win 2's record-head thumbnail reuses the Files section's own file
@@ -2767,42 +2735,7 @@ class AssetTests(_Base):
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
         self.assertNotIn('data-viewer', html)
-        self.assertIn('image kept in the archive', html)
-
-    def test_living_tagged_note_keeps_date_and_role(self):
-        # Same bug shape as PR #149 finding 4 (see _with_role_note), but in a
-        # fallback branch that fix never touched: the living-tagged-photo gate
-        # in _source_file_entries builds its 'note' straight from a fixed
-        # string, even though the very source_files row it is iterating
-        # (role/copy/date_edtf) is right there. Only the FILE's presentability
-        # is degraded (it names a living person) - the indexed date/role/copy
-        # facts should still show, exactly as they do on the other degraded
-        # paths this same function calls into (_file_entry/
-        # _standalone_image_entry).
-        self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
-        self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
-        self._keep_for_the_dead('s-1111111111')
-        img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
-        img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
-        self.conn.execute(
-            'INSERT INTO source_files(source_id, path, role, copy, date_edtf) VALUES (?,?,?,?,?)',
-            ('s-1111111111', 'photos/1880/pic.jpg', 'front', 'b', '1916-02-26'))
-        pconn = self._make_photos_db()
-        pconn.execute(
-            'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
-            ('photos/1880/pic.jpg', 'g1', 1, ''))
-        pconn.execute(
-            'INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
-            ('photos/1880/pic.jpg', 'p-aaaaaaaaaa', 'pid-keyword'))
-        pconn.commit()
-        pconn.close()
-        self._make_photos_fresh()
-        self._run(linked=False)
-        html = self._read('sources/s-1111111111.html')
-        self.assertIn('Front, copy b', html)
-        self.assertIn('26 February 1916 · image kept in the archive', html)
-        self.assertNotIn('pic.jpg', html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0])
+        self.assertNotIn('pic.jpg', html)
 
 
 def _age(path: Path, seconds: int = 3600) -> None:
@@ -3083,8 +3016,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual([rel.split('/')[-1] for rel in self._media()],
                          [site.media_file_name('photos/1900/public.png')],
                          'a withheld picture was published')
-        self.assertIn('image kept in the archive',
-                      self._read('sources/s-2222222222.html'))
+        self.assertNotIn('media/', self._read('sources/s-2222222222.html'))
         # Still saved (the originals did not change) - just not published.
         self.assertEqual(self._cache_notes(), saved)
 
@@ -3506,12 +3438,8 @@ class DerivativeCacheTests(_Base):
             self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                               ('s-1111111111', f'documents/letter/{name}', None))
         self._run(linked=False)
-        block = self._read('sources/s-1111111111.html').split('<ul class="files">', 1)[1]
-        block = block.split('</ul>', 1)[0]
-        # The pictures are the viewer's pages, so Files lists only the PDF.
-        self.assertNotIn('Picture', block)
-        self.assertRegex(block, r'[>\s]PDF[<\s]')
-        self.assertNotIn('letter-', re.sub(r'(href|src)="[^"]*"', '', block))
+        # The pictures are the viewer's pages; the PDF stays in the archive.
+        self.assertNotIn('letter-', self._read('sources/s-1111111111.html'))
         stage = self._read('sources/s-1111111111.html')
         alts = re.findall(r'<img src="[^"]*" alt="([^"]*)"', stage[stage.index('data-viewer-stage'):stage.index('class="ws-film"')])
         self.assertEqual(len(alts), len(set(alts)), alts)
@@ -3520,7 +3448,7 @@ class DerivativeCacheTests(_Base):
         self.assertIn('alt="Page 2 of Letter bundle"', html)
         self.assertNotRegex(html, r'alt="Page \d, picture')
 
-    def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
+    def test_a_held_back_picture_with_no_role_is_not_named(self):
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
         self._keep_for_the_dead('s-1111111111')
@@ -3537,9 +3465,7 @@ class DerivativeCacheTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        block = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0]
-        self.assertIn('Picture', block)
-        self.assertIn('image kept in the archive', block)
+        self.assertNotIn('data-viewer', html)
         self.assertNotIn('larry', html.lower().replace('living larry', ''))
 
     def test_the_linked_preview_neither_reads_nor_writes_saved_pictures(self):
@@ -4450,8 +4376,7 @@ class ParallelPictureTests(_Base):
         built = {p.read_bytes() for p in self.out_dir.rglob('*') if p.is_file()}
         self.assertTrue(withheld)
         self.assertFalse(withheld & built)
-        self.assertIn('image kept in the archive',
-                      self._read('sources/s-2222222222.html'))
+        self.assertNotIn('media/', self._read('sources/s-2222222222.html'))
         # Neither the withheld file's name nor its caption reaches the home page.
         home = self._read('index.html')
         self.assertNotIn('private.png', home)
@@ -4907,7 +4832,7 @@ class PicturesFirstTests(_Base):
         said = [m for m in res['messages'] if 'broken.jpg' in m]
         self.assertEqual(len(said), len(set(said)), said)
         self.assertEqual(len([m for m in said if 'could not build a web image' in m]), 1)
-        self.assertIn('image could not be processed', self._read('sources/s-4444444444.html'))
+        self.assertNotIn('data-viewer', self._read('sources/s-4444444444.html'))
         self.assertFalse(hasattr(site._SiteBuilder, 'needs_serial_rebuild'))
 
     def test_fha_site_pictures_names_a_picture_it_cannot_make(self):
@@ -5398,7 +5323,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
         self._stale_catalog_tagging('p-aaaaaaaaaa')
         res = self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('image kept in the archive', html)
+        self.assertNotIn('data-viewer', html)
         self.assertNotIn('media/', html)
         # Nothing went out unchecked on this page, so there is no warning.
         self.assertEqual(self._warnings(res), [], res['messages'])
@@ -5656,8 +5581,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
             ('s-1111111111', 'photos/1950/reunion.png', 'front'))
         self._stale_catalog_knowing([('photos/1950/reunion.png', 'p-aaaaaaaaaa')])
         res = self._run(linked=False)
-        self.assertIn('image kept in the archive',
-                      self._read('sources/s-1111111111.html'))
+        self.assertNotIn('media/', self._read('sources/s-1111111111.html'))
         media = self.out_dir / 'media'
         built = [p.relative_to(media).as_posix() for p in media.rglob('*') if p.is_file()]
         self.assertTrue([b for b in built if b.startswith('hero/')], built)
@@ -5673,8 +5597,8 @@ class LivingPhotoCheckUnavailableTests(_Base):
 class SourcePortraitTests(_Base):
     """The scan at the head of a source record (`.source-scan`), large,
     linking to the full-size image, with the record's own main image first.
-    The Files section gets a matching 'Download' text link on every image
-    it already lists."""
+    The workbench's Files section gets a matching 'Download' text link on
+    every image it lists."""
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
     def test_standalone_portrait_uses_media_derivative(self):
@@ -5691,7 +5615,7 @@ class SourcePortraitTests(_Base):
         self.assertIn('class="source-record"', html)
         self.assertIn('data-viewer-download', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
-        # The viewer's Download button saves it; Files does not list it again.
+        # The viewer's Download button saves it.
         self.assertNotIn('full-size-link', html)
 
     def test_linked_portrait_uses_real_path(self):
@@ -5807,7 +5731,7 @@ class SourcePortraitTests(_Base):
         self.assertTrue((self.out_dir / 'sources' / 's-1111111111.html').exists())
         html = self._read('sources/s-1111111111.html')
         self.assertNotIn('data-viewer', html)
-        self.assertIn('Pillow not installed', html)
+        self.assertNotIn('pic.jpg', html)
 
 
 class FileOpeningLinkTargetTests(_Base):
@@ -5844,10 +5768,10 @@ class FileOpeningLinkTargetTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
-        # The viewer's Download button saves it; the owner's Files list (which
-        # keeps every file in the linked preview) opens it in a new tab.
+        # The viewer's Download button saves it; the workbench's Files list
+        # opens it in a new tab.
         full = re.search(r'<a [^>]*data-viewer-download[^>]*>', html).group(0)
         files = html[html.index('>Files</h2>'):]
         listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
@@ -5864,7 +5788,7 @@ class FileOpeningLinkTargetTests(_Base):
             r'(<a href="[^"]*"[^>]*><img class="thumb"[^>]*></a>).*?(<a [^>]*data-download-file[^>]*>[^<]*</a>)',
             files, re.S)
 
-    def test_files_list_download_link_saves_the_same_file_in_the_linked_preview(self):
+    def test_files_list_download_link_saves_the_same_file_in_the_workbench(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
         img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
@@ -5872,7 +5796,7 @@ class FileOpeningLinkTargetTests(_Base):
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('sources/s-1111111111.html')
         pairs = self._files_list_download_links(html)
         self.assertEqual(len(pairs), 1, html)
@@ -5903,8 +5827,7 @@ class FileOpeningLinkTargetTests(_Base):
                 ('s-1111111111', f'photos/1880/{name}', role))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        # The family site's Files list leaves out every scan the viewer shows,
-        # so the Files Download link is the preview's; here the viewer's own
+        # The Files Download link is the workbench's; here the viewer's own
         # Download link saves the picture, with no new tab.
         self.assertNotIn('data-download-file', html)
         self.assertNotIn('>full size<', html)
@@ -5928,7 +5851,7 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        files_block = html[html.index('>Files</h2>'):html.index('</ul>', html.index('>Files</h2>'))]
+        files_block = html.split('<ul class="record-links">', 1)[1].split('</ul>', 1)[0]
         self.assertIn('note_s-1111111111.txt', files_block)
         self.assertIn('target="_blank"', files_block)
         self.assertIn('rel="noopener"', files_block)
@@ -5971,8 +5894,10 @@ class FileOpeningLinkTargetTests(_Base):
         doc = self.archive_root / 'documents' / 'letters' / 'note_s-1111111111.txt'
         doc.parent.mkdir(parents=True, exist_ok=True)
         doc.write_text('a letter', encoding='utf-8')
+        (doc.parent / 'typed_s-1111111111.docx').write_bytes(b'a typed letter')
         for rel, role in (('photos/1880/pic.jpg', 'front'),
-                          ('documents/letters/note_s-1111111111.txt', 'transcript')):
+                          ('documents/letters/note_s-1111111111.txt', 'transcript'),
+                          ('documents/letters/typed_s-1111111111.docx', None)):
             self.conn.execute(
                 'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                 ('s-1111111111', rel, role))
@@ -14882,7 +14807,7 @@ class WithheldSourcePathFormTests(_Base):
                           ('s-8888888888', 'photos/snapshot.png', 'front'))
         self._run(linked=False)
         page = self._read('sources/s-8888888888.html')
-        self.assertIn('image kept in the archive', page)
+        self.assertNotIn('data-viewer', page)
         self.assertNotIn(site.media_file_name('snapshot.png'), page)
 
     def test_an_entry_that_cannot_be_checked_does_not_reach_a_file_by_name(self):

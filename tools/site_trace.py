@@ -33,7 +33,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import site_changes
 import site_journal
+import site_touched
 from _lib import (VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
                   load_fha_yaml, normalize_id, resolve_path, sqlite_readonly_uri)
 import site_own_pages
@@ -1042,10 +1044,14 @@ def _about(conn, claim_id: str, claim_type: str, pids: set[str]) -> bool:
 # - the build's record of the page -
 
 def build_state(root: Path, head: dict | None, finished: bool, files: list[str],
-                reads: dict | None = None) -> dict:
+                reads: dict | None = None, *, updated: Path | None = None,
+                again: str = 'fha site') -> dict:
     """How far the last build of the folder can be trusted for this page, in
     plain words: 'missing' (no record), 'unfinished', 'stale' (a file the
-    page is made from changed after the build) or 'ok'."""
+    page is made from changed after the build), 'updated' (`fha site page`
+    wrote it since) or 'ok'. `updated` is the page's own file when something
+    has written it since the last whole build (`site_touched`), and `again`
+    the command that brings the rest of the folder up to date."""
     if head is None:
         return {'state': 'missing', 'changed': [], 'words': (
             'There is no record of the last build of this site folder, so this answer comes '
@@ -1077,6 +1083,17 @@ def build_state(root: Path, head: dict | None, finished: bool, files: list[str],
         elif rel not in inputs and (Path(root) / rel).is_file() and rel.split('/', 1)[0] in (
                 'people', 'sources', 'places', 'events', 'notes'):
             changed.append(rel)
+    if updated is not None:
+        try:
+            written = updated.stat().st_mtime_ns
+            since = [rel for rel in changed if (Path(root) / rel).stat().st_mtime_ns > written]
+        except OSError:
+            since = changed or ['this page']
+        if not since:
+            return {'state': 'updated', 'changed': [], 'words': (
+                'This page was updated on its own after the last whole build of this folder. '
+                f'The lists, charts and other pages wait for `{again}`.')}
+        changed = since
     if changed:
         listed = ', '.join(changed[:3]) + (f' and {len(changed) - 3} more' if len(changed) > 3 else '')
         return {'state': 'stale', 'changed': changed, 'words': (
@@ -2026,10 +2043,16 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result, opened
     rec = record_files(root, conn, ptype, rid)
     journal = site_journal.read_journal(site_journal.journal_path(root, out_dir))
     unit = _find_unit(journal, rel, rid, ptype)
-    build = build_state(root, journal.head if journal else None,
-                        bool(journal and journal.end is not None),
+    touched = site_touched.read(root, out_dir)
+    # A quick build that stopped leaves its own journal beside the last one.
+    finished = (journal is not None and journal.end is not None and touched is not None
+                and not site_journal.unfinished_path(root, out_dir).exists())
+    build = build_state(root, journal.head if journal else None, finished,
                         list(rec['files']) + _page_inputs(conn, parsed, ptype),
-                        (unit or {}).get('reads') or {})
+                        (unit or {}).get('reads') or {},
+                        updated=Path(out_dir) / rel if rel in (touched or ()) else None,
+                        again=site_changes.site_command(
+                            root, out_dir, linked=bool(journal and journal.head.get('mode') == 'linked')))
     build['reads'] = sorted((unit or {}).get('reads') or {})
     ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files'],
            'links': parsed.links, 'out_dir': str(out_dir)}

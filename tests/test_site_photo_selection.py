@@ -943,7 +943,7 @@ class SourcePageOmissionNoteTests(unittest.TestCase):
                  None)])
             out, _msgs = _built(root)
             page = (out / 'sources' / f'{pub_sid}.html').read_text(encoding='utf-8')
-            self.assertIn('image kept in the archive', page)
+            self.assertNotIn('data-viewer', page)
             article = page.split('<article', 1)[1].split('</article>', 1)[0]
             self.assertNotIn('living', article.lower())
 

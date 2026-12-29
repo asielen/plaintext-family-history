@@ -265,7 +265,7 @@ class NotReadyTests(_Case):
         code, said, result = self.cli()
         self.assertIsNotNone(result['rebuilt'], said)
         self.assertTrue(self.marker.is_file())
-        self.assertIn('run fha site --full', self.marker.name)
+        self.assertIn('NOT READY TO SHARE', self.marker.name)
         self.assertIn('`fha site --full`', self.marker.read_text(encoding='utf-8'))
         self.assertIn(site_changes.PRIVACY_WAITING, said)
         self.assertIn('run `fha site --full` before sharing', said)
@@ -291,8 +291,8 @@ class NotReadyTests(_Case):
         self.assertTrue(watcher.fired)
         self.assertTrue(self.marker.is_file(), 'a half-written shared folder says so')
         code, said, result = self.cli()
-        self.assertIsNone(result['rebuilt'], 'a stopped quick build leaves no record')
-        self.assertFalse(self.marker.exists())
+        self.assertIsNotNone(result['rebuilt'], 'the next build goes on from the last finished one')
+        self.assertEqual(self.marker.exists(), bool(self.pending()))
 
     def test_a_page_a_quick_build_could_not_build_keeps_the_folder_not_ready(self):
         # Fails closed: never a shared folder with a page missing that looks

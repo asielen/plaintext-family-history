@@ -309,7 +309,7 @@ A family recording can play on its interview's page, with a "play from 14:32" li
 - the record's `speakers:` line lists everyone heard on the recording, and every one of them has died and is not marked private.
 - nobody else the record names is living, of unknown status, or marked private.
 
-Otherwise the shared page says "a recording, kept in the archive" and does not give the file's name, because the name often names the person interviewed. A voice cannot be blurred the way a name can be left out, so the rule waits for everyone on the tape.
+Otherwise the recording is left off the shared page, and so is the file's name, because it often names the person interviewed. A voice cannot be blurred the way a name can be left out, so the rule waits for everyone on the tape.
 
 The shared site never carries your original file. It plays a copy with the hidden details removed (a phone writes where and on what a recording was made, as a camera does into a photo). The free program **ffmpeg** makes that copy; `fha doctor` tells you whether it is installed. Without it, recordings stay off the shared site and the build says so.
 
@@ -332,7 +332,7 @@ The site `fha site` builds is the **safe-to-share** version by default: living p
 fha site --full
 ```
 
-A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - run fha site --full.txt`, and `fha site` ends by saying so. The full build removes that file.
+A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - open this to see why.txt`, and `fha site` ends by saying so. The full build removes that file.
 
 Your own private preview, the copy that shows everything, is built with `fha site --linked` into `generated/site-linked/`. To bring both up to date in one go, run:
 

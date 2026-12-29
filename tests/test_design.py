@@ -272,7 +272,7 @@ class ClaimsTableDateTests(unittest.TestCase):
 
     def test_a_narrow_screen_still_scrolls_the_table_sideways(self):
         self.assertRegex(_rules_only(_css()),
-                         r'@media \(max-width: 40rem\) \{ table\.claims \{ display: block; overflow-x: auto; \} \}')
+                         r'@media screen and \(max-width: 40rem\) \{ table\.claims \{ display: block; overflow-x: auto; \} \}')
 
 
 class IconTests(unittest.TestCase):
