@@ -236,7 +236,7 @@ from _lib import (
     person_public_variants,
     merge_aliases_into_frontmatter,
     person_alias_mirror,
-    person_restricted_names,
+    person_other_name_entries, person_restricted_names,
     name_items,
     person_other_name_entries,
     parse_place_coords,
@@ -366,6 +366,7 @@ from _lib import (
     safe_load_yaml,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+import site_own_pages  # the owner's own pages on the site
 import last_check   # what a whole check found, kept for the report and doctor
 
 import yaml
@@ -524,6 +525,10 @@ configure_utf8_stdout()
 #                                   source that is not there (a filing cut short, a lost record)
 #    _left_by_exiftool           - W219: the second file beside a photo or document whose
 #                                   last change was cut off, which is no page of anything
+#    _check_own_site_pages       - W220-W222: the owner's own site pages (SPEC §12.5):
+#                                   an entry that cannot be used, a shared page that
+#                                   names someone the shared site keeps private, links
+#                                   that lead nowhere on it
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -5399,6 +5404,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W200: notes/home.md links to a homepage section that is now its own page
     _check_home_links(registry, findings)
+    # W220-W222: the owner's own site pages (SPEC §12.5)
+    _check_own_site_pages(registry, findings)
 
     # W201: a GENERATED region changed by hand since the tools last wrote it
     _check_hand_edited_regions(registry, findings)
@@ -6978,6 +6985,53 @@ def _check_home_links(registry, findings: list) -> None:
         findings.append(Finding('W', 'W200', path, home_moved_section_message(moved)))
 
 
+# ── W220-W222: the owner's own pages on the site (SPEC §12.5) ───────────────
+
+def _check_own_site_pages(registry: Registry, findings: list[Finding]) -> None:
+    """W220 an entry of `notes/site-pages/pages.yaml` the site cannot use, or a
+    field of one; W221 a page marked for the shared site that has the name or
+    id of people or records that site keeps private; W222 links that lead
+    nowhere on the shared site, from such a page to a record page or from a
+    shared story or the home page to a page of his that is not on it. The
+    owner hears of it before he sends the site to a cousin. Counts and page
+    names only, never who. Report only: the pages are his work."""
+    own = site_own_pages.read_registry(registry.archive_root)
+    where = registry.archive_root / site_own_pages.REGISTRY_REL
+    findings.extend(Finding('W', 'W220', where, words) for words in own.problems)
+    findings.extend(Finding('W', 'W222', path, words) for words, path in
+                    site_own_pages.dead_story_links(registry.archive_root, own))
+    shared = [page for page in own.pages if page.sites == site_own_pages.BOTH]
+    if shared:
+        guard = _own_pages_guard(registry)
+        findings.extend(Finding('W', 'W221', where, words) for words in
+                        site_own_pages.private_warnings(shared, guard))
+        findings.extend(Finding('W', 'W222', where, words) for words in
+                        site_own_pages.link_warnings(shared, guard))
+
+
+def _own_pages_guard(registry: Registry) -> site_own_pages.Guard:
+    """Who and what the shared site keeps private, from the records as they
+    are written now, and which records it has a page for, from the site
+    itself (`_site_pages`; None, and links are not checked, without an
+    index). A merged record's names count with the person it was merged into."""
+    survivors = _registry_merge_survivors(registry)
+    ids: set[str] = set()
+    names: list[tuple[str, str]] = []
+    for pid, meta in registry.person_meta.items():
+        kept = survivors.get(pid, pid)
+        some = person_restricted_names(meta)
+        if _private_person(registry.person_meta.get(kept, meta)):
+            ids.add(pid)
+            some = {meta.get('name'), *some, *(value for _field, value, _mark in
+                                               person_other_name_entries(meta))}
+        names += [(kept, name) for name in some if name]
+    for sid, meta in registry.source_meta.items():
+        if _source_kept_off(meta):
+            ids.add(sid)
+            names += site_own_pages.titles_of([(sid, meta.get('title')), (sid, meta.get('display_title'))])
+    return site_own_pages.Guard(ids, names, _site_pages(registry))
+
+
 # ── W206: a `site:` setting the site build does not read (SPEC §12.4) ───────
 
 # What fha.yaml settings hold (SPEC §12.4): settings under them, a list, or
@@ -7345,6 +7399,14 @@ def _related_has_page(registry: Registry, target: str, pages, private: set[str],
 
 
 def _site_pages(registry: Registry) -> dict | None:
+    """`_ask_site_pages`, asked once in a lint run: two checks need it, and
+    on a large archive the site takes a while to get ready."""
+    if not hasattr(registry, '_shared_site_pages'):
+        registry._shared_site_pages = _ask_site_pages(registry)
+    return registry._shared_site_pages
+
+
+def _ask_site_pages(registry: Registry) -> dict | None:
     """Which person, source, place and event pages the shared site builds,
     decided by the site itself (`fha site`'s own `_SiteBuilder.prepare`, read
     from the index): W197 must speak about exactly the pictures the site
@@ -10048,8 +10110,12 @@ def whole_check(
 #               an archive keeps out of git (a deleted or moved scan).
 #   E012, W131  keywords embedded in those files (`--with-exif`).
 #   W137        prose naming a file that is really on disk and unowned.
+# And the three about the owner's own site pages (W220-W222), which any change
+# can cause: a page's HTML, its entry in pages.yaml, or a record somewhere
+# else marked private. There are few of them, and he has to hear of a private
+# name on a shared page from the check he runs after editing it.
 _ALWAYS_KEPT_WITH_CHANGED = frozenset(
-    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204', 'W205'})
+    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204', 'W205', 'W220', 'W221', 'W222'})
 
 # Files that hold no record but that records anywhere depend on: a change to
 # one can change findings on records git does not see as changed (a mistyped

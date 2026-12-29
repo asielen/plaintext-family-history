@@ -45,7 +45,7 @@
     {#- Between the markers, the menu's links: written again, in every page a
         quick build did not rebuild, when a section comes or goes
         (`site_menu.py`; the macro is in `_chrome.html`). #}
-    <!-- fha:menu root="{{ root_prefix }}" current="{{ nav_current }}" -->{{ chrome.nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories) }}<!-- /fha:menu -->
+    <!-- fha:menu root="{{ root_prefix }}" current="{{ nav_current }}" -->{% if nav_block is defined %}{{ nav_block }}{% else %}{{ chrome.nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories, own_menu) }}{% endif %}<!-- /fha:menu -->
   </nav>
   {%- if show_search %}
   {#- One box on every page (fha.yaml `site: search`, on unless false). It
@@ -102,7 +102,7 @@
         every page, even before the first entry. #}
     {{- ' ' }}<span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>
     {#- `footer_block`: in `fha site --both`, each site's own links when the two differ. -#}
-    <!-- fha:footer root="{{ root_prefix }}" -->{% if footer_block is defined %}{{ footer_block }}{% else %}{{ chrome.footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) }}{% endif %}<!-- /fha:footer -->
+    <!-- fha:footer root="{{ root_prefix }}" -->{% if footer_block is defined %}{{ footer_block }}{% else %}{{ chrome.footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ, own_footer) }}{% endif %}<!-- /fha:footer -->
     {#- The reader's legend for the marks a date can carry (~ ? X /
         [..1920]) lives on dates.html, so it is written once; every page
         links it, because any page can show a mark. #}

@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import index as index_mod  # noqa: E402
 import site_background  # noqa: E402
 import site_both  # noqa: E402
+import site_own_pages  # noqa: E402
 import site_shared  # noqa: E402
 import site_status  # noqa: E402
 from fha import _load_site_module  # noqa: E402
@@ -589,6 +590,7 @@ class PhotosMenuLinkTests(unittest.TestCase):
         builder._photos_held = held
         builder._held_photos_in_menu = held
         builder._galleries = lambda: {}
+        builder.own_pages = site_own_pages.OwnPages(ROOT / 'example-archive', Path('no-site'), linked=False)
         return builder._menu_links_here()
 
     def test_the_photos_link_is_compared_by_site(self):
