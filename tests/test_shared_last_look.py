@@ -264,12 +264,15 @@ class WholeBuildTests(_SiteCase):
                     change(self.root / rel, beside, f'{private(OWED)} {beside}')
                     self.reindex()
                     real, done = site._SiteBuilder.build_people_index, []
-                    marker = site._SiteBuilder._write_marker
+                    # A story is read as the build compares the records, before
+                    # any page is written; the other two when their page is.
+                    first = 'site_decisions' if rel == STORY else '_write_marker'
+                    begins = getattr(site._SiteBuilder, first)
 
                     def opened(builder, *args):
                         if private(OWED) in (self.root / rel).read_text(encoding='utf-8') and not done:
                             change(self.root / rel, private(OWED), OWED)
-                        return marker(builder, *args)
+                        return begins(builder, *args)
 
                     def step(builder, *args, **kwargs):
                         if not done:
@@ -281,7 +284,7 @@ class WholeBuildTests(_SiteCase):
                         return real(builder, *args, **kwargs)
                     with unittest.mock.patch.object(site._SiteBuilder, 'build_people_index', step), \
                             unittest.mock.patch.object(site_changes, 'LOOK_EVERY', 3600.0), \
-                            unittest.mock.patch.object(site._SiteBuilder, '_write_marker', opened):
+                            unittest.mock.patch.object(site._SiteBuilder, first, opened):
                         result = _quiet(site.run_site, self.root, self.out)
                     self.assertTrue(done and done[0], done)
                     self.assertEqual(result['status'], 'made-private', result['messages'])
@@ -403,8 +406,8 @@ class QuickBuildTests(_SiteCase):
 
 
     def test_a_build_that_starts_over_still_knows_how_things_stood(self):
-        """Nobody is called Briggs any more, so that page goes and the quick
-        build makes every page after all. What he fences meanwhile stops it
+        """A page that many pages link to goes, so the quick build makes
+        every page after all. What he fences meanwhile stops it
         all the same, and an ordinary edit still does not."""
         for name, edit, status in (
                 ('a sentence made private', edits(JAMES, TAUGHT, private(TAUGHT)), 'made-private'),
@@ -420,6 +423,7 @@ class QuickBuildTests(_SiteCase):
                     passes.append(builder)
                     return run(builder, *args)
                 with unittest.mock.patch.object(site._SiteBuilder, 'run', counted), \
+                        unittest.mock.patch.object(site_changes, 'after_changes', return_value=([], ['*'])), \
                         half_way(lambda: edit(self.root)):
                     result = _quiet(site.run_site, self.root, self.out, changed=True)
                 self.assertEqual(len(passes), 2)
