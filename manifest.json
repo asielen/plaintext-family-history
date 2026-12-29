@@ -27,7 +27,7 @@
     {
       "path": ".agents/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "7af34548b9239fa60018c0860eb44e28f417b8f1e9428debd897ee506f722249",
+      "sha256": "4c6c9e3d078369175d61e5cad65f3308ac19a3bf7fc420c563ece7df6b0a3514",
       "spec_version": "2.104",
       "src": ".claude/skills/edit-site-page/SKILL.md"
     },
@@ -388,7 +388,7 @@
     {
       "path": ".claude/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "7af34548b9239fa60018c0860eb44e28f417b8f1e9428debd897ee506f722249",
+      "sha256": "4c6c9e3d078369175d61e5cad65f3308ac19a3bf7fc420c563ece7df6b0a3514",
       "spec_version": "2.104"
     },
     {
