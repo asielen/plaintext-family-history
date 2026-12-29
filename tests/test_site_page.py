@@ -26,8 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from site_equivalence import full_build_files, site_files  # noqa: E402
 from test_site_changed import (  # noqa: E402
-    LODGE_ROSTER, _ArchiveCase, _person_text, _quiet, _source_text, index_mod, site,
-    write_photo_catalog)
+    CENSUS_1880, LODGE_ROSTER, THOMAS as THOMAS_FILE, _ArchiveCase, _person_text, _quiet,
+    _source_text, index_mod, site, write_photo_catalog)
 import fha  # noqa: E402
 import site_changes  # noqa: E402
 import site_journal  # noqa: E402
@@ -133,6 +133,52 @@ class OnePageTests(_PageCase):
                          want[f'persons/{ARTHUR}.html'])
         self.catches_up()
 
+    def test_a_retitled_record_reaches_a_life_story_that_links_it(self) -> None:
+        """Thomas's life story links a letter that says nothing about him."""
+        self.write(LETTER, _source_text('s-zz11111111', 'A letter from the mill', '[]\n'))
+        self.edit(THOMAS_FILE, '## Stories', 'See [[s-zz11111111]].\n\n## Stories')
+        self.index()
+        self.full_build()
+        self.assertIn('A letter from the mill', self.shown(f'p:{THOMAS}'))
+        self.edit(LETTER, 'A letter from the mill', 'A letter from the sawmill')
+        result = self.paged('s-zz11111111')
+        self.assertIn(f'p:{THOMAS}', result['rebuilt'])
+        self.assertIn('A letter from the sawmill', self.shown(f'p:{THOMAS}'))
+        self.catches_up()
+
+    def test_a_corrected_fact_on_the_page_alone(self) -> None:
+        """Arthur's page is updated alone, after his record was corrected and
+        after the record's own page was updated: it shows the new words."""
+        def letter(job: str) -> str:
+            return _source_text('s-zz11111111', 'A letter from the mill', (
+                f'- value: {job}\n  id: c-zz11111111\n  type: occupation\n  persons: [{ARTHUR}]\n'
+                '  date: 1901\n  status: accepted\n  confidence: high\n'))
+        self.write(LETTER, letter('teamster'))
+        self.index()
+        self.full_build()
+        for job, first in (('blacksmith', False), ('wheelwright', True)):
+            self.write(LETTER, letter(job))
+            if first:
+                self.paged('s-zz11111111', page_only=True)
+            result = self.paged(ARTHUR, page_only=True)
+            self.assertEqual(result['rebuilt'], [f'p:{ARTHUR}', 's:s-zz11111111'])
+            want = full_build_files(site, self.root, self.out, linked=self.linked)
+            self.assertEqual((self.out / f'persons/{ARTHUR}.html').read_bytes(),
+                             want[f'persons/{ARTHUR}.html'])
+        self.catches_up()
+
+    def shown(self, key: str) -> str:
+        return (self.out / self.rel(key)).read_text(encoding='utf-8')
+
+    def test_a_quick_build_that_turns_full_leaves_no_sign_of_a_stop(self) -> None:
+        """Its first journal is closed before it is deleted, or Windows would
+        keep the file and `fha site trace` would say the build stopped."""
+        self.edit(CENSUS_1880, '  date: 1840~\n', '  date: 1830\n')
+        with unittest.mock.patch.object(site.site_menu, 'patch_site', return_value=(0, ['x'])):
+            self.assert_full(self.changed_build())
+        self.assertFalse(site_journal.unfinished_path(self.root, self.out).exists())
+        self.assertEqual(self.trace_state(THOMAS)['state'], 'ok')
+
     def test_an_edit_taken_back_after_the_page_was_updated(self) -> None:
         self.edit(LODGE_ROSTER, 'status: accepted', 'status: rejected')
         self.paged('s-3m7k9n2p4q')
@@ -216,8 +262,7 @@ class PrivateTests(_PageCase):
         self.refused(AMY, says='kept private')
 
     def test_someone_made_private_meanwhile_waits_as_always(self) -> None:
-        text = next((self.root / 'people').rglob(f'*_{THOMAS}.md'))
-        self.edit(text.relative_to(self.root).as_posix(), 'living: false', 'living: true')
+        self.edit(THOMAS_FILE, 'living: false', 'living: true')
         self.refused(THOMAS, says='kept private')
         self.paged('s-3m7k9n2p4q', page_only=True)
         self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
@@ -226,8 +271,7 @@ class PrivateTests(_PageCase):
         self.assert_privacy_waiting(result, THOMAS)
 
     def test_the_file_in_the_folder_asks_for_the_full_build_when_one_waits(self) -> None:
-        text = next((self.root / 'people').rglob(f'*_{THOMAS}.md'))
-        self.edit(text.relative_to(self.root).as_posix(), 'living: false', 'living: true')
+        self.edit(THOMAS_FILE, 'living: false', 'living: true')
         result = self.paged(ARTHUR, page_only=True)
         said = (self.out / site_changes.NOT_READY_FILE).read_text(encoding='utf-8')
         self.assertRegex(said, r'Run `fha site --full --out .*` before')
@@ -428,7 +472,8 @@ class CommandTests(_PageCase):
     def test_stopped_part_way_it_names_the_whole_command(self) -> None:
         self.index()
         self.run_site_command('--quiet')
-        with unittest.mock.patch.object(site._SiteBuilder, 'build_person_page',
+        # The class the command itself uses: another test may have loaded the module again.
+        with unittest.mock.patch.object(fha._load_site_module()._SiteBuilder, 'build_person_page',
                                         side_effect=KeyboardInterrupt):
             with contextlib.suppress(KeyboardInterrupt, SystemExit):
                 self.run_it(ARTHUR, '--page-only')
