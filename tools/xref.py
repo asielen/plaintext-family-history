@@ -2,7 +2,7 @@
 """
 xref.py - fha xref: cross-reference pass over the claim index.
 
-  fha xref [--around ID [ID ...]] [--root PATH]
+  fha xref [--around ID [ID ...]] [--include-suggested] [--root PATH]
 
 Read-only candidate-suggestion tool (TOOLING §14a). Does not write to the
 archive - it only prints candidate pairs for a human (or a future skill
@@ -226,6 +226,14 @@ other names and histories when a pair needs them.
 
 What needs a decision comes first: contradictions, then `may disagree`, then
 what agrees (`_DECIDE_FIRST`). Within each, the whole list's order.
+
+UNREVIEWED CLAIMS
+-----------------
+A claim nobody has reviewed (`suggested`, no `reviewed:` date) is left out, and
+the printed list says how many were. `--include-suggested` compares them too,
+with each other as well, by the same rules, so that he can see whether another
+record already backs a new fact. Every such pair is `unreviewed`, and says so
+where it is printed: it is a lead, never a settled agreement or conflict.
 
 CODE MAP
 --------
@@ -654,6 +662,10 @@ def _recurring_agreement(a: dict, b: dict, a_min: str, a_max: str,
 _AMONG = 'IN (SELECT value FROM json_each(?))'
 
 
+# A claim nobody has looked at yet (SPEC §8.1), as a condition on `claims c`.
+_UNREVIEWED = "(c.status = 'suggested' AND COALESCE(c.reviewed, '') = '')"
+
+
 class _Around(NamedTuple):
     """What `--around` was asked about: people, and claims (a source is its claims)."""
     people: set[str]
@@ -702,7 +714,7 @@ def _claims_near(conn: sqlite3.Connection, around: _Around) -> tuple[set[str], s
 
 
 def run_xref(archive_root: Path, around: list[str] | None = None, *,
-             with_drafts: bool = False) -> Result:
+             with_drafts: bool = False, include_suggested: bool = False) -> Result:
     """
     Find corroboration/contradiction candidate claim pairs.
 
@@ -718,14 +730,24 @@ def run_xref(archive_root: Path, around: list[str] | None = None, *,
     accepted facts say. Two drafts are never paired with each other: neither
     says anything the archive holds yet.
 
+    `include_suggested` compares every claim nobody has looked at yet, with each
+    other too (the module docstring's "UNREVIEWED CLAIMS"). It covers what
+    `with_drafts` asks for and more.
+
     Returns a `Result` whose `data` is {'status': 'ok'|'failed', 'groups':
-    [{'person_id', 'person_name', 'pairs': [{'kind', 'claim_a', 'claim_b'}, …]},
-    …], 'unscoped': [{'claim', 'persons'}, …]}.  Result exposes dict-style
+    [{'person_id', 'person_name', 'pairs': [{'kind', 'claim_a', 'claim_b',
+    'unreviewed'}, …]}, …], 'unscoped': [{'claim', 'persons'}, …],
+    'unreviewed_left_out': int}. A pair is `unreviewed` when nobody has looked at
+    one of its claims yet: whatever its `kind`, it settles nothing, so nothing
+    may be written into the records from it without a person's decision.
+    `unreviewed_left_out` counts the claims left out for that reason: in the
+    whole archive, or among the claims `around` would have read.  Result exposes dict-style
     access (_lib.py), so callers and tests keep reading `result['status']` /
     `result['groups']` unchanged.
 
     Each claim dict embedded in a pair (or in `unscoped`) carries: id,
-    source_id, source_title, type, date_edtf, place_text, value, `negated`, and
+    source_id, source_title, type, date_edtf, place_text, value, `negated`,
+    `unreviewed`, and
     `place_shown`: the place as the claim wrote it, else the registered place's
     whole path, so two towns of one name look like two.
 
@@ -756,7 +778,7 @@ def run_xref(archive_root: Path, around: list[str] | None = None, *,
             if asked is None:
                 result.data = {'status': 'failed', 'groups': [], 'unscoped': []}
                 return result
-        result.data.update(_run_xref_queries(conn, asked, with_drafts))
+        result.data.update(_run_xref_queries(conn, asked, with_drafts, include_suggested))
         return result
     except sqlite3.OperationalError:
         print(
@@ -771,16 +793,9 @@ def run_xref(archive_root: Path, around: list[str] | None = None, *,
 
 
 def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
-                      with_drafts: bool = False) -> dict:
+                      with_drafts: bool = False, include_suggested: bool = False) -> dict:
     """`run_xref`'s `data`: every pair, or only those around some records."""
     near_people, near_claims = _claims_near(conn, around) if around else (set(), set())
-    drafts: set[str] = set()
-    if around and with_drafts:
-        not_looked_at = {row['id'] for row in conn.execute(
-            f"SELECT id FROM claims WHERE id {_AMONG} AND status = 'suggested' "
-            "AND COALESCE(reviewed, '') = ''", (json.dumps(sorted(near_claims)),))}
-        drafts = not_looked_at & around.claims
-        near_claims -= not_looked_at - drafts       # the drafts nobody asked about stay out
 
     def _rows(sql: str, where: str, ids, order: str = '') -> sqlite3.Cursor:
         """Every row for the whole list; for `--around` those of `ids` only."""
@@ -788,16 +803,25 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
             return conn.execute(f'{sql} {order}')
         return conn.execute(f'{sql} {where} {_AMONG} {order}', (json.dumps(sorted(ids)),))
 
+    not_looked_at: set[str] = set()
+    drafts: set[str] = set()
+    if not include_suggested:
+        not_looked_at = {row['id'] for row in _rows(
+            f'SELECT id FROM claims c WHERE {_UNREVIEWED}', 'AND id', near_claims)}
+        if around and with_drafts:
+            drafts = not_looked_at & around.claims
+            near_claims -= not_looked_at - drafts       # the drafts nobody asked about stay out
+
     claims_by_id = {
         row['id']: dict(row)
         for row in _rows(
             f'''
             SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text,
                    COALESCE(NULLIF(c.place_text, ''), NULLIF(p.hierarchy, ''), p.name) AS place_shown,
-                   c.value, c.negated
+                   c.value, c.negated, {_UNREVIEWED} AS unreviewed
             FROM claims c LEFT JOIN places p ON p.id = c.place_id
             WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND (
-                   {int(bool(drafts))} OR COALESCE(c.reviewed, '') != '')))
+                   {int(include_suggested or bool(drafts))} OR COALESCE(c.reviewed, '') != '')))
             ''', 'AND c.id', near_claims
         )
     }
@@ -807,6 +831,7 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
     }
     for claim in claims_by_id.values():
         claim['source_title'] = source_titles.get(claim['source_id'], claim['source_id'])
+        claim['unreviewed'] = bool(claim['unreviewed'])
 
     claims_by_person: dict[str, list[str]] = {}
     claim_persons: dict[str, list[str]] = {}
@@ -1105,6 +1130,7 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
                 'kind': kind,
                 'claim_a': claim_a,
                 'claim_b': claim_b,
+                'unreviewed': claim_a['unreviewed'] or claim_b['unreviewed'],
             })
 
         for ids in by_group.values():
@@ -1167,18 +1193,37 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
         if not around or cid in around.claims or around.people.intersection(claim_persons[cid])
     ]
 
-    return {'status': 'ok', 'groups': groups, 'unscoped': unscoped}
+    return {'status': 'ok', 'groups': groups, 'unscoped': unscoped,
+            'unreviewed_left_out': len(not_looked_at - drafts)}
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def _fmt_claim(c: dict) -> str:
+    mark = '[suggested, not yet reviewed] ' if c['unreviewed'] else ''
     date_label = c['date_edtf'] or '(no date)'
     place = f"  @ {c['place_shown']}" if c.get('place_shown') else ''
     return (
-        f"{fmt_id_display(c['id'])}  [{c['source_title']} / {fmt_id_display(c['source_id'])}]  "
+        f"{mark}{fmt_id_display(c['id'])}  [{c['source_title']} / {fmt_id_display(c['source_id'])}]  "
         f"{date_label}{place} - {c['value']}"
     )
+
+
+def _not_settled(pair: dict) -> str:
+    """What a pair's heading adds when nobody has reviewed one of its claims, or ''."""
+    sides = [side for side in 'AB' if pair[f'claim_{side.lower()}']['unreviewed']]
+    if not sides:
+        return ''
+    has = 'has' if len(sides) == 1 else 'have'
+    return f" (not settled: {' and '.join(sides)} {has} not been reviewed yet)"
+
+
+def _left_out_line(count: int, around: bool) -> str:
+    """The line that says how many unreviewed claims were not compared."""
+    one = count == 1
+    return (f"{count} suggested claim{'' if one else 's'}{' about the same people' if around else ''} that nobody "
+            f"has reviewed yet {'was' if one else 'were'} left out. "
+            f"Add `--include-suggested` to compare {'it' if one else 'them'} too.")
 
 
 def _vital_unscoped_advice(claim_type: str) -> str:
@@ -1203,7 +1248,8 @@ def _cmd_xref(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
 
     around = getattr(args, 'around', None)
-    result = run_xref(archive_root, around)
+    include_suggested = getattr(args, 'include_suggested', False)
+    result = run_xref(archive_root, around, include_suggested=include_suggested)
     for m in result.messages:
         if m.level == 'error':
             print(f'ERROR: {m.text}', file=sys.stderr)
@@ -1219,10 +1265,14 @@ def _cmd_xref(args: argparse.Namespace) -> int:
     if around:
         ids = result['around']
         where = f" around {ids[0] if len(ids) == 1 else f'the {len(ids)} records named'}"
-        nothing = f'No candidate pairs found among the accepted or reviewed facts{where}.'
+        which = 'accepted, reviewed or suggested' if include_suggested else 'accepted or reviewed'
+        nothing = f'No candidate pairs found among the {which} facts{where}.'
+    left_out = result['unreviewed_left_out']
 
     if not groups and not unscoped:
         print(nothing)
+        if left_out:
+            print(_left_out_line(left_out, bool(around)))
         return EXIT_CLEAN
 
     if groups:
@@ -1233,7 +1283,7 @@ def _cmd_xref(args: argparse.Namespace) -> int:
             print(f"\n{group['person_name']}  [{fmt_id_display(group['person_id'])}]")
             for pair in group['pairs']:
                 why = ' (the dates agree, so check the places)' if pair['kind'] == MAY_DISAGREE else ''
-                print(f"  {pair['kind']}{why}:")
+                print(f"  {pair['kind']}{why}{_not_settled(pair)}:")
                 print(f"    A: {_fmt_claim(pair['claim_a'])}")
                 print(f"    B: {_fmt_claim(pair['claim_b'])}")
     else:
@@ -1264,6 +1314,13 @@ def _cmd_xref(args: argparse.Namespace) -> int:
             print(f"  {_fmt_claim(item['claim'])}")
             print(f"    Names {names} but {_vital_unscoped_advice(item['claim']['type'])}")
 
+    not_settled = sum(pair['unreviewed'] for group in groups for pair in group['pairs'])
+    if not_settled:
+        print(f"\n{not_settled} of these pairs rest{'s' if not_settled == 1 else ''} on a suggested claim that nobody "
+              'has reviewed yet. Decide on that claim first (`fha claim`); only then record what the pair shows.')
+    if left_out:
+        print('\n' + _left_out_line(left_out, bool(around)))
+
     if not around and sum(len(g['pairs']) for g in groups) >= _LONG_LIST_PAIRS:
         print('\nThis is a long list. `fha xref --around ID` shows only the pairs around one '
               'source, claim or person.')
@@ -1277,6 +1334,8 @@ Find which of your facts back each other up and which ones conflict.
   fha xref                Every pair in the archive, person by person
   fha xref --around ID    Only the pairs around one record: a source (s-...), one
                           fact on it (c-...) or a person (p-...)
+  fha xref --around ID --include-suggested
+                          Also hold them against facts nobody has reviewed yet
 
 Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
 agree but whose places you should check. Record what you decide with
@@ -1284,13 +1343,21 @@ agree but whose places you should check. Record what you decide with
 
 --around is the one to use after reviewing a record. It lists the same pairs the
 whole list has, those that conflict first, and reads only the facts of the people
-concerned, so it stays short and quick in a large archive."""
+concerned, so it stays short and quick in a large archive.
+
+Suggested facts nobody has reviewed yet are left out, and the list ends by saying
+how many. --include-suggested compares them too, so you can see whether another
+record already backs a new fact. Every such pair says it is not settled: review
+the fact before you record what the pair shows."""
 
 
 def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--around', nargs='+', metavar='ID',
                    help='Show only the pairs around these records: a source or one of its '
                         'claims (the pairs it is one side of), or a person (every pair of theirs).')
+    p.add_argument('--include-suggested', action='store_true',
+                   help='Also compare suggested claims nobody has reviewed yet. Each such pair is '
+                        'marked as not settled.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     p.set_defaults(func=_cmd_xref)
 

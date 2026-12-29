@@ -2202,6 +2202,113 @@ class AroundTests(unittest.TestCase):
         self.assertNotIn(hint, self._cli()[1])
 
 
+class IncludeSuggestedTests(unittest.TestCase):
+    """`fha xref --include-suggested`: does another record already back a fact
+    nobody has reviewed? Such a pair always says that it is not settled."""
+
+    MARK = '[suggested, not yet reviewed]'
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        self.conn = _make_index(self.root)
+        self.addCleanup(self.conn.close)
+        self.conn.execute("INSERT INTO persons(id, name, path) VALUES ('p-1','Thomas Hartley','x.md')")
+
+    def _births(self, *facts: tuple) -> None:
+        """Birth claims c-0, c-1, ..., each on its own record: (date, status, more)."""
+        for n, (date, status, more) in enumerate(facts):
+            self.conn.execute("INSERT INTO sources(id, title, path) VALUES (?,?,'a.md')", (f's-{n}', f'Record {n}'))
+            _insert_claim(self.conn, f'c-{n}', f's-{n}', more.pop('ctype', 'birth'), more.pop('value', 'born'),
+                          date_edtf=date, status=status, persons=more.pop('persons', ['p-1']), **more)
+        self.conn.commit()
+        write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
+
+    def _pairs(self, around=None, **kw) -> list[tuple]:
+        found = xref.run_xref(self.root, around, **kw)
+        return [(p['kind'], p['claim_a']['id'], p['claim_b']['id'], p['unreviewed'])
+                for g in found['groups'] for p in g['pairs']]
+
+    def _cli(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(xref._standalone_main([*args, '--root', str(self.root)]), 0)
+        return out.getvalue()
+
+    def test_unreviewed_facts_are_compared_only_when_asked(self) -> None:
+        self._births(('1840', 'accepted', {}), ('1840', 'suggested', {}), ('1851', 'suggested', {}),
+                     ('1840', 'suggested', {'reviewed': '2024-01-01'}),
+                     ('1840', 'rejected', {}), ('1840', 'superseded', {}), ('1840', 'disputed', {}))
+        self.assertEqual(self._pairs(), [('corroborates', 'c-0', 'c-3', False)])
+        everything = [('corroborates', 'c-0', 'c-1', True), ('contradicts', 'c-0', 'c-2', True),
+                      ('corroborates', 'c-0', 'c-3', False), ('contradicts', 'c-1', 'c-2', True),
+                      ('corroborates', 'c-1', 'c-3', True), ('contradicts', 'c-2', 'c-3', True)]
+        self.assertEqual(self._pairs(include_suggested=True), everything)
+        self.assertEqual(sorted(self._pairs(['p-1'], include_suggested=True)), sorted(everything))
+        self.assertEqual(sorted(self._pairs(['s-1'], include_suggested=True)),
+                         sorted(row for row in everything if 'c-1' in row))
+
+    def test_every_pair_with_an_unreviewed_fact_says_so(self) -> None:
+        self._births(('1840', 'accepted', {}), ('1851', 'suggested', {}),
+                     ('1840', 'accepted', {}), ('1851', 'suggested', {}))
+        for args in ((), ('--around', 'p-1')):
+            with self.subTest(args=args):
+                out = self._cli(*args, '--include-suggested')
+                self.assertIn('Found 6 candidate pair(s)', out)
+                lines = out.splitlines()
+                facts = [line for line in lines if line.startswith(('    A: ', '    B: '))]
+                self.assertEqual(len(facts), 12)
+                for line in facts:
+                    self.assertEqual(self.MARK in line, 'c-1 ' in line or 'c-3 ' in line, line)
+                heads = [n for n, line in enumerate(lines) if line.startswith('    A: ')]
+                for n in heads:
+                    self.assertEqual('(not settled: ' in lines[n - 1],
+                                     self.MARK in lines[n] + lines[n + 1], lines[n - 1])
+                self.assertIn('  corroborates (not settled: A and B have not been reviewed yet):', lines)
+                self.assertIn('  contradicts (not settled: B has not been reviewed yet):', lines)
+                self.assertIn('5 of these pairs rest on a suggested claim that nobody has reviewed yet', out)
+                self.assertNotIn('left out', out)
+
+    def test_an_unreviewed_fact_that_does_not_say_whose_it_is_is_marked_too(self) -> None:
+        self.conn.execute("INSERT INTO persons(id, name, path) VALUES ('p-2','Margaret Hartley','y.md')")
+        self._births(('1890', 'suggested', {'ctype': 'death', 'value': 'died', 'persons': ['p-1', 'p-2']}))
+        self.assertNotIn('could not be scoped', self._cli())
+        out = self._cli('--include-suggested')
+        self.assertIn('1 birth/death/baptism/burial claim(s) could not be scoped', out)
+        self.assertIn(f'  {self.MARK} c-0', out)
+
+    def test_a_plain_run_says_how_many_it_left_out(self) -> None:
+        self._births(('1840', 'accepted', {}), ('1840', 'suggested', {}))
+        one = ('1 suggested claim that nobody has reviewed yet was left out. '
+               'Add `--include-suggested` to compare it too.')
+        self.assertEqual(self._cli().splitlines(), ['No candidate pairs found.', one])
+        self.assertEqual(self._cli('--around', 's-1').splitlines()[1:], [one.replace('claim that', 'claim about the same people that')])
+        self.conn.execute("INSERT INTO sources(id, title, path) VALUES ('s-9','Record 9','a.md')")
+        _insert_claim(self.conn, 'c-9', 's-9', 'birth', 'born', date_edtf='1840', status='suggested', persons=['p-1'])
+        _insert_claim(self.conn, 'c-8', 's-9', 'birth', 'born', date_edtf='1840', persons=['p-1'])
+        self.conn.commit()
+        out = self._cli()
+        self.assertIn('Found 1 candidate pair(s)', out)
+        self.assertNotIn(self.MARK, out)
+        self.assertEqual(out.splitlines()[-1], '2 suggested claims that nobody has reviewed yet were left out. '
+                                               'Add `--include-suggested` to compare them too.')
+
+    def test_nothing_left_out_is_not_mentioned(self) -> None:
+        self._births(('1840', 'accepted', {}), ('1840', 'suggested', {'reviewed': '2024-01-01'}))
+        self.assertNotIn('left out', self._cli())
+
+    def test_a_county_mentioned_in_an_unreviewed_fact_is_only_something_to_check(self) -> None:
+        # The false contradiction of #955 must not come back through the new pairs.
+        self._births(('1918', 'suggested', {'ctype': 'death', 'value': 'died in Breton County in 1918'}),
+                     ('1918-10-22', 'accepted', {'ctype': 'death', 'value': 'died 22 Oct 1918',
+                                                 'place_text': 'Fairview, Kansas'}))
+        self.assertEqual(self._pairs(include_suggested=True), [('may disagree', 'c-0', 'c-1', True)])
+        self.assertIn('  may disagree (the dates agree, so check the places) '
+                      '(not settled: A has not been reviewed yet):', self._cli('--include-suggested'))
+
+
 class XrefStdoutIsValidUtf8Tests(unittest.TestCase):
     """Issue #64's sibling scope: `xref.py` was one of the 11 confirmed
     missing-`configure_utf8_stdout()` modules alongside lint.py. Unlike
