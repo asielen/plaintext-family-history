@@ -902,29 +902,6 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_full(result)
         self.assert_matches_full()
 
-    def test_interrupted_build_leaves_no_record(self) -> None:
-        """A quick build that stops half way (it writes in place) must leave
-        the next `--changed` build nothing to trust: its journal never gets
-        the line that says the folder is complete."""
-        import site_changes
-        self.assertIsNotNone(site_changes.load_manifest(self.root, self.out))
-        original = site._SiteBuilder.build_index_page
-
-        def boom(builder):
-            raise KeyboardInterrupt
-        site._SiteBuilder.build_index_page = boom
-        try:
-            with self.assertRaises(KeyboardInterrupt):
-                # A build that runs: nothing changed, so a plain quick build
-                # would stop before any page (`site_noop`).
-                _quiet(site.run_site, self.root, self.out, changed=True, early_exit=False)
-        finally:
-            site._SiteBuilder.build_index_page = original
-        self.assertIsNone(site_changes.load_manifest(self.root, self.out))
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
-
 
 INTERVIEW = 'sources/interview/interview_s-zz33333333.md'
 INTERVIEW_AUDIO = 'documents/interviews/jb/jb_s-zz33333333.m4a'

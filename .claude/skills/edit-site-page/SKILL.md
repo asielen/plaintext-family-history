@@ -183,9 +183,12 @@ fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/before    
 Show him both. Apply the change on his yes, bring the site up to date, and take the same picture again:
 
 ```
-fha site                                    # a quick update; builds what the change reaches
+fha site page p-…                           # his words, a picture or a fact (3a, 3b): that page and the ones that show it
+fha site                                    # a setting, a hidden part or a style (3c to 3f)
 fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/after
 ```
+
+After a change to a record's words or its picture, run `fha site page` with that record's ID yourself, without asking: "change this line of her story" or "use this picture for Thomas" is done when he can see it on the page. The change always goes into the record first, never into the page's HTML, so the two cannot differ. Name several IDs at once when several records changed; for a source, its own ID is enough, since the people and places on it follow. Add `--linked` for the preview. The lists, charts and search wait, so run `fha site` once when he is done with his changes (`fha site --linked` after updating pages of the preview, `fha site --both` after both). The command's last line names it, and says when `fha site --full` is needed before he shares the folder. A change to a setting or a style needs `fha site`. When `fha site page` says it cannot update one page, it names the command to run instead. When it warns that the photo catalog is out of date, run `fha photoindex` and then the same command again, or the page stands without its photos.
 
 Show the after pictures beside the before ones and ask whether it is what he meant. For a colour or a font, look at dark screens too when the dial has a dark value. Check the part you changed first, then glance at the rest of the page.
 

@@ -2932,6 +2932,8 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site --both         Both of those in one go: the shareable site, then the preview
+  fha site page ID...     Only the pages of the records you name, and those that show them;
+                          the lists and charts wait for the next `fha site`
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
                           fha site set hero.focus "center 30%"; --dry-run shows it first
@@ -2963,11 +2965,12 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures,set,unset,look,home,hide,unhide,trace,snapshot}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). `hide` and `unhide`: leave a part off one person, source or place page, or put it back (the `site: hide:` key in its record; build nothing). `trace`: say which record, field and file a part of a built page, or some words on it, come from (reads only). `snapshot`: take pictures of one built page at phone and desktop width (reads the built site only; builds nothing). |
+| `[{page,pictures,set,unset,look,home,hide,unhide,trace,snapshot}]` | `page`: rebuild the pages of the records you name, and the out-of-date pages that show them; the lists and charts wait for `fha site`. `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). `hide` and `unhide`: leave a part off one person, source or place page, or put it back (the `site: hide:` key in its record; build nothing). `trace`: say which record, field and file a part of a built page, or some words on it, come from (reads only). `snapshot`: take pictures of one built page at phone and desktop width (reads the built site only; builds nothing). |
 | `--text` `TEXT` | With `home`: the new home page words, written whole. |
 | `--file` `PATH` | With `home`: take the new home page words from this text file. |
 | `--show` | With `home`: print the home page words as they are now. |
-| `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. With `trace`: the page (a path in the site folder, its address, or a record ID), then a part name, #anchor or "words on the page". |
+| `[SETTING VALUE ...]` | With `page`: the record IDs. With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. With `trace`: the page (a path in the site folder, its address, or a record ID), then a part name, #anchor or "words on the page". |
+| `--page-only` | With `page`: only the pages you name (and any new page they link). |
 | `--json` | With `trace`: the answer as JSON, for the page-edit skill. |
 | `--list` | With `set`: show every setting, its value now and what it does. With `look`: show every dial. |
 | `--dark` `[VALUE]` | With `look` and a colour dial: the colour to use on dark screens. With `snapshot`: show the page as a dark-mode screen shows it. |

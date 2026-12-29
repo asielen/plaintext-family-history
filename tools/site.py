@@ -696,6 +696,8 @@ import site_snapshot  # noqa: E402 - `fha site snapshot`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
+import site_touched  # noqa: E402 - the files a build changed without finishing
+import site_page  # noqa: E402 - `fha site page`: a few pages now, the rest later
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_sections  # noqa: E402 - the published names of every page and section
 import site_towns  # noqa: E402 - which town a place is in
@@ -11562,6 +11564,9 @@ class _SiteBuilder:
         # What a source page showed of its record, for the photo page of a
         # photo that is that source (`build_source_page` fills it).
         self._source_page_ctx: dict[str, dict] = {}
+        # The records whose facts or kind each page built here read from
+        # their own pages (`_note_on_page`, `site_page._facts_from`).
+        self.facts_read: dict[str, set[str]] = {}
         self._surname_cache: list[dict] | None = None
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
@@ -13045,6 +13050,7 @@ class _SiteBuilder:
         `_lib.copy_recording_without_tags`, the one `fha packet` copies
         recordings through, so the two cannot drift. False when ffmpeg
         fails; the caller then lists the file without a player."""
+        site_touched.before(dest)
         return copy_recording_without_tags(src, dest, self._ffmpeg or 'ffmpeg')
 
     def _recording_entry(self, sid: str, f: sqlite3.Row, page_dir: Path) -> dict:
@@ -15102,6 +15108,7 @@ class _SiteBuilder:
         is not the same on both sites but whose accepted facts read the same
         in the preview's words (`_vouch_source_counts`), they are read as
         the family site's own words: the page fills each site's words in."""
+        self._note_on_page('facts', sid)
         if (self._both_watching() and not self.slots.context
                 and sid in self.__dict__['_both_records_same']):
             return self._own_answer(lambda: self._source_page_ctx.get(sid)) or {}
@@ -16288,6 +16295,7 @@ class _SiteBuilder:
                         rows.append(r)
                 finally:
                     self._unit = None
+                self.facts_read.setdefault(f's:{sid}', set()).update(unit.get('facts', ()))
                 rec = self.unit_log.get(f's:{sid}')
                 if rec is not None:
                     rec['files'] = sorted(set(rec['files'])
@@ -23689,7 +23697,9 @@ class _SiteBuilder:
         """Keep in the build record of the page being built that it shows
         something of record `rid`, under `what`: 'about', a person named in a
         record's row; 'counts', a record listed with its counts. The quick
-        build draws the page again when that changes (`site_changes`)."""
+        build draws the page again when that changes (`site_changes`).
+        'facts', a record whose facts or kind it shows, is kept for this
+        build alone (`facts_read`)."""
         if self._unit is not None:
             self._unit.setdefault(what, set()).add(rid)
 
@@ -28745,7 +28755,7 @@ class _SiteBuilder:
             self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
+                site_css.copy_if_changed(src, dest)
             except OSError as e:
                 what = ('stories with no photo; their cards show the story drawing instead'
                         if stem.startswith('story-') else
@@ -36556,6 +36566,7 @@ class _SiteBuilder:
         read as the family site's own words (`_own_answer`), and only
         whether the record has a page on each site, or a page that never
         said (one that failed), can make the tag differ."""
+        self._note_on_page('facts', sid)
         ctx = self._own_answer(lambda: self._source_page_ctx.get(sid)) or {}
         if self._both_watching() and not self.slots.context:
             if (sid in self.source_pages) != bool(ctx):
@@ -37796,7 +37807,7 @@ class _SiteBuilder:
             self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
+                site_css.copy_if_changed(src, dest)
             except OSError as e:
                 self.messages.append(
                     f'WARNING: could not copy the drawing {src.name} into the site ({e}); '
@@ -38626,6 +38637,8 @@ class _SiteBuilder:
         if self.show_questions:
             self._shared_questions()
         self._records_differ()
+        if plan is not None and plan.only is not None:
+            return site_page.build(self, plan)
         status = self.status
         status.expect('sources', self._units_planned('s', self.source_pages, plan))
         status.expect('persons', self._units_planned('p', self.person_pages, plan))
@@ -39180,6 +39193,7 @@ class _SiteBuilder:
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
+            self.facts_read[key] = unit.get('facts', set())
             kind, rid = key.split(':', 1)
             if kind == 's':
                 if rid in self._source_claim_counts:
@@ -39308,6 +39322,7 @@ class _SiteBuilder:
                         continue
                 except OSError:
                     pass
+                site_touched.before(path)
                 path.write_bytes(data)
         finally:
             self.status.unit_done()
@@ -39435,6 +39450,7 @@ class _SiteBuilder:
         if self.linked and path is not None:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
+                site_touched.before(path)
                 path.write_text(_SKIPPED_PAGE, encoding='utf-8')
                 self.shared_files.add(path)
             except OSError:
@@ -39538,6 +39554,7 @@ class _SiteBuilder:
         for target in self._reset_targets():
             if target.is_file():
                 if _posix_rel(target, self.out_dir) not in keep:
+                    site_touched.before(target)
                     target.unlink()
                 continue
             if not target.is_dir():
@@ -39546,6 +39563,7 @@ class _SiteBuilder:
                 for name in files:
                     path = Path(dirpath) / name
                     if _posix_rel(path, self.out_dir) not in keep:
+                        site_touched.before(path)
                         path.unlink()
                         emptied.add(path.parent)
         for folder in sorted(emptied, key=lambda d: len(d.parts), reverse=True):
@@ -40005,8 +40023,12 @@ def _site_payload(
     announce=None,
     both: 'site_both.BothRun | None' = None,
     early_exit: bool = True,
+    only: 'site_page.Asked | None' = None,
 ) -> dict:
     """Build the site and return a result dict.
+
+    `only` (`fha site page`): build the pages it names and what they need,
+    in the last finished build's folder, or refuse and write nothing.
 
     `both` is this site's part in `fha site --both` (`run_both`): the
     family site's build hands the preview's build each record page that is
@@ -40145,6 +40167,14 @@ def _site_payload(
     # `--fresh` cleared it above; a dry run only knows that it would.
     unfinished = staging is not None and staging.is_dir() and not fresh
 
+    def no_page(why: str) -> dict:
+        return {'status': 'no-page', 'out_dir': out_dir, 'pages': 0, 'refused': True,
+                'messages': [f'ERROR: {why}']}
+    if only is not None and unfinished:
+        return no_page('One page cannot be updated on its own: a build of this site was stopped part '
+                       f'way. Run `{only.command(archive_root, out_dir, linked)}` to finish it, '
+                       'then try again.')
+
     # What the archive's own folders hold, read before the index is opened:
     # a file edited after this point is newer than the build's record of it,
     # so the next `--changed` build sees it (`site_changes`).
@@ -40168,7 +40198,7 @@ def _site_payload(
     # is already what a build would make of it. Anything changed, missing or
     # unreadable, and the quick build carries on below.
     start = None
-    if changed and early_exit and not workbench and not fresh and not unfinished:
+    if changed and early_exit and not workbench and not fresh and not unfinished and only is None:
         key, start = site_noop.unchanged(
             archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
             index_stale=index_stale,
@@ -40182,7 +40212,7 @@ def _site_payload(
     elif not workbench and not dry_run:
         start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
                                       inputs=inputs)
-    if not dry_run:
+    if not dry_run and only is None:
         # A build of this folder starts: until it finishes, nothing vouches
         # for it.
         site_noop.forget(archive_root, out_dir)
@@ -40251,6 +40281,7 @@ def _site_payload(
                            workbench=workbench)
     status.attach(builder)
     writer = site_journal.JournalWriter(journal_file)
+    touched: site_touched.Touched | None = None
     # What the last look of a shared build is held against: how things stand
     # now, and from here on what the build reads in files saved meanwhile.
     last_look = not (linked or dry_run)
@@ -40268,7 +40299,7 @@ def _site_payload(
         except site_css.CssFolderError as exc:
             # Before anything is written: the site stays exactly as it was,
             # sheets and links included.
-            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
+            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0, 'refused': True,
                     'messages': [f'ERROR: {exc.plain()}']}
 
         def between_pages() -> None:
@@ -40313,6 +40344,11 @@ def _site_payload(
                 if builder.derivative_cache is not None:
                     builder.derivative_cache.read_only = True
                 decisions = builder.site_decisions('before')
+                if only is not None:
+                    choice = choose()
+                    why = site_page.narrow(builder, choice, only, out_dir)
+                    return (no_page(why) if why else
+                            site_page.payload(builder, choice.plan, out_dir, dry_run=True))
                 return _dry_run_payload(builder, choose(), out_dir=out_dir, mode=mode,
                                         archive_root=archive_root, cleared=cleared,
                                         extra=[missing_line] if missing_line else [])
@@ -40325,6 +40361,18 @@ def _site_payload(
         choice = choose()
         plan, journal, manifest = choice.plan, choice.journal, choice.manifest
         how = choice.how
+        if only is not None:
+            why = site_page.narrow(builder, choice, only, out_dir)
+            if why:
+                return no_page(why)
+            site_noop.forget(archive_root, out_dir)
+            touched = site_touched.Touched(archive_root, out_dir)
+            touched.start()
+            only.marked = (site_changes.mark_pages_updated(archive_root, out_dir, mode, plan.deferred)
+                           or only.marked)
+            builder.between_pages = None if linked else between_pages
+            builder.run(plan)
+            return made_private(in_place=True) or site_page.payload(builder, plan, out_dir)
         if unfinished:
             if choice.only_swap:
                 # Finished before, but not put in place: only the swap.
@@ -40379,6 +40427,12 @@ def _site_payload(
                 'out': os.path.abspath(out_dir),
             }, carried)
 
+        if plan is not None and not resume and not workbench:
+            # The last finished build's journal stays the folder's record
+            # until this one is done (`site_touched`).
+            writer = site_journal.JournalWriter(
+                site_journal.unfinished_path(archive_root, out_dir))
+            touched = site_touched.Touched(archive_root, out_dir)
         if resume:
             builder._journal_links_done = set(journal.links)
             carried = [line for key, line in journal.units.items()
@@ -40394,6 +40448,8 @@ def _site_payload(
         else:
             start_journal(builder, [])
         if plan is not None and not resume:
+            if touched is not None:
+                touched.start()
             # A quick build writes in place: a shared folder says it is not
             # ready to share until the build has finished (`finish_build`).
             site_changes.mark_quick_build_started(out_dir, mode)
@@ -40461,7 +40517,13 @@ def _site_payload(
                 if every_page:
                     # A family, surname or period page, a gallery or a menu
                     # item went: a page not rebuilt may still link to it.
-                    # Build everything.
+                    # Build everything. It empties the folder first, so what
+                    # the last finished build knew of it is of no more use.
+                    if touched is not None:
+                        touched.done()
+                        writer.close()      # Windows removes no open file
+                        site_journal.forget(archive_root, out_dir)
+                        writer = site_journal.JournalWriter(journal_file)
                     earlier = builder
                     builder.close()
                     status.restart_pass(full=True)
@@ -40537,10 +40599,17 @@ def _site_payload(
                     waiting_notes += _leftover_notes(out_dir, archive_root)
                     outputs = site_changes.scan_outputs(out_dir)
                     writer.write({'t': 'end', 'outputs': outputs})
+                    site_touched.forget(archive_root, out_dir)
                     _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         else:
             stopped = made_private(in_place=True)
             if stopped:
+                if touched is not None:
+                    # Nothing this build wrote is trusted: the next builds
+                    # every page.
+                    touched.done()
+                    writer.close()
+                    site_journal.forget(archive_root, out_dir)
                 return stopped
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
@@ -40556,6 +40625,10 @@ def _site_payload(
                 archive_root, out_dir, mode=mode, deferred=deferred)
             outputs = site_changes.scan_outputs(out_dir)
             writer.write({'t': 'end', 'outputs': outputs})
+            if touched is not None:
+                touched.stop()
+                if writer.path == journal_file or writer.finish_as(journal_file):
+                    touched.done()
             _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         if plan is not None and not resume:
             records = sum(1 for key in builder.unit_log if key[:2] in ('s:', 'p:', 'l:', 'e:'))
@@ -40580,6 +40653,8 @@ def _site_payload(
         if reads is not None:
             TEXT_READ.reset(reads)
         writer.close()
+        if touched is not None:
+            touched.stop()
         builder.close()
         conn.close()
         if look_conn is not None:
@@ -40710,7 +40785,7 @@ def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mod
     manifest = site_changes.load_manifest(archive_root, out_dir)
     builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
         archive_root, manifest)
-    found = ('the index is older than the records; run `fha index` first'
+    found = (site_changes.INDEX_FIRST
              if index_stale else
              site_changes.plan_changed_build(
                  builder, manifest, inputs, mode=mode, tools=tools,
@@ -41083,6 +41158,7 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
         notes += site_changes.finish_build(archive_root, out_dir, mode=mode, deferred=None)
         notes += _leftover_notes(out_dir, archive_root)
         _append_end(writer, journal, out_dir)
+        site_touched.forget(archive_root, out_dir)
     return {'status': 'ok', 'messages': messages, 'out_dir': out_dir,
             'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
             'deferred': None, 'skipped': list(built.get('skipped') or []),
@@ -41218,6 +41294,7 @@ def run_site(
     swap: bool = False,
     announce=None,
     early_exit: bool = True,
+    only: 'site_page.Asked | None' = None,
 ) -> Result:
     """Library entry point. Build the site and return a Result.
 
@@ -41268,7 +41345,7 @@ def run_site(
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
                             workbench=workbench,
                             changed=changed, status=status, fresh=fresh, swap=swap,
-                            announce=announce, early_exit=early_exit)
+                            announce=announce, early_exit=early_exit, only=only)
     status = payload['status']
     changed = [str(payload['out_dir'])] if status == 'ok' else []
     # Mirror _cmd_site's per-status exit codes so headless callers returning
@@ -41404,6 +41481,12 @@ def _cmd_site(args: argparse.Namespace) -> int:
         print('`--json` only means something with `trace`, as in '
               '`fha site trace persons/p-0f3a9c.html life-story --json`.', file=sys.stderr)
         return EXIT_FAILURE
+    if getattr(args, 'step', None) == 'page':
+        return _cmd_site_page(args)
+    if getattr(args, 'page_only', False):
+        print('`--page-only` only means something with `page`, as in '
+              '`fha site page p-0f3a9c1b2d --page-only`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) == 'look':
         return site_look.cmd_look(args)
     if getattr(args, 'step', None) == 'home':
@@ -41490,6 +41573,39 @@ def _cmd_site(args: argparse.Namespace) -> int:
     return _cmd_site_build(args)
 
 
+def _cmd_site_page(args: argparse.Namespace) -> int:
+    """`fha site page`: a few pages now, the lists and the rest later
+    (`site_page`). `--both` does the shared site, then the preview."""
+    asked = [flag for flag, on in (
+        ('--full', getattr(args, 'full', False)), ('--changed', getattr(args, 'changed', False)),
+        ('--fresh', getattr(args, 'fresh', False)), ('--swap', getattr(args, 'swap', False)),
+        ('--background', getattr(args, 'background', False)), ('--stop', getattr(args, 'stop', False)),
+        ('--status', getattr(args, 'status', False)), ('--watch', getattr(args, 'watch', False)),
+        ('--list', getattr(args, 'list_settings', False)), ('--reset', getattr(args, 'reset', False)),
+        ('--dark', getattr(args, 'dark', None) is not None),
+        ('--widths', bool(getattr(args, 'widths', None))),
+        ('--site', bool(getattr(args, 'snap_site', None))),
+        ('--text', getattr(args, 'home_text', None) is not None),
+        ('--file', bool(getattr(args, 'home_file', None))),
+        ('--show', getattr(args, 'home_show', False))) if on]
+    if asked:
+        why = (f'`fha site page` updates a few pages in place, so {", ".join(asked)} means nothing with '
+               'it. It takes the record IDs, then --page-only, --linked, --both, --out, --dry-run '
+               'or --quiet.')
+    else:
+        why = site_page.refusal(list(getattr(args, 'words', None) or [])) or _both_refusal(args)
+    if why:
+        print(why, file=sys.stderr)
+        return EXIT_FAILURE
+    only = site_page.Asked([normalize_id(rid) for rid in args.words],
+                           bool(getattr(args, 'page_only', False)),
+                           both=bool(getattr(args, 'both', False)))
+    sites = (False, True) if getattr(args, 'both', False) else (getattr(args, 'linked', False),)
+    # A person kept off the shared site still has a page on the preview.
+    return max(_cmd_site_build(argparse.Namespace(
+        **{**vars(args), 'both': False, 'linked': linked, 'only': only})) for linked in sites)
+
+
 def _cmd_site_snapshot(args: argparse.Namespace) -> int:
     """`fha site snapshot`: pictures of one built page. It only reads the
     built site, so it takes none of the build's flags."""
@@ -41553,6 +41669,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
         'index_first': bool(raw['shared'].get('index_first')),
+        'refused': raw['linked'] is None and bool(raw['shared'].get('refused')),
         'swapped': all(part.get('swapped') is not False for part, _name in ok),
         'parts': ok,
         'both': raw['both'],
@@ -41775,6 +41892,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     # `--both`: the shareable site, then the preview, each in its usual
     # folder (`run_both`); `_both_refusal` already turned away the rest.
     both = getattr(args, 'both', False)
+    only = getattr(args, 'only', None)      # `fha site page`
     # The quick build is the default (TOOLING §12, "Quick builds"): it falls
     # back to a full build, and says why, when the last build's record does
     # not allow one. `--full` asks for a full build, `--fresh` starts one
@@ -41783,15 +41901,18 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     quick = not getattr(args, 'full', False) and not getattr(args, 'fresh', False)
     command = 'fha site' + (' --both' if both else '') + (' --linked' if linked else '') + (
         f' --out {getattr(args, "out")}' if getattr(args, 'out', None) else '')
+    if only is not None:
+        command = only.command(archive_root, out_dir, linked, again=True)
     reporter, screen, captured = None, False, None
     if not getattr(args, 'dry_run', False):
         quiet = getattr(args, 'quiet', False)
         stream = sys.stderr
-        screen = (not quiet and site_status.is_terminal(stream)
+        screen = (not quiet and only is None and site_status.is_terminal(stream)
                   and shutil.get_terminal_size((80, 24)).lines >= site_status.VIEW_LINES + 1)
         reporter = site_status.StatusReporter(
             archive_root, mode=site_changes.build_mode(linked, False), command=command,
-            kind='quick build' if quick else 'full build',
+            kind=(site_status.PAGE_UPDATE if only is not None else
+                  'quick build' if quick else 'full build'),
             view='none' if quiet else ('screen' if screen else 'lines'),
             stream=stream, out_dir=out_dir, both=both)
         if screen:
@@ -41828,6 +41949,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                 swap=getattr(args, 'swap', False),
                 announce=announce,
                 early_exit=early_exit,
+                only=only,
             )
     except site_status.BuildStopRequested:
         # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
@@ -41837,10 +41959,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                              captured.getvalue() if captured is not None else '',
                              error='Stopped on request with `fha site --stop`.')
         # A full build carries on from its journal (its staging folder is
-        # there); a quick build wrote in place, so the next build is a full
-        # one. Which it was is known only now: a quick build can turn into a
-        # full one when the last build's record does not allow it.
-        then = ('carry on from where it stopped' if site_journal.staging_dir(out_dir).is_dir()
+        # there); a quick build or a page update wrote in place, and the next
+        # one plans from the last finished build (`site_touched`). Which it was
+        # is known only now: a quick build can turn into a full one when the
+        # last build's record does not allow it.
+        then = ('update the pages again' if only is not None else
+                'carry on from where it stopped' if site_journal.staging_dir(out_dir).is_dir()
                 else 'build the site again')
         print(f'The site build stopped on request. Run `{command}` to {then}.', file=stream)
         return EXIT_FAILURE
@@ -41889,11 +42013,17 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     # its one line is printed below, and it leaves no build log.
     nothing_built = ok and all(part.get('up_to_date')
                                for part in [p for p, _n in result.get('parts') or []] or [result])
-    if reporter is not None:
+    refused = bool(result.get('refused'))
+    if reporter is not None and refused:
+        # Nothing was built and nothing broke: the reason is printed below,
+        # and the status and log stay those of the last build.
+        reporter.withdraw()
+    elif reporter is not None:
         private = result['status'] == 'made-private'
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
                         notes=notes, reason='made-private' if private else '',
                         index_first=bool(result.get('index_first')),
+                        next_words=result.get('next') or '',
                         warnings=[_plain_note(m, full=True) for m in loud + held])
         if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
             why = [m for m in messages if private and str(m).startswith('ERROR')]
@@ -41926,13 +42056,18 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']
-    if status in ('no-swap', 'made-private'):
+    if status in ('no-swap', 'made-private', 'no-page'):
         return EXIT_FAILURE   # why is already in result['messages']
     if status == 'working-copy':
         return EXIT_CLEAN   # the refusal warning is already in result['messages']
 
     mode = 'linked preview' if getattr(args, 'linked', False) else 'standalone snapshot'
     where = _display_path(result['out_dir'], archive_root)
+    if only is not None:
+        print(f'{mode[:1].upper()}{mode[1:]} in {where}:')
+        for line in result['lines']:
+            print(line)
+        return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
     if status == 'dry-run':
         for line in _dry_run_lines(result, mode, where):
             print(line)
@@ -41963,10 +42098,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('step', nargs='?',
-                   choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide', 'trace',
+                   choices=['page', 'pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide', 'trace',
                             'snapshot'],
                    default=None,
-                   help='`pictures`: only save the web copy of every picture, write no pages. '
+                   help='`page`: rebuild the pages of the records you name, and the out-of-date '
+                        'pages that show them; the lists and charts wait for `fha site`. '
+                        '`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
                         'portrait or tile size in custom.css (build nothing). '
@@ -41985,10 +42122,13 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('--show', action='store_true', dest='home_show',
                    help='With `home`: print the home page words as they are now.')
     p.add_argument('words', nargs='*', metavar='SETTING VALUE',
-                   help='With `set`: the setting and its new value. With `unset`: the setting. '
+                   help='With `page`: the record IDs. '
+                        'With `set`: the setting and its new value. With `unset`: the setting. '
                         'With `look`: the dial and its new value. With `trace`: the page (a '
                         'path in the site folder, its address, or a record ID), then a part '
                         'name, #anchor or "words on the page".')
+    p.add_argument('--page-only', action='store_true', dest='page_only',
+                   help='With `page`: only the pages you name (and any new page they link).')
     p.add_argument('--json', action='store_true', dest='trace_json',
                    help='With `trace`: the answer as JSON, for the page-edit skill.')
     p.add_argument('--list', action='store_true', dest='list_settings',
@@ -42063,6 +42203,8 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site --both         Both of those in one go: the shareable site, then the preview
+  fha site page ID...     Only the pages of the records you name, and those that show them;
+                          the lists and charts wait for the next `fha site`
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
                           fha site set hero.focus "center 30%"; --dry-run shows it first

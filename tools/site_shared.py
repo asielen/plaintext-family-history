@@ -60,6 +60,8 @@ import re
 import sqlite3
 from pathlib import Path
 
+import site_touched
+
 # The photo catalog's tables the site reads (`.cache/photos.sqlite`).
 _CATALOG_TABLES = ('meta', 'photos', 'photo_groups', 'photo_keywords',
                    'photo_face_regions', 'photo_people')
@@ -109,6 +111,7 @@ def write_if_changed(path: Path, data: bytes) -> bool:
                     return False
     except OSError:
         pass
+    site_touched.before(path)
     path.write_bytes(data)
     return True
 
