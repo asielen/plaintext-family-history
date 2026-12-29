@@ -1891,9 +1891,9 @@ def _pages_with_changed_photos(builder, units: dict, before: dict, now: dict) ->
     face, corrected a caption, marked a picture for the family site or took
     the mark off. They are the pages that show the photo, that asked the
     catalog about somebody or something it is tied to, then or now, and that
-    print a file of its group (whose tags decide whether it may be shown).
-    So a photo that must go is off every page in this build, and nothing
-    waits for a full one."""
+    print a file of its group, or held one back (whose tags decide whether
+    it may be shown). So a photo that must go is off every page in this
+    build, and one that may show again is back."""
     moved = {key for key in before.keys() | now.keys()
              if (before.get(key) or [None])[0] != (now.get(key) or [None])[0]}
     if not moved:
@@ -2358,7 +2358,7 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if privacy and mode == 'standalone':
         _write_not_ready(out_dir,
                          'A privacy change (someone marked living or private, a record or a\n'
-                         'claim restricted, a photo unmarked) is waiting for a full build,\n'
+                         'claim restricted, a photo of a record tagged) is waiting for a full build,\n'
                          'and some pages here may still show what it keeps private.')
     elif waiting and mode == 'standalone':
         _write_not_ready(out_dir,

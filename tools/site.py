@@ -23958,14 +23958,16 @@ class _SiteBuilder:
         return held
 
     def _note_held_picture(self, path: str) -> None:
-        """A picture held back while the photo catalog could not answer in
-        full (out of date, missing or unreadable): the page notes it
-        (`_ask_catalog`), and the first build that can read the catalog
-        builds the page again, since the fresh tags may let it through
-        (`site_changes.photos_back`). A page that held nothing back leaves
-        no trace of a picture it did not show."""
-        if self.photos_conn is None:
-            self._ask_catalog(f'{site_changes.CATALOG_HELD}{path}')
+        """A picture held back: the page notes it (`_ask_catalog`), or
+        nothing would say the page is missing it once a wrong face is taken
+        off the photo. Held while the photo catalog could not answer in full
+        (out of date, missing or unreadable), the page is built again by the
+        first build that can read the catalog, since the fresh tags may let
+        the picture through (`site_changes.photos_back`); held by what the
+        catalog says, by the next scan that says something else of the photo
+        (`site_changes._pages_with_changed_photos`)."""
+        held = site_changes.CATALOG_HELD if self.photos_conn is None else 'path:'
+        self._ask_catalog(f'{held}{path}')
 
     def _living_tagged_photo_check(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.

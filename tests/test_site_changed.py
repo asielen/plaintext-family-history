@@ -302,7 +302,8 @@ class _ArchiveCase(unittest.TestCase):
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         if self.photos:
             write_photo_catalog(self.root, extra_keywords=getattr(self, 'extra_keywords', None),
-                                captions=getattr(self, 'captions', None))
+                                captions=getattr(self, 'captions', None),
+                                extra_files=getattr(self, 'extra_files', None))
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
         self.assertEqual(result['status'], 'ok', result['messages'])
         return result
@@ -2409,6 +2410,32 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
         self.extra_keywords = {'caleb-chastina-hartley.jpg': ['p-zz00000001']}
         _touch_later(self.root / 'photos' / 'caleb-chastina-hartley.jpg')
         self.assert_scan_leaves_nothing_waiting()
+
+    def test_a_held_scan_comes_back_when_the_wrong_name_is_taken_off(self) -> None:
+        """A record's scan was marked for a living cousin by mistake, so it
+        was kept off the record's page and off the small pictures beside the
+        record on Arthur's page and the town's. The mark taken off, all of
+        them show it again. Nothing else in the catalog ties the photo to
+        any of them."""
+        shutil.copy(self.root / 'photos' / 'bradford-home-1954.jpg', self.root / 'photos' / 'farm.jpg')
+        self.write('sources/photos/farm_s-zz55555555.md',
+                   '---\nid: s-zz55555555\ntitle: The farm, 1954\nsource_type: photo\n'
+                   'source_class: original\ncitation: A photo (fictional).\n'
+                   'people:\n  - "[[p-scy53nxt2z|Arthur Penrose]]"\nfiles:\n  - file: photos/farm.jpg\n---\n\n'
+                   '## Claims\n```yaml\n- value: Arthur Penrose lived in Fairview\n  id: c-zz55555501\n'
+                   '  type: residence\n  persons: ["[[p-scy53nxt2z|Arthur Penrose]]"]\n  date: 1954\n'
+                   '  place: l-7c1a9f4e22\n  status: accepted\n  reviewed: 2026-06-14\n'
+                   '  confidence: high\n```\n')
+        self.extra_files = {'photos/farm.jpg': ['RELATED: p-c3erm9dtf3']}
+        self.changed_build()
+        self.full_build()
+        self.extra_files = {'photos/farm.jpg': []}
+        _touch_later(self.root / 'photos' / 'farm.jpg')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        for page in ('s:s-zz55555555', 'p:p-scy53nxt2z', 'l:l-7c1a9f4e22'):
+            self.assertIn(page, result['rebuilt'])
+        self.assert_matches_full()
 
     def test_a_scan_that_cannot_be_compared_waits_with_every_page(self) -> None:
         """The last build's record does not say what the scan said of each
