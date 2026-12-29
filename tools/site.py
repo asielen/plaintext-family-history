@@ -8219,6 +8219,7 @@ def _profile_key(site: object, ext_id: object) -> str:
     person goes by the person number alone, since a record may give it without
     its tree (SPEC A.7)."""
     site = str(site or '').strip().lower()
+    ext_id = site_person_ids([ext_id]).get(site, ext_id)      # typed as its whole address
     parts = ancestry_id_parts(ext_id) if site == 'ancestry' else None
     if parts:
         return f'{site}:{parts[1]}'
