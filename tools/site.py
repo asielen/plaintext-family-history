@@ -684,7 +684,7 @@ import site_menu  # noqa: E402 - the menu patched into pages a quick build left 
 import site_own_pages  # noqa: E402 - the owner's own HTML pages (SPEC §12.5)
 import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
-import site_pdf  # noqa: E402 - a picture of a PDF's first page, for the preview
+import site_pdf  # noqa: E402 - a picture of a PDF's first page
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
@@ -762,7 +762,7 @@ _WAITING_PICTURE_START = 'NOTE: the preview cannot draw '
 _WAITING_PICTURE_END = ' until `fha site pictures` saves a copy of it'
 _UNREADABLE_PICTURE_START = 'NOTE: the preview cannot read the picture '
 # The same for a PDF whose page has a link and no picture of its first page.
-_WAITING_PDF_START = 'NOTE: the preview has no picture of the first page of '
+_WAITING_PDF_START = 'NOTE: the site has no picture of the first page of '
 
 
 def _is_stand_in_href(href) -> bool:
@@ -14744,10 +14744,77 @@ class _SiteBuilder:
         self.messages.append(f'{_WAITING_PDF_START}{self._display_path(Path(src))}')
         return None
 
-    def _source_pdfs(self, title: str, files: list[dict], page_dir: Path) -> list[dict]:
-        """A record's PDFs for the top of its page, in the record's order: the
-        link that opens each, and a picture of its first page when one is
-        saved. The family site carries no original, so it has none."""
+    def _shared_pdf_cover(self, sid: str, rel: str) -> Path | None:
+        """The family site's own copy, in media/, of a picture of a PDF's
+        first page, or None: its page then has no word of the PDF. The same
+        check that keeps a scan at home (`_source_file_withheld`) comes
+        first. Only the picture leaves the archive, never the PDF.
+
+        A full build has drawn the pictures already (`_pictures_step`); a
+        quick build draws the one it needs here. When there is none yet (the
+        package is not installed, say) the page notes the saved picture among
+        the files it looked for, so the next quick build after `fha site
+        pictures` shows it."""
+        cache = self.derivative_cache
+        if cache is None or self._source_file_withheld(rel):
+            return None
+        try:
+            src = resolve_path(rel, self.fha_config, self.archive_root)
+            if not src.is_file():
+                return None
+            fields = cache.entry_fields(src, os.stat(src), _DERIVATIVE_MAX_PX, site_pictures.SUFFIX)
+        except Exception:  # noqa: BLE001 - a path that leads nowhere has no picture
+            return None
+        key = cache.entry_key(fields)
+        data = cache.fetch(key, fields)
+        if data is None:
+            if not cache.failed_before(key, fields):
+                drawn = site_pdf.fill(cache, [src], max_px=_DERIVATIVE_MAX_PX,
+                                      suffix=site_pictures.SUFFIX, settled=_settled_and_unchanged)
+                self.messages += site_pdf.failure_notes(drawn, cache.shown_name)
+                data = cache.fetch(key, fields)
+                if data is None and not drawn.failed:
+                    self.messages.append(f'{_WAITING_PDF_START}{self._display_path(src)}')
+        if data is None:
+            for ext in ('.json', site_pictures.SUFFIX, '.failed'):
+                self._note_external(cache.dir / f'{key}{ext}')
+            return None
+        dest = self._media_dest(rel, normalize_id(sid))
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            site_shared.write_if_changed(dest, data)
+        except OSError as e:
+            self.messages.append(f'WARNING: could not save the picture of the first page of '
+                                 f'{self._display_path(src)} ({e.strerror or e}). Its page is without it.')
+            return None
+        self._note_output(dest)
+        return dest
+
+    def _source_pdfs(self, sid: str, title: str, files: list[dict], page_dir: Path) -> list[dict]:
+        """A record's PDFs for the top of its page, in the record's order. In
+        the owner's preview: the link that opens each, and a picture of its
+        first page when one is saved. On the family site, which carries no
+        original: the picture alone, which opens larger, and nothing for a
+        PDF that has none."""
+        if not self._for_preview():
+            shown = [(f, cover) for f in files
+                     if Path(f.get('path') or '').suffix.lower() == '.pdf'
+                     and (cover := self._shared_pdf_cover(sid, f['path'])) is not None]
+            pdfs = []
+            for (f, cover), w in zip(shown, _open_words([('PDF', f) for f, _cover in shown])):
+                role = '' if len(shown) == 1 or f.get('kind_by_type') else f['kind']
+                # "PDF 2" or "the PDF: Part 1", when the record has several.
+                which = '' if len(shown) == 1 else w.removeprefix('Open ')
+                href = self._asset_href(cover, page_dir)
+                pdfs.append({
+                    'href': href, 'cover': href, 'path': f['path'],
+                    'words': 'See the first page larger' if not which
+                             else f'See the first page of {which} larger' if ': ' not in which
+                             else f'See the first page larger: {which.split(": ", 1)[1]}',
+                    'sheet': f'{title} \u00b7 first page of {which or "the PDF"}',
+                    'size': _drawn_size(cover, 10**9, 10**9),
+                    'alt': f'First page of {title}' + (f', {role.lower()}' if role else '')})
+            return pdfs
         found = [f for f in files if Path(f.get('path') or '').suffix.lower() == '.pdf'
                  and f.get('link_href')]
         words = _open_words([('PDF', f) for f in found])
@@ -15015,10 +15082,8 @@ class _SiteBuilder:
         requests = site_pictures.wanted(
             self.conn, self.archive_root, self.fha_config,
             **_wanted_kwargs(self.archive_root, self.fha_config, self.conn))
-        # `fha site --both`: the preview built next shows each PDF by its first
-        # page. The family site carries none, so built alone it makes none.
-        pdfs = (site_pdf.wanted(self.conn, lambda rel: resolve_path(rel, self.fha_config, self.archive_root))
-                if self._both_watching() else [])
+        # Each PDF is shown by a picture of its first page, on both sites.
+        pdfs = site_pdf.wanted(self.conn, lambda rel: resolve_path(rel, self.fha_config, self.archive_root))
         self.status.expect('pictures', len(requests) + len(pdfs))
         self.pictures_result = site_pictures.fill(
             self.derivative_cache, requests, make_bytes=self._step_picture_bytes,
@@ -15434,7 +15499,7 @@ class _SiteBuilder:
                     and not r['entry'].get('audio_href') and not r['entry'].get('video_href')]
         for f, words in zip(videos + unplayed, _open_words([(f['recording'], f) for f in videos + unplayed])):
             f['open_words'] = words
-        pdfs = self._source_pdfs(title, files, page_dir)
+        pdfs = self._source_pdfs(sid, title, files, page_dir)
 
         def documents(files, scans, transcript, translation) -> list[dict]:
             held = [x for s in scans for x in (s, *s.get('others', []))]
@@ -16901,7 +16966,7 @@ class _SiteBuilder:
                                    'entry': entry})
                 continue
             if Path(f['path']).suffix.lower() == '.pdf':
-                self._held_back('a PDF')   # at the top of the preview's page alone
+                self._held_back('a PDF')   # opens in the preview, a picture alone on the family site
             # Standalone: skip images co-tagged to a living person in the photo catalog.
             # The page then has no word of the picture: who is on it, or that it
             # is there at all, is not said.
@@ -38831,9 +38896,9 @@ class _SiteBuilder:
         if pdfs and site_pdf.installed():
             n = len(pdfs)
             kept.append(
-                f'NOTE: {n:,} PDF{"s" if n != 1 else ""} in the preview can have a picture of '
+                f'NOTE: {n:,} PDF{"s" if n != 1 else ""} on the site can have a picture of '
                 f'{"their" if n != 1 else "its"} first page. Run `fha site pictures`, then build the '
-                f'preview again. The first is {sorted(pdfs)[0]}.')
+                f'site again. The first is {sorted(pdfs)[0]}.')
         if waiting:
             n = len(waiting)
             what = ('1 picture in the preview cannot be drawn yet' if n == 1

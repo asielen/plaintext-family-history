@@ -1,17 +1,20 @@
-"""A picture of a PDF's first page, for the record's page in the preview.
+"""A picture of a PDF's first page, for the record's page.
 
 A tax list or a deed kept as a PDF should be met the way a scan is: its first
 page in view at the top of the record's page, one click from the whole thing.
 Drawing that page needs the optional package pypdfium2. Without it, or for a
 PDF it cannot draw (broken, locked with a password, far too big), the page
-has a plain "Open the PDF" link in the same place and nothing else changes.
+in the preview has a plain "Open the PDF" link in the same place, and the
+family site's page has nothing.
 
 The package runs in a process of its own, one for each PDF, never inside a
 build: it is a large C++ library reading files from anywhere, and a damaged
 one that crashes or hangs it must cost one picture, not an hour's build. The
 pictures are saved in the private picture cache (`site._DerivativeCache`), by
-`fha site pictures` and by `fha site --both`; a page only ever reads them.
-The family site never carries a PDF, so it never shows one of these either.
+`fha site pictures` and by every full build of the family site; a quick build
+of the family site draws the one its page lacks. The family site never carries
+a PDF: it gets a copy of the picture alone, past the check every scan passes
+(`_SiteBuilder._shared_pdf_cover`).
 
 Run as a script this file is that helper process. TOOLING §12, "Pictures
 first" and "Preview pictures".
@@ -173,8 +176,8 @@ def failure_notes(result: Result, shown_name: Callable[[Path], str]) -> list[str
     """A line naming each PDF that could not be drawn, so the owner can open
     it and see for himself. A note, not a warning: its page still opens it."""
     return [f'NOTE: could not make a picture of the first page of {shown_name(src)}. The file may be '
-            'damaged, locked with a password, or too slow to draw. Its page in the preview has a link '
-            'that opens it.' for src in result.failed_files]
+            'damaged, locked with a password, or too slow to draw. The family site does not show it; its '
+            'page in the preview has a link that opens it.' for src in result.failed_files]
 
 
 def _draw(path: str, max_px: int) -> bytes:

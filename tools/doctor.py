@@ -2401,14 +2401,15 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
         )
         checks.append({'id': 'pillow', 'status': 'info', 'detail': 'not installed (optional)',
                        'next_step': pip_command('pillow')})
-    # Without pypdfium2 a record kept as a PDF opens from a plain link in his
-    # own preview, so its absence is worth knowing and never a warning.
+    # Without pypdfium2 a record kept as a PDF is a plain link in his own
+    # preview and nothing on the family site, so its absence is worth knowing
+    # and never a warning.
     if _ilu.find_spec('pypdfium2') is not None:
-        lines.append(f'pypdfium2 (first pages of PDFs in the preview): {_OK}  next: no action needed')
+        lines.append(f'pypdfium2 (first pages of PDFs on the site): {_OK}  next: no action needed')
         checks.append({'id': 'pypdfium2', 'status': 'ok', 'detail': 'installed', 'next_step': None})
     else:
         lines.append(
-            'pypdfium2 (first pages of PDFs in the preview): not installed (optional)  '
+            'pypdfium2 (first pages of PDFs on the site): not installed (optional)  '
             f'next: `{pip_command("pypdfium2")}`, then `fha site pictures`, to see a PDF\'s first '
             'page on its record\'s page'
         )
