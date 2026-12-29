@@ -15,6 +15,7 @@ The picture of a PDF's first page needs the optional package pypdfium2. The
 tests that make a real one are skipped without it; the others stand in for it.
 """
 
+import argparse
 import contextlib
 import io
 import re
@@ -40,13 +41,23 @@ SID = tr.SID
 FOLDER = 'documents/letter/hartley-letter'
 
 
-def small_pdf(width: int = 300, height: int = 400, *, encrypt: bool = False) -> bytes:
+def small_pdf(width: int = 300, height: int = 400, *, encrypt: bool = False,
+              filled: bool = False) -> bytes:
     """A one-page PDF with a dark block on it, written by hand so the tests
-    need no PDF package."""
+    need no PDF package. `filled` adds a form with one filled-in box, whose
+    look is a dark block to the right of the other."""
     draw = b'0 0 0 rg 40 40 100 200 re f'
     objects = [b'<</Type/Catalog/Pages 2 0 R>>', b'<</Type/Pages/Kids[3 0 R]/Count 1>>',
                b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 %d %d]/Contents 4 0 R>>' % (width, height),
                b'<</Length %d>>stream\n%s\nendstream' % (len(draw), draw)]
+    if filled:
+        objects[0] = b'<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]>>>>'
+        objects[2] = objects[2][:-2] + b'/Annots[5 0 R]>>'
+        look = b'/Tx BMC 0 0 0 rg 0 0 80 100 re f EMC'
+        objects += [b'<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/V(Margaret)/F 4/P 3 0 R'
+                    b'/Rect[200 40 280 140]/DA(/Helv 12 Tf 0 g)/AP<</N 6 0 R>>>>',
+                    b'<</Type/XObject/Subtype/Form/BBox[0 0 80 100]/Length %d>>stream\n%s\nendstream'
+                    % (len(look), look)]
     if encrypt:
         # A user password nobody was told: every key check fails.
         objects.append(b'<</Filter/Standard/V 1/R 2/P -4/O<%s>/U<%s>>>' % (b'11' * 32, b'22' * 32))
@@ -231,6 +242,97 @@ class PdfTests(_Files):
         self.assertFalse([m for m in res['messages'] if 'fha site pictures' in m], res['messages'])
 
 
+class NotDrawnTests(_Files):
+    """A PDF whose first page could not be drawn: what passes is tried
+    again, what does not is named, so the owner knows which file to look at."""
+
+    def setUp(self):
+        super().setUp()
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        self.tried = 0
+
+    def _pass(self, trouble=None) -> dict:
+        def make(src, max_px):
+            self.tried += 1
+            if trouble is not None:
+                raise trouble
+            return a_page(src, max_px)
+        return self.save_pictures(make)
+
+    def test_a_helper_that_could_not_start_is_never_held_against_the_pdf(self):
+        for _ in range(3):
+            pdfs = self._pass(OSError('not enough memory'))['pdfs']
+            self.assertEqual((pdfs.failed, pdfs.later), (0, 1))
+        self.assertEqual(self._pass()['pdfs'].made, 1)
+
+    def test_a_slow_pdf_gets_one_more_try_and_then_no_more(self):
+        self.assertEqual(self._pass(site_pdf.TooSlow())['pdfs'].later, 1)
+        # Building the family site tidies the saved pictures; the note of the
+        # first try must live through it.
+        self.build()
+        self.assertEqual(self._pass(site_pdf.TooSlow())['pdfs'].failed, 1)
+        self.assertEqual(self._pass()['pdfs'].failed, 1)
+        self.assertEqual(self.tried, 2)
+
+    def test_a_slow_pdf_that_is_drawn_the_second_time_has_its_picture(self):
+        self._pass(site_pdf.TooSlow())
+        self.assertEqual(self._pass()['pdfs'].made, 1)
+        self.assertEqual([p.suffix for p in (self.root / '.cache/site-derivatives').iterdir()
+                          if p.suffix in ('.slow', '.failed')], [])
+
+    def _command(self, make) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                mock.patch.object(site_pdf, 'works', lambda: True), \
+                mock.patch.object(site_pdf, 'first_page', make), \
+                mock.patch.object(site, '_DERIVATIVE_SETTLE_SECONDS', -100):
+            index_mod.build_index(self.root, load_fha_yaml(self.root))
+            site._cmd_site_pictures(argparse.Namespace(root=str(self.root), step='pictures', quiet=True))
+        return out.getvalue()
+
+    def test_the_command_names_the_pdf_each_time_by_its_place_in_the_archive(self):
+        for _ in range(2):
+            said = self._command(lambda *a: None)
+            self.assertIn(f'the first page of {FOLDER}/deed_{SID}.pdf', said)
+            self.assertNotIn(str(self.root), said)
+
+    def test_the_command_says_when_one_is_left_for_next_time(self):
+        def slow(*_a):
+            raise site_pdf.TooSlow
+        self.assertIn('1 left for the next run', self._command(slow))
+
+    def test_both_sites_built_together_name_it_and_show_that_work_goes_on(self):
+        seen = []
+
+        class Watcher(type(site.site_status.NO_STATUS)):
+            def detail(self, text):
+                seen.append(text)
+
+            def expect(self, key, count):
+                seen.append((key, count))
+
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(site.site_status, 'NO_STATUS', Watcher()), \
+                mock.patch.object(site_pdf, 'works', lambda: True), \
+                mock.patch.object(site_pdf, 'first_page', lambda *a: None), \
+                mock.patch.object(site, '_DERIVATIVE_SETTLE_SECONDS', -100):
+            index_mod.build_index(self.root, load_fha_yaml(self.root))
+            res = site.run_both(self.root, *(self.root / 'generated' / n for n in ('site', 'site-linked')))
+        self.assertIn('first pages of PDFs', seen)
+        self.assertIn(('pictures', 1), seen)
+        self.assertIn(f'the first page of {FOLDER}/deed_{SID}.pdf', '\n'.join(res['shared']['messages']))
+
+
+class LinkToAnOddNameTests(_Files):
+    def test_a_name_with_a_hash_or_a_percent_sign_still_opens(self):
+        name = f'Sons#1 100%25_{SID}.pdf'
+        self.letter((self.doc(name, small_pdf()), None))
+        self.build(linked=True)
+        href, = re.findall(r'<a href="([^"]*)"', self.at_the_top(self.page()))
+        self.assertNotIn('#', href)
+        self.assertTrue((self.out / 'sources' / unquote(href)).resolve().is_file(), href)
+
+
 class InstalledLaterTests(_Files):
     """The package put in after the preview was built: the pages do not stay
     as they were without a word."""
@@ -373,9 +475,32 @@ class LinksByTheCitationTests(_Files):
                                     (self.doc(f'data_{SID}.json', b'{}'), 'site-data')),
                          [(f'page_{SID}.html', 'Open the saved web page')])
 
+    def test_the_only_file_a_record_has_is_always_linked(self):
+        for file, words in (((f'data_{SID}.json', b'{}', 'site-data'), 'Open the file: Site data'),
+                            ((f'page_{SID}.html', b'<p>x</p>', 'site-data'), 'Open the saved web page'),
+                            ((f'words_{SID}.md', b'<!-- AI-DRAFT\nDear Margaret', 'extracted-text'),
+                             'Open the text: Extracted text')):
+            name, data, role = file
+            self.assertEqual(self.shown((self.doc(name, data), role)), [(name, words)])
+
+    def test_a_will_beside_a_recording_is_linked_whatever_it_is_called(self):
+        """`extract` in a name folds a file in the workbench; it must never
+        put a will or a table of taxes out of reach on the preview."""
+        kept = [(f'will-extract_{SID}.docx', None), (f'estate_{SID}.docx', 'probate-extract'),
+                (f'taxes_{SID}.tsv', None), (f'whisper-creek_{SID}.docx', None)]
+        self.source(files=[(self.recording(f'documents/interviews/tape_{SID}.m4a'), None),
+                           *((self.doc(name), None, role) if role else (self.doc(name), None)
+                             for name, role in kept)])
+        self.build(linked=True)
+        self.assertEqual([f for f, _w in self.links(self.by_the_citation(self.page()))],
+                         [name for name, _role in kept])
+
     def test_what_a_transcription_pass_left_beside_a_recording_gets_nothing(self):
         self.source(files=[(self.recording(f'documents/interviews/tape_{SID}.m4a'), None),
-                           (self.doc(f'tape-whisper_{SID}.srt'), 'whisper-srt'),
+                           (self.doc(f'tape-whisper_{SID}.srt'), None, 'whisper-srt'),
+                           (self.doc(f'tape-whisper_{SID}.tsv'), None),
+                           (self.doc(f'tape_{SID}.vtt'), None),
+                           (self.doc(f'tape_{SID}.json', b'{}'), None),
                            (self.doc(f'notes_{SID}.docx'), None)])
         self.build(linked=True)
         self.assertEqual([f for f, _w in self.links(self.by_the_citation(self.page()))], [f'notes_{SID}.docx'])
@@ -434,6 +559,13 @@ class RealPdfPackageTests(_Files):
             self.assertLess(im.convert('L').getpixel((200, 800)), 40)   # the block drawn on it
         self.assertTrue(site._holds_only_the_picture(data))
 
+    def test_a_filled_in_form_is_pictured_filled_in(self):
+        from PIL import Image
+        with Image.open(io.BytesIO(self._first_page(small_pdf(filled=True)))) as im:
+            grey = im.convert('L')
+        self.assertLess(grey.getpixel((200, 800)), 40)   # the page itself
+        self.assertLess(grey.getpixel((720, 930)), 40)   # what was typed into the box
+
     def test_a_broken_a_locked_and_an_empty_pdf_make_no_picture(self):
         for data in (b'not a PDF', b'', small_pdf(encrypt=True)):
             self.assertIsNone(self._first_page(data))
@@ -455,9 +587,13 @@ class HelperTests(unittest.TestCase):
     def test_starting_the_tools_never_loads_the_package(self):
         self.assertNotIn('pypdfium2', sys.modules)
 
-    def test_a_pdf_that_takes_too_long_makes_no_picture(self):
-        slow = site_pdf.subprocess.TimeoutExpired('x', 60)
-        with mock.patch.object(site_pdf.subprocess, 'run', side_effect=slow):
+    def test_a_slow_pdf_and_a_helper_that_cannot_start_are_told_from_a_bad_pdf(self):
+        for trouble, said in ((site_pdf.subprocess.TimeoutExpired('x', 60), site_pdf.TooSlow),
+                              (OSError('no memory'), OSError)):
+            with mock.patch.object(site_pdf.subprocess, 'run', side_effect=trouble):
+                self.assertRaises(said, site_pdf.first_page, Path('a.pdf'), 1200)
+        bad = site_pdf.subprocess.CompletedProcess('x', 1, b'', b'')
+        with mock.patch.object(site_pdf.subprocess, 'run', return_value=bad):
             self.assertIsNone(site_pdf.first_page(Path('a.pdf'), 1200))
 
 

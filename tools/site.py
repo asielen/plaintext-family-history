@@ -5713,21 +5713,23 @@ class _DerivativeCache:
     # failed picture look made; and a fixed or replaced scan has a new size or
     # modified-time, so a new key with no note.
 
-    def failed_before(self, key: str, fields: dict) -> bool:
-        """Did an earlier build fail to make exactly this picture?"""
+    def failed_before(self, key: str, fields: dict, ext: str = '.failed') -> bool:
+        """Did an earlier build fail to make exactly this picture? `ext` is
+        the kind of note: `site_pdf.SLOW_NOTE` for a PDF that took too long
+        once and has one more try."""
         try:
-            seen = self._read_failure(self.dir / f'{key}.failed')
+            seen = self._read_failure(self.dir / f'{key}{ext}')
         except OSError:
             return False
         return seen == fields
 
-    def save_failure(self, key: str, fields: dict) -> None:
+    def save_failure(self, key: str, fields: dict, ext: str = '.failed') -> None:
         """Note that this picture could not be made (see above)."""
         if self.write_error is not None or self.read_only:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            self._write_atomic(self.dir / f'{key}.failed',
+            self._write_atomic(self.dir / f'{key}{ext}',
                                json.dumps({'fields': fields}, sort_keys=True).encode('utf-8'))
         except OSError as e:
             self.write_error = e.strerror or str(e)
@@ -5762,8 +5764,9 @@ class _DerivativeCache:
         except OSError as e:
             self.write_error = e.strerror or str(e)
             return
-        with contextlib.suppress(OSError):
-            (self.dir / f'{key}.failed').unlink()   # it was made after all
+        for ext in ('.failed', site_pdf.SLOW_NOTE):
+            with contextlib.suppress(OSError):
+                (self.dir / f'{key}{ext}').unlink()   # it was made after all
 
     def _write_atomic(self, path: Path, data: bytes) -> None:
         if self.read_only:
@@ -5781,7 +5784,7 @@ class _DerivativeCache:
     def prune(self) -> None:
         """Remove entries no future build could reuse (see the class docstring).
         Only files this cache names (`<32 hex>.json` notes, their pictures,
-        `<32 hex>.failed` notes, `.tmp-` leftovers) are ever touched; anything
+        `<32 hex>.failed` and `.slow` notes, `.tmp-` leftovers) are ever touched; anything
         else in the folder stays. A failure note is kept on the same terms as a
         picture: while its original is unchanged (or its folder is missing)."""
         try:
@@ -5799,7 +5802,7 @@ class _DerivativeCache:
                 continue
             if ext == '.json' and self._still_reusable(self.dir / name, previews):
                 keep.add(key)
-            elif ext == '.failed' and self._failure_still_relevant(self.dir / name):
+            elif ext in ('.failed', site_pdf.SLOW_NOTE) and self._failure_still_relevant(self.dir / name):
                 keep.add(key)
         stale_tmp = time.time() - 24 * 3600
         for name in names:
@@ -7753,29 +7756,55 @@ def _open_words(files: list[tuple[str, dict]]) -> list[str]:
     return words
 
 
+def _name_and_role_words(path: str, role: str) -> set[str]:
+    """The words of a file's name (without the record's id) and its `role:`,
+    in small letters."""
+    stem = re.sub(r'_s-[0-9a-z]+$', '', Path(path).stem.lower())
+    return (set(re.split(r'[-_.\s]+', stem)) | set(re.split(r'[-_\s]+', role.lower()))) - {''}
+
+
+def _written_by_transcription(path: str, role: str) -> bool:
+    """Did a transcription pass write this file, beside a recording? Only
+    then does its page leave it unlinked, so the test is narrow: a text or
+    data file named "whisper", or a subtitle with no role. A will called
+    "will-extract" or a table of taxes is the record's own, and is linked;
+    the workbench folds more than this (`_mark_made_from_recording`),
+    where every file is still in the list."""
+    suffix = Path(path).suffix.lower()
+    if suffix in ('.srt', '.vtt') and not role:
+        return True
+    return (suffix in ('.txt', '.md', '.srt', '.vtt', '.tsv', '.json')
+            and 'whisper' in _name_and_role_words(path, role))
+
+
 def _documents_by_citation(files: list[dict], shown_texts: set[str], drawn: set[str]) -> list[dict]:
     """The files of a record its page links by the citation, as [{'href',
     'words'}]: whatever is part of the record and not already in view
     (TOOLING §12, "A record's files on its page"). In view are the pictures
     (`drawn`), the PDFs, the recordings, and a file whose words are printed
-    (`shown_texts`). Working files get no link: captured site data, a PDF's
-    extracted words, what a transcription pass left beside a recording
-    (`made`), and a saved web page, unless the page has nothing else of the
-    record to show, when it is the only way to it."""
-    rest, web_pages = [], []
+    (`shown_texts`). Working files get no link: a saved web page, captured
+    site data, a PDF's extracted words, and what a transcription pass left
+    beside a recording (`_written_by_transcription`). When the page has
+    nothing else of the record to show they are the only way to it, so the
+    saved web page is linked, or without one the rest of them."""
+    has_recording = any(f.get('recording') for f in files)
+    rest, web_pages, working = [], [], []
     for f in files:
         path = f.get('path') or ''
         suffix = Path(path).suffix.lower()
         role = str(f.get('role') or '').strip().lower()
-        if (not f.get('link_href') or path in shown_texts or path in drawn or f.get('made')
-                or f.get('recording') or suffix in ('.pdf', '.json')
-                or role in ('site-data', 'extracted-text')):
+        if (not f.get('link_href') or path in shown_texts or path in drawn
+                or f.get('recording') or suffix == '.pdf'):
             continue
-        (web_pages if suffix in _WEB_PAGE_SUFFIXES else rest).append(f)
+        if (suffix == '.json' or role in ('site-data', 'extracted-text')
+                or (has_recording and _written_by_transcription(path, role))):
+            working.append(f)
+        else:
+            (web_pages if suffix in _WEB_PAGE_SUFFIXES else rest).append(f)
     if not rest and not shown_texts and not drawn and not any(
             f.get('link_href') and (f.get('recording') or Path(f['path']).suffix.lower() == '.pdf')
             for f in files):
-        rest = web_pages
+        rest = web_pages or working
     words = _open_words([(_document_noun(f['path']), f) for f in rest])
     return [{'href': f['link_href'], 'words': w} for f, w in zip(rest, words)]
 
@@ -7822,20 +7851,18 @@ def _mark_made_from_recording(entries: list[dict], text_paths: set[str],
     (`text_paths`, `_lib.source_text_files`), never fold, nor does a
     picture or a PDF. Anything else stays in view: a letter handed over at
     the interview or the interviewer's typed notes are evidence of their
-    own. The rule reads only the record, so the same files fold on both
-    sites."""
+    own. Folding is for the workbench's list alone; which files a page
+    links is a narrower rule (`_written_by_transcription`)."""
     for e in entries:
         path = e.get('path')
         if not path or path in text_paths or _file_word(path) in ('Picture', 'PDF'):
             continue
         role = (roles.get(path) or '').strip().lower()
         role_words = set(re.split(r'[-_\s]+', role)) - {''}
-        stem = re.sub(r'_s-[0-9a-z]+$', '', Path(path).stem.lower())
-        name_words = set(re.split(r'[-_.\s]+', stem)) - {''}
         suffix = Path(path).suffix.lower()
         if (suffix in _RECORDING_SUFFIXES and 'copy' not in role_words):
             continue                           # a recording is never machine output
-        if ((role_words | name_words) & {'whisper', 'extract', 'extracted'}
+        if (_name_and_role_words(path, role) & {'whisper', 'extract', 'extracted'}
                 or (suffix in _RECORDING_SUFFIXES and 'copy' in role_words)
                 or (suffix in ('.srt', '.vtt', '.json', '.tsv') and not role)):
             e['made'] = True
@@ -14415,7 +14442,13 @@ class _SiteBuilder:
             alias_url = self._root_alias_url(resolved)
             if alias_url is not None:
                 return alias_url
-        return _rel_href(resolved, self._opened_page_dir(resolved, page_dir))
+        href = _rel_href(resolved, self._opened_page_dir(resolved, page_dir))
+        if '://' in href:
+            return href   # a file on another drive: already an address
+        # His own file names can hold what an address reads as something else
+        # ("Sons #1.pdf"), and the link would open nothing. Only an archive
+        # file needs this: every name the site makes itself is plain.
+        return href.replace('%', '%25').replace('#', '%23').replace('?', '%3F')
 
     def _opened_page_dir(self, target: Path, page_dir: Path) -> Path:
         """The page's folder as it is opened, for a link to `target` outside
@@ -14930,7 +14963,11 @@ class _SiteBuilder:
         requests = site_pictures.wanted(
             self.conn, self.archive_root, self.fha_config,
             **_wanted_kwargs(self.archive_root, self.fha_config, self.conn))
-        self.status.expect('pictures', len(requests))
+        # `fha site --both`: the preview built next shows each PDF by its first
+        # page. The family site carries none, so built alone it makes none.
+        pdfs = (site_pdf.wanted(self.conn, lambda rel: resolve_path(rel, self.fha_config, self.archive_root))
+                if self._both_watching() else [])
+        self.status.expect('pictures', len(requests) + len(pdfs))
         self.pictures_result = site_pictures.fill(
             self.derivative_cache, requests, make_bytes=self._step_picture_bytes,
             settled=_settled_and_unchanged, pool=self._new_picture_pool(),
@@ -14940,13 +14977,14 @@ class _SiteBuilder:
             check_stop=self.status.check_stop)
         self._stepped_keys = self.pictures_result.keys
         self._failed_pictures |= self.pictures_result.failed_keys
-        if self._both_watching():
-            # The preview built next shows each PDF by its first page. The
-            # family site carries none, so built alone it makes none.
-            site_pdf.fill(self.derivative_cache, site_pdf.wanted(self.conn, lambda rel: resolve_path(
-                              rel, self.fha_config, self.archive_root)),
-                          max_px=_DERIVATIVE_MAX_PX, suffix=site_pictures.SUFFIX,
-                          settled=_settled_and_unchanged, check_stop=self.status.check_stop)
+        if pdfs:
+            self.status.detail('first pages of PDFs')
+            drawn = site_pdf.fill(
+                self.derivative_cache, pdfs, max_px=_DERIVATIVE_MAX_PX, suffix=site_pictures.SUFFIX,
+                settled=_settled_and_unchanged, tick=lambda done, total: self.timings.page_written(),
+                check_stop=self.status.check_stop)
+            self.status.detail('')
+            self.messages += site_pdf.failure_notes(drawn, self.derivative_cache.shown_name)
 
     def _new_picture_pool(self) -> _PicturePool | None:
         """The helpers for one Pictures step, or None for one at a time."""
@@ -15346,13 +15384,13 @@ class _SiteBuilder:
         pdfs = self._source_pdfs(title, files, page_dir)
 
         def documents(files, scans, transcript, translation) -> list[dict]:
-            if has_recording:
-                _mark_made_from_recording(files, text_paths, file_roles)
             held = [x for s in scans for x in (s, *s.get('others', []))]
             return _documents_by_citation(
                 files, {t['path'] for t in (transcript, translation) if t and t.get('path')},
                 {s['path'] for s in held if s.get('path')})
         record_links = documents(files, scans, transcript, translation)
+        if self.workbench and has_recording:
+            _mark_made_from_recording(files, text_paths, file_roles)
         # `fha site --both`: the preview's own files, scans and words,
         # worked out by its own rules. Its links by the citation are a block
         # of its own; the scans and words differ in their links only,
@@ -41468,6 +41506,7 @@ def run_pictures(archive_root: Path, *, progress=None, pdf_progress=None) -> dic
             tick=pdf_progress)
         messages += [_failed_picture_warning(cache.shown_name(Path(src)), trouble)
                      for src, trouble in failed.items()]
+        messages += site_pdf.failure_notes(pdfs, cache.shown_name)
         if cache.write_error is not None:
             # The cache's own note is worded for a site build ("The site is
             # complete"); the command says it in its own words instead.
@@ -41541,7 +41580,9 @@ def _cmd_site_pictures(args: argparse.Namespace) -> int:
               '`fha site pictures` again.')
     elif p.total:
         print(f'First pages of PDFs: {p.total:,} wanted, {p.saved:,} already saved, {p.made:,} made now'
-              + (f', {p.failed:,} could not be made (their pages have a link)' if p.failed else '') + '.')
+              + (f', {p.failed:,} could not be made (their pages have a link)' if p.failed else '')
+              + (f', {p.later:,} left for the next run (in use, just changed, or slow to draw)' if p.later else '')
+              + '.')
     return EXIT_WARNINGS if r.failed else EXIT_CLEAN
 
 
