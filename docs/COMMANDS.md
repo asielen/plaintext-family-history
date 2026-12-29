@@ -1065,6 +1065,8 @@ Find which of your facts back each other up and which ones conflict.
   fha xref                Every pair in the archive, person by person
   fha xref --around ID    Only the pairs around one record: a source (s-...), one
                           fact on it (c-...) or a person (p-...)
+  fha xref --around ID --include-suggested
+                          Also hold them against facts nobody has reviewed yet
 
 Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
 agree but whose places you should check. Record what you decide with
@@ -1073,11 +1075,17 @@ agree but whose places you should check. Record what you decide with
 --around is the one to use after reviewing a record. It lists the same pairs the
 whole list has, those that conflict first, and reads only the facts of the people
 concerned, so it stays short and quick in a large archive.
+
+Suggested facts nobody has reviewed yet are left out, and the list ends by saying
+how many. --include-suggested compares them too, so you can see whether another
+record already backs a new fact. Every such pair says it is not settled: review
+the fact before you record what the pair shows.
 ```
 
 | Argument | What it does |
 |---|---|
 | `--around` `ID [ID ...]` | Show only the pairs around these records: a source or one of its claims (the pairs it is one side of), or a person (every pair of theirs). |
+| `--include-suggested` | Also compare suggested claims nobody has reviewed yet. Each such pair is marked as not settled. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha cooccur`
