@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-28",
+  "generated": "2026-12-29",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -244,7 +244,7 @@
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "19ee27f8e03a57aca82fee84dbbf5e783d2043dd1407ad102c44c485304c2dce",
+      "sha256": "c684adaa2bd92b1e99c77c61a06307289b183cff6cbe66ff996142f9f360d5e6",
       "spec_version": "2.104",
       "src": ".claude/skills/review-claims/SKILL.md"
     },
@@ -574,7 +574,7 @@
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "19ee27f8e03a57aca82fee84dbbf5e783d2043dd1407ad102c44c485304c2dce",
+      "sha256": "c684adaa2bd92b1e99c77c61a06307289b183cff6cbe66ff996142f9f360d5e6",
       "spec_version": "2.104"
     },
     {
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "8dc15cd75d89496ca27f7923e0c7817d9bec80bd10e9b5351303f7e86cbb98a2",
+      "sha256": "7694c5342797c841546b1d6eb96c73f1bb387f417228915aaccd32e25ca4a6ba",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
@@ -3265,7 +3265,7 @@
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
-      "sha256": "c0c9b958758833ad6e2962f589a610808fd53107110f942670da9791e5d7fe6d",
+      "sha256": "61f0f034611d4bfdd84c3bdafb00c60b6011758dbcd01be6e7b98338e01ec0e7",
       "spec_version": "2.104",
       "src": "tools/xref.py"
     },
@@ -3311,7 +3311,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "8f414fa3b249107e29baf6c96fadce3b4182a92a7a564e74ecc36fb0d312bc30",
+      "sha256": "5d717da07f9dd7f55a37252c317a1a3a1c26b67bab5fb19377ee908a4112ef25",
       "spec_version": "2.104"
     },
     {
@@ -3378,7 +3378,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3439d240e6ad752428771deb5c0a4176cdd24f87af04728a3a82d6fcaa621601",
+      "sha256": "d0ea5ba65b25b282789b69c0c6cdc030c388137c731bff09ccc8502a7d2b84ed",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
