@@ -530,7 +530,9 @@ class BothWithARecordingTests(_BothCase):
 
     def test_a_speakers_page_keeps_each_sites_own_player(self):
         self.both()
-        self.set_field('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+        self.set_field('notes/research-log.md', '- date: 2026-06-12\n',
+                       '- date: 2026-06-11\n  question: "[[p-2b3c4d5e6f]] at the mill"\n'
+                       '  repository: FamilySearch\n  result: nil\n\n- date: 2026-06-12\n')
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         done = self.both(changed=True)
         for result, out, src in ((done['shared'], self.shared_out, '../media/s-zz33333333/'),

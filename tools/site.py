@@ -4584,6 +4584,12 @@ def _life_words(dates: dict | None) -> str:
     return _lifespan_words(spelled(b), spelled(d))
 
 
+def _chart_key_order(key: str) -> tuple:
+    """Sorts the keys of the chart data (`_SiteBuilder._chart_people`):
+    people by id, then the Private cards by number, `x2` before `x10`."""
+    return (1, int(key[1:]), key) if re.fullmatch(r'x\d+', key) else (0, 0, key)
+
+
 def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str, list[str]]:
     """The couples the descendants chart draws for `key` with no marriage
     recorded: {other parent's key: [child keys]}. The same rule as
@@ -25177,7 +25183,7 @@ class _SiteBuilder:
         if self._chart_kids is None:
             kids: dict[str, list[str]] = {}
             data = self._chart_people() or {'people': {}}
-            for key, person in sorted(data['people'].items()):
+            for key, person in sorted(data['people'].items(), key=lambda kp: _chart_key_order(kp[0])):
                 for tie in person.get('p') or []:
                     kids.setdefault(tie[0], []).append(key)
             self._chart_kids = kids
@@ -25191,7 +25197,11 @@ class _SiteBuilder:
         tie to someone outside it dropped. {'start', 'people'} in the data
         file's own shape, or None when the person is not in it. In `fha site
         --both` checked against the preview's (`_twin_checked`), so a page
-        reads only its own part of the whole family's data."""
+        reads only its own part of the whole family's data.
+
+        The page numbers its Private cards for itself (`x1`, `x2` in the
+        data file's order), so a living person added at the far end of the
+        family renumbers no page but those that show the card."""
         return self._twin_checked('_chart_slice_here', pid)
 
     def _chart_slice_here(self, pid: str) -> dict | None:
@@ -25219,16 +25229,19 @@ class _SiteBuilder:
                          for c in kids.get(k, [])]
                 keep.update(level)
         out = {}
-        for key in sorted(keep):
+        ordered = sorted(keep, key=_chart_key_order)
+        own = {key: f'x{n}' for n, key in enumerate(
+            (k for k in ordered if people[k].get('pv')), 1)}
+        for key in ordered:
             person = dict(people[key])
             for field in ('p', 'sp'):
                 if field in person:
-                    ties = [t for t in person[field] if t[0] in keep]
+                    ties = [[own.get(t[0], t[0]), *t[1:]] for t in person[field] if t[0] in keep]
                     if ties:
                         person[field] = ties
                     else:
                         del person[field]
-            out[key] = person
+            out[own.get(key, key)] = person
         return {'start': pid, 'people': out}
 
     @staticmethod
@@ -25879,6 +25892,23 @@ class _SiteBuilder:
                 except sqlite3.DatabaseError:
                     self._rows_by_key = {}
         return self._rows_by_key
+
+    def _photo_group_files(self, groups) -> tuple[set[str], set[str]]:
+        """(the files of these photo groups, as a page's build record lists
+        what it read; their names, as it lists what it looked for by name):
+        for the pages that print one (`site_changes._pages_of_moved_photos`)."""
+        files: set[str] = set()
+        names: set[str] = set()
+        by_key = self._catalog_rows_by_key()
+        for key in groups:
+            for row in by_key.get(key, ()):
+                names.add(site_changes.catalog_name_key(row['path']))
+                try:
+                    found = resolve_path(row['path'], self.fha_config, self.archive_root)
+                except Exception:  # noqa: BLE001 (an unresolvable row names no file)
+                    continue
+                files.add(os.path.normcase(os.path.abspath(found)))
+        return files, names
 
     def _related_photo_rows(self, targets) -> list:
         """Catalog rows of every photo group carrying `RELATED:` one of
@@ -33056,7 +33086,8 @@ class _SiteBuilder:
             # Marriages in the order the person page reads them
             # (`_marriage_rank_of`), those with no year to go by last.
             people[keys[pid]]['sp'] = [r for _k, _s, r in sorted(
-                rows, key=lambda x: (x[0] is None, x[0] or (0, 0), x[1] == '', x[1], x[2][0]))]
+                rows, key=lambda x: (x[0] is None, x[0] or (0, 0), x[1] == '', x[1],
+                                     _chart_key_order(x[2][0])))]
         start = self._kinship_anchor()
         start = canon.get(start) if start else None
         if start not in included or kind(start) != 'shown' or start not in self.person_pages:

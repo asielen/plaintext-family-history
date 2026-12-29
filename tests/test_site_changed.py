@@ -1172,10 +1172,18 @@ class TestChangedBuildRecordingsStay(_InterviewCase):
             _touch_later(self.root / 'photos' / 'bradford-home-1954.jpg')
             self.rebuilt_with_the_recording('p-2b3c4d5e6f')
 
-    def test_a_line_in_the_research_log(self) -> None:
-        """Every person's page is built again, and no record's."""
-        self.edit('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+    def test_a_logged_search_about_the_two_people_on_the_recording(self) -> None:
+        """Their pages are built again, and no record's."""
+        self.edit('notes/research-log.md', '- date: 2026-06-12\n', ''.join(
+            f'- date: 2026-06-11\n  question: "[[{pid}]] at the mill"\n  repository: FamilySearch\n'
+            f'  result: nil\n\n' for pid in ('p-2b3c4d5e6f', 'p-ajnng40q36')) + '- date: 2026-06-12\n')
         self.rebuilt_with_the_recording('p-2b3c4d5e6f', 'p-ajnng40q36')
+
+    def test_a_line_in_the_research_log(self) -> None:
+        """A search logged for neither of them leaves their pages, with the
+        recording, as they are."""
+        self.edit('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+        self.rebuilt_with_the_recording()
 
     def test_the_recording_is_taken_away_and_put_back(self) -> None:
         """The pages that play it or link to a minute of it follow at once."""
@@ -2293,6 +2301,23 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
         self.built_photo_pages(lambda: self.edit(
             CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
 
+    def test_a_photo_that_gets_its_page_when_somebody_is_added(self) -> None:
+        """The garden picture is in James's life story, and names somebody
+        with no record yet, so it has no page. Their record is what gives it
+        one: James's picture opens it then, with no full build."""
+        self.extra_keywords = {'calvin-hartley-garden.jpg': [
+            'PUBLISH: Family Site', 'RELATED: p-zz00000001']}
+        self.edit(JAMES, '## Stories\n', '![[calvin-hartley-garden.jpg|The garden]]\n\n## Stories\n')
+        self.changed_build()
+        self.full_build()
+        self.write('people/stubs/bradford__nora_p-zz00000001.md',
+                   '---\nid: p-zz00000001\nname: Nora Bradford\nliving: false\ntier: stub\n---\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        self.assert_matches_full()
+        self.assertEqual([e for e in self.pending() if e[1] == 'links'], [])
+
     def test_a_place_in_a_photo_renamed(self) -> None:
         """Fairview renamed: the photo pop-ups on Caleb's and Chastina's pages
         name the new place, as a full build does (the test compares)."""
@@ -2957,8 +2982,8 @@ class TestChangedBuildPhotoCatchUp(_ArchiveCase):
 
     def test_an_older_journal_is_read_as_before(self) -> None:
         """A build record from before the catch-up (no note of which pages
-        were built without the catalog): the quick build does what it always
-        did, and the full build it asks for brings the photos back."""
+        were built without the catalog): the galleries and photo pages that
+        came say whose pages to build again, so nothing waits."""
         self.stale_full_build()
         journal = site_changes.manifest_path(self.root, self.out)
         lines = []
@@ -2972,10 +2997,7 @@ class TestChangedBuildPhotoCatchUp(_ArchiveCase):
         result = self.photoindex_then_quick_build()
         self.assert_targeted(result)
         self.assertFalse([n for n in result['notes'] if n.startswith('Put the photos back on')])
-        self.assertIn(('*', 'links'), self.pending())
-        if not self.linked:
-            self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
-        self.full_build()
+        self.assertEqual([e for e in self.pending() if e[1] == 'links'], [])
         self.assert_matches_full()
 
     def test_a_catalog_that_cannot_be_read_is_read_as_before(self) -> None:
