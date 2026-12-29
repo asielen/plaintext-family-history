@@ -14,7 +14,8 @@ once, at the end, with `fha site`.
 The command asks the quick build what is out of date (`plan_changed_build`)
 and builds the part of it the named records reach. A page may link a record
 whose own page is not there yet: that page is built too, and the one linking
-it again after it, so no page counts or links a record it cannot show. The
+it again after it, so no page counts or links a record it cannot show. The same
+holds for a corrected record whose facts a named page shows (`_facts_from`). The
 shared pages (lists, charts, family, story and photo pages, search) are left
 for the next `fha site`, which knows what this changed (`site_touched`). A
 shared folder says it is not ready to share until then.
@@ -41,6 +42,9 @@ class Asked:
     # What takes the shared folder's "not ready to share" file away again,
     # once this run has put it there (`site_changes.mark_pages_updated`).
     marked: str | None = None
+    # The records corrected since the last whole build (`narrow`): a page
+    # that shows a fact of one needs its page built first (`_facts_from`).
+    corrected: frozenset[str] = frozenset()
 
     def command(self, archive_root, out_dir, linked: bool, *, again: bool = False) -> str:
         """The command that builds the whole of this site, or (`again`) the
@@ -88,6 +92,7 @@ def narrow(builder, choice, asked: Asked, out_dir) -> str | None:
     todo = set(named)
     if not asked.page_only:
         todo |= site_changes.reach_of(builder, choice.manifest, named) & plan.rebuild
+    asked.corrected = frozenset({f's:{sid}' for sid in plan.changed_sources} & plan.rebuild)
     plan.rebuild = todo
     plan.only = asked
     return None
@@ -151,7 +156,7 @@ def build(builder, plan) -> int:
                     plan.rebuild |= counted
                     build_all(kind, ids, page)
                 builder._fill_related_sources()
-        todo = _links_to_new_pages(builder, plan, todo)
+        todo = _links_to_new_pages(builder, plan, todo) | _facts_from(builder, plan, todo)
         plan.rebuild |= todo
     builder._save_file_meta()
     builder._say_pictures_waiting()
@@ -176,6 +181,20 @@ def _links_to_new_pages(builder, plan, built: set[str]) -> set[str]:
                    if not (folders[other[0]] / f'{other[2:]}.html').is_file()}
             if new:
                 out |= new | {key}
+    return out
+
+
+def _facts_from(builder, plan, built: set[str]) -> set[str]:
+    """The corrected records the `built` pages show a fact of, whose own
+    pages this run has not built, and the pages showing them: a page reads a
+    record's facts as the record's own page left them, so without it they
+    would be the ones from before the correction."""
+    out: set[str] = set()
+    for key in built:
+        read = {f's:{sid}' for sid in builder.facts_read.get(key, ())}
+        old = (read & plan.only.corrected) - plan.rebuild
+        if old:
+            out |= old | {key}
     return out
 
 

@@ -1172,6 +1172,8 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
+    # The records whose own file, transcript or people and places changed.
+    changed_sources: frozenset[str] = frozenset()
     # Every record page the site has once this build is done.
     expected: set[str] = field(default_factory=set)
     # `fha site page` (`site_page.Asked`): build only `rebuild` and the new
@@ -1584,7 +1586,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
                 catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
-                expected=expected)
+                changed_sources=frozenset(sources), expected=expected)
 
 
 # Why the workbench builds every page where the other sites leave a note.
@@ -1944,15 +1946,32 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 
 
 def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
-    """The record pages that show any of the records whose pages are `keys`."""
+    """The record pages that show any of the records whose pages are `keys`:
+    their relatives' and the like (`_expand`), a page whose words link one,
+    a record's Earlier and Later neighbours, a page that names one in a photo
+    or says a record is about them, last build or now."""
     of = {kind: {key[2:] for key in keys if key[0] == kind} for kind in 'spel'}
     now = record_reach(builder)
     found = _expand(builder, of['p'], of['s'], manifest.get('reach') or {}, now,
                     places=of['l'], events=of['e'], units=manifest.get('units') or {})
     # A quick build makes every event page again; here, those that name one.
     named = of['p'] | of['s'] | of['l']
-    return {key for key in found if key[0] != 'e' or key in keys
-            or any(named.intersection(ids) for ids in now['events'].get(key[2:]) or ())}
+    found = {key for key in found if key[0] != 'e' or key in keys
+             or any(named.intersection(ids) for ids in now['events'].get(key[2:]) or ())}
+    ids = named | of['e']
+    for reach in (manifest.get('reach') or {}, now):
+        cited, steps = reach.get('cited_by') or {}, reach.get('steps') or {}
+        for rid in ids:
+            found.update(cited.get(rid) or ())
+        for sid, around in steps.items():
+            if sid in of['s']:
+                found.update(f's:{other}' for other in around if other)
+            elif of['s'].intersection(around):
+                found.add(f's:{sid}')
+    photos = _photo_groups_naming(builder, named) if named else set()
+    return found | {key for key, rec in (manifest.get('units') or {}).items()
+                    if of['p'].intersection(rec.get('about') or ())
+                    or rec.get('seen') and (photos is None or photos.intersection(rec['seen']))}
 
 
 def _expand(builder, changed_people: set[str], changed_sources: set[str],

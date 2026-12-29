@@ -11564,6 +11564,9 @@ class _SiteBuilder:
         # What a source page showed of its record, for the photo page of a
         # photo that is that source (`build_source_page` fills it).
         self._source_page_ctx: dict[str, dict] = {}
+        # The records whose facts or kind each page built here read from
+        # their own pages (`_note_on_page`, `site_page._facts_from`).
+        self.facts_read: dict[str, set[str]] = {}
         self._surname_cache: list[dict] | None = None
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
@@ -15105,6 +15108,7 @@ class _SiteBuilder:
         is not the same on both sites but whose accepted facts read the same
         in the preview's words (`_vouch_source_counts`), they are read as
         the family site's own words: the page fills each site's words in."""
+        self._note_on_page('facts', sid)
         if (self._both_watching() and not self.slots.context
                 and sid in self.__dict__['_both_records_same']):
             return self._own_answer(lambda: self._source_page_ctx.get(sid)) or {}
@@ -23692,7 +23696,9 @@ class _SiteBuilder:
         """Keep in the build record of the page being built that it shows
         something of record `rid`, under `what`: 'about', a person named in a
         record's row; 'counts', a record listed with its counts. The quick
-        build draws the page again when that changes (`site_changes`)."""
+        build draws the page again when that changes (`site_changes`).
+        'facts', a record whose facts or kind it shows, is kept for this
+        build alone (`facts_read`)."""
         if self._unit is not None:
             self._unit.setdefault(what, set()).add(rid)
 
@@ -36559,6 +36565,7 @@ class _SiteBuilder:
         read as the family site's own words (`_own_answer`), and only
         whether the record has a page on each site, or a page that never
         said (one that failed), can make the tag differ."""
+        self._note_on_page('facts', sid)
         ctx = self._own_answer(lambda: self._source_page_ctx.get(sid)) or {}
         if self._both_watching() and not self.slots.context:
             if (sid in self.source_pages) != bool(ctx):
@@ -39185,6 +39192,7 @@ class _SiteBuilder:
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
+            self.facts_read[key] = unit.get('facts', set())
             kind, rid = key.split(':', 1)
             if kind == 's':
                 if rid in self._source_claim_counts:
@@ -40512,8 +40520,8 @@ def _site_payload(
                     # the last finished build knew of it is of no more use.
                     if touched is not None:
                         touched.done()
+                        writer.close()      # Windows removes no open file
                         site_journal.forget(archive_root, out_dir)
-                        writer.close()
                         writer = site_journal.JournalWriter(journal_file)
                     earlier = builder
                     builder.close()
