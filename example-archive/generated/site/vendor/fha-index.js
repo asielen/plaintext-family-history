@@ -700,8 +700,9 @@
         again.type = 'button';
         again.addEventListener('click', function () {
           // Asked for twice in vain: the site may have been published again
-          // without that part, and the page has to be read afresh.
-          if (cfg.parts.stale || tried) { window.location.reload(); return; }
+          // without that part, and the page has to be read afresh. With no
+          // signal that would lose the rows still on the screen.
+          if (navigator.onLine !== false && (cfg.parts.stale || tried)) { window.location.reload(); return; }
           tried = true;
           apply();
           toTheList();

@@ -220,11 +220,11 @@
 
   /* An entry's key: which part it is in and its slot there, as one number,
    * so keys of different parts are already in the list's order. */
-  function eachKey(refs, t, fn) {
+  function eachKey(refs, t, fn, unknown) {
     if (!refs) return;
     refs.split(' ').forEach(function (one) {
       var base = t.at[one.slice(0, CODE)] * SLOTS;
-      if (isNaN(base)) return;     // a part of a newer list
+      if (isNaN(base)) { if (unknown) unknown(); return; }     // a part of a newer list
       for (var i = CODE; i < one.length; i += 2) fn(base + slotAt(one, i));
     });
   }
@@ -519,10 +519,13 @@
     });
     function heldRank(row) { var h = held(); return h.rank[h.at[row]] || Infinity; }
 
+    // A record this list does not have: the file is of a newer site, and a
+    // count made with it would be neither site's.
+    function rowAt(f, key) { return f.row.has(key) ? f.row.get(key) : api.changed(); }
     function rowsOf(refs) {
       var out = new Set();
       var f = found();
-      eachKey(refs, table('sources'), function (key) { if (f.row.has(key)) out.add(f.row.get(key)); });
+      eachKey(refs, table('sources'), function (key) { out.add(rowAt(f, key)); }, api.changed);
       return out;
     }
     var whoRows = {};
@@ -575,7 +578,7 @@
       var f = found();
       var out = new Map();
       var words = wordsOf(q);
-      if (words.length) scores('sources', words).forEach(function (v, key) { if (f.row.has(key)) out.set(f.row.get(key), v); });
+      if (words.length) scores('sources', words).forEach(function (v, key) { out.set(rowAt(f, key), v); });
       return out;
     }
 

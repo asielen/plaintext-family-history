@@ -562,6 +562,19 @@ class InTheBrowserTests(_Many):
         self.assertTrue([p for p in handler.asked if re.search(r'/data/records/index\.js\?v=.', p)])
         self.assertFalse([p for p in handler.asked if '/data/records/' in p and '?v=' not in p])
 
+    def test_a_person_filter_never_counts_with_a_newer_sites_file(self):
+        # Her records' file arrives from a newer site: it names records this
+        # list does not have, so the number would be neither site's.
+        self.see(self.cut.as_uri() + '/sources.html')
+        last = self.person_id[-1]
+        for words in ('zzzzz00', '0000000'):       # an unknown part, an unknown place in a known one
+            with self.subTest(words):
+                self.see(self.cut.as_uri() + '/sources.html')
+                self.cdp.value(f"FHA_PART('records/who-{last}', {{'{self.person_id}': ['Edith', '{words}']}})")
+                self.cdp.value(f"location.hash = 'person={self.person_id}'")
+                self.cdp.wait_for("!!document.querySelector('.list-stuck:not([hidden])')", 20, 'the button')
+                self.assertEqual(self.cdp.value(_COUNT), 'The list has changed since this page was opened.')
+
     def test_a_search_result_that_is_gone_is_left_out_of_the_box(self):
         with served(self.cut) as (address, _handler):
             self.see(address + 'sources.html')
