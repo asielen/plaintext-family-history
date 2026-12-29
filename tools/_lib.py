@@ -16831,10 +16831,12 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
 
 class AsidePerson(NamedTuple):
     """Somebody set aside, as their record in the folder has them: `living`
-    unless it says that they have died, and the `restricted:` values that
-    count for them (`by-request` for a record that cannot be read)."""
+    unless it says that they have died, the `restricted:` values that count
+    for them (`by-request` for a record that cannot be read), and the pages
+    other sites have about them, as (site, id) (SPEC A.7)."""
     living: bool
     markers: tuple
+    pages: tuple = ()
 
 
 def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> dict[str, AsidePerson]:
@@ -16844,7 +16846,7 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
     that they are living or private, so a copy to share asks here. A record
     merged into another is one person with it, as in the archive
     (`person_is_living`, `restricted_with_survivors`)."""
-    living, marker, into = {}, {}, {}
+    living, marker, into, pages = {}, {}, {}, {}
     for pid, entry in aside.items():
         if pid.startswith('p-'):
             path = Path(archive_root) / entry.folder / entry.path
@@ -16852,6 +16854,8 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
             meta = {} if trouble else read_record(path)['meta']
             marker[pid] = 'by-request' if trouble else marker[pid]
             living[pid] = normalize_living(meta.get('living'))
+            pages[pid] = tuple((site, page['id']) for site, found in external_pages(meta)[0].items()
+                               for page in found if page['id'])
             into[pid] = merge_pointer(meta.get('status'), meta.get('merged_into'))
     survivors = merge_survivor_map({pid: kept for pid, kept in into.items() if kept}, set(living))
     same: dict[str, list[str]] = {}
@@ -16859,7 +16863,7 @@ def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> di
         same.setdefault(survivors.get(pid, pid), []).append(pid)
     return {pid: AsidePerson('false' != living[pid] or 'false' != living[kept]
                              or any(living[one] == 'true' for one in pids),
-                             tuple(marker[one] for one in pids))
+                             tuple(marker[one] for one in pids), pages[pid])
             for kept, pids in same.items() for pid in pids}
 
 

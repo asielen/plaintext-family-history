@@ -14,6 +14,7 @@ import datetime
 import html
 import io
 import re
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -277,6 +278,29 @@ class BuildsAgreeTests(_Links):
                 self.person(tr.LIVE, 'Carol Hartley', living='true')
                 self.quick()
                 self.assertEqual(len(shown(self.page())), 1)
+
+    def test_setting_a_living_person_aside_never_brings_the_link_back(self):
+        for field in ('external_ids:\n  wikitree: Hartley-6084\n',
+                      'external_duplicates:\n  wikitree:\n    - {id: Hartley-6084}\n'):
+            for living, count in (('true', 0), ('false', 1)):
+                with self.subTest(field=field, living=living):
+                    self.person(tr.LIVE, 'Carol Hartley', living=living, extra=field)
+                    self.record(f'  - {PROFILE}')
+                    self.build()
+                    self.assertEqual(len(shown(self.page())), count)
+                    was, = self.root.glob(f'people/**/*{tr.LIVE}.md')
+                    folder = self.root / 'set-aside' / '2026-06-10_carol'
+                    aside = folder / was.relative_to(self.root)
+                    aside.parent.mkdir(parents=True)
+                    was.rename(aside)
+                    (folder / 'MANIFEST.md').write_text(
+                        '```yaml\ndate: 2026-06-10\nrecords:\n'
+                        f'  - {{id: {tr.LIVE}, path: {aside.relative_to(folder).as_posix()}}}\n'
+                        'photos_held: []\n```\n', encoding='utf-8')
+                    for again in (self.quick, self.build):
+                        again()
+                        self.assertEqual(len(shown(self.page())), count)
+                    shutil.rmtree(folder)
 
     def test_both_sites_built_together_are_each_as_built_alone(self):
         self.person(tr.LIVE, 'Carol Hartley', living='true', extra='external_ids:\n  wikitree: Hartley-6084\n')

@@ -18144,13 +18144,17 @@ class _SiteBuilder:
     def _private_profiles(self) -> set[str]:
         """The pages other sites have about people the shared site does not
         show, from their `external_ids:` and `external_duplicates:` (SPEC
-        A.7), as `_profile_key`s. Read once a build."""
+        A.7), as `_profile_key`s, somebody set aside included. Read once a
+        build."""
         if self._private_profile_keys is None:
+            self._photos_listed_aside()     # reads who was set aside
             self._private_profile_keys = {
                 _profile_key(r['system'], r['ext_id']) for r in self.conn.execute(
                     'SELECT person_id, system, ext_id FROM person_external '
                     'UNION ALL SELECT person_id, system, ext_id FROM person_other_pages')
-                if self._pid_is_redacted(r['person_id'])}
+                if self._pid_is_redacted(r['person_id'])} | {
+                _profile_key(place, ext_id) for pid, gone in self._set_aside_people.items()
+                if gone.pages and self._pid_is_redacted(pid) for place, ext_id in gone.pages}
         return self._private_profile_keys
 
     def _ancestry_url_trees(self) -> dict[str, str]:
