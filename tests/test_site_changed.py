@@ -1166,11 +1166,16 @@ class TestChangedBuildRecordingsStay(_InterviewCase):
 
     def test_a_photo_of_the_speaker_gets_a_new_caption(self) -> None:
         """Twice: the second quick build reads what the first one kept. A
-        caption is written into the picture's own file."""
+        caption is written into the picture's own file. The interview's page
+        asks the photo catalog about James too, so it is built again."""
         for caption in ('The house on Elm Street', 'The house on Elm Street in snow'):
             self.captions = {'bradford-home-1954.jpg': caption}
             _touch_later(self.root / 'photos' / 'bradford-home-1954.jpg')
-            self.rebuilt_with_the_recording('p-2b3c4d5e6f')
+            result = self.changed_build()
+            self.assert_targeted(result)
+            self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+            self.assertEqual(self.recording_shown(), [True] * 4)
+            self.assert_matches_full()
 
     def test_a_logged_search_about_the_two_people_on_the_recording(self) -> None:
         """Their pages are built again, and no record's."""
@@ -2368,12 +2373,50 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
                             if rel.startswith('photos/')))
         self.assert_matches_full()
 
-    def test_a_marked_photo_waits_with_every_page(self) -> None:
-        """A new mark in the catalog is a privacy change for every page: every
-        photo page and gallery is written again, and the folder waits for the
-        full build."""
-        self.extra_keywords = {'calvin-hartley-garden.jpg': ['PUBLISH: Family Site']}
+    def assert_scan_leaves_nothing_waiting(self) -> dict:
+        """A quick build after a new photo scan builds some pages, not all of
+        them, equals a full build, and the folder can be shared as it is."""
         result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+        return result
+
+    def test_a_photo_marked_for_the_family_and_unmarked(self) -> None:
+        """He marks the garden picture for the family site, then thinks better
+        of it: each time one quick build does it, and nothing waits."""
+        garden = 'photos/calvin-hartley-garden.jpg'
+        start = site_files(self.out)
+        self.extra_keywords = {'calvin-hartley-garden.jpg': [
+            'PUBLISH: Family Site', 'RELATED: p-2b3c4d5e6f']}
+        _touch_later(self.root / garden)
+        result = self.assert_scan_leaves_nothing_waiting()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        self.assertTrue(set(site_files(self.out)) - set(start))
+        self.extra_keywords = None
+        _touch_later(self.root / garden)
+        result = self.assert_scan_leaves_nothing_waiting()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+
+    def test_a_living_person_named_in_a_photo(self) -> None:
+        """A living cousin's face is named in a picture the family site shows:
+        the picture is off every page in the same build."""
+        self.write('people/stubs/bradford__nora_p-zz00000001.md',
+                   '---\nid: p-zz00000001\nname: Nora Bradford\nliving: true\ntier: stub\n---\n')
+        self.changed_build()
+        self.full_build()
+        self.extra_keywords = {'caleb-chastina-hartley.jpg': ['p-zz00000001']}
+        _touch_later(self.root / 'photos' / 'caleb-chastina-hartley.jpg')
+        self.assert_scan_leaves_nothing_waiting()
+
+    def test_a_scan_that_cannot_be_compared_waits_with_every_page(self) -> None:
+        """The last build's record does not say what the scan said of each
+        photo (an older one): every photo page and gallery is written again,
+        and the folder waits for the full build."""
+        self.extra_keywords = {'calvin-hartley-garden.jpg': ['PUBLISH: Family Site']}
+        with unittest.mock.patch.object(site_shared, 'photo_facts', return_value=None):
+            result = self.changed_build()
         self.assert_targeted(result)
         self.assertIn(('*', 'privacy'), self.pending())
         self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
@@ -2419,7 +2462,7 @@ class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
 
     # Skipped before setUp, which would copy a whole start for nothing.
     @unittest.skip('the preview shows every photo, marked or not')
-    def test_a_marked_photo_waits_with_every_page(self) -> None:
+    def test_a_scan_that_cannot_be_compared_waits_with_every_page(self) -> None:
         pass
 
     @unittest.skip('the preview shows living people')

@@ -11,7 +11,7 @@ reaches, plus the shared pages (home, indexes, search, charts, calendar,
 what's new, statistics, map, graves, family, surname and period pages),
 which read everything and are always rebuilt, and the photo and gallery
 pages whose inputs or named records changed (`site_shared.SharedPages`;
-all of them on a catalog or privacy change, a `*` entry, or a menu item
+all of them on a privacy change, a `*` entry, or a menu item
 `site_menu` cannot patch). Every file is written only when its bytes
 differ, so an unchanged page keeps its time. The photo catalog counts as
 changed only when its content digest does (`photo_catalog_state`), and a
@@ -137,8 +137,9 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     sources" (a record of the same event, or with a fact at the same small
     place); it keeps its old rows, and `fha lint` counts them;
   - `privacy`: every record a privacy decision changed for, `*` for a
-    changed photo catalog (face tags, share marks; not when no page of the
-    last build read it, `photos_back`) or fha.yaml (what is shared). Pages
+    changed fha.yaml (what is shared), or a new photo scan that cannot be
+    compared with the last build's (otherwise the pages that use a changed
+    photo are rebuilt, `_pages_with_changed_photos`). Pages
     that must go are deleted at once; the pages that named them are
     rebuilt as seeds; anything left waits for the full build;
   - `links`: `*` for a menu item that came (not the items `site_menu` writes
@@ -148,7 +149,7 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     page leaves nothing: whoever should link it is rebuilt (`after_changes`).
     A shared page that went and a kept page links, while a privacy change
     waits, is noted the same way under `privacy`. On the
-    preview only a `*` (the photo catalog, fha.yaml) or such a page that
+    preview only a `*` (fha.yaml, such a photo scan) or such a page that
     went waits, and the build then says so in the preview's own words
     (`PREVIEW_WAITING`, naming `fha site --linked --full`);
   - `unknown`: a changed file this module cannot place;
@@ -1593,7 +1594,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
 
 # Why the workbench builds every page where the other sites leave a note.
-_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings or the photo catalog changed'}
+_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings changed, or the photo scan could not be compared with the last one'}
 
 
 def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
@@ -1603,7 +1604,8 @@ def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
     built. No other shared page needs asking: whoever links a family,
     surname, story or gallery page that came or went is rebuilt by the
     change that made it so (`plan_changed_build`). The same holds for the
-    photo pages when the photo catalog went out of date or came back."""
+    photo pages when the photo catalog went out of date or came back, and
+    when a new scan was compared photo by photo."""
     old = manifest.get('decisions') or {}
 
     def moved(category: str) -> set:
