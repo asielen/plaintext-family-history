@@ -27,16 +27,17 @@ record also keeps, per record shown, a short hash of what these pages show
 of it (`card`: a person's row, name and link; a place's name, map position
 and larger place; an event's or story's title; a source's facts, page and
 places), and one hash of what every such page reads (`global_fingerprint`:
-the photo catalog's contents, every privacy decision, the private keyword
-names, the albums listed). A quick build writes a photo page or gallery again
+every privacy decision, the private keyword names, the albums listed). What
+the photo catalog said of each photo is kept too (`photo_facts`). A quick build writes a photo page or gallery again
 when:
 
   - any privacy decision changed, this build notes a change for every page
-    (`*`: the photo catalog's contents, `fha.yaml`), a file changed that the
+    (`*`: `fha.yaml`, a photo catalog it cannot compare), a file changed that the
     build cannot place, a menu item changed that `site_menu` does not write
     into the pages it kept, or the build record has no fingerprints
     (`Plan.all_shared`, `SharedPages.start`): then every one, as before;
-  - its own inputs changed: for a photo, the pages that show it, the
+  - its own inputs changed: for a photo, what the catalog says of it (its
+    keywords, faces, caption, date), the pages that show it, the
     galleries it is in (their order and size, which photos have pages),
     whom the names on its faces mean, its year; for a gallery, its own
     shape and every photo in it;
@@ -126,21 +127,76 @@ def catalog_digest(path: Path) -> str | None:
         conn = sqlite3.connect(f'file:{Path(path).as_posix()}?mode=ro', uri=True)
     except sqlite3.Error:
         return None
-    h = hashlib.sha256()
     try:
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        for table in _CATALOG_TABLES:
-            h.update(f'\x00{table}\x00'.encode('utf-8'))
-            if table not in names:
-                continue
-            for row in conn.execute(f'SELECT * FROM {table} ORDER BY 1, 2'):
-                h.update(repr(tuple(row)).encode('utf-8'))
-                h.update(b'\n')
+        return _digest_of(conn)
     except sqlite3.Error:
         return None
     finally:
         conn.close()
+
+
+def _digest_of(conn) -> str:
+    h = hashlib.sha256()
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for table in _CATALOG_TABLES:
+        h.update(f'\x00{table}\x00'.encode('utf-8'))
+        if table not in names:
+            continue
+        for row in conn.execute(f'SELECT * FROM {table} ORDER BY 1, 2'):
+            h.update(repr(tuple(row)).encode('utf-8'))
+            h.update(b'\n')
     return h.hexdigest()[:20]
+
+
+def photo_facts(path: Path) -> dict | None:
+    """What the photo catalog says of each photo, for the build's record, so
+    the next quick build can tell which photos a new scan changed and build
+    only the pages that use them (`site_changes._pages_with_changed_photos`):
+    {'digest': the catalog's hash (`catalog_digest`), 'groups': {photo group
+    (its id, or the path of a photo with none): [a short hash of every row
+    about it, its paths, the people and records its rows name]}}. None when
+    the catalog cannot be read. Read in one go, so the hash and the photos
+    are of the same scan."""
+    from _lib import normalize_id, related_keyword_target   # noqa: PLC0415 - read only when a scan changed
+    try:
+        conn = sqlite3.connect(f'file:{Path(path).as_posix()}?mode=ro', uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        conn.execute('BEGIN')
+        whole = _digest_of(conn)
+        group_of: dict[str, str] = {}
+        paths: dict[str, list[str]] = {}
+        names: dict[str, set[str]] = {}
+        hashes: dict[str, object] = {}
+
+        def add(key: str, table: str, row) -> None:
+            hashes.setdefault(key, hashlib.sha256()).update(f'{table}{tuple(row)!r}\n'.encode('utf-8'))
+        for path_, group, sid in conn.execute('SELECT path, group_id, source_id FROM photos ORDER BY path'):
+            key = group_of[path_] = group or path_
+            paths.setdefault(key, []).append(path_)
+            if sid:
+                names.setdefault(key, set()).add(normalize_id(str(sid)))
+        for table in ('photos', 'photo_keywords', 'photo_face_regions', 'photo_people'):
+            for row in conn.execute(f'SELECT path, * FROM {table} ORDER BY path, rowid'):
+                if row[0] in group_of:
+                    add(group_of[row[0]], table, row[1:])
+        for row in conn.execute('SELECT group_id, * FROM photo_groups ORDER BY group_id'):
+            if row[0] in paths:
+                add(row[0], 'photo_groups', row[1:])
+        for path_, ref in conn.execute('SELECT path, person_ref FROM photo_people'):
+            if ref and path_ in group_of:
+                names.setdefault(group_of[path_], set()).add(normalize_id(str(ref)))
+        for path_, keyword in conn.execute('SELECT path, keyword FROM photo_keywords'):
+            target = related_keyword_target(keyword)
+            if target and path_ in group_of:
+                names.setdefault(group_of[path_], set()).add(normalize_id(str(target)))
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    return {'digest': whole, 'groups': {
+        key: [hashes[key].hexdigest()[:12], paths[key], sorted(names.get(key, ()))] for key in paths}}
 
 
 # - what a page shows -
@@ -214,17 +270,18 @@ def card(builder, ref: str, encode=repr) -> str:
     return digest(('?', ref))
 
 
-def global_fingerprint(builder, catalog: str | None) -> str:
-    """What every photo page and gallery reads: the photo catalog's
-    contents, every privacy decision, the names a photo's keywords may not
-    show, the albums `fha.yaml` lists, the kind of site."""
+def global_fingerprint(builder) -> str:
+    """What every photo page and gallery reads: every privacy decision, the
+    names a photo's keywords may not show, the albums `fha.yaml` lists, the
+    kind of site. What the photo catalog says of one photo is that page's
+    own (`SharedPages.photo_local`)."""
     b = builder
     # Sorted all the way down: a decision made from a set lists its records
     # in a different order in each run.
     privacy = sorted((cat, sorted(v.items()) if isinstance(v, dict) else v)
                      for cat, v in (b.journal_decisions or {}).items()
                      if cat.startswith('privacy:'))
-    return digest((b.linked, catalog, digest(privacy),
+    return digest((b.linked, digest(privacy),
                    sorted(b._private_keyword_names()), b._listed_albums()))
 
 
@@ -291,10 +348,12 @@ class SharedPages:
         self._shapes: dict[str, str] = {}
         self.global_now: str | None = None
 
-    def start(self, catalog: str | None, menu_before) -> None:
+    def start(self, menu_before) -> None:
         """At the photo pages: work out what every one of them reads."""
         b = self.b
-        self.global_now = global_fingerprint(b, catalog)
+        self.global_now = global_fingerprint(b)
+        if b.photo_facts is None:
+            self.every = True      # no telling which photo a scan changed
         if self.every:
             return
         if self.global_now != self.old.get('global'):
@@ -322,7 +381,8 @@ class SharedPages:
             faces, ties = _catalog_ties(b, key)
             self._ties[key] = ties
             galleries = [(gid, self.shape(gid)) for gid in b._galleries_of.get(key, ())]
-            self._locals[key] = digest((list(b._photo_seen_on.get(key, ())), galleries, faces,
+            said = ((b.photo_facts or {}).get('groups') or {}).get(key) or [None]
+            self._locals[key] = digest((said[0], list(b._photo_seen_on.get(key, ())), galleries, faces,
                                         ties, b._group_year(key)))
         return self._locals[key]
 

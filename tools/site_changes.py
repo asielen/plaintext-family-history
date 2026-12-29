@@ -11,7 +11,7 @@ reaches, plus the shared pages (home, indexes, search, charts, calendar,
 what's new, statistics, map, graves, family, surname and period pages),
 which read everything and are always rebuilt, and the photo and gallery
 pages whose inputs or named records changed (`site_shared.SharedPages`;
-all of them on a catalog or privacy change, a `*` entry, or a menu item
+all of them on a privacy change, a `*` entry, or a menu item
 `site_menu` cannot patch). Every file is written only when its bytes
 differ, so an unchanged page keeps its time. The photo catalog counts as
 changed only when its content digest does (`photo_catalog_state`), and a
@@ -137,8 +137,9 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     sources" (a record of the same event, or with a fact at the same small
     place); it keeps its old rows, and `fha lint` counts them;
   - `privacy`: every record a privacy decision changed for, `*` for a
-    changed photo catalog (face tags, share marks; not when no page of the
-    last build read it, `photos_back`) or fha.yaml (what is shared). Pages
+    changed fha.yaml (what is shared), or a new photo scan that cannot be
+    compared with the last build's (otherwise the pages that use a changed
+    photo are rebuilt, `_pages_with_changed_photos`). Pages
     that must go are deleted at once; the pages that named them are
     rebuilt as seeds; anything left waits for the full build;
   - `links`: `*` for a menu item that came (not the items `site_menu` writes
@@ -148,7 +149,7 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     page leaves nothing: whoever should link it is rebuilt (`after_changes`).
     A shared page that went and a kept page links, while a privacy change
     waits, is noted the same way under `privacy`. On the
-    preview only a `*` (the photo catalog, fha.yaml) or such a page that
+    preview only a `*` (fha.yaml, such a photo scan) or such a page that
     went waits, and the build then says so in the preview's own words
     (`PREVIEW_WAITING`, naming `fha site --linked --full`);
   - `unknown`: a changed file this module cannot place;
@@ -1172,6 +1173,10 @@ class Plan:
     # build: the pages that show anything from it, built again without it
     # as a full build would (`photos_gone`); None otherwise.
     photos_gone: set[str] | None = None
+    # A new photo scan was compared with the last build's, photo by photo,
+    # and the pages that use a changed photo are in `rebuild`
+    # (`_pages_with_changed_photos`).
+    photos_compared: bool = False
     # The records whose facts can read differently now
     # (`_records_reading_differently`).
     facts_moved: frozenset[str] = frozenset()
@@ -1258,6 +1263,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if photos_state is None:
         photos_state = photo_catalog_state(archive_root, manifest)
     photos_sig, photos_digest = photos_state
+    said, says = manifest.get('photo_facts'), builder.photo_facts
+    compared = bool(not resume and builder.photos_conn is not None and said and says)
     if manifest.get('photos') != photos_sig:
         # Face tags and "share this photo" marks live in the photo catalog,
         # and a strip on any page may show a photo: every page, noted. A
@@ -1265,8 +1272,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         # no page of the last build read the catalog, the catch-up above
         # rebuilds every page it changes, checking their pictures against
         # its tags: nothing waits.
+        # Otherwise the scan is compared photo by photo, and the pages that
+        # use a photo that changed are built now, below.
         if ((photos_digest is None or manifest.get('photos_digest') != photos_digest)
-                and not catalog_free):
+                and not catalog_free and not compared):
             deferred.append(('*', PENDING_REBUILD_PRIVACY))
     gone = photos_gone(builder, units) if workbench else None
 
@@ -1476,6 +1485,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 rebuild.add(key)
     if builder.photos_conn is not None:
         rebuild |= _pages_of_moved_photos(builder, units, old)
+    if compared and said.get('digest') != says.get('digest'):
+        rebuild |= _pages_with_changed_photos(builder, units, said['groups'], says['groups'])
     # A source page ends with its main person's records before and after it
     # in date order: a changed record's own neighbours, and every page that
     # steps to it, last build or now, are rebuilt with it (the main person
@@ -1588,6 +1599,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
                 catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone,
+                photos_compared=compared,
                 facts_moved=frozenset(
                     _records_reading_differently(builder, sources, places, changed_in('row:vital_lead'),
                                                  old_reach, new_reach)
@@ -1596,7 +1608,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
 
 # Why the workbench builds every page where the other sites leave a note.
-_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings or the photo catalog changed'}
+_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings changed, or the photo scan could not be compared with the last one'}
 
 
 def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
@@ -1606,13 +1618,15 @@ def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
     built. No other shared page needs asking: whoever links a family,
     surname, story or gallery page that came or went is rebuilt by the
     change that made it so (`plan_changed_build`). The same holds for the
-    photo pages when the photo catalog went out of date or came back."""
+    photo pages when the photo catalog went out of date or came back, and
+    when a new scan was compared photo by photo."""
     old = manifest.get('decisions') or {}
 
     def moved(category: str) -> set:
         return set(old.get(category) or {}) ^ set(after.get(category) or {})
     return bool(moved('after:menu') - set(patched_menu)
-                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None))
+                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None
+                    and not plan.photos_compared))
 
 
 def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
@@ -1883,6 +1897,33 @@ def photos_back_note(plan: 'Plan') -> str | None:
         return None
     return (f'Put the photos back on {n} page{"s" if n != 1 else ""} built without the '
             'photo catalog.')
+
+
+def _pages_with_changed_photos(builder, units: dict, before: dict, now: dict) -> set[str]:
+    """The record pages that use a photo the new scan says something else of
+    (`site_shared.photo_facts` then and now): the owner tagged his aunt's
+    face, corrected a caption, marked a picture for the family site or took
+    the mark off. They are the pages that show the photo, that asked the
+    catalog about somebody or something it is tied to, then or now, and that
+    print a file of its group, or held one back (whose tags decide whether
+    it may be shown). So a photo that must go is off every page in this
+    build, and one that may show again is back."""
+    moved = {key for key in before.keys() | now.keys()
+             if (before.get(key) or [None])[0] != (now.get(key) or [None])[0]}
+    if not moved:
+        return set()
+    tied: set[str] = set()
+    paths: set[str] = set()
+    for key in moved:
+        for _hash, files, ids in filter(None, (before.get(key), now.get(key))):
+            paths.update(files)
+            for rid in ids:
+                tied |= {rid, normalize_id(builder._merge_survivor(rid))}
+    files, names = builder._photo_files(paths)
+    tied |= names
+    return {key for key, rec in units.items()
+            if moved.intersection(rec.get('seen') or ())
+            or _uses_catalog(rec, rec.get('asked') or rec.get('no_catalog') or (), tied, files)}
 
 
 def _pages_of_moved_photos(builder, units: dict, old: dict) -> set[str]:
@@ -2222,6 +2263,28 @@ def photo_catalog_state(archive_root: Path,
     return sig, site_shared.catalog_digest(path)
 
 
+def read_photo_catalog(builder, archive_root: Path, manifest: dict | None = None) -> None:
+    """Give `builder` the photo catalog's state for the build's record:
+    `photos_sig` and `photos_digest` (`photo_catalog_state`) and
+    `photo_facts`, what it says of each photo (`site_shared.photo_facts`).
+
+    `photo_facts` are of the scan the pages were built from. While the
+    catalog is out of date no page is built from it, so a quick build keeps
+    the last build's, and the first build that can read a new scan compares
+    it with those."""
+    import site_shared   # noqa: PLC0415 - site_shared needs nothing from here
+    builder.photos_sig, builder.photos_digest = photo_catalog_state(archive_root, manifest)
+    kept = (manifest or {}).get('photo_facts')
+    if builder.photos_conn is None:
+        builder.photo_facts = kept if manifest else {'digest': None, 'groups': {}}
+    elif kept and builder.photos_digest and kept.get('digest') == builder.photos_digest:
+        builder.photo_facts = kept
+    else:
+        builder.photo_facts = site_shared.photo_facts(Path(archive_root) / '.cache' / 'photos.sqlite')
+        if builder.photo_facts:
+            builder.photos_digest = builder.photo_facts['digest']
+
+
 # - what a quick build leaves for the next full one -
 
 def log_target(out_dir: Path) -> str:
@@ -2379,7 +2442,7 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if privacy and mode == 'standalone':
         _write_not_ready(out_dir,
                          'A privacy change (someone marked living or private, a record or a\n'
-                         'claim restricted, a photo unmarked) is waiting for a full build,\n'
+                         'claim restricted, a photo of a record tagged) is waiting for a full build,\n'
                          'and some pages here may still show what it keeps private.')
     elif waiting and mode == 'standalone':
         _write_not_ready(out_dir,

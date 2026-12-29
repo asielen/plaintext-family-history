@@ -17,7 +17,8 @@ per line, each with a type `t`:
 
   head    the first line: the mode, the tools fingerprint, the size and time
           of `fha.yaml`, every input file's size and time, the photo
-          catalog's with its content digest (`photos_digest`), the
+          catalog's with its content digest (`photos_digest`) and what it said
+          of each photo (`photo_facts`), the
           whole-site decisions (`_SiteBuilder.site_decisions`
           'before', privacy included), what each record reaches
           (`site_changes.record_reach`), the Ancestry tree numbers read from
@@ -353,6 +354,7 @@ def _record(journal: Journal, *, outputs) -> dict:
         'inputs': head.get('inputs') or {},
         'photos': head.get('photos'),
         'photos_digest': head.get('photos_digest'),
+        'photo_facts': head.get('photo_facts'),
         'external': external,
         'decisions': {**(head.get('decisions') or {}), **(built.get('decisions') or {})},
         'reach': head.get('reach') or {},

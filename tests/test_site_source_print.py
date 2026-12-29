@@ -50,8 +50,12 @@ class _Sheets:
 
     def sheets(self, cdp, **paper):
         """The printed sheets: [{'text', 'pictures': [(width, height) in
-        inches as drawn]}]. A turned picture gives the room it takes."""
+        inches as drawn]}]. A turned picture gives the room it takes. The
+        pictures are fetched first, as the page's button does: the browser's
+        own Print does not wait for one still on its way."""
         import pypdf
+        cdp.wait_for("""Array.prototype.every.call(document.querySelectorAll('main img'), function (i) {
+            i.loading = 'eager'; return i.complete; })""", 30, 'the pictures to come')
         raw = base64.b64decode(cdp.send('Page.printToPDF', displayHeaderFooter=False,
                                         preferCSSPageSize=True, **paper)['data'])
         out = []

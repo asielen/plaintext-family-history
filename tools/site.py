@@ -11552,6 +11552,8 @@ class _SiteBuilder:
         # as one pair (`site_changes.photo_catalog_state`), set by
         # `_site_payload` and kept in the journal's first line.
         self.photos_digest: str | None = None
+        # What it says of each photo (`site_changes.read_photo_catalog`).
+        self.photo_facts: dict | None = None
         self.photos_sig: list[int] | None = None
         # What each photo page shows, worked out once (`_photo_facts`): the
         # person pages' pop-up and the galleries read the same facts.
@@ -24106,14 +24108,16 @@ class _SiteBuilder:
         return held
 
     def _note_held_picture(self, path: str) -> None:
-        """A picture held back while the photo catalog could not answer in
-        full (out of date, missing or unreadable): the page notes it
-        (`_ask_catalog`), and the first build that can read the catalog
-        builds the page again, since the fresh tags may let it through
-        (`site_changes.photos_back`). A page that held nothing back leaves
-        no trace of a picture it did not show."""
-        if self.photos_conn is None:
-            self._ask_catalog(f'{site_changes.CATALOG_HELD}{path}')
+        """A picture held back: the page notes it (`_ask_catalog`), or
+        nothing would say the page is missing it once a wrong face is taken
+        off the photo. Held while the photo catalog could not answer in full
+        (out of date, missing or unreadable), the page is built again by the
+        first build that can read the catalog, since the fresh tags may let
+        the picture through (`site_changes.photos_back`); held by what the
+        catalog says, by the next scan that says something else of the photo
+        (`site_changes._pages_with_changed_photos`)."""
+        held = site_changes.CATALOG_HELD if self.photos_conn is None else 'path:'
+        self._ask_catalog(f'{held}{path}')
 
     def _living_tagged_photo_check(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.
@@ -26083,18 +26087,26 @@ class _SiteBuilder:
         """(the files of these photo groups, as a page's build record lists
         what it read; their names, as it lists what it looked for by name):
         for the pages that print one (`site_changes._pages_of_moved_photos`)."""
-        files: set[str] = set()
-        names: set[str] = set()
         by_key = self._catalog_rows_by_key()
-        for key in groups:
-            for row in by_key.get(key, ()):
-                names.add(site_changes.catalog_name_key(row['path']))
-                try:
-                    found = resolve_path(row['path'], self.fha_config, self.archive_root)
-                except Exception:  # noqa: BLE001 (an unresolvable row names no file)
-                    continue
-                files.add(os.path.normcase(os.path.abspath(found)))
-        return files, names
+        files, names = self._photo_files(row['path'] for key in groups for row in by_key.get(key, ()))
+        return files, {n for n in names if n.startswith('name:')}
+
+    def _photo_files(self, paths) -> tuple[set[str], set[str]]:
+        """(the files at these catalog paths, as a build record's `reads`
+        lists them; the words a page asks the catalog about them with,
+        `path:` and `name:`, as `_catalog_ties` makes them)."""
+        files: set[str] = set()
+        words: set[str] = set()
+        for path in paths:
+            alias = _live_alias(path)
+            words |= {normalize_id(f'path:{alias}'), normalize_id(f'path:{path}'),
+                      site_changes.catalog_name_key(alias)}
+            try:
+                found = resolve_path(alias, self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 (an unresolvable row names no file)
+                continue
+            files.add(os.path.normcase(os.path.abspath(found)))
+        return files, words
 
     def _related_photo_rows(self, targets) -> list:
         """Catalog rows of every photo group carrying `RELATED:` one of
@@ -26282,7 +26294,7 @@ class _SiteBuilder:
         and its gallery both read them, under the strips' rule
         (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
-        if self._unit is not None and (self.workbench or self.photos_conn is None):
+        if self._unit is not None:
             # The places and records whose photos the page would show.
             if scope is None:
                 scope, claim_rows = self._place_scope_claims(lid)
@@ -38701,7 +38713,7 @@ class _SiteBuilder:
             # Which photo pages and galleries a quick build writes again
             # (`site_shared`); a full build keeps their fingerprints for the next.
             self.shared_pages = site_shared.SharedPages(self, plan, _encode_page_value)
-            self.shared_pages.start(self.photos_digest, plan.menu if plan is not None else None)
+            self.shared_pages.start(plan.menu if plan is not None else None)
             self._shared_step('photos', self.build_photo_pages)
             self._stage('galleries')
             self._shared_step('galleries', self.build_gallery_pages)
@@ -39037,8 +39049,10 @@ class _SiteBuilder:
         build record keeps them as `no_catalog`, so the first quick build
         that can read the catalog rebuilds exactly the pages that asked about
         a record the catalog now has photos for (`site_changes.photos_back`).
-        When it could, the workbench's build record keeps them as `asked`,
-        for the build after it goes out of date (`site_changes.photos_gone`)."""
+        When it could, the build record keeps them as `asked`: a new scan
+        that says something else of a photo tied to one of them rebuilds the
+        page (`site_changes._pages_with_changed_photos`), as does, in the
+        workbench, a catalog gone out of date (`site_changes.photos_gone`)."""
         if self._unit is None:
             return
         self._unit.setdefault('asked', set()).update(
@@ -39104,7 +39118,7 @@ class _SiteBuilder:
                 # that its pictures went unchecked against current tags no
                 # longer holds, and a full build would not give it.
                 rec = {**{k: v for k, v in rec.items() if k != 'no_catalog'},
-                       **({'asked': rec['no_catalog']} if self.workbench else {}),
+                       'asked': rec['no_catalog'],
                        'messages': [m for m in rec['messages']
                                     if not _is_unchecked_photo_warning(m)]}
             elif 'asked' in rec and getattr(plan, 'photos_gone', None) is not None:
@@ -39188,7 +39202,7 @@ class _SiteBuilder:
                 # asked it about (`_ask_catalog`), and, by being here, that
                 # its pictures were checked against no current tags.
                 rec['no_catalog'] = sorted(unit.get('asked', ()))
-            elif self.workbench:
+            else:
                 rec['asked'] = sorted(unit.get('asked', ()))
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
@@ -40390,7 +40404,7 @@ def _site_payload(
             # plan: serve asks again, before anything is written.
             return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
         if manifest is None:
-            builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(archive_root)
+            site_changes.read_photo_catalog(builder, archive_root)
         resume = plan is not None and plan.resume
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
@@ -40422,6 +40436,7 @@ def _site_payload(
                 'mode': mode, 'tools': tools, 'config': config_sig, 'inputs': inputs,
                 'css': site_css.css_names(),
                 'photos': made.photos_sig, 'photos_digest': made.photos_digest,
+                'photo_facts': made.photo_facts,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
                 'out': os.path.abspath(out_dir),
@@ -40466,6 +40481,7 @@ def _site_payload(
                     builder = new_builder(earlier)
                     builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
+                    builder.photo_facts = earlier.photo_facts
                     writer.close()
                     refused = _clear_staging(archive_root, out_dir, staging)
                     if refused:
@@ -40530,6 +40546,7 @@ def _site_payload(
                     builder = new_builder(earlier)
                     builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
+                    builder.photo_facts = earlier.photo_facts
                     if workbench:
                         # The index may have moved on since the first pass.
                         decisions = builder.site_decisions('before')
@@ -40783,8 +40800,7 @@ def _choose_build(builder: _SiteBuilder, *, changed: bool, unfinished: bool, mod
     if not changed:
         return _Choice()
     manifest = site_changes.load_manifest(archive_root, out_dir)
-    builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
-        archive_root, manifest)
+    site_changes.read_photo_catalog(builder, archive_root, manifest)
     found = (site_changes.INDEX_FIRST
              if index_stale else
              site_changes.plan_changed_build(

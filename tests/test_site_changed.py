@@ -302,7 +302,8 @@ class _ArchiveCase(unittest.TestCase):
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         if self.photos:
             write_photo_catalog(self.root, extra_keywords=getattr(self, 'extra_keywords', None),
-                                captions=getattr(self, 'captions', None))
+                                captions=getattr(self, 'captions', None),
+                                extra_files=getattr(self, 'extra_files', None))
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
         self.assertEqual(result['status'], 'ok', result['messages'])
         return result
@@ -1166,11 +1167,16 @@ class TestChangedBuildRecordingsStay(_InterviewCase):
 
     def test_a_photo_of_the_speaker_gets_a_new_caption(self) -> None:
         """Twice: the second quick build reads what the first one kept. A
-        caption is written into the picture's own file."""
+        caption is written into the picture's own file. The interview's page
+        asks the photo catalog about James too, so it is built again."""
         for caption in ('The house on Elm Street', 'The house on Elm Street in snow'):
             self.captions = {'bradford-home-1954.jpg': caption}
             _touch_later(self.root / 'photos' / 'bradford-home-1954.jpg')
-            self.rebuilt_with_the_recording('p-2b3c4d5e6f')
+            result = self.changed_build()
+            self.assert_targeted(result)
+            self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+            self.assertEqual(self.recording_shown(), [True] * 4)
+            self.assert_matches_full()
 
     def test_a_logged_search_about_the_two_people_on_the_recording(self) -> None:
         """Their pages are built again, and no record's."""
@@ -2368,12 +2374,76 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
                             if rel.startswith('photos/')))
         self.assert_matches_full()
 
-    def test_a_marked_photo_waits_with_every_page(self) -> None:
-        """A new mark in the catalog is a privacy change for every page: every
-        photo page and gallery is written again, and the folder waits for the
-        full build."""
-        self.extra_keywords = {'calvin-hartley-garden.jpg': ['PUBLISH: Family Site']}
+    def assert_scan_leaves_nothing_waiting(self) -> dict:
+        """A quick build after a new photo scan builds some pages, not all of
+        them, equals a full build, and the folder can be shared as it is."""
         result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+        return result
+
+    def test_a_photo_marked_for_the_family_and_unmarked(self) -> None:
+        """He marks the garden picture for the family site, then thinks better
+        of it: each time one quick build does it, and nothing waits."""
+        garden = 'photos/calvin-hartley-garden.jpg'
+        start = site_files(self.out)
+        self.extra_keywords = {'calvin-hartley-garden.jpg': [
+            'PUBLISH: Family Site', 'RELATED: p-2b3c4d5e6f']}
+        _touch_later(self.root / garden)
+        result = self.assert_scan_leaves_nothing_waiting()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        self.assertTrue(set(site_files(self.out)) - set(start))
+        self.extra_keywords = None
+        _touch_later(self.root / garden)
+        result = self.assert_scan_leaves_nothing_waiting()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+
+    def test_a_living_person_named_in_a_photo(self) -> None:
+        """A living cousin's face is named in a picture the family site shows:
+        the picture is off every page in the same build."""
+        self.write('people/stubs/bradford__nora_p-zz00000001.md',
+                   '---\nid: p-zz00000001\nname: Nora Bradford\nliving: true\ntier: stub\n---\n')
+        self.changed_build()
+        self.full_build()
+        self.extra_keywords = {'caleb-chastina-hartley.jpg': ['p-zz00000001']}
+        _touch_later(self.root / 'photos' / 'caleb-chastina-hartley.jpg')
+        self.assert_scan_leaves_nothing_waiting()
+
+    def test_a_held_scan_comes_back_when_the_wrong_name_is_taken_off(self) -> None:
+        """A record's scan was marked for a living cousin by mistake, so it
+        was kept off the record's page and off the small pictures beside the
+        record on Arthur's page and the town's. The mark taken off, all of
+        them show it again. Nothing else in the catalog ties the photo to
+        any of them."""
+        shutil.copy(self.root / 'photos' / 'bradford-home-1954.jpg', self.root / 'photos' / 'farm.jpg')
+        self.write('sources/photos/farm_s-zz55555555.md',
+                   '---\nid: s-zz55555555\ntitle: The farm, 1954\nsource_type: photo\n'
+                   'source_class: original\ncitation: A photo (fictional).\n'
+                   'people:\n  - "[[p-scy53nxt2z|Arthur Penrose]]"\nfiles:\n  - file: photos/farm.jpg\n---\n\n'
+                   '## Claims\n```yaml\n- value: Arthur Penrose lived in Fairview\n  id: c-zz55555501\n'
+                   '  type: residence\n  persons: ["[[p-scy53nxt2z|Arthur Penrose]]"]\n  date: 1954\n'
+                   '  place: l-7c1a9f4e22\n  status: accepted\n  reviewed: 2026-06-14\n'
+                   '  confidence: high\n```\n')
+        self.extra_files = {'photos/farm.jpg': ['RELATED: p-c3erm9dtf3']}
+        self.changed_build()
+        self.full_build()
+        self.extra_files = {'photos/farm.jpg': []}
+        _touch_later(self.root / 'photos' / 'farm.jpg')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        for page in ('s:s-zz55555555', 'p:p-scy53nxt2z', 'l:l-7c1a9f4e22'):
+            self.assertIn(page, result['rebuilt'])
+        self.assert_matches_full()
+
+    def test_a_scan_that_cannot_be_compared_waits_with_every_page(self) -> None:
+        """The last build's record does not say what the scan said of each
+        photo (an older one): every photo page and gallery is written again,
+        and the folder waits for the full build."""
+        self.extra_keywords = {'calvin-hartley-garden.jpg': ['PUBLISH: Family Site']}
+        with unittest.mock.patch.object(site_shared, 'photo_facts', return_value=None):
+            result = self.changed_build()
         self.assert_targeted(result)
         self.assertIn(('*', 'privacy'), self.pending())
         self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
@@ -2419,7 +2489,7 @@ class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
 
     # Skipped before setUp, which would copy a whole start for nothing.
     @unittest.skip('the preview shows every photo, marked or not')
-    def test_a_marked_photo_waits_with_every_page(self) -> None:
+    def test_a_scan_that_cannot_be_compared_waits_with_every_page(self) -> None:
         pass
 
     @unittest.skip('the preview shows living people')

@@ -302,7 +302,7 @@ class OneChangeTests(_QuickCase):
     def test_a_setting_builds_every_page(self):
         self.edit('fha.yaml', lambda t: t + '\nsite:\n  archive_name: The Hartleys\n')
         self.build()
-        self.assert_full('the settings or the photo catalog changed')
+        self.assert_full('the settings changed, or the photo scan could not be compared with the last one')
         self.assert_like_a_full_build()
 
     def test_a_new_year_builds_every_page(self):
@@ -359,9 +359,7 @@ class PhotoTests(_QuickCase):
     def test_a_photo_added(self):
         shutil.copy(self.root / 'photos' / 'bradford-home-1954.jpg', self.root / 'photos' / 'new.jpg')
         self.scan_photos(extra_files={'photos/new.jpg': [f'RELATED: {THOMAS}']})
-        self.build()
-        self.assert_full('the settings or the photo catalog changed')
-        self.assert_like_a_full_build()
+        self.assertIn(f'persons/{THOMAS}.html', self.changed('a photo of him'))
 
 
 class StoppedAndOverlappingTests(_QuickCase):
