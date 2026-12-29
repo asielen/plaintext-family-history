@@ -69,7 +69,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_both.py` | `fha site --both`: counting every read that could differ between the two sites while the family site's build works out a record page, and handing a page found the same to the preview's build (TOOLING §12) |
 | `site_pictures.py` | The Pictures step: which web copies a page could ask for, and saving the ones the picture cache lacks (`fha site pictures`; TOOLING §12) |
 | `site_parts.py` | The Records page's list and the search box's lists of a long site cut into part files, so a phone fetches about a megabyte, and few files change with one record (`fha site`; TOOLING §12, "Long lists in parts") |
-| `site_pdf.py` | The picture of a PDF's first page at the top of its record's page in the preview, drawn by the optional package pypdfium2 in a process of its own (`fha site pictures`; TOOLING §12) |
+| `site_pdf.py` | The picture of a PDF's first page at the top of its record's page, drawn by the optional package pypdfium2 in a process of its own (`fha site pictures`; TOOLING §12) |
 | `site_settings.py` | `fha site set`, `fha site unset` and `fha site set --list`: change a `site:` setting in `fha.yaml` after checking its name and value, keeping the file's comments (TOOLING §12). The list of settings is `_lib.SITE_SETTINGS` |
 | `site_sections.py` | The published names of every page and section `fha site` writes (`SECTIONS`, `section_open`), so `custom.css` and the page-edit skill can point at one part of a page (TOOLING §12, "Section names") |
 | `site_towns.py` | Which town a registered place or a claim's place text is in, else its state, else its country (`TownReader`, made once a build; `_SiteBuilder._town_of`); no page reads it yet (TOOLING §12, "Towns: the roll-up rule") |
@@ -95,7 +95,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `wikitree.py` | fha wikitree: render a curated profile to the WikiTree dialect |
 | `word_list.py` | Which files can hold what was typed, so that `fha find --text` opens only those; `fha index` fills the list, `.cache/word-list.sqlite` (TOOLING §4a) |
 | `working_copy.py` | fha working-copy: working-copy mode for a synced records core |
-| `xref.py` | fha xref: cross-reference pass over the claim index |
+| `xref.py` | fha xref: which facts back each other up and which conflict (`--around ID` ✓, `--include-suggested` ✓: also facts nobody has reviewed yet) |
 
 ## Tests
 

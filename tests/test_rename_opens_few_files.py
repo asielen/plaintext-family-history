@@ -117,9 +117,11 @@ def _the_plain_way():
         for module in (person, confirm, source, set_aside, lint):
             stack.enter_context(
                 mock.patch.object(module, 'plan_rename_links', _plan_by_reading_all))
-        for module in (views, normalize_links):
-            stack.enter_context(
-                mock.patch.object(module, 'link_record_texts', _texts_by_reading_all))
+        stack.enter_context(
+            mock.patch.object(normalize_links, 'link_record_texts', _texts_by_reading_all))
+        stack.enter_context(
+            mock.patch.object(views, 'records_with_stale_place_links',
+                              lambda root, _stems, _keep: _files_by_reading_all(root)))
         yield
 
 

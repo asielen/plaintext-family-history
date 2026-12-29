@@ -545,6 +545,7 @@ LEAVES_ALONE = [
     Row('date feast Michaelmas 1850'),
     Row('repositories --place Fairview --year 1860 --record birth'),
     Row('xref'),
+    Row('xref --include-suggested'),
     Row('cooccur'),
     Row('report'),
     Row('places lint'),
@@ -838,7 +839,7 @@ ONLY_READ = {
     'views family-sheet': '--spouse --format',
     'views tree': '--mode --generations --format --out',
     'wikitree': '--out',
-    'xref': '--around',
+    'xref': '--around --include-suggested',
 }
 
 

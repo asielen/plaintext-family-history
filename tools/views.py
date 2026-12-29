@@ -248,7 +248,7 @@ from _lib import (
     link_writer,          # the archive's link form (SPEC §18 link mode)
     link_mode,            # 'id' | 'obsidian' from fha.yaml's links:
     LinkWriter,
-    link_record_texts,    # the record files (and place pages) whose links follow a rename,
+    records_with_stale_place_links,  # the records (and place pages) that link a place by an old name,
     VENDOR_DIR,          # .fha/, where the Bases note is kept,
     generated_text_differs,   # the date-masked "did anything change" test,
     is_place_note_path,   # places/{slug}_{l-id}.md, the place-note name (SPEC §15),
@@ -414,7 +414,7 @@ def _views_result(
 #    _registered_places           - places + alt names + history from the index
 #    _place_note_text             - one note: frontmatter aliases, header, registry facts
 #    _owned_place_note            - views marker on the first line after the frontmatter
-#    _texts_with_links            - the records whose file-name place links follow a rename
+#    _texts_with_links            - the records with a place link by an old file name
 #    _place_notes_pass            - remove stale notes, write notes, re-point links
 #                                   (Obsidian mode; a place with a page gets no note)
 #    _place_pages_pass            - rewrite each page's frontmatter keys and regions (both modes)
@@ -5514,16 +5514,18 @@ def _others_first() -> None:
         raise _Stopped(f'It stopped half way. {refused} Then run the same command again.')
 
 
-def _texts_with_links(archive_root: Path, places: dict) -> Iterator[tuple[Path, str]]:
-    """The records and place pages that name one of these places, so a
-    wedding's `place:` and the story on the family home's page follow the
-    town's new name too (`_lib.link_record_texts`). Finding them can take a
-    minute, and other commands write meanwhile, so each is read when it is
-    this one's turn again."""
+def _texts_with_links(archive_root: Path, places: dict,
+                      keep: set[str]) -> Iterator[tuple[Path, str]]:
+    """The records and place pages with a link to one of these places by a
+    file name it no longer has, so a wedding's `place:` and the story on the
+    family home's page follow the town's new name too. When no place has a new
+    name, no record is opened (`_lib.records_with_stale_place_links`). Finding
+    them can take a minute, and other commands write meanwhile, so each is
+    read when it is this one's turn again."""
     if not places:
         return
     let_others_in()
-    paths = [path for path, _text in link_record_texts(archive_root, places)]
+    paths = records_with_stale_place_links(archive_root, places, keep)
     for path in [None, *paths]:               # its turn back before anything else, also when there are none
         _others_first()
         if path is not None:
@@ -5610,7 +5612,7 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['moved_from'].values()}
     stats['keep'] = keep
-    for path, text in _texts_with_links(archive_root, targets):
+    for path, text in _texts_with_links(archive_root, targets, keep):
         new_text, count = rewrite_stale_stem_links(text, targets, keep_stems=keep)
         if not count:
             continue
@@ -5807,7 +5809,7 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     if stale:
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['removed']}
-    for path, text in _texts_with_links(archive_root, stale):
+    for path, text in _texts_with_links(archive_root, stale, keep):
         if path in pending:
             text = rewrite_stale_stem_links(text, page_moves['targets'],
                                             keep_stems=page_moves['keep'])[0]
