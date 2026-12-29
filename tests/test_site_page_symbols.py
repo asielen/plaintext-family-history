@@ -387,13 +387,11 @@ class SitePageTests(_Base):
     def test_the_browser_draws_the_same_words(self):
         if shutil.which('node') is None:
             self.skipTest('node is not installed')
-        script = (TEMPLATES / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
-        start = script.index('function sourceRowData(')
-        body = script[start:script.index('api.sourceRowData', start)]
         out = subprocess.run(
-            ['node', '-e', 'function peopleWords(){return "";}' + body
-             + 'console.log([{type:"Other",k:"Passport"},{type:"Other"}]'
-               '.map(function(r){return sourceRowData(r,null,[]).kind;}).join());'],
+            ['node', '-e', 'var row = require("./fha-index.js").sourceRowData;'
+             'console.log([{type:"Other",k:"Passport"},{type:"Other"}]'
+             '.map(function(r){return row(r,null,[]).kind;}).join());'],
+            cwd=TEMPLATES / 'vendor',
             capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), 'Passport,Other', out.stderr)
 

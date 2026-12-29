@@ -204,6 +204,15 @@
 </nav>
 {%- endmacro %}
 
+{#- Links to the pages of a list cut into whole pages (Records differ, a busy
+    month of What's new): `pages` is [{label, href, current}]; nothing for
+    one page. Plain links, so it works with no script. -#}
+{%- macro page_links(pages, label) -%}
+{% if pages | length > 1 %}<nav class="page-links" aria-label="{{ label }}">
+  {%- for p in pages %} {% if p.current %}<b aria-current="page">{{ p.label }}</b>{% else %}<a href="{{ p.href }}">{{ p.label }}</a>{% endif %}{% if not loop.last %} ·{% endif %}{% endfor %}
+</nav>{% endif %}
+{%- endmacro %}
+
 {#- "Show 60 more", under a list that grows instead of paging (a gallery).
     `step` is how many each press adds; `auto` loads the next ones as she
     scrolls to the button, which stays for a keyboard. -#}

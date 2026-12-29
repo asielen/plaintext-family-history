@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% from "_whats_new_month.html" import month_lists %}
+{% block title %}What's new in {{ month.label }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- Everything added in one busy month, which the What's new page only starts
+    (TOOLING 12, "Optional pages and home panels"). -#}
+<article class="whats-new">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}What's new in {{ month.label }}</h1>
+  {{ parts.page_links(pages, 'Pages of this month') }}
+  {{ month_lists(month) }}
+  {{ parts.page_links(pages, 'Pages of this month, again') }}
+  <p class="after-list"><a href="../whats-new.html">Every month</a></p>
+</article>
+{% endblock %}

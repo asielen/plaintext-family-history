@@ -25,7 +25,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import index as index_mod                     # noqa: E402
 import test_site_recordings as tr             # noqa: E402
-from _lib import load_fha_yaml                # noqa: E402
+import person as person_mod                   # noqa: E402
+from _lib import external_profile_links, load_fha_yaml, site_person_ids  # noqa: E402
 from site_equivalence import assert_site_matches_full_build  # noqa: E402
 
 site = tr.site
@@ -236,6 +237,7 @@ class SharedCopyTests(_Links):
                                                  'Mu\u0308ller-1', 'Profile%3AM%C3%BCller-1')),
                                 ('\u00d6stman-3', ('\u00d6stman-3', '%C3%96stman-3')),
                                 ('M%C3%BCller-1', ('M\u00fcller-1',)),
+                                (f'{wiki}Hartley-6084', ('Hartley-6084',)),
                                 ('Van Dyke-12', ('Van_Dyke-12', 'Van%20Dyke-12'))):
             self.person(tr.LIVE, 'Carol Hartley', living='true',
                         extra=f'external_ids:\n  wikitree: "{ext_id}"\n')
@@ -248,6 +250,14 @@ class SharedCopyTests(_Links):
         self.record(f'  - {PROFILE}')
         self.build()
         self.assertEqual([x[0] for x in shown(self.page())], [PROFILE])
+
+    def test_an_id_that_begins_with_an_accented_letter_is_used_everywhere(self):
+        # What capture notes from the page, the person's page links and a command takes.
+        page = 'https://www.wikitree.com/wiki/%C3%96stman-3'
+        ids = site_person_ids([page])
+        self.assertEqual(ids, {'wikitree': '\u00d6stman-3'})
+        self.assertEqual([x['site'] for x in external_profile_links(ids)], ['wikitree'])
+        self.assertTrue(person_mod._EXTERNAL_ID_SHAPES['wikitree'][0].match(ids['wikitree']))
 
 
 class BuildsAgreeTests(_Links):

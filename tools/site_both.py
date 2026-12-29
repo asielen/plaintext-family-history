@@ -82,8 +82,8 @@ NOT_WATCHED = frozenset({
     # that leave the site are made from `opened_from`, which `run_both`
     # checks sit side by side.
     'out_dir', 'opened_from', 'persons_dir', 'sources_dir', 'places_dir', 'surnames_dir',
-    'tags_dir', 'events_dir', 'families_dir', 'photos_dir', 'galleries_dir', 'born_dir',
-    'stories_dir', 'media_dir', 'data_dir', 'vendor_dir', 'assets_dir',
+    'tags_dir', 'events_dir', 'families_dir', 'photos_dir', 'galleries_dir', 'born_dir', 'by_decade_dir',
+    'whats_new_dir', 'differ_dir', 'stories_dir', 'media_dir', 'data_dir', 'vendor_dir', 'assets_dir',
     # The templates: one set for both, loaded by each builder.
     'env',
     # The preview's saved small pictures: the same folder for both builders,

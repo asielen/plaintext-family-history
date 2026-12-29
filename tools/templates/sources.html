@@ -6,7 +6,9 @@
     shared parts (docs/DESIGN.md, "Shared parts"): the filter bar over the
     record rows, then the pager. The page holds the first 50 records, oldest
     first; vendor/fha-index.js filters, sorts and pages the whole list from
-    data/sources-data.js, and keeps the choices in the address. -#}
+    data/sources-data.js (a long list from the parts under data/records/),
+    and keeps the choices in the address. With no script the links by decade
+    lead to every record. -#}
 <article class="index-page" data-index="sources" data-empty-text="No record matches these choices.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Sources</h1>
   <p class="index-lede">Every record on this site, oldest first. Each opens its own page.</p>
@@ -25,7 +27,10 @@
     {%- endif %}
     {{ parts.dropdown('sort', 'Order', sorts, icon_name='sort') }}
   {%- endcall %}
-  <noscript><p class="index-count">{{ count_text }}</p></noscript>
+  <noscript><p class="index-count">{{ count_text }}</p>
+  {%- if by_decade %}
+  <p>Every record, by decade: {% for d in by_decade %}<a href="{{ d.href }}">{{ d.label }}</a> ({{ '{:,}'.format(d.count) }}){% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {%- endif %}</noscript>
   <ul class="rrows" data-index-list>
     {%- for r in rows %}
     {% if r.group %}{{ parts.list_group(r.group, r.count) }}{% else %}{{ parts.record_row(r) }}{% endif %}
@@ -37,7 +42,11 @@
   <p class="empty">No sources are published yet.</p>
   {% endif %}
 </article>
-{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+{% if in_parts %}{% if show_search %}<script src="data/find.js?v={{ parts_mark }}"></script>{% endif %}
+<script src="vendor/fha-parts.js"></script>
+<script src="data/records/index.js?v={{ parts_mark }}"></script>
+{%- else %}{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
 <script src="data/sources-data.js"></script>
+{%- endif %}
 <script src="vendor/fha-index.js"></script>
 {% endblock %}

@@ -9,7 +9,9 @@
  * (window.FHA_SOURCES: records), written by fha site from the pages this
  * site already shows. The header box loads them with a <script> tag the
  * first time it is used, so a page that is only read never downloads them,
- * and nothing is fetched or stored.
+ * and nothing is fetched or stored. On a site with a long list those two
+ * files are megabytes, so the words come in small parts instead
+ * (vendor/fha-parts.js); data/find.js, asked for first, says which.
  *
  * The suggestion list (combobox()) is shared with the person, place and
  * record boxes on the index pages (vendor/fha-index.js).
@@ -96,6 +98,23 @@
     return t ? t.split(' ') : [];
   }
 
+  /* What one word of an entry is worth to a typed word (its `forms`): the
+   * 3, 2 and 1.5 of score(), or 0. */
+  function wordValue(forms, token) {
+    var best = 0;
+    for (var f = 0; f < forms.length; f++) {
+      if (token.indexOf(forms[f]) !== 0) continue;
+      if (token === forms[f] && f === 0) return 3;
+      if (!forms.whole) best = Math.max(best, f === 0 ? 2 : 1.5);
+    }
+    return best;
+  }
+
+  /* Does a word of a married surname or an occupation answer to a typed word? */
+  function asideFits(forms, token) {
+    return forms.some(function (f) { return forms.whole ? token === f : token.indexOf(f) === 0; });
+  }
+
   /* How well one entry matches the query words (from queryWords()): 3 for
    * each word that is a whole word of the entry, 2 for each that starts
    * one, 1.5 for one found only by finishing a folded spelling (so "Mart"
@@ -110,13 +129,7 @@
     for (var i = 0; i < words.length; i++) {
       var forms = words[i];
       var best = 0;
-      for (var j = 0; j < own.length && best < 3; j++) {
-        for (var f = 0; f < forms.length && best < 3; f++) {
-          if (own[j].indexOf(forms[f]) !== 0) continue;
-          if (own[j] === forms[f] && f === 0) best = 3;
-          else if (!forms.whole) best = Math.max(best, f === 0 ? 2 : 1.5);
-        }
-      }
+      for (var j = 0; j < own.length && best < 3; j++) best = Math.max(best, wordValue(forms, own[j]));
       if (!best) {
         var aside = asideOf(forms, entry.m) || asideOf(forms, entry.o);
         if (aside) { best = 1; note = note || aside; }
@@ -133,9 +146,7 @@
     for (var k = 0; list && k < list.length; k++) {
       var tokens = tokensOf(list[k].t);
       for (var n = 0; n < tokens.length; n++) {
-        for (var g = 0; g < forms.length; g++) {
-          if (forms.whole ? tokens[n] === forms[g] : tokens[n].indexOf(forms[g]) === 0) return list[k].label;
-        }
+        if (asideFits(forms, tokens[n])) return list[k].label;
       }
     }
     return null;
@@ -406,6 +417,11 @@
   function suggestions(data, query) {
     if (!data || !longEnough(query)) return [];
     var found = search(data, query);
+    return suggested(found, closeMatches(data, query, found));
+  }
+
+  /* The suggestions for what was found: the first few of each kind. */
+  function suggested(found, close) {
     var out = [];
     function add(kind, group) {
       return function (entry, i) {
@@ -417,7 +433,6 @@
       found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(add(kind, GROUP_TITLES[kind]));
     });
     // Nicknames and near spellings, under what was spelled as typed.
-    var close = closeMatches(data, query, found);
     var people = close.people.slice(0, CLOSE_LIMIT);
     people.forEach(add('people', CLOSE_TITLE));
     close.places.slice(0, CLOSE_LIMIT - people.length).forEach(add('places', people.length ? null : CLOSE_TITLE));
@@ -487,7 +502,9 @@
 
   var api = { fold: fold, search: search, closeMatches: closeMatches, collect: collect,
               CLOSE_TITLE: CLOSE_TITLE,
-              suggestions: suggestions, detailOf: detailOf, longEnough: longEnough,
+              suggestions: suggestions, suggested: suggested, SUGGEST_LIMITS: SUGGEST_LIMITS,
+              CLOSE_LIMIT: CLOSE_LIMIT, queryWords: queryWords, wordValue: wordValue, asideFits: asideFits,
+              nicknamesOf: nicknamesOf, distance: distance, detailOf: detailOf, longEnough: longEnough,
               matchSegments: matchSegments };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -506,9 +523,11 @@
    * by adding <script> tags, which works from a USB stick where fetch()
    * does not. Each file is asked for once per page, and not at all when the
    * page already loaded it with its own <script> tag (search.html, the
-   * index pages); `done` runs when every file named has loaded or failed. */
+   * index pages); `done` runs when every file named has loaded or failed.
+   * A name with a folder in it ("vendor/fha-parts.js") is taken from the
+   * site's root, any other from data/. */
   var requested = {};
-  var GLOBAL_OF = { 'search-data.js': 'FHA_SEARCH', 'sources-data.js': 'FHA_SOURCES' };
+  var GLOBAL_OF = { 'find.js': 'FHA_FIND', 'search-data.js': 'FHA_SEARCH', 'sources-data.js': 'FHA_SOURCES' };
   function load(root, files, done) {
     var waiting = 0;
     var finished = false;
@@ -524,7 +543,7 @@
       if (state) { state.push(one); return; }
       var queue = requested[name] = [one];
       var tag = document.createElement('script');
-      tag.src = root + '/data/' + name;
+      tag.src = root + (name.indexOf('/') < 0 ? '/data/' : '/') + name;
       tag.onload = tag.onerror = function () {
         requested[name] = 'done';
         queue.forEach(function (fn) { fn(); });
@@ -565,7 +584,9 @@
 
   /* A text box that suggests as she types: the header search box, and the
    * person, place and record boxes on the index pages (vendor/fha-index.js).
-   * opts.options(query) gives [{text, detail, group, kind, face}],
+   * opts.options(query, again) gives [{text, detail, group, kind, face}], or
+   * null while the list is on its way: it then calls `again` when it is in.
+   * In each choice, `text` and `detail` are its words,
    * `group` the heading above it, `kind` the search file's list it came from (people, places, ...), which draws its
    * icon (KIND_ICONS), and `face` a picture's address drawn small beside
    * the words in place of the icon; opts.choose(option) runs on
@@ -615,7 +636,12 @@
       items = [];
       active = -1;
       input.removeAttribute('aria-activedescendant');
-      (opts.options(input.value) || []).forEach(function (opt, i) {
+      // The answer to words that have changed since is not shown.
+      var asked = input.value;
+      var found = opts.options(asked, function () {
+        if (document.activeElement === input && input.value === asked) render();
+      });
+      (found || []).forEach(function (opt, i) {
         if (opt.group) {
           var head = el('li', 'combo-group', opt.group);
           head.setAttribute('role', 'presentation');
@@ -707,18 +733,25 @@
     if (!input) return;
     var root = form.getAttribute('data-root') || '.';
     var ready = false;
+    var parts = null;
     combobox(input, {
       focus: function (render) {
-        load(root, ['search-data.js', 'sources-data.js'], function () {
-          ready = true;
-          if (document.activeElement === input && input.value) render();
+        load(root, ['find.js'], function () {
+          var cut = !!(window.FHA_FIND && window.FHA_FIND.parts);
+          load(root, cut ? ['vendor/fha-parts.js'] : ['search-data.js', 'sources-data.js'], function () {
+            parts = (cut && window.FhaParts) || null;
+            if (parts) parts.root = root;
+            ready = true;
+            if (document.activeElement === input && input.value) render();
+          });
         });
       },
-      options: function (query) {
-        if (!ready) return [];
-        var data = collect(window);
-        if (!data || !longEnough(query)) return [];
-        var found = suggestions(data, query);
+      options: function (query, again) {
+        if (!ready || !longEnough(query)) return [];
+        var data = parts ? null : collect(window);
+        if (!parts && !data) return [];
+        var found = parts ? parts.ask(function () { return parts.suggestions(query); }, again) : suggestions(data, query);
+        if (!found) return null;
         found.push({ extra: true, search: true, text: found.length
           ? 'Every match for “' + query.trim() + '”'
           : 'Nothing here is spelled like that. Open the search page' });

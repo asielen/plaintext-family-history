@@ -685,6 +685,7 @@ import site_menu  # noqa: E402 - the menu patched into pages a quick build left 
 import site_own_pages  # noqa: E402 - the owner's own HTML pages (SPEC §12.5)
 import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
+import site_parts  # noqa: E402 - the long lists cut into part files
 import site_pdf  # noqa: E402 - a picture of a PDF's first page
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
@@ -8218,6 +8219,7 @@ def _profile_key(site: object, ext_id: object) -> str:
     person goes by the person number alone, since a record may give it without
     its tree (SPEC A.7)."""
     site = str(site or '').strip().lower()
+    ext_id = site_person_ids([ext_id]).get(site, ext_id)      # typed as its whole address
     parts = ancestry_id_parts(ext_id) if site == 'ancestry' else None
     if parts:
         return f'{site}:{parts[1]}'
@@ -9485,10 +9487,14 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
     writes the same bytes. `<`, `>` and `&` are escaped as `_json_for_script`
     does, so a record titled `</script>` cannot end the script, and so are
     U+2028/U+2029, which older browsers read as a line break inside a string."""
-    text = (json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return f'window.{name} = {_script_json(data)};\n'
+
+
+def _script_json(data) -> str:
+    """`data` as `_search_data_js` writes it into a script."""
+    return (json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
             .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
             .replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
-    return f'window.{name} = {text};\n'
 
 
 # - the index pages (TOOLING §12, "Indexes") -
@@ -9497,6 +9503,16 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 # page size, the others' rows before "Show 50 more"); vendor/fha-index.js
 # pages by the same number.
 _INDEX_PAGE_SIZE = 50
+# Where the records differ is one page up to this many people, then pages of
+# about so many.
+_DIFFER_ON_ONE_PAGE = 200
+_DIFFER_A_PAGE = 100
+# What's new shows a month whole up to this many lines; a busier one shows
+# the first of each of its lists and has pages of its own.
+_NEWS_LISTS = ('new_pages', 'new_records', 'new_events', 'people')
+_NEWS_WHOLE_MONTH = 200
+_NEWS_ON_PAGE = 50
+_NEWS_A_PAGE = 500
 # A person page's Records table: rows a page, the choices offered and the
 # one it opens on (owner, 9 December 2026; 15 a page since #838, the length
 # past which the list folds). A list no longer than the smallest page has no
@@ -9706,6 +9722,7 @@ _PAGE_SYMBOLS = {
     'people.html': 'page-person', 'born.html': 'page-person', 'by-time.html': 'page-person',
     'family.html': 'page-family',
     'source.html': 'page-source', 'sources.html': 'page-source',
+    'records-by-decade.html': 'page-source',
     'place.html': 'page-place', 'places.html': 'page-place',
     'event.html': 'page-event', 'events.html': 'page-event',
     'story.html': 'page-story', 'stories.html': 'page-story',
@@ -9717,7 +9734,7 @@ _PAGE_SYMBOLS = {
     'questions.html': 'page-questions', 'records-differ.html': 'page-questions',
     'discoveries.html': 'page-discoveries',
     'calendar.html': 'page-on-this-day',
-    'whats-new.html': 'page-what-s-new',
+    'whats-new.html': 'page-what-s-new', 'whats-new-month.html': 'page-what-s-new',
     'search.html': 'page-search',
     'statistics.html': 'page-numbers',
     'surname.html': 'page-surnames', 'surnames-moved.html': 'page-surnames',
@@ -9745,6 +9762,8 @@ _CRUMB_PARENTS = {
     'born.html': [_HOME_CRUMB, ('People', 'people.html')],
     'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
+    'whats-new-month.html': [_HOME_CRUMB, ('What’s new', 'whats-new.html')],
+    'records-by-decade.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'graves.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'story.html': [_HOME_CRUMB, ('Stories & events', 'stories.html')],
@@ -11750,6 +11769,7 @@ class _SiteBuilder:
         self._place_parents: set[str] | None = None
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
+        self._record_tags: list[str] = []   # the record tags the lists' `g` points into
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
         # p-id -> the occupations that person's page prints, for the search
@@ -12178,6 +12198,10 @@ class _SiteBuilder:
         # One page per half century of births (the home page's "By time"),
         # at born/{first year}.html.
         self.born_dir = out_dir / 'born'
+        self.by_decade_dir = out_dir / 'records'   # every record by decade, for no script
+        # The further pages of two lists that grew long.
+        self.whats_new_dir = out_dir / 'whats-new'
+        self.differ_dir = out_dir / 'records-differ'
         # One page per written story (SPEC §17e), at stories/{slug}.html.
         self.stories_dir = out_dir / 'stories'
         self.media_dir = out_dir / 'media'
@@ -31433,7 +31457,7 @@ class _SiteBuilder:
         # Nor the birthplace: two records often disagree on that too.
         return {**row, 'years': '', 'line': ''} if row else row
 
-    def _records_differ(self) -> list[dict]:
+    def _records_differ(self, page_dir: Path | None = None) -> list[dict]:
         """Every key fact whose records still disagree, grouped by person,
         for records-differ.html, so a relative can see where help is needed.
 
@@ -31451,10 +31475,13 @@ class _SiteBuilder:
         `_person_row`), 'facts': [{'label', 'note_href',
         'note_text', 'versions': [{'label', 'records_html'}]}]}], people by
         name. Worked out once per build, before any page is written
-        (`generate`), since the menu on every page asks whether it is empty."""
-        if self._records_differ_cache is not None:
+        (`generate`), since the menu on every page asks whether it is empty.
+        A further page of a long list is in a folder of its own and needs its
+        links made from there: `page_dir` gives that list, not kept."""
+        if page_dir is None and self._records_differ_cache is not None:
             return self._records_differ_cache
-        page_dir = self.out_dir
+        keep = page_dir is None
+        page_dir = page_dir or self.out_dir
         self._footnotes = None   # records here are named links, not footnotes
         people = []
         for pid in sorted(self.person_pages):
@@ -31506,8 +31533,10 @@ class _SiteBuilder:
                     'contribute_href': (contribution_mailto(self.contact_email, name, pid)
                                         if self.contact_email and not self.linked else None),
                     'facts': facts}))
-        self._records_differ_cache = [p for _key, p in sorted(people, key=lambda t: t[0])]
-        return self._records_differ_cache
+        found = [p for _key, p in sorted(people, key=lambda t: t[0])]
+        if keep:
+            self._records_differ_cache = found
+        return found
 
     def _differ_records(self, version: list, page_dir: Path) -> str:
         """One version's records on records-differ.html: the records a
@@ -31533,11 +31562,34 @@ class _SiteBuilder:
         disagree, beside the Questions page in the menu. Written in every
         build, and when nothing is unsettled it says so, so an old link
         still opens it; the menu leaves it out then."""
-        self._page_label = 'records-differ.html'
-        self._write_page(self.out_dir / 'records-differ.html', 'records-differ.html', {
-            'people': self._records_differ(), 'root_prefix': '.',
-            'has_contact': bool(self.contact_email) and not self.linked,
-        })
+        pages = self._differ_pages()
+        linked = self._records_differ(self.differ_dir) if len(pages) > 1 else []
+        start = 0
+        for name, people in pages:
+            path = self.out_dir / name
+            deep = path.parent != self.out_dir
+            listed_here = linked[start:start + len(people)] if deep else people
+            start += len(people)
+            self._page_label = name
+            self._write_page(path, 'records-differ.html', {
+                'people': listed_here, 'root_prefix': '..' if deep else '.',
+                'pages': [{'href': _rel_href(self.out_dir / other, path.parent), 'current': other == name,
+                           'label': f'{listed[0]["name"]} to {listed[-1]["name"]}' if listed else ''}
+                          for other, listed in pages],
+                'has_contact': bool(self.contact_email) and not self.linked,
+            })
+
+    def _differ_pages(self) -> list[tuple[str, list[dict]]]:
+        """Where the records differ, as (file, people) pages: one while it is
+        short. Each person is about a kilobyte, so past `_DIFFER_ON_ONE_PAGE`
+        people it is cut where `site_parts.cut` cuts a list, and a new
+        person changes one page."""
+        people = self._records_differ()
+        if len(people) <= _DIFFER_ON_ONE_PAGE:
+            return [('records-differ.html', people)]
+        parts = site_parts.cut(people, lambda p: p['facts'][0]['note_href'].split('#')[0], _DIFFER_A_PAGE)
+        return [('records-differ.html' if code == site_parts.FIRST else f'records-differ/{code}.html', listed)
+                for code, listed in parts]
 
     # - discoveries page -
 
@@ -31860,7 +31912,10 @@ class _SiteBuilder:
         the build date is never used. A claim with no `reviewed:` is left
         out. Linked and workbench builds list accepted claims too, so there
         is one rule."""
-        if self._whats_new_cache is not None:
+        # The home page and What's new sit side by side and share one list. The
+        # pages of a busy month are in a folder of their own.
+        keep = page_dir == self.out_dir
+        if keep and self._whats_new_cache is not None:
             return self._whats_new_cache
         shared = not self.linked
         privacy = self._shared_export_privacy() if shared else None
@@ -31987,15 +32042,57 @@ class _SiteBuilder:
                         *(event_created.get(e) for e, m in event_month.items() if m == key))
                      if d}),
             })
-        self._whats_new_cache = (months, len(all_months) > 12)
-        return self._whats_new_cache
+        found = (months, len(all_months) > 12)
+        if keep:
+            self._whats_new_cache = found
+        return found
 
     def build_whats_new_page(self) -> None:
         """Write whats-new.html (fha.yaml `site: whats_new: true`)."""
-        self._page_label = 'whats-new.html'
         months, older_not_listed = self._whats_new(self.out_dir)
+        busy = self._busy_months()
+        linked = {m['key']: m for m in self._whats_new(self.whats_new_dir)[0]} if busy else {}
+        shown = []
+        for month in months:
+            pages = busy.get(month['key'])
+            if pages:
+                lines = [(k, line) for k in _NEWS_LISTS for line in linked[month['key']][k]]
+                for name, start, end in pages:
+                    self._page_label = f'whats-new/{name}'
+                    self._write_page(self.whats_new_dir / name, 'whats-new-month.html', {
+                        'root_prefix': '..',
+                        'month': {**month, **{k: [line for kind, line in lines[start:end] if kind == k]
+                                              for k in _NEWS_LISTS}},
+                        'pages': [{'label': f'Page {i}', 'href': other, 'current': other == name}
+                                  for i, (other, _start, _end) in enumerate(pages, 1)]})
+                month = {**month, **{k: month[k][:_NEWS_ON_PAGE] for k in _NEWS_LISTS},
+                         'all_href': f'whats-new/{pages[0][0]}', 'all_count': sum(len(month[k]) for k in _NEWS_LISTS)}
+            shown.append(month)
+        months = shown
+        self._page_label = 'whats-new.html'
         self._write_page(self.out_dir / 'whats-new.html', 'whats-new.html', {
             'months': months, 'older_not_listed': older_not_listed, 'root_prefix': '.'})
+
+    def _busy_months(self) -> dict[str, list[tuple[str, int, int]]]:
+        """The months of What's new with more than `_NEWS_WHOLE_MONTH` lines,
+        {month: [(file in `whats-new/`, its first line, the line after its
+        last)]}. Someone who
+        brings in ten thousand records in a week makes a month of a megabyte
+        or more, so the What's new page starts it and these pages hold all of
+        it."""
+        out = {}
+        for month in self._whats_new(self.out_dir)[0]:
+            lines = [(k, line) for k in _NEWS_LISTS for line in month[k]]
+            if len(lines) <= _NEWS_WHOLE_MONTH:
+                continue
+            pages = []
+            start = 0
+            for code, part in site_parts.cut(lines, lambda one: str(one[1]), _NEWS_A_PAGE):
+                name = f'{month["key"]}{f"-{code}" if start else ""}.html'
+                pages.append((name, start, start + len(part)))
+                start += len(part)
+            out[month['key']] = pages
+        return out
 
     # - who may be on a family chart, and with what under the name -
 
@@ -34003,7 +34100,7 @@ class _SiteBuilder:
         pairs = self._relate_pairs(home_name)
         self._write_page(self.out_dir / 'related.html', 'related.html', {
             'root_prefix': '.',
-            'nav_current': 'charts',
+            'nav_current': 'charts', 'in_parts': self._lists_in_parts(),
             'relate': {'home_name': home_name, 'lines': lines, 'linked': bool(self.linked),
                        'pairs': pairs},
         })
@@ -36500,6 +36597,86 @@ class _SiteBuilder:
                 'Close any program using that file and run `fha site` again.')
             self.copy_failures.append(path.name)
 
+    def _lists_in_parts(self) -> bool:
+        """Are this site's search and Records lists long enough to be cut
+        into parts (`site_parts`)? The same answer for every page that reads
+        them. The count is of the entries the lists hold, so a shared site
+        and the preview each answer for themselves."""
+        return site_parts.in_parts({k: v for k, v in self._search_entries().items() if k != 'faces'})
+
+    def _write_parts(self, files: dict, lost: str) -> None:
+        """Write the part files `site_parts` made ({name: data}): scripts
+        that hand their data to `FHA_PART` (vendor/fha-parts.js). One that
+        cannot be written is a warning, as a whole list file's is. A part no
+        longer wanted goes as any old file of `data/` does."""
+        failed = []
+        for name in sorted(files):
+            path = self.data_dir / f'{name}.js'
+            self._note_output(path)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._put_text(path, self._filled(
+                    f'FHA_PART("{name}",{_script_json(files[name])});\n', name), newline='\n')
+            except OSError as e:
+                failed.append((path.name, e))
+        if failed:
+            self.messages.append(
+                f'WARNING: could not write {len(failed)} of the list files, {failed[0][0]} first '
+                f'({failed[0][1]}), so {lost}. Close any program using them and run `fha site` again.')
+            self.copy_failures.extend(name for name, _e in failed)
+
+    def _write_record_parts(self, ordered: list[dict], entries: dict, tags: list[str]) -> str:
+        """The Records page's list in parts (`site_parts.record_files`).
+        With search off nothing else will write the records' titles, which
+        the relationship page needs, so they are written here. Returns the
+        mark of these files, for the address the page loads them by."""
+        self._record_tags = tags
+        lost = 'the Records page cannot show all of its list'
+        words = self._file_words({k: entries[k] for k in ('people', 'places', 'sources')}, 'sources-data.js')
+        by_href = {e['href']: e for e in words['sources']}
+        files = site_parts.record_files(
+            [by_href[e['href']] for e in ordered], words, plain=_index_plain, tags=tags,
+            people_words=lambda e: _people_words(e, words['people']), words=self.show_search)
+        self._write_parts(files, lost)
+        if not self.show_search:
+            self._write_find_parts({'sources': entries['sources']}, words=False)
+        return files['records/index']['at']
+
+    def _write_find_parts(self, entries: dict, *, words: bool) -> str:
+        """The search box's lists in parts (`site_parts.find_files`), and
+        `data/find.js`, which names them. Returns their mark, as
+        `_write_record_parts` does."""
+        lost = 'the search box cannot find everything'
+        entries = self._file_words(entries, 'search-data.js')
+        files, find = site_parts.find_files(entries, _search_fold_table(), tags=self._record_tags, words=words)
+        self._write_parts(files, lost)
+        self._write_data_js('find.js', 'FHA_FIND', {**find, 'parts': True}, lost)
+        return find['at']
+
+    def _decade_page_count(self) -> int:
+        """How many pages `_write_decade_pages` writes."""
+        sources = self._search_entries()['sources']
+        return len({e.get('d') for e in sources}) if len(sources) > _INDEX_PAGE_SIZE else 0
+
+    def _write_decade_pages(self, ordered: list[dict]) -> list[dict]:
+        """`records/{decade}.html`: every record of a decade as one plain
+        line each, for a reader with no script, since the Records page itself
+        holds only its first rows. Returns the links to them, for that page."""
+        found: dict[str, list[dict]] = {}
+        for e in ordered:
+            found.setdefault(str(e['d']) if 'd' in e else 'undated', []).append(e)
+        out = []
+        for key, listed in found.items():
+            label = 'With no date' if key == 'undated' else f'{key}s'
+            self._page_label = f'records/{key}.html'
+            self._write_page(self.by_decade_dir / f'{key}.html', 'records-by-decade.html', {
+                'root_prefix': '..', 'label': label, 'nav_current': 'sources',
+                'records': [{'title': e['title'], 'href': f'../{e["href"]}', 'date': e.get('dt') or e['year'],
+                             'kind': e.get('k') or e['type']} for e in listed]})
+            out.append({'href': f'records/{key}.html', 'label': label, 'count': len(listed)})
+        self._page_label = 'sources.html'
+        return out
+
     def _attach_row_faces(self, entries: dict) -> dict:
         """Give each person in the search file the small round face a list
         row shows: `f` (1 when it is the portrait cut down for rows, else its
@@ -36547,7 +36724,16 @@ class _SiteBuilder:
         own = self.own_pages.search_entries(_search_tokens)
         if own:
             data['pages'] = own
+        # The People page, the charts' pickers and a short site's search box
+        # read this one; past `site_parts.PARTS_FROM` entries the search box
+        # reads the parts instead. `find.js` tells it which.
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
+        in_parts = self._lists_in_parts()
+        mark = ''
+        if in_parts:
+            mark = self._write_find_parts({**entries, 'pages': own}, words=True)
+        else:
+            self._write_data_js('find.js', 'FHA_FIND', {'v': 1, 'whole': True}, 'the search box finds nothing')
         kinds = [('people', 'People', entries['people']), ('places', 'Places', entries['places']),
                  ('sources', 'Records', entries['sources']), ('events', 'Events', entries.get('events')),
                  ('organizations', 'Organizations', entries.get('organizations')), ('pages', 'Pages', own)]
@@ -36555,7 +36741,7 @@ class _SiteBuilder:
             ('place', 'page-place'), ('event', 'page-event'), ('organization', 'page-source'),
             *([('page', 'page-story')] if own else []))}
         self._write_page(self.out_dir / 'search.html', 'search.html',
-                         {'root_prefix': '.', 'linked': self.linked,
+                         {'root_prefix': '.', 'linked': self.linked, 'in_parts': in_parts, 'parts_mark': mark,
                           'kinds': [{'value': k, 'label': label, 'count': 0} for k, label, found in kinds if found],
                           'charms': {k: v for k, v in charms.items() if v}, 'nav_current': ''})
 
@@ -36778,15 +36964,21 @@ class _SiteBuilder:
                     tag_at[r['tag']] = len(tags)
                     tags.append(r['tag'])
                 e['g'] = tag_at[r['tag']]
-        shipped = sources
-        if not self.show_search:
-            # Without the name list, positions into it mean nothing.
-            shipped = [{k: v for k, v in e.items() if k not in ('p', 'l')} for e in sources]
-        self._write_data_js('sources-data.js', 'FHA_SOURCES',
-                            {'v': 1, 'sources': shipped, 'tags': tags},
-                            'the Sources page cannot filter and the search box finds no records')
         ordered = sorted(sources, key=lambda e: (int(e['year']) if e['year'] else 9999,
                                                  _index_plain(e['title'])))
+        in_parts = self._lists_in_parts()
+        mark = ''
+        if in_parts:
+            mark = self._write_record_parts(ordered, entries, tags)
+        else:
+            shipped = sources
+            if not self.show_search:
+                # Without the name list, positions into it mean nothing.
+                shipped = [{k: v for k, v in e.items() if k not in ('p', 'l')} for e in sources]
+            self._write_data_js('sources-data.js', 'FHA_SOURCES',
+                                {'v': 1, 'sources': shipped, 'tags': tags},
+                                'the Sources page cannot filter and the search box finds no records')
+        by_decade = self._write_decade_pages(ordered) if len(ordered) > _INDEX_PAGE_SIZE else []
         decade_counts: dict[str, int] = {}
         for e in ordered:
             label = f'{e["d"]}s' if 'd' in e else 'Undated'
@@ -36809,6 +37001,7 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'sources.html', 'sources.html', {
             'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
             'rows': rows, 'total': total, 'page_size': _INDEX_PAGE_SIZE,
+            'in_parts': in_parts, 'parts_mark': mark, 'by_decade': by_decade,
             'count_text': _index_range_text(1, min(total, _INDEX_PAGE_SIZE), total, total,
                                             ('record', 'records')),
             # Most-used kinds first, so the rare ones fold under "More".
@@ -37912,7 +38105,8 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
                 'places': places, 'where': where, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records,
-                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display']),
+                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display'])
+                if self.show_search else None,
                 'kinds': [{'value': k, 'label': k, 'count': n}
                           for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))],
                 'nav_current': 'people'})
@@ -38018,7 +38212,8 @@ class _SiteBuilder:
         questions page is on, plus records-differ.html, plus map.html when a place has a pin, plus
         charts.html when anyone has a page, plus one
         page per surname and surnames/index.html, plus the indexes (people.html, places.html,
-        sources.html, and events.html when an event is shown), plus charts.html
+        sources.html, and events.html when an event is shown), plus a page of
+        each decade's records when they are many, plus charts.html
         when there is a home person and one born/ page per half century. `run()` and
         `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
@@ -38031,17 +38226,20 @@ class _SiteBuilder:
                 + 3 + (0 if self.workbench else 1)   # 404.html
                 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
                 + (1 if self._wall_calendar_on() else 0)
-                + (1 if self.show_whats_new else 0)
+                + (1 + sum(map(len, self._busy_months().values())) if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
-                # records-differ.html
-                + 1
+                # records-differ.html, and its further pages
+                + len(self._differ_pages())
                 + (1 if self._map_data() else 0)
                 # one page per surname and surnames/index.html, which sends
                 # an old bookmark on to people.html
                 + (len(self._surname_groups()) + 1 if self._surname_groups() else 0)
                 # one page per tag
                 + len(self._tag_groups())
+                # records/{decade}.html, when the Records page holds only
+                # its first rows
+                + self._decade_page_count()
                 # people.html, places.html and sources.html, and events.html
                 # when there is an event to list.
                 + 3 + (1 if self.event_views else 0)
@@ -40185,6 +40383,10 @@ class _SiteBuilder:
                 # Listed whether "What's new" is on or off, so switching it off
                 # removes the old page.
                 self.out_dir / 'whats-new.html',
+                # The further pages of those two. In folders because a full
+                # build is made beside the site it replaces, and only a fixed
+                # name tells it that an old page is its own and not the owner's.
+                self.differ_dir, self.whats_new_dir,
                 # Listed whether surname pages are on or off, so switching
                 # them off, or the last person carrying a name becoming
                 # private, never leaves an old page naming that family.
@@ -40203,7 +40405,7 @@ class _SiteBuilder:
                 # The family chart the home page links, and the pages of
                 # people born in each half century: cleared so a home person
                 # unset, or a period left empty, loses its page.
-                self.out_dir / 'charts.html', self.born_dir, self.out_dir / 'people-by-time.html',
+                self.out_dir / 'charts.html', self.born_dir, self.by_decade_dir, self.out_dir / 'people-by-time.html',
                 # The relationship page: cleared so a site left with nobody
                 # to chart loses it.
                 self.out_dir / 'related.html',

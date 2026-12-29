@@ -10,6 +10,7 @@
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Where the records differ</h1>
   {% if people %}
   <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, {% if has_contact %}please use the "Tell me what you know" link under each person.{% else %}please tell the family member who shared this site with you.{% endif %}</p>
+  {{ parts.page_links(pages, 'Pages of this list') }}
   {% for p in people %}
   {{ section_open('person', 'records-differ-person', n=loop.index) }}
     <h2 class="section-heading visually-hidden">{{ p.name }}</h2>
@@ -32,6 +33,7 @@
     {% if p.contribute_href %}<p><a href="{{ p.contribute_href }}">Tell me what you know</a></p>{% endif %}
   </section>
   {% endfor %}
+  {{ parts.page_links(pages, 'Pages of this list, again') }}
   {% else %}
   <div class="soft-box">
     <p class="empty">Nothing to look into just now. No two records on this site give different answers about a birth, baptism, marriage, death or burial, except where the difference has already been settled.</p>

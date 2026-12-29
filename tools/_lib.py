@@ -19312,7 +19312,7 @@ def _edited_page_lines(old: list[str], was: dict, entry: dict, shown: str) -> li
 # (SPEC A.7), in the order shown, with the shape of a usable id. An id of
 # another shape is left out rather than made into a broken link.
 _PROFILE_SITES = (
-    ('wikitree', 'WikiTree', re.compile(r'^[A-Za-z][^/?#\s:]*-\d+$'),
+    ('wikitree', 'WikiTree', re.compile(r'^[^\W\d_][^/?#\s:]*-\d+$'),
      'https://www.wikitree.com/wiki/{id}'),
     ('familysearch', 'FamilySearch', re.compile(r'^[A-Za-z0-9]{4}-[A-Za-z0-9]{2,4}$'),
      'https://www.familysearch.org/tree/person/details/{id}'),

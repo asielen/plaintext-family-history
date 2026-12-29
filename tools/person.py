@@ -1564,7 +1564,7 @@ _EXTERNAL_ID_KEY_RE = re.compile(r'^[a-z][a-z0-9_]*$')
 # land on the record and make every later match for that person fail quietly.
 # A site not listed here is taken as typed.
 _EXTERNAL_ID_SHAPES = {
-    'wikitree': (re.compile(r'^[A-Za-z][^/?#\s:]*-\d+$'), 'Hartley-6084'),
+    'wikitree': (re.compile(r'^[^\W\d_][^/?#\s:]*-\d+$'), 'Hartley-6084'),
     'findagrave': (re.compile(r'^\d+$'), '12345678'),
     # An Ancestry tree person: `<tree>/<person>` as capture stores it, or the
     # person's number alone (SPEC A.7).
