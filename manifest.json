@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-28",
+  "generated": "2026-12-29",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "8dc15cd75d89496ca27f7923e0c7817d9bec80bd10e9b5351303f7e86cbb98a2",
+      "sha256": "7694c5342797c841546b1d6eb96c73f1bb387f417228915aaccd32e25ca4a6ba",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
