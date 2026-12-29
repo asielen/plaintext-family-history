@@ -933,6 +933,9 @@ button.ctl:hover { border-color: var(--ink); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
 .list-empty p { margin: 0 auto var(--space-3); }
+.list-stuck { margin: var(--space-3) 0; }
+.rrows[aria-busy="true"], .prows[aria-busy="true"] { opacity: 0.55; }
+.page-links { margin: var(--space-3) 0; font-size: var(--text-sm); }
 [data-index-count]:focus { outline: none; }
 [data-index-count]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .rrow.is-found, .prow.is-found { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -1881,7 +1884,7 @@ article.source .source-reads h2 { margin-top: 0; }
   .home .pcard-pic { background: none; }
   .home .pcard-pic > img { height: auto; max-height: 12rem; object-fit: contain; }
   .home .pcard-pic.is-drawn > img { max-height: 6rem; }
-  .fbar, .pager, .list-more, .list-empty .ctl { display: none !important; }
+  .fbar, .pager, .list-more, .list-stuck, .list-empty .ctl { display: none !important; }
   /* A gallery wall on paper: four newspaper columns, each photo whole in
      its own shape with its caption and date under it in ink (paper prints
      no dark fade), the decade headings across the page. */

@@ -511,11 +511,14 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 **Why two files.** On an archive of 2,000 people and 10,000 records, the records are four fifths of the bytes. The person and place pickers need only the names, so the names load alone, quickly; the records load where they are listed or searched.
 
+**Why parts on a long site.** At 100,000 records the two files are about 40 MB, which on a phone is a box that never answers. Past 2,000 entries the search box and the Records page fetch small parts instead (TOOLING §12, "Long lists in parts"), still as scripts. A short site keeps the two files: one download is quicker than several, and it is under a megabyte.
+
 **Why.** A page opened from a USB stick (`file://`) may load a script beside it, but browsers refuse to `fetch()` a local data file. Every visitor downloads the whole file, so it can hold only what a shared page already shows: a name kept out of the file is a name nobody can take back from a cousin's computer.
 
 **Rejected.**
 
 - **A JSON file fetched at search time.** It fails from `file://`, which is how the site is shared.
+- **Parts of so many entries each, and entries named by their position.** One new record would move every entry after it, so each quick build would rewrite, and each copy of the site send again, every part.
 - **The data inline in every page.** Every page would carry every name, for a box most visits never use.
 - **One list file loaded by every page.** The suggestions need it, but most visits read one page and never type; loading it when the box is first used costs a fraction of a second once.
 - **A file per first letter.** It cuts each download but splits one person's spellings across files (Kowalski under K, Wiśniewski under W), and the fold rule decides the letter only after the query is typed.

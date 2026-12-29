@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Records, {{ label }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- Every record of one decade, a plain line each (TOOLING 12, "Indexes"):
+    the way to every record for a reader with no script, from the links the
+    Records page shows only then. -#}
+<article class="index-page">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Records: {{ label }}</h1>
+  <p class="index-lede">{{ '{:,}'.format(records | length) }} {{ 'record' if records | length == 1 else 'records' }}, oldest first.</p>
+  <ul class="index-list">
+    {%- for r in records %}
+    <li>{% if r.date %}{{ r.date }}: {% endif %}<a href="{{ r.href }}">{{ r.title }}</a> ({{ r.kind }})</li>
+    {%- endfor %}
+  </ul>
+  <p class="after-list"><a href="../sources.html">All the records</a></p>
+</article>
+{% endblock %}

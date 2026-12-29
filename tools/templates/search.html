@@ -5,8 +5,8 @@
 {% block content %}
 {#- The results page for the search box in every page's header (docs/DESIGN.md,
     "Shared parts"). The words it can find are in data/search-data.js and
-    data/sources-data.js, written by fha site from the pages this site already
-    shows; vendor/fha-results.js (with vendor/fha-search.js, loaded by
+    data/sources-data.js (on a long site in the parts under data/find/),
+    written by fha site from the pages this site already shows; vendor/fha-results.js (with vendor/fha-search.js, loaded by
     base.html) does the looking up in the browser, so it works from a USB
     stick with no internet. The box, the kind pills with their counts and the
     rows are the shared parts; what was typed is kept in the address
@@ -30,8 +30,11 @@
     {%- for k, label in (('person', 'Person'), ('place', 'Place'), ('event', 'Event'), ('source', 'Record')) %}<span data-kind="{{ k }}">{{ icon(k) }}{{ label }}</span>{% endfor %}
   </div>
 </article>
-<script src="data/search-data.js"></script>
+{% if in_parts %}<script src="data/find.js"></script>
+<script src="vendor/fha-parts.js"></script>
+{%- else %}<script src="data/search-data.js"></script>
 <script src="data/sources-data.js"></script>
+{%- endif %}
 <script src="vendor/fha-index.js"></script>
 <script src="vendor/fha-results.js"></script>
 {% endblock %}

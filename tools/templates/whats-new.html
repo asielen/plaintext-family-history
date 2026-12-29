@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_whats_new_month.html" import month_lists %}
 {% block title %}What's new - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="whats-new">
@@ -15,22 +16,8 @@
   {% for m in months %}
   {{ section_open('month', 'wn-month', {'data-month': m.key}, n=m.key) }}
     <h2 class="section-heading">{{ m.label }}</h2>
-    {% if m.new_pages or m.new_records or m.new_events %}
-    <ul class="index-list">
-      {% for p in m.new_pages %}<li>New page: {{ p }}</li>
-      {% endfor %}
-      {% for r in m.new_records %}<li>New record: {{ r }}</li>
-      {% endfor %}
-      {% for e in m.new_events %}<li>New event: {{ e }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    {% if m.people %}
-    <ul class="index-list">
-      {% for line in m.people %}<li>{{ line }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
+    {{- month_lists(m) }}
+    {% if m.all_href %}<p><a href="{{ m.all_href }}">All {{ '{:,}'.format(m.all_count) }} changes in {{ m.label }}</a></p>{% endif %}
     {% if m.discoveries %}
     <div class="discoveries-teaser">
       {% for d in m.discoveries %}{{ d }}{% endfor %}
