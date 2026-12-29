@@ -1341,7 +1341,7 @@ class RecordViewerStyleTests(unittest.TestCase):
                 self.assertNotIn(old, self.css)
 
     def test_the_words_scroll_inside_a_box_only_beside_the_scan(self):
-        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads:not\(\.scan-wide\) \.reads-scroll \{([^}]*)\}', self.css)
+        m = re.search(r'@media screen and \(min-width: 48rem\) \{\s*\.source-frame\.has-reads:not\(\.scan-wide\) \.reads-scroll \{([^}]*)\}', self.css)
         self.assertTrue(m)
         self.assertIn('overflow-y: auto', m.group(1))
         self.assertIn('max-height', m.group(1))

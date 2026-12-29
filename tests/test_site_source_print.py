@@ -87,6 +87,25 @@ class PrintButtonPageTests(sv._Record):
     def test_only_more_than_six_pictures_ask_first(self):
         self.assertNotIn('data-print-choice', self.seed(pages=6))
 
+    def sheet_lines(self, *roles):
+        page = sv.RecordViewerRolesAndRescansTests.scans(self, list(roles))
+        return re.findall(r'data-sheet="([^"]*)"', page)
+
+    def test_the_line_under_a_picture_calls_it_what_the_screen_does(self):
+        self.assertEqual(self.sheet_lines('front', 'back'),
+                         [f'{TITLE} · Front · 1 of 2', f'{TITLE} · Back · 2 of 2'])
+
+    def test_a_clippings_pictures_are_named_for_what_they_are(self):
+        self.assertEqual(self.sheet_lines('clipping', 'page'),
+                         [f'{TITLE} · The clipping · 1 of 2', f'{TITLE} · Full page · 2 of 2'])
+
+    def test_plain_pages_are_counted(self):
+        self.assertEqual(self.sheet_lines('page', 'page'), [f'{TITLE} · page 1 of 2', f'{TITLE} · page 2 of 2'])
+
+    def test_a_page_the_record_numbers_otherwise_keeps_its_number(self):
+        self.assertEqual(self.sheet_lines('page-3', 'page-4'),
+                         [f'{TITLE} · Page 3 · 1 of 2', f'{TITLE} · Page 4 · 2 of 2'])
+
     def test_seven_pictures_ask_first_in_plain_words(self):
         page = self.seed(pages=7)
         self.assertIn('Print everything (7 sheets of pictures)</button>', page)
@@ -161,8 +180,60 @@ class RecordSheetsTests(_Printed):
 
     def test_every_word_of_a_long_transcript_prints(self):
         self.seed(pages=1, text=LONG_TEXT)
-        words = ' '.join(s['text'] for s in self.sheets(self.tab())[1:])
-        self.assertEqual([k for k in range(1, 201) if f'Line {k} of the long letter' not in words], [])
+        # Sideways, on big paper or printed smaller, the paper is as wide as
+        # a screen that sets the words in a box of their own beside the scan.
+        for name, paper in (('upright', {}), ('sideways', {'landscape': True}), ('at 80%', {'scale': 0.8}),
+                            ('A3', {'paperWidth': 11.69, 'paperHeight': 16.54})):
+            with self.subTest(paper=name):
+                words = ' '.join(s['text'] for s in self.sheets(self.tab(), **paper)[1:])
+                self.assertEqual([k for k in range(1, 201) if f'Line {k} of the long letter' not in words], [])
+
+    def test_no_rule_for_a_wide_screen_reaches_the_paper(self):
+        self.seed(pages=1)
+        cdp = self.tab()                # 1050px wide, as a sheet can be
+        cdp.send('Emulation.setEmulatedMedia', media='print')
+        style = lambda sel, prop: cdp.value(f"getComputedStyle(document.querySelector('{sel}')).{prop}")
+        for sel, prop, want in (('.reads-scroll', 'maxHeight', 'none'), ('.reads-scroll', 'overflowY', 'visible'),
+                                ('.record-hold', 'position', 'static'), ('.source-record', 'gridColumnStart', 'auto'),
+                                # Firefox lets a picture run over the next where its box is held short.
+                                ('.ws-stage', 'maxHeight', 'none'), ('.paper-head', 'breakBefore', 'page')):
+            with self.subTest(sel=sel, prop=prop):
+                self.assertEqual(style(sel, prop), want)
+
+    def test_a_heading_stays_with_the_first_fact_under_it(self):
+        self.seed(pages=1, text='Lieber Thomas\n', translation='Dear Thomas\n')
+        cdp = self.tab()
+        cdp.value("document.querySelector('.paper-head').insertAdjacentHTML('beforeend', '<div id=\"push\"></div>')")
+        for browser in ('Chrome', 'one that ignores break-after: avoid, as Firefox does'):
+            if browser != 'Chrome':
+                cdp.value("document.head.insertAdjacentHTML('beforeend', '<style>h2, h3 { break-after: auto !important; }</style>')")
+            for inches in (5.5, 5.75, 6, 6.25, 6.5, 6.75, 7, 7.25, 7.5):
+                with self.subTest(browser=browser, pushed_down=inches):
+                    cdp.value(f"document.getElementById('push').style.height = '{inches}in'")
+                    sheets = self.sheets(cdp)
+                    for heading, first in (('What this record says', 'Birth'), ('Translation', 'Dear Thomas')):
+                        sheet, = (s['text'] for s in sheets if heading in s['text'])
+                        self.assertIn(first, sheet.split(heading)[1])
+
+    def test_the_words_and_their_translation_both_print(self):
+        self.seed(pages=1, text='Lieber Thomas\n', translation='Dear Thomas\n')
+        cdp = self.tab()
+        for showing in ('transcript', 'translation'):
+            with self.subTest(showing=showing):
+                cdp.value(f"document.querySelector('[data-show-text=\"{showing}\"]').click()")
+                words = ' '.join(s['text'] for s in self.sheets(cdp))
+                order = [words.index(w) for w in ('Transcript', 'Lieber Thomas', 'Translation', 'Dear Thomas')]
+                self.assertEqual(order, sorted(order))
+                self.assertEqual(words.count('Translation'), 1)
+        self.assertEqual(cdp.value("document.querySelector('[data-text-body=\"transcript\"]').offsetHeight"), 0)
+
+    def test_the_viewer_at_full_width_prints_the_same(self):
+        self.seed(pages=2)
+        plain = self.sheets(self.tab())
+        cdp = self.tab()
+        cdp.value("document.querySelector('[data-viewer-wide]').click()")
+        cdp.frames()
+        self.assertEqual(self.sheets(cdp), plain)
 
     def test_the_page_is_put_back_after_printing(self):
         self.seed(pages=2)
