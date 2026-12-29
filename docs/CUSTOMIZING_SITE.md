@@ -16,7 +16,7 @@ If you've already edited a page by hand and want to keep the change, see [Keepin
 
 ## What you can change, and where
 
-There are five places. All are plain files you edit in a normal text editor (Notepad or TextEdit, not Word), or ask the assistant to edit for you.
+There are six places. All are plain files you edit in a normal text editor (Notepad or TextEdit, not Word), or ask the assistant to edit for you.
 
 ### 1. The homepage welcome: `notes/home.md`
 
@@ -205,6 +205,48 @@ The name comes from *kowal*, the Polish word for smith.
 Private paragraphs and unaccepted drafts stay off the shared site, as everywhere else. If no one who may be shown carries the name, the file is left unused.
 
 For a name written in another alphabet (Иванов, 李), name the file after its page instead: the last part of the page's address, such as `name-1a2b3c4d` in `surnames/name-1a2b3c4d.html`, gives `notes/surnames/name-1a2b3c4d.md`. The same goes for a name Windows keeps for itself, such as Con or Nul: its page is `con-family.html`, so its note is `notes/surnames/con-family.md`.
+
+### 6. Add a page of your own
+
+If you have a web page of your own (a chart you drew, a page a cousin made for the reunion), the site can carry it and link to it. It is copied as it is.
+
+**Add it.**
+
+1. Save the page as one `.html` file and put it in the folder `notes/site-pages/` of your archive. Make the folder if it is not there.
+2. In the same folder, make a text file named `pages.yaml` and write a few lines about the page:
+
+   ```yaml
+   pages:
+     - slug: lines-to-america
+       title: Every line reaches America
+       file: lines-to-america.html
+       summary: Where each family line landed, and when.
+       show_in: [menu, home]
+   ```
+
+3. Run `fha site --linked` and look at it. Its address is `pages/`, then the `slug`, then `.html`.
+
+`slug`, `title` and `file` are needed. The slug uses small letters, digits and hyphens. `summary` is the line on a card. For another page, add another `- slug:` with its own lines.
+
+**Choose which site has it.** A page is on your own full site only, unless you add the line `sites: both`. That puts it on the site you share too. It is your word that the page is safe to share: the tools leave living people out of the pages they write, but they cannot do that to a page of yours. They do look for the names of people and records the shared site keeps private, and tell you how many they found. That is a help and no guarantee. A picture, a nickname or a first name alone gets past it, so read the page yourself first.
+
+**Choose where it is linked** with `show_in:`, one or more of these:
+
+- `menu`: the menu on top of every page. One page has its title there. Two or more share one item, "More pages", which opens a list of them. The menu holds seven items; when it is full, the link is at the foot of every page.
+- `home`: a card on the home page.
+- `charts`: a card under the chart on the Charts page.
+- `stories`: a card at the end of the Stories & events page.
+- `footer`: a link at the foot of every page.
+
+With no `show_in:` the page is on the site and the search box finds it. You can also link it in your own writing: `[the lines](pages/lines-to-america.html)` in `notes/home.md`, and `[the lines](../pages/lines-to-america.html)` in a story.
+
+**Take it off.** Delete its lines from `pages.yaml`, or change `sites: both` to `sites: full` to take it off the shared site only. Then build the site again. The copy you already sent someone does not change.
+
+**Good to know.**
+
+- The page must hold everything it needs. Pictures, style sheets or scripts in files beside it are not copied. Most programs can save a page as a single file.
+- If one entry has a mistake, the build and `fha lint` say which and what to do. The other pages go on as usual.
+- The site never replaces a file you put in the site's `pages` folder yourself. If it has the name of a page you list, the build tells you and keeps yours.
 
 ## What the site builds with no setting
 

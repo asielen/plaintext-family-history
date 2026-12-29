@@ -20,12 +20,12 @@
   if (typeof window === 'undefined' || typeof document === 'undefined' || !window.FhaIndex) return;
   var Fi = window.FhaIndex;
 
-  var KINDS = ['people', 'places', 'sources', 'events', 'organizations'];
+  var KINDS = ['people', 'places', 'sources', 'events', 'organizations', 'pages'];
   var WORDS = { people: 'Person', places: 'Place', sources: 'Record', events: 'Event',
-                organizations: 'Organization' };
+                organizations: 'Organization', pages: 'Page' };
   var ICONS = { people: 'person', places: 'place', sources: 'source', events: 'event',
-                organizations: 'source' };
-  var CHARMS = { places: 'place', events: 'event', organizations: 'organization' };
+                organizations: 'source', pages: 'source' };
+  var CHARMS = { places: 'place', events: 'event', organizations: 'organization', pages: 'page' };
 
   function text(tag, cls, words) {
     var n = document.createElement(tag);
@@ -148,7 +148,7 @@
       } else {
         p = { href: e.href, name: e.name || e.title, charm: charm(kind),
               years: kind === 'events' ? e.year || '' : '',
-              line: kind === 'places' ? e.within || '' : kind === 'organizations' ? e.line || '' : '' };
+              line: kind === 'places' ? e.within || '' : kind === 'organizations' || kind === 'pages' ? e.line || '' : '' };
       }
       var li = Fi.personRow(p);
       if (thumb) li.querySelector('.prow-face').classList.add('is-thumb');

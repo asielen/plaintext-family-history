@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% block title %}{{ title }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The list of the owner's own pages that ask for the menu (TOOLING §12,
+    "Your own pages"), when there are two or more: the menu holds seven
+    items, so they share one. Each card is his title and his own line. -#}
+<article class="own-pages">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ title }}</h1>
+  {{ parts.own_cards(own_cards) }}
+</article>
+{% endblock %}

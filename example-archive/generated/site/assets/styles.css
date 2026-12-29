@@ -2377,7 +2377,7 @@ a.ctl:hover { border-color: var(--ink); }
   .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; --leaf-h: calc(297mm - 2cm); }
   .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; --leaf-h: calc(420mm - 2cm); }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
-  .chart-tools, .chart-card, .chart-paper-note { display: none !important; }
+  .chart-tools, .chart-card, .chart-paper-note, .charts-page .section-own-pages { display: none !important; }
   .chart-sheet { margin: 0; }
   .chart-body svg, .chart-tile svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
     max-width: 100% !important; min-width: 0 !important; height: auto; }

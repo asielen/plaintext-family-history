@@ -177,14 +177,15 @@
     var table = data && data.fold;
     var words = queryWords(query, table);
     if (!words.length || !longEnough(query)) {
-      return { people: [], places: [], sources: [], events: [], organizations: [] };
+      return { people: [], places: [], sources: [], events: [], organizations: [], pages: [] };
     }
     return {
       people: rank(words, data.people, true),
       places: rank(words, data.places, false),
       sources: rank(words, data.sources, false),
       events: rank(words, data.events, false),
-      organizations: rank(words, data.organizations, false)
+      organizations: rank(words, data.organizations, false),
+      pages: rank(words, data.pages, false)
     };
   }
 
@@ -388,16 +389,17 @@
     return {
       fold: names.fold, people: names.people || [], places: names.places || [],
       events: names.events || [], organizations: names.organizations || [],
+      pages: names.pages || [],
       sources: (records && records.sources) || []
     };
   }
 
   /* The suggestions under the header box: a few of each kind, grouped as
    * on the search page. */
-  var SUGGEST_LIMITS = { people: 5, places: 3, sources: 3, events: 3, organizations: 3 };
+  var SUGGEST_LIMITS = { people: 5, places: 3, sources: 3, events: 3, organizations: 3, pages: 3 };
   var GROUP_TITLES = { people: 'People', places: 'Places', sources: 'Records', events: 'Events',
-                       organizations: 'Organizations' };
-  var KINDS = ['people', 'places', 'sources', 'events', 'organizations'];
+                       organizations: 'Organizations', pages: 'Pages' };
+  var KINDS = ['people', 'places', 'sources', 'events', 'organizations', 'pages'];
   var CLOSE_TITLE = 'Close matches';
   var CLOSE_LIMIT = 5;     // people and places together
 
@@ -446,7 +448,7 @@
       else if (entry.line) parts.push(entry.line);
     } else if (kind === 'places') {
       if (entry.within) parts.push(entry.within);
-    } else if (kind === 'organizations') {
+    } else if (kind === 'organizations' || kind === 'pages') {
       if (entry.line) parts.push(entry.line);
     } else if (kind === 'sources') {
       // What kind of record, and when, so two of one title are told apart.
@@ -541,7 +543,8 @@
     places: 'M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z',
     sources: 'M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5',
     events: 'M10 3L11.8 7.6L16.5 7.8L12.8 10.8L14.1 15.5L10 12.8L5.9 15.5L7.2 10.8L3.5 7.8L8.2 7.6Z',
-    organizations: 'M13 7A3 3 0 1 1 7 7A3 3 0 1 1 13 7ZM7.8 9.2L6.5 17L10 15L13.5 17L12.2 9.2'
+    organizations: 'M13 7A3 3 0 1 1 7 7A3 3 0 1 1 13 7ZM7.8 9.2L6.5 17L10 15L13.5 17L12.2 9.2',
+    pages: 'M4 4H16V16H4ZM4 7.5H16M7 10.5H13M7 13H11'
   };
   function kindIcon(d) {
     var ns = 'http://www.w3.org/2000/svg';
