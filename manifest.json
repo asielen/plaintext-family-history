@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-28",
+  "generated": "2026-12-29",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -2481,7 +2481,7 @@
     {
       "path": ".fha/tools/site_pdf.py",
       "category": "operating",
-      "sha256": "5bfb7017e17419a782411ee19885015f94925f30bdbcd3551555ec11863c2531",
+      "sha256": "78d67b531f6878308dd09677e0cbe35716c0ebb21c82263e40673202a0db75a8",
       "spec_version": "2.104",
       "src": "tools/site_pdf.py"
     },

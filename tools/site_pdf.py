@@ -130,7 +130,8 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
     too long gets one more try, in the next pass, and is then left alone too,
     so a single bad file never costs every build a minute. A PDF saved a
     moment ago is left for the next pass, or, when `unsaved` is given, drawn
-    and handed to it, and not kept."""
+    and handed to it, and not kept. So is one the cache could not keep (a full
+    or locked disk)."""
     saved = made = missing = later = 0
     failed: list[Path] = []
     for done, src in enumerate(pdfs, start=1):
@@ -138,7 +139,7 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
             tick(done, len(pdfs))
         if check_stop is not None:
             check_stop()
-        if cache.write_error is not None:
+        if cache.write_error is not None and unsaved is None:
             break
         try:
             st = os.stat(src)
@@ -168,6 +169,8 @@ def fill(cache, pdfs: list[Path], *, max_px: int, suffix: str, settled: Callable
                 elif data is not None:
                     cache.save(key, fields, data)
                     made += 1
+                    if unsaved is not None and cache.write_error is not None:
+                        unsaved(data)   # nowhere to keep it, and the page still shows it
                 elif slow and not cache.failed_before(key, fields, SLOW_NOTE):
                     cache.save_failure(key, fields, SLOW_NOTE)
                     later += 1

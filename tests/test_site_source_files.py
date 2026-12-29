@@ -290,6 +290,16 @@ class FamilySiteFirstPageTests(_Files):
             self.build()
         self.assertIsNotNone(self._cover())
 
+    def test_a_picture_that_cannot_be_kept_for_next_time_is_still_shown(self):
+        # Two, so the second is drawn after the first could not be saved.
+        self.letter((self.doc(f'a_{SID}.pdf', small_pdf()), None), (self.doc(f'b_{SID}.pdf', small_pdf()), None))
+
+        def full_disk(*_a):
+            raise OSError('No space left on device')
+        with self._drawing(), mock.patch.object(site._DerivativeCache, '_write_atomic', full_disk):
+            self.build()
+        self.assertEqual(self.at_the_top(self.page()).count('First page of'), 2)
+
     def test_a_quick_build_draws_a_new_one_and_a_changed_one(self):
         self.letter((self.doc(f'typed_{SID}.docx'), None))
         with self._drawing():
