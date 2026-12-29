@@ -32,11 +32,15 @@ import re
 from pathlib import Path
 
 import site_touched
+import site_own_pages
 
 # The menu items (the keys of the builder's `after:menu` decision) that come
 # only from the header and footer links of base.html, or from pages a quick
 # build always rebuilds (the home page, the shared indexes).
-PATCHABLE = frozenset({'photos', 'stories', 'whats_new', 'questions', 'records_differ'})
+PATCHABLE = frozenset({'photos', 'stories', 'whats_new', 'questions', 'records_differ',
+                       # The owner's own pages (`site_own_pages`), which hold
+                       # their words: a new title is patched in too.
+                       'own_menu', 'own_footer'})
 
 _NAV = re.compile(r'<!-- fha:menu root="([\w./-]*)" current="([\w-]*)" -->(.*?)<!-- /fha:menu -->',
                   re.DOTALL)
@@ -44,12 +48,12 @@ _FOOT = re.compile(r'<!-- fha:footer root="([\w./-]*)" -->(.*?)<!-- /fha:footer 
 
 
 def changed_keys(manifest: dict | None, after: dict) -> set[str]:
-    """The patchable menu items that came or went since the last build's
+    """The patchable menu items that came, went or changed since the last build's
     record: both ways, since a page that is left as it was shows the old
     menu either way."""
     before = (((manifest or {}).get('decisions') or {}).get('after:menu')) or {}
     now = after.get('after:menu') or {}
-    return {key for key in set(before) ^ set(now) if key in PATCHABLE}
+    return {key for key in PATCHABLE if before.get(key) != now.get(key)}
 
 
 def _flags(menu: dict) -> dict:
@@ -59,6 +63,7 @@ def _flags(menu: dict) -> dict:
         'has_stories': 'stories' in menu, 'has_whats_new': 'whats_new' in menu,
         'questions_page_built': 'questions' in menu,
         'has_records_differ': 'records_differ' in menu,
+        **site_own_pages.menu_links(menu),
     }
 
 
@@ -74,13 +79,14 @@ def patch_text(text: str, chrome, menu: dict) -> str | None:
 
     def nav(found: re.Match) -> str:
         links = str(chrome.nav_links(found.group(1), found.group(2), flags['has_photos'],
-                                     flags['has_charts'], flags['has_stories']))
+                                     flags['has_charts'], flags['has_stories'], flags['own_menu']))
         return (f'<!-- fha:menu root="{found.group(1)}" current="{found.group(2)}" -->'
                 f'{links.replace(chr(10), ends)}<!-- /fha:menu -->')
 
     def foot(found: re.Match) -> str:
         links = str(chrome.footer_links(found.group(1), flags['has_whats_new'],
-                                        flags['questions_page_built'], flags['has_records_differ']))
+                                        flags['questions_page_built'], flags['has_records_differ'],
+                                        flags['own_footer']))
         return (f'<!-- fha:footer root="{found.group(1)}" -->'
                 f'{links.replace(chr(10), ends)}<!-- /fha:footer -->')
 

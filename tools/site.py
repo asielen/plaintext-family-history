@@ -680,6 +680,7 @@ import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
 import site_menu  # noqa: E402 - the menu patched into pages a quick build left as they were
+import site_own_pages  # noqa: E402 - the owner's own HTML pages (SPEC §12.5)
 import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
@@ -9485,6 +9486,7 @@ _PAGE_SYMBOLS = {
     'surname.html': 'page-surnames', 'surnames-moved.html': 'page-surnames',
     # A tag page lists people, so it shows the people list's symbol.
     'tag.html': 'page-person',
+    'own-pages.html': 'page-story',
 }
 
 # The breadcrumb over each kind of page's title (decision 13; `_page_crumbs`
@@ -9496,7 +9498,8 @@ _CRUMB_PARENTS = {
         'people.html', 'places.html', 'sources.html', 'photos.html', 'charts.html',
         'stories.html', 'events.html', 'discoveries.html', 'questions.html',
         'records-differ.html', 'calendar.html', 'whats-new.html',
-        'search.html', 'statistics.html', 'dates.html', 'place.html', 'event.html')},
+        'search.html', 'statistics.html', 'dates.html', 'place.html', 'event.html',
+        'own-pages.html')},
     'person.html': [_HOME_CRUMB, ('People', 'people.html')],
     'family.html': [_HOME_CRUMB, ('People', 'people.html')],
     'surname.html': [_HOME_CRUMB, ('People', 'people.html')],
@@ -11871,6 +11874,39 @@ class _SiteBuilder:
         # whether a quick build must write new links into the other pages.
         self.css_names: list[str] = []
         self.css_changed = False
+        self._load_own_pages(out_dir)
+
+    def _load_own_pages(self, folder: Path) -> None:
+        """Read the owner's own pages (`site_own_pages`) for the site in
+        `folder`, the one he opens, before the build moves to its staging
+        folder: what is there now says which files are his. Each file is
+        noted before it is read, so one saved meanwhile counts as changed."""
+        for path in site_own_pages.read_registry(self.archive_root, contents=False).looked:
+            self._note_external(path)
+        self.own_pages = site_own_pages.OwnPages(
+            self.archive_root, folder, linked=bool(self.linked), workbench=self.workbench)
+        self.messages.extend(self.own_pages.messages)
+
+    def build_own_pages(self) -> None:
+        """The owner's own pages, `pages/{slug}.html` (`site_own_pages.write`)."""
+        self._page_label = site_own_pages.LIST_PAGE
+        site_own_pages.write(self)
+
+    def _own_cards(self, place: str) -> list[dict]:
+        """The cards of the owner's own pages on the page `place` names, with
+        that page's drawing where another card has a picture."""
+        page_dir = self.out_dir if place != 'menu' else self.out_dir / site_own_pages.SITE_FOLDER
+        cards = self.own_pages.cards(place)
+        charm = self._symbol_href('page-trees' if place == 'charts' else 'page-story', page_dir) if cards else None
+        return [{**card, 'href': _rel_href(self.out_dir / card['href'], page_dir), 'charm': charm}
+                for card in cards]
+
+    def _own_links(self) -> dict:
+        """The links to the owner's own pages in this build's menu and footer
+        (`_chrome.html`): beside Home, People, Places and Sources, the menu
+        has Photos, Charts and Stories when the site does."""
+        return self.own_pages.links(lambda: 4 + sum(map(bool, (
+            self._photo_section_shown(), self._charts_page_built(), self._stories_page_built()))))
 
     def _set_out_dir(self, out_dir: Path) -> None:
         """The folder the pages are written into, and its subfolders. A full
@@ -33202,7 +33238,7 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'charts.html', 'charts.html', {
             'root_prefix': '.',
             'nav_current': 'charts',
-            'pedigree': pedigree,
+            'pedigree': pedigree, 'own_cards': self._own_cards('charts'),
             'charts': {'start_name': start_name, 'fan': fan, 'generations': generations,
                        'living_option': bool(self.linked), 'drawn': data is not None},
         })
@@ -34348,7 +34384,7 @@ class _SiteBuilder:
 
         self._write_page(self.out_dir / 'stories.html', 'stories.html', {
             'root_prefix': '.', 'nav_current': 'stories',
-            'stories': self._story_cards(slugs, page_dir),
+            'stories': self._story_cards(slugs, page_dir), 'own_cards': self._own_cards('stories'),
             'events': section(events, ('event', 'events'), 'kind'),
             'newspapers': section(news, ('story', 'stories'), 'held')})
 
@@ -35334,6 +35370,7 @@ class _SiteBuilder:
             'calendar': (self._family_calendar(page_dir)
                          if self.show_calendar and not self.workbench else None),
             'wall_calendar': self._wall_calendar_on(),
+            'own_cards': self._own_cards('home'),
             'week_calendar': self._workbench_week(page_dir) if self.workbench else None,
         })
 
@@ -36085,12 +36122,16 @@ class _SiteBuilder:
         entries = self._attach_work(self._attach_row_faces(self._search_entries()))
         data = {'v': 1, 'fold': _search_fold_table(),
                 **{k: v for k, v in entries.items() if k != 'sources'}}
+        own = self.own_pages.search_entries(_search_tokens)
+        if own:
+            data['pages'] = own
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
         kinds = [('people', 'People', entries['people']), ('places', 'Places', entries['places']),
                  ('sources', 'Records', entries['sources']), ('events', 'Events', entries.get('events')),
-                 ('organizations', 'Organizations', entries.get('organizations'))]
+                 ('organizations', 'Organizations', entries.get('organizations')), ('pages', 'Pages', own)]
         charms = {name: self._symbol_href(stem, self.out_dir) for name, stem in (
-            ('place', 'page-place'), ('event', 'page-event'), ('organization', 'page-source'))}
+            ('place', 'page-place'), ('event', 'page-event'), ('organization', 'page-source'),
+            *([('page', 'page-story')] if own else []))}
         self._write_page(self.out_dir / 'search.html', 'search.html',
                          {'root_prefix': '.', 'linked': self.linked,
                           'kinds': [{'value': k, 'label': label, 'count': 0} for k, label, found in kinds if found],
@@ -37588,7 +37629,9 @@ class _SiteBuilder:
                 # related.html when the Charts page has its data file.
                 + (1 if self._related_page_built() else 0)
                 # one page per written story, and stories.html
-                + len(self._story_views()) + (1 if self._stories_page_built() else 0))
+                + len(self._story_views()) + (1 if self._stories_page_built() else 0)
+                # the owner's own pages, and the list of them
+                + len(self.own_pages.rels()))
 
     def _wall_calendar_on(self) -> bool:
         """Does this build write calendar.html? With `site: calendar` on, yes,
@@ -38153,11 +38196,15 @@ class _SiteBuilder:
             # the last build on an out-of-date catalog (`_hold_photo_section`,
             # which one site may do and the other not).
             'has_photos': self._photo_section_shown(),
+            # The owner's own pages (`own_menu`, `own_footer`).
+            **self._own_links(),
         }
 
     # The links of `_menu_links_here` the footer shows (`_chrome.html`
-    # `footer_links`), and those the menu shows.
-    _FOOTER_LINKS = ('questions_page_built', 'has_records_differ')
+    # `footer_links`). They, and the owner's own page in the menu, may differ
+    # by site: a page writes each site's own (`_footer_block`, `_nav_block`).
+    _FOOTER_LINKS = ('questions_page_built', 'has_records_differ', 'own_footer')
+    _LINKS_BY_SITE = (*_FOOTER_LINKS, 'own_menu')
 
     def _menu_links(self) -> tuple[dict, dict | None]:
         """`_menu_links_here` for the page being written, and the preview's
@@ -38182,9 +38229,11 @@ class _SiteBuilder:
             # page, as in a build of one site, so what they keep is marked
             # (`site_both.Watch`) as it always was. Then only read.
             self._stories_page_built()
+            twin = d['_both'].twin
+            if self.own_pages.placed('menu') or (twin and twin.own_pages.placed('menu')):
+                self._charts_page_built()      # how full the menu is
             table = self.slots
             mine = table.within(table.own, self._menu_links_here)
-            twin = d['_both'].twin
             try:
                 # As `run` does, before its first page.
                 if twin.show_questions:
@@ -38196,10 +38245,10 @@ class _SiteBuilder:
             d['_both_menu'] = (mine, theirs)
         mine, theirs = d['_both_menu']
         if theirs is None or any(mine[k] != theirs[k] for k in mine
-                                 if k not in self._FOOTER_LINKS):
+                                 if k not in self._LINKS_BY_SITE):
             self._held_back('differs: menu links')
             return dict(mine), None
-        if all(mine[k] == theirs[k] for k in self._FOOTER_LINKS):
+        if all(mine[k] == theirs[k] for k in self._LINKS_BY_SITE):
             return dict(mine), None
         return dict(mine), dict(theirs)
 
@@ -38214,7 +38263,19 @@ class _SiteBuilder:
 
         def words(links: dict):
             return lambda: chrome.footer_links(prefix, whats_new, links['questions_page_built'],
-                                               links['has_records_differ'])
+                                               links['has_records_differ'], links['own_footer'])
+        return self._block(shared=words(full), linked=words(theirs))
+
+    def _nav_block(self, full: dict, theirs: dict):
+        """The menu's links (`_chrome.html` `nav_links`) as `_footer_block`
+        makes the footer's: a page of the owner's own can be in the
+        preview's menu and not in the family site's."""
+        chrome = self.env.get_template('_chrome.html').module
+
+        def words(links: dict):
+            return lambda: chrome.nav_links(full.get('root_prefix', ''), full.get('nav_current', ''),
+                                            full['has_photos'], full['has_charts'], full['has_stories'],
+                                            links['own_menu'])
         return self._block(shared=words(full), linked=words(theirs))
 
     def _hidden_sections(self, template: str, path: Path) -> frozenset:
@@ -38334,8 +38395,9 @@ class _SiteBuilder:
             full['page_id'] = site_sections.body_id(template, path)
             full.update(ctx)
             if menu[1] is not None:
-                # `fha site --both`: the preview's footer links differ.
+                # `fha site --both`: the preview's own footer or menu links.
                 full['footer_block'] = self._footer_block(full, menu[1])
+                full['nav_block'] = self._nav_block(full, menu[1])
             if 'linked' in full and self.slots is not None:
                 full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
@@ -38527,6 +38589,7 @@ class _SiteBuilder:
         step('records-differ', self.build_records_differ_page)
         step('surnames', self.build_surname_pages)
         step('tags', self.build_tag_pages)
+        step('own-pages', self.build_own_pages)
         step('home', self.build_index_page)
         step('born', self.build_birth_period_pages)
         if self._wall_calendar_on():
@@ -38561,6 +38624,7 @@ class _SiteBuilder:
             # Files of pages that are gone, or that a stopped build began and
             # this one did not finish the same way, are removed.
             self._remove_stale_files(plan)
+        self.own_pages.finish(self.out_dir)
         if plan is not None and not resume:
             # A warning two pages share is said once in a full build; a page
             # read back and a page rebuilt may both carry it.
@@ -39237,6 +39301,13 @@ class _SiteBuilder:
                       | {_SITE_MARKER_NAME, site_changes.NOT_READY_FILE,
                          *site_changes.OLD_NOT_READY_FILES})
 
+    def patched_paths(self) -> list[str]:
+        """What `site_menu` and `site_css` may write into: what the build owns
+        but the owner's own pages, which have none of the site's links and
+        are copied as he made them."""
+        his = {p.rel for p in self.own_pages.pages}
+        return [rel for rel in self.owned_paths() if rel not in his]
+
     def _replay_unit(self, key: str, rec: dict) -> None:
         """Put back what a page not rebuilt this time produced last time."""
         if self._both_watching() and not self.slots.context:
@@ -39413,6 +39484,7 @@ class _SiteBuilder:
                     ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
                     ('statistics', self.show_statistics),
                     ('calendar', self._wall_calendar_on())) if on}
+            menu.update(site_own_pages.menu_entries(self._own_links()))
             if stage == 'menu':
                 return {'after:menu': menu}
             return {
@@ -39456,6 +39528,9 @@ class _SiteBuilder:
             'page:person': flags(self.person_pages),
             'page:place': flags(self.place_pages),
             'page:event': flags(self.event_views),
+            # The files of the owner's own pages: a change to one reaches
+            # those pages alone, wherever in the archive it is kept.
+            'page:own': self.own_pages.files(),
             'row:person': {k: h(tuple(r)) for k, r in self.person_meta.items()},
             # A source's row is a dict (`_load_meta`, `_hidden_births`):
             # its values, never its keys, say whether the row changed.
@@ -39694,7 +39769,10 @@ class _SiteBuilder:
                 self.out_dir / 'related.html',
                 # Story pages and their index: cleared so a story the owner
                 # stops sharing, or marks private, loses its page.
-                self.stories_dir, self.out_dir / 'stories.html']
+                self.stories_dir, self.out_dir / 'stories.html',
+                # The owner's own pages, file by file: the folder can hold
+                # files of his that no build wrote.
+                *(self.out_dir / rel for rel in sorted(self.own_pages.targets(self.out_dir)))]
 
     def reset_preview(self) -> list[str]:
         """Names of the existing files/subtrees a rebuild would first remove,
@@ -39725,7 +39803,8 @@ class _SiteBuilder:
                 'This folder was generated by `fha site`.\n'
                 'A rebuild clears and rewrites the site files in here - '
                 'keep your own files somewhere else.\n'
-                f'Last build: {_today()}\n')
+                f'Last build: {_today()}\n'
+                + site_own_pages.marker_words(self.own_pages.in_marker(self.out_dir)))
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write the {_SITE_MARKER_NAME} marker file ({e}); '
@@ -40005,6 +40084,7 @@ def _site_payload(
         spare = Path(tempfile.mkdtemp(prefix='fha-site-twin-'))
         twin = _SiteBuilder(twin_conn, archive_root, fha_config, spare / 'site', linked=True)
         twins.append((twin, twin_conn, spare))
+        twin._load_own_pages(both.other_out)     # the preview's folder, not `spare`
         twin.prepare()
         made._watch_both_sites(twin, both.donations)
 
@@ -40238,7 +40318,7 @@ def _site_payload(
                     # A page the tools did not make is left, and said so.
                     patched_css, unmarked_css = site_css.patch_site(
                         out_dir, builder.env, builder.css_names,
-                        builder.owned_paths(), (_SKIPPED_PAGE,))
+                        builder.patched_paths(), (_SKIPPED_PAGE,))
                     if unmarked_css:
                         css_note = (f'{len(unmarked_css)} page{"s" if len(unmarked_css) != 1 else ""} '
                                     f'could not be given the new style sheet links (not made by these '
@@ -40262,7 +40342,7 @@ def _site_payload(
                     # markers is never patched blind: build every page.
                     patched, unmarked = site_menu.patch_site(
                         out_dir, builder.env, after.get('after:menu') or {},
-                        builder.owned_paths(), (_SKIPPED_PAGE,))
+                        builder.patched_paths(), (_SKIPPED_PAGE,))
                     if unmarked:
                         every_page = True
                     elif patched:
@@ -40342,7 +40422,8 @@ def _site_payload(
                 stopped = made_private(in_place=False)
                 if stopped:
                     return stopped
-                problem = site_journal.swap(out_dir, staging, builder.owned_paths())
+                problem = site_journal.swap(out_dir, staging, site_own_pages.keep_his_at_swap(
+                    out_dir, staging, builder.owned_paths()))
                 if problem:
                     builder.messages.append(_swap_failed_message(problem, out_dir, archive_root))
                 else:
@@ -40771,6 +40852,8 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
     notes = [line]
     if mode == 'standalone' and (out_dir / site_changes.NOT_READY_FILE).is_file():
         notes.append(site_changes.PRIVACY_WAITING if site_changes.privacy_waiting(archive_root, out_dir)
+                     else site_own_pages.LEFT_BEHIND_WAITING
+                     if site_own_pages.left_behind(archive_root, out_dir)
                      else site_changes.FULL_BUILD_WAITING)
     elif mode == 'linked' and site_changes.privacy_waiting(archive_root, out_dir):
         notes.append(site_changes.PREVIEW_WAITING)
@@ -40901,7 +40984,8 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
                 'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
                 'deferred': None, 'skipped': list(built.get('skipped') or []),
                 'swapped': False}
-    problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
+    problem = site_journal.swap(out_dir, staging, site_own_pages.keep_his_at_swap(
+        out_dir, staging, built.get('owned') or []))
     if problem:
         messages.append(_swap_failed_message(problem, out_dir, archive_root))
     else:
@@ -41723,6 +41807,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     # among the notes.
     held = [m for m in result.get('notes') or []
             if m in (site_changes.PRIVACY_WAITING, site_changes.FULL_BUILD_WAITING,
+                     site_own_pages.LEFT_BEHIND_WAITING,
                      site_changes.PREVIEW_WAITING)]
     if ok and captured is not None:
         # The tools' own warnings written straight to the error output while

@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.103, 2026-12-28**
+**Version 2.104, 2026-12-28**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -482,6 +482,7 @@ family_archive/              ← the root (default name; rename freely - nothing
 **Files in `notes/` that tools read.** Besides the research workspace of §17:
 
 - `notes/narratives/{slug}.md`: the owner's write-ups of stories (§17e); `fha site` gives each one marked `share: true` a page.
+- `notes/site-pages/pages.yaml` and the `.html` files beside it: finished web pages of the owner's own, which `fha site` copies onto the site as they are (§12.5).
 - `notes/home.md`: the site homepage's introduction, plain markdown written by the human (or drafted by an AI and accepted); `fha site` shows it when present.
 - `notes/discoveries.md`: the log of research wins, appended by `fha confirm discovery`.
 - `notes/cooccur_dismissed.json`: pairs of people the human has said are *not* connected, and pairs he has said are *not the same person*, written by `fha confirm dismiss` and taken back by `fha confirm undismiss`, and event candidates he has said are *not one event* (§15a), written and taken back by `fha confirm event`, so the report stops suggesting them.
@@ -686,6 +687,27 @@ In this mode tools *must* treat absent assets as present-but-unavailable rather 
 - operations that need the originals (processing a new asset, embedding photo keywords, building an export packet) refuse with a plain pointer to the main archive rather than acting on absence.
 
 The plain-text surface stays fully usable: rebuilding the query index from records, search, views, reports, narrative drafting against existing accepted claims, and adding new material to `inbox/` to carry back all work normally. Every command announces the mode, so behaviour stays obvious and nothing is silently rebuilt over absence. The round trip is safe by construction: `.cache/` and the `WORKING_COPY` marker are never synced, so a working copy's caches and mode flag cannot reach the main archive, and the return path is the ordinary `inbox/` workflow. Because a working copy never needs to edit `fha.yaml` (it ignores the asset roots), `fha.yaml` may itself keep syncing without conflict. (Tooling design: `TOOLING.md` §13d.)
+
+### 12.5 The owner's own site pages
+
+The owner can put finished HTML pages of his own on the site: a chart he drew, a page a cousin made. Each is one self-contained `.html` file, kept in `notes/site-pages/` or elsewhere inside the archive, and named in the registry `notes/site-pages/pages.yaml`:
+
+```yaml
+pages:
+  - slug: lines-to-america      # required; its address, pages/lines-to-america.html
+    title: Every line reaches America    # required; the words on every link to it
+    file: lines-to-america.html # required; in this folder, or a path from the archive's top
+    summary: Where each family line landed, and when.   # optional; the words on a card
+    sites: full                 # full (the default) | both
+    show_in: [menu, home]       # optional; any of menu, charts, stories, home, footer
+```
+
+- **`slug`** is small letters, digits and hyphens, starting with a letter or digit, at most 80, used once. `index` is kept for the site's list of these pages, and a name Windows keeps for a device (`con`, `nul`, `com1`) cannot be used.
+- **`sites`** says which site has the page. `full` is the owner's own site and workbench only. `both` puts it on the shared site too, and is his word that the page is safe to share, since no tool can read a finished page for living people as it reads the records (§21). A missing, empty or unknown value is `full`, and so is a page two entries disagree about. An entry with the same line twice is not used until one is gone.
+- **`show_in`** says where it is linked. With no place it is still found by the site's search.
+- The page is copied byte for byte. Its links are its own, and other files it needs are not copied.
+- A tool that cannot use an entry says which and why, leaves that page off, and goes on with the others.
+- The site folder's `pages/` can hold files of the owner's. A tool replaces or removes there only files it put there itself.
 
 ## 13. Filenames
 
@@ -1189,6 +1211,7 @@ All three markers fail closed, and drafts and fences are judged together on the 
 
 - `notes/research/`: working notes spanning people or topics.
 - `notes/narratives/`: the owner's write-ups of stories that span people, places or events (§17e); every factual sentence cites a source or reads as story; a narrative marked `share: true` has a page on the shared site. A narrative may link event records (`[[e-…]]`, §15a), and it is the home for a write-up that spans several of them (a war service, an emigration), since events do not nest.
+- `notes/site-pages/`: web pages of the owner's own for the site, and the list of them (§12.5).
 - `notes/questions.md`: the questions and working answers that span people or concern no one person (§17b). A question about one person may instead live under `## Open Questions` in that person's research file (§16b); the format is the same and tools read both.
 - `notes/research-log.md`: the research log (§17c).
 - `notes/records-to-get.md`: records to order, request or visit (§17d).
@@ -1433,6 +1456,8 @@ Generated output that leaves the archive falls into two categories with differen
 - `site: photos: all` in `fha.yaml` (§12) shows every photo that has a place, marked or not; every other rule in this section still applies.
 
 **Photos the owner placed by hand (the owner's choice).** A photo the owner placed, by embedding it in a page's writing (`![[s-…]]` or the picture's own file name), as a person's `profile_photo:`, or as `site: hero`, shows there on the shared site even when it shows a living, unknown or restricted person, is marked `RELATED:` to one, or comes from a source the site withholds. Placing it is the decision, and a human's change is taken as meant (§2, principle 6). This covers a picture of a person who asked to be left out (`by-request`) and a picture of DNA evidence too; it covers no packet, GEDCOM or WikiTree export. The exception is the picture alone, in the place it was put, as the usual web copy with its hidden location and camera data removed: it opens no page, name, link, list or count for anyone or anything the rules above withhold, and the photo's caption on the page is the one the owner wrote. Every such photo gets a build warning that names the photo, where it was placed and why it would otherwise be held back, never the person, and lint warns too (W197), so the owner can take it out. Every photo the site picks itself keeps every rule above.
+
+**Public output, the owner's own pages:** a page of §12.5 is in public output only when its entry says `sites: both`. One that is not leaves nothing there: no file, title, search entry, or link of the tools' making. A link the owner wrote to it in a shared story or the home page words stays as he wrote it, with a warning. The tools warn when a shared page has the name or ID of a person or record this section keeps private, or links a record page the shared site does not have, by the page and a count, never by the name. The warning is a help and no guarantee: a picture, a nickname or a first name alone is not noticed.
 
 **Scope (what "public output" covers):**
 - `fha site`: the static HTML snapshot (not its `--linked` local preview).

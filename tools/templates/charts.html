@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% import "_parts.html" as parts %}
 {% block title %}Family tree charts - {{ site_title }}{% endblock %}
 {% block body_class %} charts-page{% endblock %}
 {% block body_attrs %} data-paper="letter" data-orient="landscape"{% endblock %}
@@ -95,6 +96,13 @@
   <p class="note chart-key" data-chart-key hidden></p>
   <p class="note chart-paper-note" data-chart-paper-note hidden></p>
   <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
+
+  {% if own_cards %}
+  {{ section_open('own-pages') }}
+    <h2 class="section-heading">More charts</h2>
+    {{ parts.own_cards(own_cards) }}
+  </section>
+  {% endif %}
 
   {%- if charts.drawn %}
   <noscript><p class="note">Turn on JavaScript in your browser to choose another person or chart, or to print a chart.</p></noscript>

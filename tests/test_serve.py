@@ -324,6 +324,29 @@ class PagesOnDiskTests(_ServeCase):
             self.assertIn(f'data-wb-counts="review">{review}<', txt)
             self.assertIn(f'data-wb-counts="inbox">{inbox}<', txt)
 
+    def test_a_page_of_his_own_gets_no_token_and_cannot_act_for_him(self):
+        # A page a cousin made may hold a script, and the workbench can
+        # change the archive (SPEC §12.5).
+        html = b'<html><head><meta name="fha-csrf" content=""></head><body>Lines</body></html>'
+        folder = self.root / 'notes' / 'site-pages'
+        folder.mkdir(parents=True)
+        (folder / 'lines.html').write_bytes(html)
+        (folder / 'pages.yaml').write_text(
+            'pages:\n' + ''.join(f'  - {{slug: {slug}, title: {slug}, file: lines.html, show_in: [menu]}}\n'
+                                 for slug in ('lines', 'more')), encoding='utf-8')
+        time.sleep(serve._MEMO_TTL + 0.1)
+        for path in ('/pages/lines.html', '/PAGES/lines.html', '/pages/./more.html'):
+            s, d, h = self.req('GET', path)
+            if s == 404 and path.startswith('/PAGES'):
+                continue        # a disk that tells capitals apart
+            self.assertEqual((s, d), (200, html), path)
+            self.assertIn('sandbox', h['Content-Security-Policy'])
+            self.assertNotIn('allow-same-origin', h['Content-Security-Policy'])
+        for path in ('/', '/pages/index.html'):       # the tools' own
+            s, d, h = self.req('GET', path)
+            self.assertEqual((s, d.count(self.state.csrf_token.encode('ascii'))), (200, 1), path)
+            self.assertNotIn('Content-Security-Policy', h)
+
     def test_a_records_own_words_never_get_the_token(self):
         # A record that quotes the place the token goes: only the page's own
         # head is filled in.

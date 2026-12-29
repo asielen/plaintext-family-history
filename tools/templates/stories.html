@@ -40,6 +40,7 @@
   {% if stories %}{% set _ = parts_on.append(('stories', 'Stories')) %}{% endif %}
   {% if events.rows %}{% set _ = parts_on.append(('events', 'Events')) %}{% endif %}
   {% if newspapers.rows %}{% set _ = parts_on.append(('newspapers', 'Short newspaper stories')) %}{% endif %}
+  {% if own_cards %}{% set _ = parts_on.append(('own-pages', 'More pages')) %}{% endif %}
   {% if parts_on | length > 1 %}{% from "_page.html" import page_menu %}{{ page_menu(parts_on) }}{% endif %}
 
   {% if stories %}
@@ -71,6 +72,13 @@
     <p class="index-lede">Notices and articles from the papers, each with its clipping or its words on the record's page.</p>
     {{ row_list(newspapers, 'news', 'story', 'stories', 'Choose which newspaper stories to show', 'Search the newspaper stories',
                 'Search headlines, papers and people', 'Search stories', 'held', 'Newspaper') }}
+  </section>
+  {% endif %}
+
+  {% if own_cards %}
+  {{ section_open('own-pages', 'stories-part') }}
+    <h2 class="section-heading">More pages</h2>
+    {{ parts.own_cards(own_cards) }}
   </section>
   {% endif %}
 </article>
