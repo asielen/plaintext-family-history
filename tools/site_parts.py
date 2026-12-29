@@ -169,6 +169,23 @@ def _href(entry: dict) -> str:
     return entry['href']
 
 
+def _entry_keys(listed: list[dict]) -> Callable[[dict], str]:
+    """What tells the entries of `listed` apart: each one's page, with its
+    name where two open the same page (two lodges in one old letter)."""
+    count: dict[str, int] = defaultdict(int)
+    for e in listed:
+        count[e['href']] += 1
+    keys: dict[int, str] = {}
+    used: set[str] = set()
+    for e in listed:
+        key = e['href'] if count[e['href']] == 1 else f"{e['href']} {e.get('name') or e.get('title') or ''}"
+        while key in used:
+            key += '+'
+        used.add(key)
+        keys[id(e)] = key
+    return lambda e: keys[id(e)]
+
+
 def _by_start(words: dict[str, object], start: Callable[[str], str]) -> dict[str, dict]:
     out: dict[str, dict] = defaultdict(dict)
     for word, value in words.items():
@@ -199,8 +216,9 @@ def find_files(entries: dict, fold: dict, *, tags: list[str], words: bool) -> tu
         listed = entries.get(kind) or []
         if not listed or not (words or kind == 'sources'):
             continue
-        parts = cut(listed, _href, FIND_MEAN)
-        refs = Refs(parts, _href)
+        key = _entry_keys(listed)
+        parts = cut(listed, key, FIND_MEAN)
+        refs = Refs(parts, key)
         kinds[kind] = {'n': len(listed), 'c': ''.join(refs.codes), 'm': pack(len(p) for _c, p in parts)}
         field = 'x' if kind == 'people' else 'g' if kind == 'sources' else None
         for i, (code, part) in enumerate(parts):
@@ -218,10 +236,10 @@ def find_files(entries: dict, fold: dict, *, tags: list[str], words: bool) -> tu
         aside: dict[str, set] = defaultdict(set)
         for e in listed:
             for word in e['t'].split():
-                own[word].add(e['href'])
+                own[word].add(key(e))
             for other in (*e.get('m', ()), *e.get('o', ())):
                 for word in other['t'].split():
-                    aside[word].add(e['href'])
+                    aside[word].add(key(e))
         group = 'titles' if kind == 'sources' else 'names'
         for label, found in ((kind, own), (f'{kind}~', aside)):
             for word, keys in found.items():

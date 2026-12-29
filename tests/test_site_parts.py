@@ -71,6 +71,11 @@ class _Many(base._Base):
             self.record(n)
         self.source('s-pppppppppp', 'Sealed register of Rupert Sequester', restricted=1)
         self.claim('c-pppppppppp', 's-pppppppppp', 'residence', '1880', [self.pids[0], base.LIVE])
+        # One old letter names two lodges: the search box opens it for either.
+        self.source('s-qqqqqqqqqq', 'Letter about the lodges', source_type='letter', date='1839')
+        for n, name in enumerate(('Harmony Lodge', 'Zion Lodge')):
+            self.claim(_id('c', 900 + n), 's-qqqqqqqqqq', 'residence', '1839', [self.pids[0]])
+            self.conn.execute('UPDATE claims SET value_org = ? WHERE id = ?', (name, _id('c', 900 + n)))
 
     def record(self, n, title=None):
         sid = _id('s', n * 104729)
@@ -161,7 +166,8 @@ class SameAnswersTests(_Many):
 
     SEARCHES = ('hartley', 'edyth hart', 'ha', 'marg cole', 'Molly', 'tom hartley', 'hartly', 'obrien', "O'Brien",
                 'josefa', 'step', 'phil', 'census fair', '1880', 'j kowalsky', 'x', 'yy', 'elm crek', 'letter copy',
-                'zzz', 'bible hartley', 'st mary', 'wm bradford', 'ashbi', 'a')
+                'zzz', 'bible hartley', 'st mary', 'wm bradford', 'ashbi', 'a',
+                'harmony lodge', 'zion', 'lodge')
     LISTS = [{}, *({'sort': s} for s in ('new', 'type', 'title', 'pub')),
              {'type': 'Census'}, {'decade': '1880'}, {'decade': 'undated'}, {'type': 'Letter', 'decade': '1850'},
              {'q': 'hartley'}, {'q': 'hartley', 'sort': 'title'}, {'q': 'familysearch'}, {'q': 'artley'},
@@ -189,11 +195,11 @@ class SameAnswersTests(_Many):
                 self.assertEqual(cut, want)
                 self.assertEqual(cut_box, want_box)
         found = {q: sum(map(len, want)) for q, want, *_ in got['out']}
-        self.assertTrue(all(found[q] for q in ('hartley', 'Molly', 'hartly', 'obrien', 'elm crek')), found)
+        self.assertTrue(all(found[q] for q in ('hartley', 'Molly', 'hartly', 'obrien', 'elm crek', 'harmony lodge', 'zion')), found)
         for state, want, cut in got['lists']:
             with self.subTest(records=state):
                 self.assertEqual(cut, want)
-        self.assertEqual(len(got['lists'][0][1]['rows']), 180)
+        self.assertEqual(len(got['lists'][0][1]['rows']), 181)
         for want, have in got['at']:
             self.assertEqual(have, want)
         self.assertIsNone(got['past'])
@@ -216,7 +222,7 @@ class FilesTests(_Many):
         text = b''.join(files.values()).decode('utf-8').lower()
         for word in ('livesey', 'walter', base.LIVE, 'sequester', 'sealed', 's-pppppppppp'):
             self.assertNotIn(word, text)
-        self.assertIn('"n":180', files['data/records/index.js'].decode())
+        self.assertIn('"n":181', files['data/records/index.js'].decode())
 
     def test_one_new_record_rewrites_few_files_and_leaves_no_old_one(self):
         self.seed()
@@ -257,6 +263,21 @@ class FilesTests(_Many):
         self.assertFalse([n for n in files if '/names-' in n or '/people-' in n or '/who-' in n or '/w-' in n])
         self.assertTrue([n for n in files if '/find/sources-' in n])   # titles for the relationship page
 
+    def test_with_search_off_a_surname_page_leads_to_the_whole_sources_page(self):
+        # There is no search to send them to: the words would find nothing.
+        self.seed()
+        self.config('site:\n  search: false\n')
+        with unittest.mock.patch.object(site, '_SURNAME_RECORDS', 3):
+            self.build()
+            page = next((self.out / 'surnames').glob('*hartley*.html')).read_text(encoding='utf-8')
+            self.assertIn('the ones that name most of the family', page)
+            self.assertNotIn('#q=', page)
+            self.assertIn('href="../sources.html">', page)
+            self.config('')
+            self.build()
+        page = next((self.out / 'surnames').glob('*hartley*.html')).read_text(encoding='utf-8')
+        self.assertIn('sources.html#q=Hartley', page)
+
     def test_every_record_is_reached_with_no_script(self):
         self.seed()
         self.build()
@@ -265,7 +286,7 @@ class FilesTests(_Many):
         found = set()
         for href in re.findall(r'href="(records/[^"]+)"', noscript):
             found |= set(re.findall(r'href="\.\./(sources/[^"]+)"', (self.out / href).read_text(encoding='utf-8')))
-        self.assertEqual(len(found), 180)
+        self.assertEqual(len(found), 181)
         self.assertTrue(all((self.out / f).is_file() for f in found))
 
 
@@ -324,7 +345,7 @@ class LongPagesTests(_Many):
         pages = sorted(self.out.glob('whats-new/2026-05*.html'))
         self.assertGreater(len(pages), 2)
         records = [r for p in pages for r in re.findall(r'New record: <a href="\.\./(sources/[^"]+)"', p.read_text(encoding='utf-8'))]
-        self.assertEqual((len(records), len(set(records))), (180, 180))
+        self.assertEqual((len(records), len(set(records))), (181, 181))
         first = (self.out / 'whats-new' / '2026-05.html').read_text(encoding='utf-8')
         for p in pages:
             if p.name != '2026-05.html':
@@ -475,11 +496,49 @@ class InTheBrowserTests(_Many):
                 self.see(address + 'sources.html')
                 self.cdp.value("""(function () { var b = document.querySelector('[data-filter="type"] [data-value="Census"]');
                                    b.focus(); b.click(); })()""")
-                self.cdp.wait_for(f"{_COUNT}.indexOf('of 36 records (filtered from 180)') > 0", 20, 'the count')
+                self.cdp.wait_for(f"{_COUNT}.indexOf('of 36 records (filtered from 181)') > 0", 20, 'the count')
                 self.assertEqual(self.cdp.value('document.activeElement.getAttribute("data-value")'), 'Census')
                 self.assertEqual(self.cdp.value(
                     "document.querySelector('[data-index-count]').getAttribute('aria-live')"), 'polite')
                 self.assertFalse(self.cdp.value("document.querySelector('[data-index-list]').hasAttribute('aria-busy')"))
+
+    def test_the_header_box_leaves_the_pages_own_list_working(self):
+        # Using it loads the parts script; the page already has its own.
+        want = self.see(self.whole.as_uri() + '/sources.html#sort=title&page=3')
+        for address in self.both():
+            with self.subTest(address.split(':')[0]):
+                self.see(address + 'sources.html')
+                self.cdp.value("(function () { window.firstParts = FhaParts;"
+                               " document.querySelector('#site-q').focus(); })()")
+                self.cdp.send('Input.insertText', text='hartl')
+                self.cdp.wait_for("!!document.querySelector('.combo-list:not([hidden]) li')", 20, 'the suggestions')
+                self.assertTrue(self.cdp.value('window.firstParts === FhaParts'))
+                self.cdp.value("location.hash = 'sort=title&page=3'")
+                self.cdp.wait_for(f"{_COUNT}.indexOf('Showing 101 to') === 0", 20, 'the third page')
+                self.assertEqual(self.cdp.value(f'JSON.stringify([{_COUNT}, {_ROWS}])'), want)
+
+    def test_an_old_address_with_words_opens_the_whole_list_when_search_is_off(self):
+        self.seed()
+        self.config('site:\n  search: false\n')
+        with smaller():
+            self.build()
+        for state in ('q=hartley', f'person={self.pids[3]}'):
+            with self.subTest(state):
+                self.see(self.out.as_uri() + '/sources.html#' + state, 'of 181 records')
+                self.assertTrue(self.cdp.value("!document.querySelector('.list-stuck:not([hidden])')"))
+
+    def test_paper_that_cannot_hold_the_whole_list_says_so(self):
+        # Printed from a folder before the rest of the list was read.
+        self.see(self.cut.as_uri() + '/sources.html')
+        self.cdp.value("(function () { Object.keys(FhaParts.got).forEach(function (n) {"
+                       " if (/^records\\/[0-9a-z]{5}$/.test(n) && n !== 'records/index') delete FhaParts.got[n]; }); })()")
+        self.cdp.value("window.dispatchEvent(new Event('beforeprint'))")
+        self.assertEqual(self.cdp.value("document.querySelectorAll('.rrow').length"), 50)
+        said = self.cdp.value("document.querySelector('.print-short').textContent")
+        self.assertIn('Showing 1 to 50 of 181 records', said)
+        self.assertEqual(self.cdp.value("document.querySelector('.fbar .print-short')"), None)
+        self.cdp.value("window.dispatchEvent(new Event('afterprint'))")
+        self.assertFalse(self.cdp.value("!!document.querySelector('.print-short')"))
 
     def test_only_the_parts_shown_are_fetched_from_the_web(self):
         with served(self.cut) as (address, handler):
@@ -512,7 +571,7 @@ class InTheBrowserTests(_Many):
             self.assertEqual(self.cdp.value(_COUNT), 'This part of the list did not arrive.')
             handler.lost = ''
             self.cdp.value("document.querySelector('.list-stuck button').click()")
-            self.cdp.wait_for(f"{_COUNT} === 'Showing 1 to 50 of 180 records'", 20, 'the list')
+            self.cdp.wait_for(f"{_COUNT} === 'Showing 1 to 50 of 181 records'", 20, 'the list')
             self.assertTrue(self.cdp.value("document.querySelector('.list-stuck').hidden"))
 
 

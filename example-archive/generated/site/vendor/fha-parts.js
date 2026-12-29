@@ -22,6 +22,11 @@
 (function () {
   'use strict';
 
+  // A page that reads its list from the parts already has this script when the
+  // header's search box asks for it. A second copy would take the parts that
+  // arrive away from the page's own.
+  if (typeof module !== 'object' && window.FhaParts) return;
+
   var hasPage = typeof window !== 'undefined' && typeof document !== 'undefined';
   var B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
   var DIGIT = {};
@@ -497,7 +502,9 @@
       }
       return whoRows[id];
     }
-    function naming(row, id) { return /^[pl]-[0-9a-z]+$/.test(id) && rowsNaming(id).has(row); }
+    // With search off the site has no words or names to find a record by, and
+    // the page no box for them: an old address that holds some shows them all.
+    function naming(row, id) { return !find() || /^[pl]-[0-9a-z]+$/.test(id) && rowsNaming(id).has(row); }
 
     /* The records the words find, best first: by title as the site search
      * does, then by any word of the title, the holder or the people. */
@@ -577,6 +584,7 @@
         },
         facet: { type: function (row) { return index.kinds[kindOf[row]]; } },
         query: function (list, q) {
+          if (!find()) return list;
           var keep = new Set(list);
           return finds(q).filter(function (row) { return keep.has(row); });
         },
@@ -609,7 +617,7 @@
       },
       /* A chosen person's or place's name, for the picker's box. */
       nameOf: function (id) {
-        if (!/^[pl]-[0-9a-z]+$/.test(id)) return '';
+        if (!find() || !/^[pl]-[0-9a-z]+$/.test(id)) return '';
         var one = get('records/who-' + id.slice(-1))[id];
         return one ? one[0] : '';
       }

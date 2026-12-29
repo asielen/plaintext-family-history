@@ -37923,7 +37923,8 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
                 'places': places, 'where': where, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records,
-                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display']),
+                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display'])
+                if self.show_search else None,
                 'kinds': [{'value': k, 'label': k, 'count': n}
                           for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))],
                 'nav_current': 'people'})

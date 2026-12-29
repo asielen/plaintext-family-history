@@ -1104,13 +1104,26 @@
     // of pictures says cfg.printAll false (a gallery): pictures not yet
     // fetched would print as empty boxes, so paper shows the tiles drawn.
     if (cfg.printAll !== false) {
+      var shortEl = null;
       window.addEventListener('beforeprint', function () {
         printing = true;
         // Paper cannot wait for a part: it is read at once where the browser
-        // can, else the paper holds the rows on the screen, and their count.
-        if (cfg.parts) cfg.parts.now(draw); else apply();
+        // can, else the paper holds the rows on the screen and says so. (The
+        // bar with the count is not printed.)
+        if (!cfg.parts) { apply(); return; }
+        if (cfg.parts.now(draw) || shortEl) return;
+        shortEl = document.createElement('p');
+        shortEl.className = 'print-short';
+        shortEl.textContent = (countEl ? countEl.textContent.replace(/\.?$/, '. ') : '') +
+          'Only the rows that were on the screen are printed here, because the rest of the list had not been ' +
+          'read yet. For the whole list, wait a minute and print again.';
+        listEl.parentNode.insertBefore(shortEl, listEl);
       });
-      window.addEventListener('afterprint', function () { printing = false; apply(); });
+      window.addEventListener('afterprint', function () {
+        printing = false;
+        if (shortEl) { shortEl.remove(); shortEl = null; }
+        apply();
+      });
     }
     root.querySelectorAll('[data-index-tools]').forEach(function (t) {
       t.hidden = false;
