@@ -30,7 +30,7 @@
     {%- for k, label in (('person', 'Person'), ('place', 'Place'), ('event', 'Event'), ('source', 'Record')) %}<span data-kind="{{ k }}">{{ icon(k) }}{{ label }}</span>{% endfor %}
   </div>
 </article>
-{% if in_parts %}<script src="data/find.js"></script>
+{% if in_parts %}<script src="data/find.js?v={{ parts_mark }}"></script>
 <script src="vendor/fha-parts.js"></script>
 {%- else %}<script src="data/search-data.js"></script>
 <script src="data/sources-data.js"></script>

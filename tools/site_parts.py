@@ -41,7 +41,8 @@ THE FILES (under `data/`, `.js` left off):
   find/near                every word in a person's or place's name, for the
                            close matches (a slip of the keys, a nickname)
   records/index            the Records page's list, oldest first: each
-                           record's kind, the years, the parts
+                           record's kind, the years, the parts and the mark
+                           (`stamp`) of every file read by position
   records/{code}           one part of its rows
   records/found            where in that list each record of the word files is
   records/by-title, -held  the two orders the index does not give
@@ -61,6 +62,7 @@ Functions:
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -105,6 +107,13 @@ def pack(values: Iterable[int]) -> dict:
     while len(_B64) ** width <= top:
         width += 1
     return {'w': width, 's': ''.join(_letters(v, width, _B64) for v in values)}
+
+
+def stamp(data: object) -> str:
+    """Five letters that change with what a file holds. A page left open while
+    the site is published, or a copy the browser kept, would else read a part
+    of one build by the list of another."""
+    return _letters(_hash(json.dumps(data, ensure_ascii=False, sort_keys=True)), 5, _B64)
 
 
 def cut(entries: list, key: Callable[[object], str], mean: int) -> list[tuple[str, list]]:
@@ -220,6 +229,7 @@ def find_files(entries: dict, fold: dict, *, tags: list[str], words: bool) -> tu
         parts = cut(listed, key, FIND_MEAN)
         refs = Refs(parts, key)
         kinds[kind] = {'n': len(listed), 'c': ''.join(refs.codes), 'm': pack(len(p) for _c, p in parts)}
+        kinds[kind]['h'] = stamp(kinds[kind])
         field = 'x' if kind == 'people' else 'g' if kind == 'sources' else None
         for i, (code, part) in enumerate(parts):
             out = []
@@ -257,6 +267,7 @@ def find_files(entries: dict, fold: dict, *, tags: list[str], words: bool) -> tu
         find['faces'] = in_order['x']
     if tags:
         find['tags'] = in_order['g']
+    find['at'] = stamp([find, files])
     return files, find
 
 
@@ -287,7 +298,7 @@ def record_files(ordered: list[dict], entries: dict, *, plain: Callable[[object]
                    'facts': e.get('n'), 'differ': e.get('x'), 'thumb': e.get('th'), 'note': e.get('nt'),
                    'tag': tags[e['g']] if 'g' in e else None}
             rows.append({k: v for k, v in row.items() if v})
-        files[f'records/{code}'] = {'rows': rows}
+        files[f'records/{code}'] = {'rows': rows, 'h': stamp(rows)}
     years: list[list[int]] = []
     for e in ordered:
         year = int(e['year']) if e['year'] else 0      # 0: no year known
@@ -306,11 +317,13 @@ def record_files(ordered: list[dict], entries: dict, *, plain: Callable[[object]
     rank = {k: i + 1 for i, k in enumerate(ranked)}
     files['records/by-held'] = {'held': list(held), 'rank': [rank.get(k, 0) for k in keys], 'i': pack(held_at)}
     if not words:
-        return files
+        return _stamped(files, [code for code, _part in parts])
 
     # The word files name a record as the search box's files do.
     refs = Refs(cut(sources, _href, FIND_MEAN), _href)
-    files['records/found'] = {'s': ''.join(refs.slots), 'at': pack(at[e['href']] for e in sources)}
+    table = {'n': len(sources), 'c': ''.join(refs.codes), 'm': pack(len(s) // 2 for s in refs.slots)}
+    files['records/found'] = {'s': ''.join(refs.slots), 'at': pack(at[e['href']] for e in sources),
+                              'f': stamp(table)}      # the `find` list its places are in
     who: dict[str, dict] = defaultdict(dict)
     for field, listed in (('p', people), ('l', places)):
         linked: dict[int, list[str]] = defaultdict(list)
@@ -331,4 +344,18 @@ def record_files(ordered: list[dict], entries: dict, *, plain: Callable[[object]
     files['records/words'] = {'w': ' '.join(sorted(having))}
     for start, found in _by_start(having, word_key).items():
         files[f'records/w-{start}'] = {w: refs.text(keys) for w, keys in found.items()}
+    return _stamped(files, [code for code, _part in parts])
+
+
+def _stamped(files: dict[str, dict], codes: list[str]) -> dict[str, dict]:
+    """`files` with the marks of the ones read by position (each part of the
+    rows, `h`; the whole-list files, `f`) in the index, and the whole
+    build's own (`at`), which every address carries."""
+    index = files['records/index']
+    index['h'] = ''.join(files[f'records/{code}']['h'] for code in codes)
+    index['f'] = {}
+    for name in ('records/found', 'records/by-title', 'records/by-held'):
+        if name in files:
+            files[name]['h'] = index['f'][name] = stamp(files[name])
+    index['at'] = stamp([v for _k, v in sorted(files.items())])
     return files

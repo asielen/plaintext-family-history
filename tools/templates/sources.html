@@ -42,9 +42,9 @@
   <p class="empty">No sources are published yet.</p>
   {% endif %}
 </article>
-{% if in_parts %}{% if show_search %}<script src="data/find.js"></script>{% endif %}
+{% if in_parts %}{% if show_search %}<script src="data/find.js?v={{ parts_mark }}"></script>{% endif %}
 <script src="vendor/fha-parts.js"></script>
-<script src="data/records/index.js"></script>
+<script src="data/records/index.js?v={{ parts_mark }}"></script>
 {%- else %}{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
 <script src="data/sources-data.js"></script>
 {%- endif %}

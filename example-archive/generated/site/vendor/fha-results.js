@@ -162,7 +162,7 @@
       };
       cfg.render = function (row) {
         var q = Fi.parseHash(window.location.hash).q || '';
-        return drawRow({ kind: row.kind, e: parts.entries([row], q)[0], close: row.close });
+        return drawRow({ kind: row.kind, e: parts.entries([row], q)[0] || parts.changed(), close: row.close });
       };
     }
 

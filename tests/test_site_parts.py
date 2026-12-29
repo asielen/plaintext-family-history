@@ -540,6 +540,42 @@ class InTheBrowserTests(_Many):
         self.cdp.value("window.dispatchEvent(new Event('afterprint'))")
         self.assertFalse(self.cdp.value("!!document.querySelector('.print-short')"))
 
+    def test_a_site_published_while_the_page_is_open_is_never_mixed_with_the_old_one(self):
+        self.seed()
+        def publish():
+            with smaller():
+                self.build()
+        publish()
+        with served(self.out) as (address, handler):
+            self.see(address + 'sources.html')
+            gone = _id('s', 11 * 104729)       # one with no date, so on the last page
+            self.conn.execute('DELETE FROM sources WHERE id = ?', (gone,))
+            self.conn.execute('DELETE FROM claims WHERE source_id = ?', (gone,))
+            publish()
+            self.cdp.value("location.hash = 'page=4'")
+            self.cdp.wait_for("!!document.querySelector('.list-stuck:not([hidden])')", 20, 'the button')
+            self.assertEqual(self.cdp.value(_COUNT), 'The list has changed since this page was opened.')
+            self.cdp.value("window.before = true; document.querySelector('.list-stuck button').click()")
+            self.cdp.wait_for(f"!window.before && {_DRAWN} && {_COUNT}.indexOf('Showing 151 to 180 of 180') === 0", 20, 'the new list')
+        # The scripts are asked for under the build's own mark, so a copy the
+        # browser kept from the last build is never read with this one.
+        self.assertTrue([p for p in handler.asked if re.search(r'/data/records/index\.js\?v=.', p)])
+        self.assertFalse([p for p in handler.asked if '/data/records/' in p and '?v=' not in p])
+
+    def test_a_search_result_that_is_gone_is_left_out_of_the_box(self):
+        with served(self.cut) as (address, _handler):
+            self.see(address + 'sources.html')
+            got = self.cdp.value("""new Promise(function (done) {
+              FhaParts.work(function () { FhaParts.suggestions('hartley'); }, null);
+              setTimeout(function () {
+                Object.keys(FhaParts.got).forEach(function (n) {
+                  if (/^find\\/people-/.test(n)) FhaParts.got[n] = { s: '', e: [] };
+                });
+                var out = FhaParts.suggestions('hartley');
+                done(JSON.stringify(out.map(function (o) { return o.kind || 'x'; })));
+              }, 1500); })""")
+            self.assertTrue(json.loads(got))
+
     def test_only_the_parts_shown_are_fetched_from_the_web(self):
         with served(self.cut) as (address, handler):
             self.see(address + 'sources.html')

@@ -665,6 +665,7 @@
     var job = null;
     var slow = null;
     var stuckEl = null;
+    var tried = false;
     function apply() {
       if (!cfg.parts) { draw(); return; }
       if (job) job.stop();
@@ -674,6 +675,7 @@
         draw();
         clearTimeout(slow);
         listEl.removeAttribute('aria-busy');
+        tried = false;
         started();
         cfg.parts.quietly(function () { return cfg.files(at.list.slice(0, at.paper)); });
       }, stuck);
@@ -688,12 +690,19 @@
     function stuck() {
       clearTimeout(slow);
       listEl.removeAttribute('aria-busy');
-      if (countEl) countEl.textContent = 'This part of the list did not arrive.';
+      if (countEl) {
+        countEl.textContent = cfg.parts.stale ? 'The list has changed since this page was opened.'
+          : 'This part of the list did not arrive.';
+      }
       if (!stuckEl) {
         stuckEl = el('p', 'list-stuck');
         var again = el('button', 'ctl', 'Load it again');
         again.type = 'button';
         again.addEventListener('click', function () {
+          // Asked for twice in vain: the site may have been published again
+          // without that part, and the page has to be read afresh.
+          if (cfg.parts.stale || tried) { window.location.reload(); return; }
+          tried = true;
           apply();
           toTheList();
         });

@@ -36450,28 +36450,33 @@ class _SiteBuilder:
                 f'({failed[0][1]}), so {lost}. Close any program using them and run `fha site` again.')
             self.copy_failures.extend(name for name, _e in failed)
 
-    def _write_record_parts(self, ordered: list[dict], entries: dict, tags: list[str]) -> None:
+    def _write_record_parts(self, ordered: list[dict], entries: dict, tags: list[str]) -> str:
         """The Records page's list in parts (`site_parts.record_files`).
         With search off nothing else will write the records' titles, which
-        the relationship page needs, so they are written here."""
+        the relationship page needs, so they are written here. Returns the
+        mark of these files, for the address the page loads them by."""
         self._record_tags = tags
         lost = 'the Records page cannot show all of its list'
         words = self._file_words({k: entries[k] for k in ('people', 'places', 'sources')}, 'sources-data.js')
         by_href = {e['href']: e for e in words['sources']}
-        self._write_parts(site_parts.record_files(
+        files = site_parts.record_files(
             [by_href[e['href']] for e in ordered], words, plain=_index_plain, tags=tags,
-            people_words=lambda e: _people_words(e, words['people']), words=self.show_search), lost)
+            people_words=lambda e: _people_words(e, words['people']), words=self.show_search)
+        self._write_parts(files, lost)
         if not self.show_search:
             self._write_find_parts({'sources': entries['sources']}, words=False)
+        return files['records/index']['at']
 
-    def _write_find_parts(self, entries: dict, *, words: bool) -> None:
+    def _write_find_parts(self, entries: dict, *, words: bool) -> str:
         """The search box's lists in parts (`site_parts.find_files`), and
-        `data/find.js`, which names them."""
+        `data/find.js`, which names them. Returns their mark, as
+        `_write_record_parts` does."""
         lost = 'the search box cannot find everything'
         entries = self._file_words(entries, 'search-data.js')
         files, find = site_parts.find_files(entries, _search_fold_table(), tags=self._record_tags, words=words)
         self._write_parts(files, lost)
         self._write_data_js('find.js', 'FHA_FIND', {**find, 'parts': True}, lost)
+        return find['at']
 
     def _decade_page_count(self) -> int:
         """How many pages `_write_decade_pages` writes."""
@@ -36549,8 +36554,9 @@ class _SiteBuilder:
         # reads the parts instead. `find.js` tells it which.
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
         in_parts = self._lists_in_parts()
+        mark = ''
         if in_parts:
-            self._write_find_parts({**entries, 'pages': own}, words=True)
+            mark = self._write_find_parts({**entries, 'pages': own}, words=True)
         else:
             self._write_data_js('find.js', 'FHA_FIND', {'v': 1, 'whole': True}, 'the search box finds nothing')
         kinds = [('people', 'People', entries['people']), ('places', 'Places', entries['places']),
@@ -36560,7 +36566,7 @@ class _SiteBuilder:
             ('place', 'page-place'), ('event', 'page-event'), ('organization', 'page-source'),
             *([('page', 'page-story')] if own else []))}
         self._write_page(self.out_dir / 'search.html', 'search.html',
-                         {'root_prefix': '.', 'linked': self.linked, 'in_parts': in_parts,
+                         {'root_prefix': '.', 'linked': self.linked, 'in_parts': in_parts, 'parts_mark': mark,
                           'kinds': [{'value': k, 'label': label, 'count': 0} for k, label, found in kinds if found],
                           'charms': {k: v for k, v in charms.items() if v}, 'nav_current': ''})
 
@@ -36786,8 +36792,9 @@ class _SiteBuilder:
         ordered = sorted(sources, key=lambda e: (int(e['year']) if e['year'] else 9999,
                                                  _index_plain(e['title'])))
         in_parts = self._lists_in_parts()
+        mark = ''
         if in_parts:
-            self._write_record_parts(ordered, entries, tags)
+            mark = self._write_record_parts(ordered, entries, tags)
         else:
             shipped = sources
             if not self.show_search:
@@ -36819,7 +36826,7 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'sources.html', 'sources.html', {
             'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
             'rows': rows, 'total': total, 'page_size': _INDEX_PAGE_SIZE,
-            'in_parts': in_parts, 'by_decade': by_decade,
+            'in_parts': in_parts, 'parts_mark': mark, 'by_decade': by_decade,
             'count_text': _index_range_text(1, min(total, _INDEX_PAGE_SIZE), total, total,
                                             ('record', 'records')),
             # Most-used kinds first, so the rare ones fold under "More".

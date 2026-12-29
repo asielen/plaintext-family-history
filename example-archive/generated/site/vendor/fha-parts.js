@@ -32,6 +32,7 @@
   var DIGIT = {};
   B64.split('').forEach(function (c, i) { DIGIT[c] = i; });
   var CODE = 5;            // letters in a part's code
+  var MARK = 5;            // letters in a file's mark
   var SLOTS = 4096;        // two letters name an entry within its part
   var OWN_WORDS = ['people', 'places', 'sources', 'events', 'organizations', 'pages'];
 
@@ -43,10 +44,27 @@
 
   function Need(names) { this.names = names; }
 
-  api.register = function (name, data) { got[name] = data; };
+  /* The site was published again since this page was opened: what arrives now
+   * belongs to another list. Such a file is not used, and the page says so
+   * with a button that opens it afresh (`stale`). `wanted` has the mark each
+   * file of the Records page has in this list (`stamp` in site_parts.py). */
+  var wanted = {};
+  api.stale = false;
+  function Changed() {}
+  api.changed = function () { throw new Changed(); };
+
+  api.register = function (name, data) {
+    if (wanted[name] && data.h !== wanted[name]) { api.stale = true; return; }
+    got[name] = data;
+  };
   if (typeof window !== 'undefined') window.FHA_PART = api.register;
 
-  function address(name) { return api.root + '/data/' + name + '.js'; }
+  /* With the build's own mark, so that a copy the browser kept from the last
+   * build is never read with this one. */
+  function address(name) {
+    var list = name.indexOf('records/') === 0 ? got['records/index'] : find();
+    return api.root + '/data/' + name + '.js' + (list && list.at ? '?v=' + list.at : '');
+  }
 
   /* Fetch one part; the node tests put their own here. A part that failed is
    * forgotten, so the next thing the reader does asks for it again. */
@@ -110,6 +128,12 @@
         fn();
         job.waiting = false;
       } catch (e) {
+        if (e instanceof Changed) {
+          api.stale = true;
+          job.waiting = false;
+          if (failed) failed();
+          return;
+        }
         if (!(e instanceof Need)) throw e;
         job.waiting = true;
         fetchAll(e.names, function (ok) {
@@ -125,7 +149,7 @@
   api.now = function (fn) {
     atOnce = true;
     try { fn(); return true; } catch (e) {
-      if (!(e instanceof Need)) throw e;
+      if (!(e instanceof Need || e instanceof Changed)) throw e;
       return false;
     } finally { atOnce = false; }
   };
@@ -200,6 +224,7 @@
     if (!refs) return;
     refs.split(' ').forEach(function (one) {
       var base = t.at[one.slice(0, CODE)] * SLOTS;
+      if (isNaN(base)) return;     // a part of a newer list
       for (var i = CODE; i < one.length; i += 2) fn(base + slotAt(one, i));
     });
   }
@@ -227,7 +252,7 @@
     var order = {};
     hits.forEach(function (h) {
       var part = got[partName(kind, h.key)];
-      order[h.key] = part ? Math.floor(h.key / SLOTS) * SLOTS + placesIn(part)[h.key % SLOTS] : h.key;
+      order[h.key] = part ? Math.floor(h.key / SLOTS) * SLOTS + (placesIn(part)[h.key % SLOTS] || 0) : h.key;
     });
     return hits.sort(function (a, b) { return (b.score - a.score) || (order[a.key] - order[b.key]); });
   }
@@ -366,15 +391,18 @@
   api.near = near;
 
   /* The entries behind `hits`, as search() and closeMatches() give them
-   * (with the married name or the near word that found each). */
+   * (with the married name or the near word that found each). One that a
+   * newer list no longer has is left out. */
   function entries(hits, query) {
     var S = searchApi();
     all(files(hits));
     return hits.map(function (h) {
       var data = { fold: find().fold };
-      data[h.kind] = [entryAt(h.kind, h.key)];
+      var entry = entryAt(h.kind, h.key);
+      if (!entry) return null;
+      data[h.kind] = [entry];
       return (h.close ? S.closeMatches(data, query, {}) : S.search(data, query))[h.kind][0];
-    });
+    }).filter(Boolean);
   }
   api.entries = entries;
 
@@ -454,6 +482,8 @@
     var index = get('records/index');
     var kindOf = unpack(index.k);
     var parts = partsOf(index.c, index.m);
+    parts.codes.forEach(function (code, i) { wanted['records/' + code] = index.h.substr(i * MARK, MARK); });
+    Object.keys(index.f).forEach(function (name) { wanted[name] = index.f[name]; });
     var years = [];
     index.years.forEach(function (y) { for (var i = 0; i < y[1]; i++) years.push(y[0]); });
     var rows = kindOf.map(function (_k, i) { return i; });
@@ -465,6 +495,7 @@
     // The search box's order, and where in it each record of a word file is.
     var found = once(function () {
       var f = get('records/found');
+      if (f.f !== find().kinds.sources.h) api.changed();
       var t = table('sources');
       var at = unpack(f.at);
       var row = new Map();
@@ -491,7 +522,7 @@
     function rowsOf(refs) {
       var out = new Set();
       var f = found();
-      eachKey(refs, table('sources'), function (key) { out.add(f.row.get(key)); });
+      eachKey(refs, table('sources'), function (key) { if (f.row.has(key)) out.add(f.row.get(key)); });
       return out;
     }
     var whoRows = {};
@@ -544,7 +575,7 @@
       var f = found();
       var out = new Map();
       var words = wordsOf(q);
-      if (words.length) scores('sources', words).forEach(function (v, key) { out.set(f.row.get(key), v); });
+      if (words.length) scores('sources', words).forEach(function (v, key) { if (f.row.has(key)) out.set(f.row.get(key), v); });
       return out;
     }
 
