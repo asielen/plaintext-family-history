@@ -1954,10 +1954,12 @@ def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
     now = record_reach(builder)
     found = _expand(builder, of['p'], of['s'], manifest.get('reach') or {}, now,
                     places=of['l'], events=of['e'], units=manifest.get('units') or {})
-    # A quick build makes every event page again; here, those that name one.
+    # A quick build makes every event page again; here, those that name one,
+    # or did last build: a record taken off an event leaves its page.
     named = of['p'] | of['s'] | of['l']
+    held = [(manifest.get('reach') or {}).get('events') or {}, now['events']]
     found = {key for key in found if key[0] != 'e' or key in keys
-             or any(named.intersection(ids) for ids in now['events'].get(key[2:]) or ())}
+             or any(named.intersection(ids) for events in held for ids in events.get(key[2:]) or ())}
     ids = named | of['e']
     for reach in (manifest.get('reach') or {}, now):
         cited, steps = reach.get('cited_by') or {}, reach.get('steps') or {}
