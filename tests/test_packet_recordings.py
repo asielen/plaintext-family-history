@@ -173,7 +173,7 @@ class PacketRecordingTests(_Base):
         self.assertEqual(rec.read_bytes(), ORIGINAL)
 
     def test_without_ffmpeg_the_recording_stays_home_and_he_is_told_why(self):
-        # The site lists such a recording as kept in the archive without
+        # The site leaves such a recording off its record's page without
         # ffmpeg; the packet must not fall back to the original file.
         self.source()
         res = self.build(ffmpeg=False)

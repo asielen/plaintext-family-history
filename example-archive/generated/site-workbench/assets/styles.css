@@ -1251,7 +1251,7 @@ ul.pcards.pcards-strip .pcard.is-strip .pcard-cap { white-space: normal; overflo
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
 ul.files li { width: 10rem; }
 ul.files li.file-text { width: 100%; }
-/* A picture tile's width and height on the tag (a Files tile, a photo strip) are
+/* A picture tile's width and height on the tag (a photo strip) are
    its drawn size, so the list keeps its place while it loads. */
 img.thumb { height: auto; object-fit: contain; max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
             background: var(--surface-sunken); }
@@ -1260,6 +1260,7 @@ img.thumb { height: auto; object-fit: contain; max-width: 10rem; max-height: 10r
    show, and a small "play from 14:32" link beside each fact taken from it. */
 .recording { margin: var(--space-2) 0; }
 .recording audio { width: 100%; max-width: 32rem; }
+.recording video { display: block; width: 100%; max-height: 70vh; background: #000; }
 .recording figcaption { font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-1); }
 .play-from { font-size: var(--text-xs); white-space: nowrap; }
 /* A few words in the person's own voice, under their name. */
@@ -1736,8 +1737,10 @@ article.source .source-reads h2 { margin-top: 0; }
 /* With the scan beside it the words scroll inside their own box, as tall as
    the table (about 70% of the screen), so a long text never pushes the page
    far past the scan; the script turns the scan as they are read. A soft
-   shadow shows at the edge that has more, as the inspector's does. */
-@media (min-width: 48rem) {
+   shadow shows at the edge that has more, as the inspector's does. For the
+   screen alone, as every rule here for a wide window is: a sideways sheet is
+   as wide, and the words would print one boxful and stop. */
+@media screen and (min-width: 48rem) {
   .source-frame.has-reads:not(.scan-wide) .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
     margin-left: calc(-0.5rem - 3px); padding-left: calc(0.5rem + 3px);   /* room for the bar beside the page being read */
     background:
@@ -1942,7 +1945,7 @@ article.source .source-reads h2 { margin-top: 0; }
 /* With the frame's own gap, the space every heading on the page has above it. */
 .source-facts, .source-reads { margin-top: calc(var(--space-6) - var(--space-5)); }
 .source-facts > .section > :last-child { margin-bottom: 0; }
-@media (min-width: 48rem) {
+@media screen and (min-width: 48rem) {
   .source-frame.has-record:not(.scan-wide) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start;
                                              column-gap: var(--space-6); }
   .source-frame.has-record:not(.scan-wide) .source-head { grid-column: 1 / -1; grid-row: 1; }
@@ -1962,6 +1965,9 @@ article.source .source-reads h2 { margin-top: 0; }
      place in its column, down to the end of the words. */
   .source-frame.has-reads:not(.scan-wide) .source-record { align-self: stretch; }
   .source-frame.has-reads:not(.scan-wide) .record-hold { position: sticky; top: var(--space-4); }
+  /* Scans with a PDF after them, or several PDFs, are taller than the window:
+     held in place, the last would stay out of sight until the words end. */
+  .source-frame.has-reads:not(.scan-wide) .record-hold:has(> * + .pdf-page) { position: static; }
   /* A recording's words sit beside its player: no need for the way to them. */
   .source-frame.has-listen .player-words { display: none; }
   /* Under a wide scan: Key facts and the citation in two halves, and so what
@@ -1972,7 +1978,7 @@ article.source .source-reads h2 { margin-top: 0; }
   .scan-wide .source-about dl.meta, .scan-wide .cite-box { margin: 0; }
   .scan-wide.facts-short .source-facts h2 { margin-top: 0; }
 }
-@media (min-width: 64rem) {
+@media screen and (min-width: 64rem) {
   .source-frame.has-record:not(.scan-wide):not(.has-listen) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
 /* The viewer at full width: everything in one column, after the rules above
@@ -1987,6 +1993,20 @@ article.source .source-reads h2 { margin-top: 0; }
                  border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .source-player audio { display: block; width: 100%; }
 .source-player figcaption { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--ink-soft); }
+.video-link { display: block; margin-top: var(--space-1); }
+/* A record kept as a PDF: its first page on a soft ground,
+   the whole page in view, and the words of the link under it. */
+.record-open { margin: 0 0 var(--space-3); }
+.ws + .record-open { margin-top: var(--space-4); }
+.source-head .record-open { margin: var(--space-3) 0 0; }
+.pdf-page a { display: block; padding: var(--space-4); text-align: center; background: var(--surface);
+              border: 1px solid var(--rule); border-radius: var(--radius-md); }
+.pdf-page img { display: block; width: auto; height: auto; max-width: 100%; max-height: 75vh;
+                margin: 0 auto var(--space-3); border: 1px solid var(--rule); }
+/* The documents of the record that open in their own program, by the citation. */
+.record-links { list-style: none; margin: var(--space-3) 0 0; padding: 0; font-size: var(--text-sm); }
+.record-links li { margin: var(--space-1) 0; }
+.scan-wide .record-links { margin: 0; }
 .player-words, .record-photo-link { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
 /* The sections of the page are a step under the frame's title, at every width. */
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
@@ -2262,7 +2282,7 @@ table.claims .date-cell { white-space: nowrap; }
    its words, so the shared site's phrases never push a phone sideways. */
 table.claims .date-cell .date-words { white-space: normal; }
 /* On a phone a wide table scrolls sideways inside its own box. */
-@media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
+@media screen and (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 /* The statistics page: a short table is only as wide as its words, so its
    few columns read across without a gap; its bars are the muted grey of a
    caption (at least 3:1 on the page in light, dark and print), as red is
@@ -3678,7 +3698,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
-  .wb-add-hint, audio, .play-from, .page-menu,
+  .wb-add-hint, audio, video, .video-link, .record-links, .record-open:not(.pdf-page), .play-from, .page-menu,
   .cite-copy, .household-open, .ws-bar, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
   .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
@@ -3703,6 +3723,16 @@ table.family-children th:nth-child(2) { width: 38%; }
   .swarm-top > summary { min-height: 0; padding: 0; border: 0; }
   .swarm-top li { display: block; }
   .print-only-inline { display: inline !important; }
+  /* Both the words and their translation, whichever the switch shows. */
+  .source-reads :is([data-text], [data-text-body], [data-text-head])[hidden] { display: block !important; }
+  /* This table's header row is for a screen reader alone; on paper it would
+     take the heading over it off its first line. */
+  table.claims.says.says-bare thead { display: none; }
+  /* A section's heading holds the room of its first lines, which move up into
+     it, so it is never left alone at the foot of a sheet: Firefox does not
+     know `break-after: avoid`. */
+  .source :is(h2.section-heading, [data-text-head]) { break-inside: avoid; margin-bottom: calc(var(--space-3) - 6.5rem); }
+  .source :is(h2.section-heading, [data-text-head])::after { content: ""; display: block; height: 6.5rem; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
   .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }
   .transcript pre.tr-columns .tr-time { display: inline !important; }   /* it holds a column's place */
@@ -3721,12 +3751,58 @@ table.family-children th:nth-child(2) { width: 38%; }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
   .ws-viewport, .ws-arrow ~ .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
-  /* Every page of a record prints, one under another and upright: Rotate is
-     for reading on the screen, and a page is not cut across two sheets. */
-  .source-record [data-viewer-on] .ws-item[hidden] { display: block !important; }
-  .source-record .ws-item { width: auto !important; height: auto !important; margin: 0 0 var(--space-3); break-inside: avoid; }
-  .source-record .ws-item .ws-frame { position: static !important; transform: none !important; }
-  .source-record .ws-item .ws-frame img { width: auto !important; max-width: 100% !important; max-height: 8.5in !important; }
+  /* A record's pictures on paper. Each has a sheet to itself, so a census
+     page or a letter can be read, with one small line under it saying what it
+     is; the words start on the sheet after the last. It does not depend on
+     what the reader turned or zoomed on the screen. 9.4in is what both Letter
+     and A4 hold inside the margins: a taller box would be cut in two on one of
+     them, and `vh` is not the sheet's height in every browser. The first page
+     of a PDF (.pdf-page) prints as a scan does, without the words of its link. */
+  .source-record .ws { overflow: visible; }
+  /* The screen's limit on the picture's box would let Firefox print one
+     picture over the next. */
+  .source-record .ws-table .ws-stage { max-height: none; }
+  .source-record .pdf-page, .paper-head { break-before: page; }
+  .source-record .ws-item, .source-record .ws-item[hidden] { display: block !important; }
+  .source-record .ws-item, .source-record .pdf-page { --sheet-h: 9.4in; --line-h: 0.4in; position: relative; box-sizing: border-box;
+                            width: auto !important; height: var(--sheet-h) !important; max-width: none; margin: 0;
+                            padding: 0 0 var(--line-h); break-inside: avoid; break-after: page; }
+  .source-record .ws-item::after, .source-record .pdf-page::after { content: attr(data-sheet); position: absolute; left: 0; right: 0; bottom: 0;
+                                   max-height: calc(var(--line-h) - 0.08in); overflow: hidden; text-align: center;
+                                   font-size: 9pt; line-height: 1.25; color: var(--muted); }
+  .pdf-page a > span { display: none; }
+  .source-record .pdf-page a { padding: 0; border: 0; background: none; }
+  .source-record .ws-item .ws-frame, .source-record .pdf-page a { position: relative !important; transform: none !important; overflow: hidden;
+                                      width: 100% !important; height: 100% !important; max-width: none; }
+  main .source-record .pdf-page img { margin: 0; border: 0; }
+  main .source-record .ws-item .ws-frame img, main .source-record .pdf-page img {
+        width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; object-fit: contain; }
+  /* A wide page, such as a census, is turned a quarter on an upright sheet: it
+     prints as large as on a sideways one, and the reader turns the paper. The
+     whole print keeps one direction of paper, since a browser that cannot mix
+     them would print it small or cut. */
+  @media (orientation: portrait) {
+    main .source-record .ws-item.lies-wide .ws-frame img, main .source-record .pdf-page.lies-wide img { position: absolute; left: 50%; top: 50%;
+        width: calc(var(--sheet-h) - var(--line-h)) !important; height: 7in !important;
+        transform: translate(-50%, -50%) rotate(-90deg); }
+  }
+  @media (orientation: landscape) {
+    .source-record .ws-item, .source-record .pdf-page { --sheet-h: 6.9in; }
+  }
+  /* The title, a player and the notes on the scans would each start a sheet
+     of their own before or after the pictures. .paper-head says the title and
+     the players' names again over the words; what the record calls a page
+     ("Page, copy p2056") is left to the words, whose page headings say it. */
+  .has-sheets .site-header, .has-sheets .crumbs, .has-sheets .source-head, .has-sheets .source-player, .has-sheets .record-photo-link,
+  .source-record .ws-caption { display: none !important; }
+  .has-sheets .source-record { margin: 0; }
+  /* A player prints as its name alone: the soft box it stands in would look
+     like a picture that did not print. */
+  .source-player { padding: 0; border: 0; background: none; }
+  .source-player figcaption { margin: 0; }
+  .paper-title { font-family: var(--font-display); font-size: 20pt; font-weight: 900; line-height: 1.2; margin: 0 0 var(--space-3); max-width: none; }
+  /* "Words only" (vendor/fha-source.js): no picture, no empty sheet. */
+  .print-words .source-record { display: none; }
   .insp { border: 0; padding: var(--space-3) 0 0; background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
@@ -3763,9 +3839,6 @@ table.family-children th:nth-child(2) { width: 38%; }
      picture is no taller than the sheet has room for under the title. */
   .photo-page .ws, .photo-page .ws-body { display: block; overflow: visible; }
   main .photo-page .ws-frame img { max-height: 7in !important; }
-  /* A record says what it is before its scan, on the same sheet: the kind
-     line and title move above the scan, and the scan is capped so both fit
-     on a Letter or A4 sheet under the site's name. */
   /* The frame is a block on paper, so the title, the scan and the facts
      follow one another and the page splits where a sheet ends: a grid or flex
      article will not split, which once printed a first sheet with the site
@@ -3776,7 +3849,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   .source-head { break-after: avoid; }
   .source-step { display: none; }
   .source-frame > * + * { margin-top: var(--space-4); }
-  .source-record .ws-item:first-child .ws-frame img { max-height: 6.4in !important; }
   /* The family tree stays whole on its sheet, fitted to the paper's width
      (the drawing scales with its own proportions). */
   .ptree-body svg { break-inside: avoid; }
@@ -3865,4 +3937,9 @@ table.event-people .ep-age { width: 25%; }
 .record-top .drawn-map { max-width: 20rem; }
 /* A source page: the line that says a record is a lead, and the owner's note under the title. */
 .source-lead { margin: 0.25rem 0; font-weight: 600; }
+/* What to print, asked under the button when a record has many pictures. */
+.source-head .print-page { margin: var(--space-3) 0 0; }
+.print-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.print-choice[hidden] { display: none; }
+.print-choice p { flex: 1 0 100%; margin: 0; font-size: var(--text-sm); }
 .source-note { margin: 0.25rem 0 0.75rem; }

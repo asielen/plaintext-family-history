@@ -280,20 +280,6 @@ class ExampleArchivePreviewTests(unittest.TestCase):
         page_dir, text = self._page('stories.html')
         self._assert_saved(page_dir, _cache_links(text))
 
-    def test_the_files_list_draws_the_saved_copy_and_opens_the_original(self):
-        tiles = 0
-        for page in sorted((self.out / 'sources').glob('*.html')):
-            text = page.read_text(encoding='utf-8')
-            for link, src in re.findall(
-                    r'<a href="([^"]*)" target="_blank" rel="noopener"><img class="thumb" src="([^"]*)"',
-                    text):
-                if SAVED not in src:
-                    continue
-                tiles += 1
-                self._assert_saved(page.parent, [src])
-                self.assertNotIn(SAVED, link)
-                self.assertTrue((page.parent / link).resolve().is_file(), link)
-        self.assertGreater(tiles, 0)
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')

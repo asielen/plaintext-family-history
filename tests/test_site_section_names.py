@@ -177,7 +177,8 @@ class SectionNameTests(_Both):
     def test_every_class_the_pages_had_before_the_names_is_still_there(self):
         """Only additions: a rule written for the old markup keeps matching.
         The tokens are from the example archive's pages before this change
-        (tests/fixtures/site_classes_before_section_names.json), by folder."""
+        (tests/fixtures/site_classes_before_section_names.json), by folder,
+        less the Files list's, which only the workbench draws."""
         before = json.loads((ROOT / 'tests' / 'fixtures'
                              / 'site_classes_before_section_names.json').read_text(encoding='utf-8'))
         now: dict[str, set[str]] = {}

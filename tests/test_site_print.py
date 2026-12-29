@@ -259,32 +259,29 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_a_record_scan_may_fill_the_sheet(self):
         # The 3.3in photo cap is for photos on a person or story page; a
-        # record's scan is the record.
+        # record's scan is the record (test_site_source_print prints one).
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
-        self.assertGreater(block.index('.source-record .ws-item:first-child .ws-frame img'),
-                           block.index('main img:not(.person-portrait)'))
+        self.assertRegex(block, r'main \.source-record \.ws-item \.ws-frame img(?:,[^{]*)?\s*\{[^}]*max-height:\s*none !important')
 
     def test_a_turned_scan_prints_as_the_file_is(self):
         # Rotate is for reading on the screen: on paper every page comes out
-        # the way the file holds it, one under another, never cut by the
+        # on a sheet of its own, whatever was turned, never cut by the
         # turned frame the screen drew for it nor hidden because it was not
         # the page in view.
         block = re.sub(r'/\*.*?\*/', '', _print_block(STYLES.read_text(encoding='utf-8')), flags=re.S)
-        self.assertRegex(block, r'\.ws-item \.ws-frame\s*\{[^}]*transform:\s*none !important')
-        self.assertRegex(block, r'\.ws-item\s*\{[^}]*width:\s*auto !important')
-        self.assertRegex(block, r'\[data-viewer-on\] \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
+        self.assertRegex(block, r'\.ws-item \.ws-frame(?:,[^{]*)?\s*\{[^}]*transform:\s*none !important')
+        self.assertRegex(block, r'\.ws-item(?:,[^{]*)?\s*\{[^}]*width:\s*auto !important')
+        self.assertRegex(block, r'\.source-record \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
 
     def test_a_record_says_what_it_is_before_its_scan(self):
-        # A relative held a sheet that was all scan, with the title on the
-        # next one: on paper the title comes first and the scan is capped so
-        # both fit on one Letter sheet.
+        # On the screen the title comes before the scan. On paper the scan has
+        # its own sheet with the title under it, and the frame is a plain
+        # block, so the words after it split where a sheet ends.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
-        # The title heads the page's own order (the frame's first column in
-        # the page), so paper needs no reordering: the frame is a plain block.
         self.assertRegex(block, r'\.source-frame\s*\{[^}]*display:\s*block')
         self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
-        self.assertRegex(block, r'\.source-record \.ws-item:first-child \.ws-frame img\s*\{[^}]*max-height:\s*6\.4in !important')
+        self.assertRegex(block, r'\.source-record \.ws-item::after(?:,[^{]*)?\s*\{[^}]*attr\(data-sheet\)')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
         self.assertLess(src.index('class="source-head"'), src.index('class="source-record"'))
         self.assertIn('<p class="page-kind{% if page_symbol %} has-symbol{% endif %}">', src)

@@ -260,7 +260,7 @@ class SiteTests(_Edited):
 class EveryPartTests(_BothCase):
     """Every part a person, source or place page has can be left off, and is gone
     from the finished file in a normal build, not only equal across build modes:
-    the parts a slot holds (the Files list), the Related sources drawn once every
+    the parts a slot holds (the links by the citation), the Related sources drawn once every
     source page is built, and a translation set beside a transcription."""
 
     RECORDS = (('persons', THOMAS, THOMAS_FILE, 'person'),
