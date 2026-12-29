@@ -146,6 +146,13 @@ class OnePageTests(_PageCase):
         self.assertIn('A letter from the sawmill', self.shown(f'p:{THOMAS}'))
         self.catches_up()
 
+    def test_a_record_taken_off_an_event_leaves_its_page(self) -> None:
+        self.edit('events/hartley-cole-wedding_e-5h4rq3mh5j.md', '  - "[[s-fa1234567b|Hartley family notes]]"\n', '')
+        self.assertIn(f'e:{WEDDING}', self.paged('s-fa1234567b')['rebuilt'])
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual((self.out / self.rel(f'e:{WEDDING}')).read_bytes(), want[self.rel(f'e:{WEDDING}')])
+        self.catches_up()
+
     def test_a_corrected_fact_on_the_page_alone(self) -> None:
         """Arthur's page is updated alone, after his record was corrected and
         after the record's own page was updated: it shows the new words."""

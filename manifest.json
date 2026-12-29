@@ -2390,7 +2390,7 @@
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "3d627fd6b0db25af21e9138f6a50d97eeefcc944ee87110ac1076108aa7b466d",
+      "sha256": "145ddeb4fe05ac4a9a2a427a4d0c0e8c34543d9a26d80b04a79f908bf1b53d95",
       "spec_version": "2.104",
       "src": "tools/site_changes.py"
     },
