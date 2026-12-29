@@ -1920,6 +1920,10 @@ def _web_links(meta: dict) -> list[dict]:
     return out
 
 
+# A web address in a citation, with or without its "https://".
+_CITED_ADDRESS_RE = re.compile(r'(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+/\S*', re.I)
+
+
 def _citation_gives(citation: str, link: dict) -> bool:
     """Does the citation already say the day this link was captured, as the
     record has it, in words, or the way Americans write it?"""
@@ -1938,9 +1942,11 @@ def _citation_with_capture(citation: str, links: list[dict]) -> str:
     added when the citation gives none, since a web page changes and the date
     says which version was read. Several links with different days each name
     their website. A record with no citation gets none."""
-    if not citation or _LOOKED_AT_RE.search(citation):
+    # A date inside an address ("example.org/2020/06/10/history") is the page's own.
+    said = _CITED_ADDRESS_RE.sub(' ', citation)
+    if not citation or _LOOKED_AT_RE.search(said):
         return citation
-    missing = [x for x in links if x['captured'] and not _citation_gives(citation, x)]
+    missing = [x for x in links if x['captured'] and not _citation_gives(said, x)]
     if not missing:
         return citation
     if len({x['captured'] for x in links}) == 1:
@@ -18046,12 +18052,13 @@ class _SiteBuilder:
 
     def _private_profiles(self) -> set[str]:
         """The pages other sites have about people the shared site does not
-        show, from their `external_ids:` (SPEC A.7), as `_profile_key`s. Read
-        once a build."""
+        show, from their `external_ids:` and `external_duplicates:` (SPEC
+        A.7), as `_profile_key`s. Read once a build."""
         if self._private_profile_keys is None:
             self._private_profile_keys = {
                 _profile_key(r['system'], r['ext_id']) for r in self.conn.execute(
-                    'SELECT person_id, system, ext_id FROM person_external')
+                    'SELECT person_id, system, ext_id FROM person_external '
+                    'UNION ALL SELECT person_id, system, ext_id FROM person_other_pages')
                 if self._pid_is_redacted(r['person_id'])}
         return self._private_profile_keys
 

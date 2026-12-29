@@ -173,8 +173,14 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(self.cited(said, link), said)
         # Neither a day that only looks alike nor a wartime "captured".
         for said in ('Hartley page, 110 June 2026.', 'Letter of a soldier captured 1945.',
-                     'Death certificate. FamilySearch (accessed via familysearch.org).'):
+                     'Death certificate. FamilySearch (accessed via familysearch.org).',
+                     # A date in the address is the page's own, not the day it was read.
+                     'Hartley page. Retrieved from https://example.org/2020/06/10/history.',
+                     'Hartley page. Retrieved from example.org/2020/06/10/history.',
+                     'Hartley page, https://example.org/2026-06-10/history.'):
             self.assertEqual(self.cited(said, link), said + ' Accessed 10 June 2026.')
+        said = 'Hartley page. Retrieved from https://example.org/1999/history on 3 May 2020.'
+        self.assertEqual(self.cited(said, link), said)
         self.assertEqual(self.cited('', link), '')
         self.assertEqual(self.cited('Hartley page.', PAGE), 'Hartley page.')
 
@@ -210,6 +216,18 @@ class SharedCopyTests(_Links):
         self.assertEqual([x[0] for x in shown(page)], [PAGE])
         self.assertNotIn('10 June 2026', page)
 
+    def test_a_living_persons_second_page_is_not_linked_either(self):
+        # Someone made two WikiTree profiles for her; the record links the other one.
+        self.person(tr.LIVE, 'Carol Hartley', living='true',
+                    extra='external_ids:\n  wikitree: Hartley-7001\n'
+                          'external_duplicates:\n  WikiTree:\n    - {id: hartley-6084}\n')
+        self.record(f'  - {PROFILE}\n  - {PAGE}')
+        self.build(linked=True)
+        self.assertEqual([x[0] for x in shown(self.page())], [PROFILE, PAGE])
+        self.build(out=self.root / 'shared')
+        page = (self.root / 'shared/sources' / f'{SID}.html').read_text(encoding='utf-8')
+        self.assertEqual([x[0] for x in shown(page)], [PAGE])
+
     def test_a_deceased_persons_page_is_linked(self):
         self.person(tr.GRANDPA, 'Walter Hartley', extra='external_ids:\n  wikitree: Hartley-6084\n')
         self.record(f'  - {PROFILE}')
@@ -235,13 +253,16 @@ class BuildsAgreeTests(_Links):
         self.record(f'  - {PROFILE}')
         self.build()
         self.assertEqual(len(shown(self.page())), 1)
-        self.person(tr.LIVE, 'Carol Hartley', living='true', extra='external_ids:\n  wikitree: Hartley-6084\n')
-        self.quick()
-        self.assertEqual(shown(self.page()), [])
-        assert_site_matches_full_build(self, site, self.root, self.out)
-        self.person(tr.LIVE, 'Carol Hartley', living='true')
-        self.quick()
-        self.assertEqual(len(shown(self.page())), 1)
+        for field in ('external_ids:\n  wikitree: Hartley-6084\n',
+                      'external_duplicates:\n  wikitree:\n    - {id: Hartley-6084}\n'):
+            with self.subTest(field):
+                self.person(tr.LIVE, 'Carol Hartley', living='true', extra=field)
+                self.quick()
+                self.assertEqual(shown(self.page()), [])
+                assert_site_matches_full_build(self, site, self.root, self.out)
+                self.person(tr.LIVE, 'Carol Hartley', living='true')
+                self.quick()
+                self.assertEqual(len(shown(self.page())), 1)
 
     def test_both_sites_built_together_are_each_as_built_alone(self):
         self.person(tr.LIVE, 'Carol Hartley', living='true', extra='external_ids:\n  wikitree: Hartley-6084\n')

@@ -4867,7 +4867,10 @@ _COMPANION_SUFFIXES = tuple(
 # 28: open_names, the names in `people:` and on claims that mean no one person.
 # A v27 index has none, and a shared site would read that as "no name here can
 # mean a living person"; bump to force the rebuild that fills it.
-INDEX_SCHEMA_VERSION = 28
+# 29: person_other_pages, a person's second page on another site (SPEC A.7
+# `external_duplicates:`). A v28 index has none, and a shared site would link a
+# living person's other WikiTree page from a record; bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 29
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
