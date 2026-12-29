@@ -52,6 +52,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'family-lines': 'The family-name cards to start from',
         'other-ways': 'The map, the time bar and the charts',
         'home-stories': 'The latest story',
+        'own-pages': 'Cards for pages of your own',
         'this-week': 'This week in the family (the workbench only)',
         'recently-added': 'What was added lately',
         'this-month': 'This week in the family: the dates and newspaper clippings near today (the shared site; the workbench has this-week)',
@@ -137,6 +138,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'stories': 'Written stories',
         'events': 'Events',
         'newspapers': 'Short newspaper stories',
+        'own-pages': 'Cards for pages of your own',
     },
     'photos': {
         'latest': 'The latest photos',
@@ -151,6 +153,7 @@ SECTIONS: dict[str, dict[str, str]] = {
     },
     'charts': {
         'pedigree': 'The family tree shown before the chart draws',
+        'own-pages': 'Cards for pages of your own',
     },
     'statistics': {
         'how-long-they-lived': 'Age at death',

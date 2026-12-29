@@ -36,6 +36,7 @@ from urllib.parse import unquote, urlsplit
 import site_journal
 from _lib import (VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
                   load_fha_yaml, normalize_id, resolve_path, sqlite_readonly_uri)
+import site_own_pages
 from site_sections import SECTIONS
 
 # The ties the Friends & associates part shows (site.py `_FAMILY_GROUPS`).
@@ -94,6 +95,9 @@ _STORIES = Feed(NOTE, 'notes/narratives/', 'the stories in notes/narratives/ tha
                 'record and are shared')
 _STORY_EDIT = 'A story\'s words: `fha story edit NAME --text "..."`; to share it or not: `fha story set NAME --share true`.'
 
+_OWN_PAGES = _t(f'The title, the words and the place of each card: edit {site_own_pages.REGISTRY_REL}.',
+                Feed(NOTE, site_own_pages.REGISTRY_REL, 'your own pages, one entry for each'))
+
 TRACE: dict[str, dict[str, Trace]] = {
     'home': {
         'family-lines': _t(
@@ -102,6 +106,7 @@ TRACE: dict[str, dict[str, Trace]] = {
             Feed(NOTE, 'notes/surnames/', 'the words for each family name, in notes/surnames/')),
         'other-ways': _t(TOOLS_EDIT, Feed(TOOLS, 'links', 'the map, time bar and charts pages')),
         'home-stories': _t(_STORY_EDIT, _STORIES),
+        'own-pages': _OWN_PAGES,
         'this-week': _t(FACT_EDIT, Feed(CLAIMS, 'dated', 'accepted claims whose date falls this week')),
         'recently-added': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added most lately')),
         'this-month': _t(FACT_EDIT + ' To turn the panel off: `fha site set calendar false`.',
@@ -323,6 +328,7 @@ TRACE: dict[str, dict[str, Trace]] = {
         'records': _t(_CITED_EDIT, Feed(TOOLS, 'records', 'the records that name them')),
     },
     'stories': {
+        'own-pages': _OWN_PAGES,
         'stories': _t(_STORY_EDIT, _STORIES),
         'events': _t('Each event\'s own record: `fha event edit e-... --section story --text "..."`.',
                      Feed(TOOLS, 'events', 'the event records')),
@@ -344,6 +350,7 @@ TRACE: dict[str, dict[str, Trace]] = {
         'grave-place': _t(FACT_EDIT, Feed(CLAIMS, 'burial', 'accepted burial claims'), _PHOTOS),
     },
     'charts': {
+        'own-pages': _OWN_PAGES,
         'pedigree': _t(FACT_EDIT + ' The person the chart starts from: `fha site set home_person p-...`.',
                        Feed(CLAIMS, 'relationship', 'the accepted parent claims'),
                        Feed(SETTING, 'home_person', 'the home person')),
@@ -1994,6 +2001,10 @@ def trace(root, page: str, element: str | None = None, *, out_dir=None,
                                  'or the site was built before it was added: run `fha site`. For '
                                  'your private preview, build it with `fha site --linked` and trace '
                                  'it with `fha site trace --linked`.')
+        return result
+    own = site_own_pages.where_from(root, out_dir, rel)
+    if own:
+        result['message'] = own
         return result
     parsed = read_page(path)
     ptype = parsed.page_type or _page_type_from_path(rel)

@@ -291,6 +291,15 @@
 {%- endif %}
 {%- endmacro %}
 
+{#- The cards of the owner's own pages (`site_own_pages.py`): each page's
+    title and his line about it, with the drawing of the page it is on. -#}
+{%- macro own_cards(cards) -%}
+<ul class="pcards own-pcards" data-size="l">
+      {% for c in cards %}<li>{{ card(c.href, c.title, charm=c.charm, text=c.summary) }}</li>
+      {% endfor %}
+    </ul>
+{%- endmacro %}
+
 {#- A gallery tile: one photo in its own shape in a wall of equal columns
     (ul.pcards.is-wall). `t` is the tile `_gallery_tile` in site.py gives:
     its words, badges, size, the grid rows it spans and where a cropped

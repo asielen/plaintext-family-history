@@ -6,7 +6,7 @@
     these same macros, so a patched page equals a rebuilt one. The text is
     returned with no space before or after it. #}
 
-{%- macro nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories) -%}
+{%- macro nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories, own_menu=none) -%}
 <a href="{{ root_prefix }}/index.html"{% if nav_current == 'home' %} aria-current="page"{% endif %}>Home</a>
     <a href="{{ root_prefix }}/people.html"{% if nav_current == 'people' %} aria-current="page"{% endif %}>People</a>
     {#- Places holds the family map and the graves (decision 17): the
@@ -22,6 +22,12 @@
     {%- endif %}
     {%- if has_stories %}
     <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories &amp; events</a>
+    {%- endif %}
+    {#- The owner's own page, or the list of them (`site_own_pages.py`): its
+        address and words. `data-verbatim`: the quotation marks are set
+        already, so a page patched and a page built read the same. #}
+    {%- if own_menu %}
+    <a href="{{ root_prefix }}/{{ own_menu[0] }}" data-verbatim{% if nav_current == 'own' %} aria-current="page"{% endif %}>{{ own_menu[1] }}</a>
     {%- endif -%}
 {%- endmacro -%}
 
@@ -34,8 +40,9 @@
 {%- endfor -%}
 {%- endmacro -%}
 
-{%- macro footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) -%}
+{%- macro footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ, own_footer=()) -%}
 {%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What&rsquo;s new</a></span>{% endif %}
     {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
-    {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif -%}
+    {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif %}
+    {%- for href, words in own_footer or () %} <span class="footer-item"><a href="{{ root_prefix }}/{{ href }}" data-verbatim>{{ words }}</a></span>{% endfor -%}
 {%- endmacro -%}

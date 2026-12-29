@@ -1060,3 +1060,20 @@ Because nothing depends on it, a helper that stopped working weeks ago is no dan
 - **An undo that takes the two apart, line by line.** It would have to guess which lines are whose, as with an edit made later (§54).
 
 ---
+
+## 56. A page of the owner's own is shared only on his word, and is checked by counting
+
+**The rule.** A finished HTML page of the owner's is on his own site unless its entry says `sites: both`. The tools copy a page and never change it. On a shared page they count the names and links the shared site does not have, and say the number.
+
+**Why.** The tools keep a living cousin out of the pages they write because they know which record each word came from. A finished page is only text and pictures, so nothing they do could make the same promise. The default has to be the site that stays at home, and sharing has to be his own word. The count goes into a build log that gets pasted into questions, so it never says who.
+
+The site folder's `pages/` may already hold pages he copied there himself, so the build owns only the files it wrote, by a list kept in the folder.
+
+**Rejected.**
+
+- **Leaving names out of his page.** A chart with a name cut from its middle is wrong without saying so.
+- **Refusing to share a page with a private name on it.** Many families have two people of one name. He can see which one is meant, and the tools cannot.
+- **A menu item for each page.** The menu holds seven items so that it stays on one line. Two or more pages share one item, and a full menu sends it to the foot of the page.
+- **Copying the files beside a page.** The tools would have to guess what a page needs, and could put a private picture on the shared site.
+
+---

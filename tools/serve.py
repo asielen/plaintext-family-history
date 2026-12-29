@@ -148,6 +148,7 @@ configure_utf8_stdout()
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
 import site_journal  # noqa: E402 - copying the pages on show, for a quick build
+import site_own_pages  # noqa: E402 - his own pages kept outside notes
 import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -572,6 +573,12 @@ def _input_times(state: ServeState) -> tuple[float, dict[str, float]]:
         except OSError:
             continue
         newest = max(newest, times[name])
+    for path in site_own_pages.files_elsewhere(root):     # his own pages (SPEC §12.5)
+        try:
+            times[str(path)] = os.stat(path).st_mtime
+        except OSError:
+            continue
+        newest = max(newest, times[str(path)])
     return newest, times
 
 
@@ -1144,6 +1151,22 @@ _TOKEN_PLACE = re.compile(rb'(<meta name="fha-csrf" content=")[^"]*')
 _PORT_PLACE = re.compile(rb'(<span>127\.0\.0\.1:)\d*(?= - this machine only)')
 _REVIEW_PLACE = re.compile(rb'(data-wb-counts="review">)\d*')
 _INBOX_PLACE = re.compile(rb'(data-wb-counts="inbox">)\d*')
+
+
+# One of the owner's own pages (SPEC §12.5) is somebody else's work, perhaps
+# with scripts in it. The workbench can change the archive, so such a page is
+# opened as if from another website: its scripts and links work, and they can
+# read nothing here and send nothing the workbench acts on.
+_OWN_PAGE_HEADERS = (('Content-Security-Policy',
+                      'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox '
+                      'allow-downloads allow-modals'),)
+
+
+def _is_own_page(state: ServeState, resolved: Path) -> bool:
+    """Is this page of the snapshot (`_resolve_snapshot_request`) a copy of a
+    page of the owner's own? The list of them there is the tools' work."""
+    folder = state.snapshot_dir.resolve() / site_own_pages.SITE_FOLDER
+    return folder in resolved.parents and resolved != folder / 'index.html'
 
 
 def _fill_page(state: ServeState, page: bytes) -> bytes:
@@ -3614,7 +3637,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- response helpers --
 
-    def _send(self, code: int, body: bytes, content_type: str) -> None:
+    def _send(self, code: int, body: bytes, content_type: str, headers: tuple = ()) -> None:
         # Every page with a note goes out here, so an update of the tools under
         # a running workbench is said on whichever page he opens next.
         if content_type.startswith('text/html') and _tools_updated():
@@ -3624,6 +3647,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        for name, value in headers:
+            self.send_header(name, value)
         if self.close_connection:
             # A caller (currently only `_read_body`'s over-cap/unparseable
             # path) already decided this socket must not be reused for
@@ -3754,12 +3779,15 @@ class _Handler(BaseHTTPRequestHandler):
                 except OSError:
                     self._not_found()
                     return
-                page = _fill_page(self.state, page)
+                own = _is_own_page(self.state, resolved)
+                if not own:         # the token is for the tools' own pages
+                    page = _fill_page(self.state, page)
                 if busy:
                     page = _with_busy_note(page, busy)
                 elif building:
                     page = _insert_note(page, _building_page_note(self.state))
-                self._send(200, page, 'text/html; charset=utf-8')
+                self._send(200, page, 'text/html; charset=utf-8',
+                           _OWN_PAGE_HEADERS if own else ())
                 return
             self._send_file(resolved)
         except Exception:  # noqa: BLE001 - never leak a traceback to the browser
