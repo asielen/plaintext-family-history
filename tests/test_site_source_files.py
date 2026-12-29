@@ -7,8 +7,9 @@ hunt for it in a list of working files (TOOLING §12, "A record's files on its
 page"). Only the workbench, where the owner works with the files, lists them.
 
 What each page may show comes from TOOLING §12 and SPEC §19 and §21: the
-family site never carries an original, so a PDF, a Word document or a
-spreadsheet is reached from the owner's own copies alone, and no name of a
+family site never carries an original, so it shows a PDF by a picture of its
+first page, a Word document or a spreadsheet is reached from the owner's own
+copies alone, and no name of a
 file the family site leaves out is on it anywhere.
 
 The picture of a PDF's first page needs the optional package pypdfium2. The
@@ -177,7 +178,7 @@ class FamilySiteTests(_Files):
                     (self.doc(f'uncle-typed_{SID}.docx'), None))
         self.save_pictures()
         self.build()
-        self.assertEqual(self.media(), [])
+        self.assertEqual([Path(m).suffix for m in self.media()], ['.jpg'])
         self.assertNotIn('uncle-', self.all_output())
         self.assertNotIn('Open the PDF', self.page())
         self.assertNotIn('site-derivatives', self.all_output())
@@ -187,6 +188,145 @@ class FamilySiteTests(_Files):
         self.build()
         self.assertNotIn('kept in the archive', self.page())
         self.assertNotIn('<audio', self.page())
+
+
+class FamilySiteFirstPageTests(_Files):
+    """A certificate kept as a PDF is seen on the family site as a scan is:
+    a picture of its first page. The PDF itself stays home."""
+
+    def _cover(self) -> re.Match | None:
+        return re.search(r'<a href="([^"]*)"[^>]*><img src="([^"]*)" width="900" height="1200" '
+                         r'alt="First page of [^"]*"> <span>([^<]*)</span>', self.at_the_top(self.page()))
+
+    def _drawing(self, make=a_page, works=True):
+        stack = contextlib.ExitStack()
+        for patch in (mock.patch.object(site_pdf, 'works', lambda: works),
+                      mock.patch.object(site_pdf, 'installed', lambda: works),
+                      mock.patch.object(site_pdf, 'first_page', make),
+                      mock.patch.object(site, '_DERIVATIVE_SETTLE_SECONDS', -100)):
+            stack.enter_context(patch)
+        return stack
+
+    def _quick(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(self.root, load_fha_yaml(self.root))
+            return site.run_site(self.root, self.out, linked=False, changed=True)
+
+    def test_a_build_with_no_saved_picture_draws_it_and_links_the_picture(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        with self._drawing():
+            self.build()
+        m = self._cover()
+        self.assertIsNotNone(m, self.at_the_top(self.page()))
+        self.assertEqual((m.group(1), m.group(3)), (m.group(2), 'See the first page larger'))
+        self.assertTrue((self.out / 'sources' / m.group(2)).resolve().is_file())
+        self.assertNotIn('.pdf', self.all_output().lower())
+
+    def test_several_are_told_apart(self):
+        self.letter((self.doc(f'b_{SID}.pdf'), 'part-1'), (self.doc(f'a_{SID}.pdf'), 'part-2'))
+        with self._drawing():
+            self.build()
+        self.assertEqual([w for _f, w in self.links(self.at_the_top(self.page()))],
+                         ['See the first page larger: Part 1', 'See the first page larger: Part 2'])
+        self.letter((self.doc(f'b_{SID}.pdf'), None), (self.doc(f'a_{SID}.pdf'), None))
+        with self._drawing():
+            self.build()
+        self.assertEqual([w for _f, w in self.links(self.at_the_top(self.page()))],
+                         ['See the first page of PDF 1 larger', 'See the first page of PDF 2 larger'])
+
+    def test_one_held_back_as_a_scan_would_be_is_not_shown(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        with self._drawing(), mock.patch.object(site._SiteBuilder, '_source_file_withheld',
+                                                lambda *_a: True):
+            self.build()
+        self.assertEqual(self.media(), [])
+        self.assertNotIn('First page of', self.page())
+
+    def test_one_that_cannot_be_drawn_leaves_no_word_on_the_page(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', b'not a PDF'), None))
+        with self._drawing(lambda *_a: None):
+            res = self.build()
+        self.assertEqual(self.media(), [])
+        self.assertNotIn('PDF', self.page())
+        self.assertEqual(len([m for m in res['messages'] if 'the first page of' in m]), 1, res['messages'])
+
+    def test_the_words_of_a_recording_kept_home_stay_home_with_it(self):
+        files = [(self.recording(f'{FOLDER}/talk_{SID}.m4a'), None), (self.doc(f'typed_{SID}.pdf', small_pdf()), None, 'transcript'),
+                 (self.doc(f'more_{SID}.pdf', small_pdf()), None),
+                 (self.picture(f'typed_{SID}.jpg'), None, 'transcript')]
+        for ok, pictures in ((None, 0), (True, 3)):
+            self.source(files=files, recording_ok=ok)
+            with self._drawing():
+                self.build()
+            self.assertEqual(len([m for m in self.media() if m.parent.name == SID and m.suffix == '.jpg']),
+                             pictures, ok)
+            self.assertEqual('First page of' in self.page(), bool(pictures), ok)
+
+    def test_a_busy_minute_costs_a_pdf_one_try_not_its_picture(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        tried = []
+
+        def slow(*a):
+            tried.append(a)
+            raise site_pdf.TooSlow
+        with self._drawing(slow):
+            self.build()
+        self.assertEqual(len(tried), 1)
+        with self._drawing():
+            self.build()
+        self.assertIsNotNone(self._cover())
+
+    def test_a_quick_build_still_names_one_that_cannot_be_drawn(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', b'not a PDF'), None))
+        with self._drawing(lambda *_a: None):
+            self.build()
+            self.source(tr.SID2, files=[], claims=[{'id': 'c-bbbbbbbb01', 'persons': [tr.GRANDPA]}])
+            res = self._quick()
+        self.assertEqual(len([m for m in res['messages'] if 'the first page of' in m]), 1, res['messages'])
+
+    def test_one_saved_a_moment_ago_is_shown_at_once(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        with self._drawing(), mock.patch.object(site, '_DERIVATIVE_SETTLE_SECONDS', 3600):
+            self.build()
+        self.assertIsNotNone(self._cover())
+
+    def test_a_picture_that_cannot_be_kept_for_next_time_is_still_shown(self):
+        # Two, so the second is drawn after the first could not be saved.
+        self.letter((self.doc(f'a_{SID}.pdf', small_pdf()), None), (self.doc(f'b_{SID}.pdf', small_pdf()), None))
+
+        def full_disk(*_a):
+            raise OSError('No space left on device')
+        with self._drawing(), mock.patch.object(site._DerivativeCache, '_write_atomic', full_disk):
+            self.build()
+        self.assertEqual(self.at_the_top(self.page()).count('First page of'), 2)
+
+    def test_a_quick_build_draws_a_new_one_and_a_changed_one(self):
+        self.letter((self.doc(f'typed_{SID}.docx'), None))
+        with self._drawing():
+            self.build()
+            self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+            self._quick()
+            self.assertIsNotNone(self._cover())
+            assert_site_matches_full_build(self, site, self.root, self.out, linked=False)
+        before = [(self.out / 'sources' / self._cover().group(2)).resolve().read_bytes()]
+        self.doc(f'deed_{SID}.pdf', small_pdf(400, 300))
+        with self._drawing(lambda src, px: a_page(src, px // 2)):
+            self._quick()
+            after = re.search(r'<img src="([^"]*)" width="450"', self.at_the_top(self.page()))
+            self.assertIsNotNone(after, self.at_the_top(self.page()))
+            self.assertNotEqual((self.out / 'sources' / after.group(1)).resolve().read_bytes(), before[0])
+            assert_site_matches_full_build(self, site, self.root, self.out, linked=False)
+
+    def test_the_package_put_in_later_shows_them_after_the_pictures_are_saved(self):
+        self.letter((self.doc(f'deed_{SID}.pdf', small_pdf()), None))
+        with self._drawing(works=False):
+            self.build()
+        self.assertIsNone(self._cover())
+        self.save_pictures()
+        with self._drawing():
+            self._quick()
+            self.assertIsNotNone(self._cover())
+            assert_site_matches_full_build(self, site, self.root, self.out, linked=False)
 
 
 class PdfTests(_Files):
