@@ -25560,14 +25560,19 @@ class IndexedPrivacyFacts:
     fresh read of it fails and withholds the record (the reader's fail-closed
     rule for a file it cannot open). Opening it, with nothing read, is the
     question "can this user read it" answered by the system itself; on
-    Windows `os.access` does not see an ACL deny. About a second for 12,000
-    records, once per build."""
+    Windows `os.access` does not see an ACL deny. Every record is opened at
+    the first question, several at a time: about a second for 12,000 records,
+    but where a virus scanner looks at each file the first time it is opened,
+    one after another cost 47 ms a file, minutes on a large archive (#1015)."""
+
+    _OPEN_THREADS = 16
 
     def __init__(self, conn: sqlite3.Connection, archive_root: str | Path):
         self._root = Path(archive_root)
         self._rows: dict[str, tuple] = {}
         self._keys: dict[str, tuple[int, int]] = {}
         self._answers: dict[str, RecordPrivacyFacts | None] = {}
+        self._opens: dict[str, bool] | None = None
         try:
             stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
                                  (TOOLS_FINGERPRINT_KEY,)).fetchone()
@@ -25599,19 +25604,35 @@ class IndexedPrivacyFacts:
             self._answers[key] = self._answer(key)
         return self._answers[key]
 
-    def _answer(self, key: str) -> RecordPrivacyFacts | None:
-        row = self._rows.get(key)
-        if row is None:
-            return None
-        now = self._keys.get(key)
-        if (now is None or type(row[1]) is not int or type(row[2]) is not int
-                or now != (row[1], row[2])):
-            return None
+    def _unchanged(self, key: str) -> bool:
+        """Is the file's time and size what its row was made from?"""
+        row, now = self._rows.get(key), self._keys.get(key)
+        return (row is not None and now is not None and type(row[1]) is int
+                and type(row[2]) is int and now == (row[1], row[2]))
+
+    def _opens_now(self, key: str) -> bool:
         try:
             fd = os.open(self._root / key, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
         except OSError:
-            return None   # it will not open now: the caller's read says so
+            return False   # it will not open now: the caller's read says so
         os.close(fd)
+        return True
+
+    def _answer(self, key: str) -> RecordPrivacyFacts | None:
+        if not self._unchanged(key):
+            return None
+        if self._opens is None:
+            from concurrent.futures import ThreadPoolExecutor   # few commands need it
+            keys = [k for k in self._rows if self._unchanged(k)]
+            pool = ThreadPoolExecutor(self._OPEN_THREADS)
+            try:
+                self._opens = dict(zip(keys, pool.map(self._opens_now, keys)))
+            finally:
+                # Ctrl+C stops at the few files being opened, not after them all.
+                pool.shutdown(cancel_futures=True)
+        if not self._opens.get(key):
+            return None
+        row = self._rows[key]
         try:
             return _decode_privacy_row(row)
         except Exception:   # noqa: BLE001 - a row that will not decode is no row

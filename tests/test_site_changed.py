@@ -1195,10 +1195,18 @@ class TestChangedBuildRecordingsStay(_InterviewCase):
             _touch_later(self.root / 'photos' / 'bradford-home-1954.jpg')
             self.rebuilt_with_the_recording('p-2b3c4d5e6f')
 
-    def test_a_line_in_the_research_log(self) -> None:
-        """Every person's page is built again, and no record's."""
-        self.edit('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+    def test_a_logged_search_about_the_two_people_on_the_recording(self) -> None:
+        """Their pages are built again, and no record's."""
+        self.edit('notes/research-log.md', '- date: 2026-06-12\n', ''.join(
+            f'- date: 2026-06-11\n  question: "[[{pid}]] at the mill"\n  repository: FamilySearch\n'
+            f'  result: nil\n\n' for pid in ('p-2b3c4d5e6f', 'p-ajnng40q36')) + '- date: 2026-06-12\n')
         self.rebuilt_with_the_recording('p-2b3c4d5e6f', 'p-ajnng40q36')
+
+    def test_a_line_in_the_research_log(self) -> None:
+        """A search logged for neither of them leaves their pages, with the
+        recording, as they are."""
+        self.edit('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+        self.rebuilt_with_the_recording()
 
     def test_the_recording_is_taken_away_and_put_back(self) -> None:
         """The pages that play it or link to a minute of it follow at once."""
@@ -1349,8 +1357,8 @@ rows:
         path.write_text(text, encoding='utf-8', newline='\n')
 
     def test_family_tie_rejected(self) -> None:
-        """Every person page is rebuilt, and nothing waits for a full build:
-        no page outside the relationship page says how anyone is related to
+        """The two people and their families are rebuilt, and nothing waits
+        for a full build: no page outside the relationship page says how anyone is related to
         the home person, so the 1965 census's household table
         (`s-ce19200001`) has no wording to go stale."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
@@ -1364,6 +1372,93 @@ rows:
         self.assertFalse(any('Relationship wording' in n for n in result['notes']), result['notes'])
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
         self.assert_matches_full()
+
+
+def _person_text(pid: str, name: str, more: str = '') -> str:
+    return (f'---\nid: {pid}\nname: {name}\nsex: F\nliving: false\ntier: stub\n{more}---\n\n'
+            f'# {name}\n')
+
+
+def _source_text(sid: str, title: str, claims: str, more: str = '', notes: str = '') -> str:
+    return (f'---\nid: {sid}\ntitle: {title}\nsource_type: letter\nsource_date: 1901\n'
+            f'source_class: original\n{more}---\n\n{notes}\n\n## Claims\n```yaml\n{claims}```\n')
+
+
+class TestChangedBuildOneAtATime(_ArchiveCase):
+    """New people, records and stories go onto the site a few pages at a
+    time: only the pages that show them are rebuilt, nothing waits for a
+    full build, and the folder equals one."""
+
+    AMOS = 'p-zz11111111'
+    FAR = 'p:p-0a1b2c3d4e'       # Alex Bradford, generations away
+    LETTER = 'sources/other/letter-about-amos_s-zz11111111.md'
+
+    def tie(self, parent: str, child: str, status: str = 'accepted') -> str:
+        return (f'- value: Amos was the parent in this letter\n  id: c-zz11111111\n'
+                f'  type: relationship\n  subtype: biological\n  persons: [{parent}, {child}]\n'
+                f'  roles:\n    parent: [{parent}]\n    child: [{child}]\n'
+                f'  status: {status}\n  confidence: high\n')
+
+    def add_amos(self) -> None:
+        """A parent for Arthur Penrose, with a family name nobody has."""
+        self.write(f'people/stubs/quimby__amos_{self.AMOS}.md', _person_text(self.AMOS, 'Amos Quimby'))
+        self.write(self.LETTER, _source_text('s-zz11111111', 'A letter about Amos',
+                                             self.tie(self.AMOS, 'p-scy53nxt2z')))
+
+    def assert_a_few_pages(self, result: dict, *reached: str) -> None:
+        self.assert_targeted(result)
+        people = {k for k in result['rebuilt'] if k.startswith('p:')}
+        self.assertLessEqual({f'p:{p}' for p in reached}, people)
+        self.assertNotIn(self.FAR, people)
+        self.assertFalse([e for e in self.pending() if e[1] != 'related'], self.pending())
+        self.assert_matches_full()
+
+    def test_a_new_person_with_a_family_tie(self) -> None:
+        self.add_amos()
+        result = self.changed_build()
+        self.assert_a_few_pages(result, self.AMOS, 'p-scy53nxt2z')
+        self.assertIn('surnames/quimby.html', site_files(self.out))
+
+    def test_the_last_of_a_family_name_leaves_without_a_full_build(self) -> None:
+        """His family name's page and the couple's go with him; the pages
+        that linked them are rebuilt, and nobody else's."""
+        self.add_amos()
+        self.changed_build()
+        (self.root / f'people/stubs/quimby__amos_{self.AMOS}.md').unlink()
+        (self.root / self.LETTER).unlink()
+        result = self.changed_build()
+        self.assertNotIn('surnames/quimby.html', site_files(self.out))
+        self.assert_a_few_pages(result, 'p-scy53nxt2z')
+
+    def test_a_story_reaches_whom_it_names_then_lets_them_go(self) -> None:
+        words = '---\ntitle: The bee man\nshare: true\n---\n\n[[{}]] kept bees all his life.\n'
+        self.write('notes/narratives/the-bee-man.md', words.format('p-scy53nxt2z'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.write('notes/narratives/the-bee-man.md', words.format('p-2aq2cn4t5n'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z', 'p-2aq2cn4t5n')
+        (self.root / 'notes/narratives/the-bee-man.md').unlink()
+        self.assert_a_few_pages(self.changed_build(), 'p-2aq2cn4t5n')
+
+    def test_a_record_that_becomes_a_newspaper_clipping(self) -> None:
+        self.write(self.LETTER, _source_text('s-zz11111111', 'A letter about Arthur', '',
+                                             'people:\n  - "[[p-scy53nxt2z]]"\n'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.edit(self.LETTER, 'source_type: letter', 'source_type: newspaper')
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+
+    def test_a_record_that_names_an_ancestry_tree(self) -> None:
+        self.edit(ARTHUR, 'living: false\n',
+                  'living: false\nexternal_ids:\n  ancestry: "192837465"\n')
+        self.changed_build()
+        self.write(self.LETTER, _source_text(
+            's-zz11111111', 'A saved page', '',
+            notes='https://www.ancestry.com/family-tree/person/tree/382013742/person/192837465/facts'))
+        self.assert_a_few_pages(self.changed_build(), 'p-scy53nxt2z')
+        self.assertIn(b'tree/382013742', site_files(self.out)['persons/p-scy53nxt2z.html'])
+
+
+class TestChangedBuildOneAtATimeLinked(TestChangedBuildOneAtATime):
+    linked = True
 
 
 class TestChangedBuildKeptForTheDead(_ArchiveCase):
@@ -2229,6 +2324,23 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
         self.built_photo_pages(lambda: self.edit(
             CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
 
+    def test_a_photo_that_gets_its_page_when_somebody_is_added(self) -> None:
+        """The garden picture is in James's life story, and names somebody
+        with no record yet, so it has no page. Their record is what gives it
+        one: James's picture opens it then, with no full build."""
+        self.extra_keywords = {'calvin-hartley-garden.jpg': [
+            'PUBLISH: Family Site', 'RELATED: p-zz00000001']}
+        self.edit(JAMES, '## Stories\n', '![[calvin-hartley-garden.jpg|The garden]]\n\n## Stories\n')
+        self.changed_build()
+        self.full_build()
+        self.write('people/stubs/bradford__nora_p-zz00000001.md',
+                   '---\nid: p-zz00000001\nname: Nora Bradford\nliving: false\ntier: stub\n---\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        self.assert_matches_full()
+        self.assertEqual([e for e in self.pending() if e[1] == 'links'], [])
+
     def test_a_place_in_a_photo_renamed(self) -> None:
         """Fairview renamed: the photo pop-ups on Caleb's and Chastina's pages
         name the new place, as a full build does (the test compares)."""
@@ -2893,8 +3005,8 @@ class TestChangedBuildPhotoCatchUp(_ArchiveCase):
 
     def test_an_older_journal_is_read_as_before(self) -> None:
         """A build record from before the catch-up (no note of which pages
-        were built without the catalog): the quick build does what it always
-        did, and the full build it asks for brings the photos back."""
+        were built without the catalog): the galleries and photo pages that
+        came say whose pages to build again, so nothing waits."""
         self.stale_full_build()
         journal = site_changes.manifest_path(self.root, self.out)
         lines = []
@@ -2908,10 +3020,7 @@ class TestChangedBuildPhotoCatchUp(_ArchiveCase):
         result = self.photoindex_then_quick_build()
         self.assert_targeted(result)
         self.assertFalse([n for n in result['notes'] if n.startswith('Put the photos back on')])
-        self.assertIn(('*', 'links'), self.pending())
-        if not self.linked:
-            self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
-        self.full_build()
+        self.assertEqual([e for e in self.pending() if e[1] == 'links'], [])
         self.assert_matches_full()
 
     def test_a_catalog_that_cannot_be_read_is_read_as_before(self) -> None:
