@@ -23423,11 +23423,17 @@ def rewrite_stale_stem_links(text: str, stems: dict[str, str], *,
     and a second run changes nothing."""
     if '[[' not in text or not stems:
         return text, 0
+    new, count, _worded = rewrite_record_links_to_stems(text, _stale_stem_writer(stems, keep_stems))
+    return new, count
+
+
+def _stale_stem_writer(stems: dict[str, str], keep_stems: Collection[str] | None) -> LinkWriter:
+    """The writer `rewrite_stale_stem_links` rewrites with, which
+    `records_with_stale_place_links` asks too, so the two cannot disagree."""
     links = LinkWriter(None, 'obsidian', stems={}, claim_sources={}, names={}, survivors={})
     links.expect_renamed(stems.keys(), stems=stems, follow_only=True)
     links._keep_stems = set(keep_stems or ())
-    new, count, _worded = rewrite_record_links_to_stems(text, links)
-    return new, count
+    return links
 
 
 _CODE_FENCE_RE = re.compile(r'^\s{0,3}(`{3,}|~{3,})')
@@ -23755,6 +23761,35 @@ class RenameLinkEdit(NamedTuple):
 LINK_RECORD_DIRS = ('people', 'sources', EVENTS_DIR, 'notes')
 
 
+def _link_record_listing(root: Path) -> Iterator[tuple[str, Iterator[tuple[str, os.DirEntry]]]]:
+    """(folder, its files) for each folder whose records carry links, by name
+    alone: no file is opened. Each file is (path from the archive root, its
+    entry in the folder listing). Which of them are generated, or no place
+    page, only their text says (`_carries_links`)."""
+    def files(sub: str) -> Iterator[tuple[str, os.DirEntry]]:
+        in_places = sub == 'places'
+        # The names `rglob('*.md')` matches; in places/, any case.
+        fold = str.lower if in_places else os.path.normcase
+        for rel, entry in _scan_entries(os.fspath(root / sub),
+                                        lambda name: fold(name).endswith('.md')):
+            # A place page sits directly in places/.
+            if not ('/' in rel if in_places else is_template_file(entry.name)):
+                yield f'{sub}/{rel}', entry
+    for sub in (*LINK_RECORD_DIRS, 'places'):
+        yield sub, files(sub)
+
+
+def _loose_text(raw: bytes) -> str:
+    """A file's text as the tests for a generated file and a place page read it."""
+    return raw.decode('utf-8', 'ignore').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _carries_links(sub: str, path: Path, loose: str) -> bool:
+    """Whether a listed file is one whose links are kept: a place page in
+    places/, and anywhere else a file `fha views` did not generate."""
+    return is_place_page(path, loose) if sub == 'places' else not is_generated_text(loose)
+
+
 def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None, *,
                       also: Collection[Path] = ()) -> Iterator[tuple[Path, str | None]]:
     """(path, text) for every record file whose prose and frontmatter carry
@@ -23791,17 +23826,9 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
     # nearly all of them.
     also_named = {path.name.lower() for path in also}
     learned = 0
-    for sub in (*LINK_RECORD_DIRS, 'places'):
-        in_places = sub == 'places'
+    for sub, files in _link_record_listing(root):
         chosen: list[tuple[str, os.DirEntry]] = []
-        # The names `rglob('*.md')` matches; in places/, any case.
-        fold = str.lower if in_places else os.path.normcase
-        for rel, entry in _scan_entries(os.fspath(root / sub),
-                                        lambda name: fold(name).endswith('.md')):
-            # A place page sits directly in places/.
-            if '/' in rel if in_places else is_template_file(entry.name):
-                continue
-            rel = f'{sub}/{rel}'
+        for rel, entry in files:
             if known is not None and not (
                     entry.name.lower() in also_named and Path(entry.path) in also):
                 hit, held = known.get(rel, _entry_stat(entry))
@@ -23816,8 +23843,7 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
                 raw = path.read_bytes()
             except OSError:
                 continue
-            # Read as the tests for a generated file and a place page read it.
-            loose = raw.decode('utf-8', 'ignore').replace('\r\n', '\n').replace('\r', '\n')
+            loose = _loose_text(raw)
             if known is not None:
                 held = _ids_in_text(loose)
                 if not known.get(rel, st)[0]:
@@ -23825,7 +23851,7 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
                     learned += 1
                 if path not in also and wanted.isdisjoint(held.split()):
                     continue
-            if not is_place_page(path, loose) if in_places else is_generated_text(loose):
+            if not _carries_links(sub, path, loose):
                 continue
             try:
                 yield path, raw.decode('utf-8')
@@ -23840,6 +23866,113 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
     """The paths alone of `link_record_texts`: every record file whose links
     follow a rename."""
     return [path for path, _text in link_record_texts(archive_root)]
+
+
+# Each record's place links that are written with a file name, for
+# `records_with_stale_place_links`. If what is kept there or which lines count
+# as links ever changes, give the file a new name, so no old answer is used.
+PLACE_LINKS_CACHE = 'place_links.json'
+
+
+class _PlaceLinkCollector:
+    """Stands in for a `LinkWriter` in `rewrite_record_links_to_stems`: it
+    changes nothing and notes the place links written with a file name on the
+    lines that rewrite looks at, so a link in code or in a generated list is
+    left out here exactly as it is there."""
+    obsidian = True
+
+    def __init__(self) -> None:
+        self.found: dict[str, None] = {}
+
+    def convert_counted(self, text: str, *, yaml_values: bool = False,
+                        table: bool | None = None) -> tuple[str, int, list[str]]:
+        for m in _WRITE_LINK_RE.finditer(text):
+            written, _fragment, display, _escaped = _split_written_link(m)
+            if (id_type_of(link_parts(written, display)[0]) == 'L'
+                    and _STEM_TARGET_RE.match(written)):
+                # A table row is marked: its links take another separator.
+                self.found['|' * bool(table) + m.group(0)] = None
+        return text, 0, []
+
+
+def _place_links_in(sub: str, path: Path, raw: bytes, loose: str) -> list[str]:
+    """What `.cache/place_links.json` keeps of one file: its place links that
+    are written with a file name, each once as written, with a `|` in front in
+    a table row. Empty for a file whose links are not kept or not UTF-8."""
+    if not _carries_links(sub, path, loose):
+        return []
+    collector = _PlaceLinkCollector()
+    with contextlib.suppress(UnicodeDecodeError):
+        rewrite_record_links_to_stems(raw.decode('utf-8'), collector)
+    return list(collector.found)
+
+
+def records_with_stale_place_links(archive_root: str | Path, stems: dict[str, str],
+                                   keep_stems: Collection[str]) -> list[Path]:
+    """The records in which `rewrite_stale_stem_links(text, stems,
+    keep_stems=)` has a link to change, so `fha views places` does not open
+    every letter that names Fairview when no place has a new name.
+
+    The place links each file holds are kept in `.cache/place_links.json`
+    with the size and time the file had (`FileScanCache`); a new or changed
+    file is opened, and with no such cache every file that names a place is.
+    What is kept says only what the file holds, never that its links were in
+    order. Whether one is stale is asked again on every run, against today's
+    names and files. So a rename, a note made for the first time, a page
+    taken away, a switch of link mode and a run that stopped half way need no
+    rule of their own: the unchanged record with the old name is found by it.
+    A stopped look keeps what it had read, and the next goes on from there.
+
+    As in `link_record_texts`, a link is missed only in a file that another
+    program changed without changing its size and time; lint W161 reads every
+    file and names it. In a file not kept yet, `.cache/id_scan.json` may say
+    that it names no place at all, and then it is not opened either."""
+    root = Path(archive_root)
+    known = FileScanCache(root, PLACE_LINKS_CACHE)
+    ids: FileScanCache | None = None        # read only when some file is not kept
+    learned = 0
+    links = _stale_stem_writer(stems, keep_stems)
+
+    @functools.cache                        # one town is linked from thousands of records
+    def stale(link: str) -> bool:
+        return links.convert_counted(link.removeprefix('|'), table=link.startswith('|'))[1] > 0
+
+    out: list[Path] = []
+    try:
+        for sub, files in _link_record_listing(root):
+            chosen: list[tuple[str, os.DirEntry]] = []
+            for rel, entry in files:
+                st = _entry_stat(entry)     # from the folder listing, so from before the read
+                hit, held = known.get(rel, st)
+                if not (hit and isinstance(held, list) and all(isinstance(i, str) for i in held)):
+                    if ids is None:
+                        ids = FileScanCache(root, 'id_scan.json')
+                    seen, tokens = ids.get(rel, st)
+                    if seen and isinstance(tokens, str) and 'l-' not in tokens:
+                        held = []
+                    else:
+                        try:
+                            raw = Path(entry.path).read_bytes()
+                        except OSError:
+                            continue        # not kept: it may open next time
+                        loose = _loose_text(raw)
+                        held = _place_links_in(sub, Path(entry.path), raw, loose)
+                        if not seen:
+                            ids.put(rel, st, _ids_in_text(loose))
+                            learned += 1
+                    known.put(rel, st, held)
+                if any(map(stale, held)):
+                    chosen.append((rel, entry))
+            out += [Path(entry.path) for _rel, entry in sorted(chosen, key=_entry_order)]
+    except BaseException:
+        known.keep_unseen()                 # stopped: the files not reached keep their entries
+        raise
+    finally:
+        known.save()
+        if ids is not None and learned > _CLAIM_SCAN_SAVE_AFTER:
+            ids.keep_unseen()
+            ids.save()
+    return out
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
