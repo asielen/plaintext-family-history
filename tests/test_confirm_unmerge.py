@@ -361,6 +361,18 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                 edit(root, story, was, now)
                 self.assert_refused(root, 'cannot-tell', story, 'line 1')
 
+    def test_a_link_whose_words_name_neither_man_is_named(self) -> None:
+        # The note has no words for a link, so one put in its place shows nothing.
+        story = 'notes/narratives/the-lakeside-farm.md'
+        root, _before = self.merged(obsidian=True)
+        edit(root, story, '|Thos. Hartley]] bought', '|He]] bought')
+        for dry_run in (True, False):
+            result = unmerge(root, dry_run=dry_run)
+            self.assertEqual(result.data['status'], 'ok', said(result))
+            self.assertEqual(result.exit_code, 1)
+            self.assertRegex(said(result), f'Please check: .*line 10 of {story}')
+        self.assertIn(f'{STEMS[THOS]}|He]]', (root / story).read_text(encoding='utf-8'))
+
     def test_a_list_of_people_that_loses_the_kept_man_is_named(self) -> None:
         # The note cannot say whether he was missing from the list before.
         root, before = self.merged()

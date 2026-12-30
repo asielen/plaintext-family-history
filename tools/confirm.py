@@ -5371,8 +5371,9 @@ def _record_aliases(meta: dict) -> list[str]:
 
 
 def _check_links(rel: str, text: str, noted: list[int], survivor_id: str,
-                 his: list[set[str]], kept: list[set[str]]) -> None:
-    """Refuse unless the links the note gives by line number are still his.
+                 his: list[set[str]], kept: list[set[str]]) -> list[int]:
+    """Refuse unless the links the note gives by line number are still his,
+    and return the lines whose link shows neither name, or fits both.
 
     The note holds the number and not the words (SPEC §9), so a paragraph put
     in above, or a second link on the line, has to show in the links
@@ -5390,7 +5391,7 @@ def _check_links(rel: str, text: str, noted: list[int], survivor_id: str,
                      in extract_wikilinks(line) if normalize_id(target) == survivor_id]
             if whose:
                 found[i + 1] = whose
-    unsure = False
+    unsure: list[int] = []
     for n in noted:
         whose = found.get(n)
         if not whose:
@@ -5399,11 +5400,13 @@ def _check_links(rel: str, text: str, noted: list[int], survivor_id: str,
         if 'kept' in whose or (len(whose) > 1 and set(whose) != {'his'}):
             raise _cannot_tell(rel, f'line {n} has a link that may be about '
                                     f'{fmt_id_display(survivor_id)}, on a line the merge changed')
-        unsure = unsure or '' in whose
+        if '' in whose:
+            unsure.append(n)
     for n, whose in found.items():
         if n not in noted and ('his' in whose or (unsure and '' in whose)):
             raise _cannot_tell(rel, f'line {n} has a link to {fmt_id_display(survivor_id)} that '
                                     'may be one the merge changed on another line')
+    return unsure
 
 
 def _check_ties(
@@ -5585,7 +5588,13 @@ def _plan_unmerge(
         path = record if entry is note[-1] else archive_root / entry['file']
         now, was = planned[path]
         if entry.get('links'):
-            _check_links(entry['file'], left[path], entry['links'], survivor_id, his, kept)
+            name = str(metas[merged_id].get('name') or fmt_id_display(merged_id))
+            check += [
+                f'the link at line {n} of {entry["file"]} goes back to {name}, and its words do '
+                f'not show which of the two it is about. If it is about '
+                f'{fmt_id_display(survivor_id)}, change it there.'
+                for n in _check_links(entry['file'], left[path], entry['links'], survivor_id,
+                                      his, kept)]
         again = _merge_note_entry(entry['file'], was, left[path], merged_id, survivor_id,
                                   alias_map, stems)
         facts_now = _people_facts(now, alias_map, {})
@@ -5684,8 +5693,8 @@ def run_confirm_unmerge(
     note the merge left (`merge_moved:`, SPEC §9); what was written elsewhere
     since stays, with the survivor. Planned whole in memory, shown as diffs by
     `--dry-run`, written with an undo journal like the merge. Exit: 0 done, or
-    `already` for a person who is not merged; 1 done with something to check; 3 for a refusal or a failure
-    that was put back.
+    `already` for a person who is not merged; 1 done with something to check;
+    3 for a refusal or a failure that was put back.
 
     It never decides whose a changed line is. A merge with no note, a damaged
     one, a later merge on top, or a noted line that reads differently now is a

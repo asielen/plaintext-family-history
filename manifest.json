@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "cc566690407447f960a229803248d7f9ab03dc2a1ec7ffab507ea1514454d5ec",
+      "sha256": "bb5e2c5e806ccf2415d6570d693ac3924187cd1d3dccfb9991725dd12e2719d7",
       "spec_version": "2.104",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "cc566690407447f960a229803248d7f9ab03dc2a1ec7ffab507ea1514454d5ec",
+      "sha256": "bb5e2c5e806ccf2415d6570d693ac3924187cd1d3dccfb9991725dd12e2719d7",
       "spec_version": "2.104"
     },
     {
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "7ad160badf726624bd484526bd9f9ca822be9cad4d81a5e5fe8d5917bb2bf954",
+      "sha256": "a1fa1ea0a33d940bbe3af2e5e0768a2d32fac8a6d770910a03653bad0a27b3c8",
       "spec_version": "2.104",
       "src": "tools/confirm.py"
     },
@@ -3364,7 +3364,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "509699bed57b174ff4b811bede0373ef2a2314a0719bb6b26ae90e8d6a2af9bb",
+      "sha256": "32c0440d161ffb44e384b5a15d2ee2b79eb86af7ba12e83cb033aa4eec4901e3",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "c4c24e458ec5389903063f46d34d135339e13d34c51e73249454679e0fd5c040",
+      "sha256": "dc0ae62d4c65aee3a0ba12eeda15816cbf13766bc5d6e790bc0ec67ae541ccb5",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
