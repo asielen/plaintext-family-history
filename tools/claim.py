@@ -219,8 +219,8 @@ tried before it is printed, by the code that will run it, and the line above
 it is worked out from the parts before and after (`_offering`). One that would
 be refused is not printed, nor one that marries three people or gives one birth
 two children. The parts are guesses, only ever shown, never written. The
-workbench's page has no field for a part, so `fha serve` shows the same
-commands to run in the archive folder.
+workbench shows no command: its page fills the same guess into the list beside
+each name, for him to check and apply.
 
 CODE MAP
 --------
@@ -345,6 +345,7 @@ from _lib import (
     CLAIM_ROLE_SYNONYMS,
     CLAIM_ROLE_WORDS,
     clean_role_word,
+    role_word,
     fha_launcher,
     relationship_sides_missing,
     role_meaning,
@@ -362,6 +363,7 @@ from _lib import (
     vital_subjects,
     roles_by_person,
     resolve_claim_persons_with_roles,
+    claim_role_lines,
     link_list_lines,
     record_display_names,
     yaml_link_item,
@@ -565,11 +567,6 @@ def _parse_role_args(raw: list[str] | None) -> tuple[RoleMap | None, str | None]
     return roles, None
 
 
-def _role_word(raw: object) -> str:
-    """A role word as this file writes it: `Household member` -> `household_member`."""
-    return re.sub(r'[\s-]+', '_', clean_role_word(raw).lower())
-
-
 def _checked_roles(
     archive_root: Path, result: Result, roles: RoleMap | None,
 ) -> tuple[Result | None, RoleMap | None]:
@@ -587,17 +584,21 @@ def _checked_roles(
         return None, None
     out: RoleMap = {}
     for raw_word, people in roles.items():
-        word = _role_word(raw_word)
+        word = role_word(raw_word)
         if not word.isidentifier() or safe_load_yaml(word) != word:
-            return _fail(result, 'failed',
-                         f'--role {raw_word!r} is not a word a part can have. The parts are: '
-                         f'{_role_words()}.'), None
+            return _refuse(result, _Ask(
+                f'--role {raw_word!r} is not a word a part can have. The parts are: {_role_words()}.',
+                page=f'"{raw_word}" cannot be written as a part. Type one plain word in the box, '
+                     'such as godparent, or choose a part from the list. Nothing was changed.'),
+                status='failed'), None
         meant = role_near_miss(word)
         if meant not in (None, 'sibling'):
-            return _fail(result, 'failed',
-                         f'--role {raw_word} is not a part the tools read, and left that way '
-                         f'it would record no tie. Use --role {meant}:… instead. '
-                         'Nothing was changed.'), None
+            return _refuse(result, _Ask(
+                f'--role {raw_word} is not a part the tools read, and left that way '
+                f'it would record no tie. Use --role {meant}:… instead. Nothing was changed.',
+                page=f'"{raw_word}" is not a part the archive reads, and left that way it would '
+                     f'record no family tie. Choose "{_PAGE_PARTS.get(meant, meant)}" from the list '
+                     'instead. Nothing was changed.'), status='failed'), None
         out.setdefault(word, []).extend(people)
     refusal, _date, _ids = _validate_field_args(
         result, archive_root, place=None, place_text=None, persons=_role_people(out),
@@ -658,8 +659,8 @@ def _written_roles(claim: dict, find: Callable[[str], str | None] | None = None,
         for ref in (strip_link_wrapper(str(r)).strip() for r in link_field_refs(value)):
             pid = (normalize_id(ref) if id_type_of(ref) == 'P' else
                    find and ref and find(ref) or names and ref)
-            if pid and pid not in out.setdefault(_role_word(word), []):
-                out[_role_word(word)].append(pid)
+            if pid and pid not in out.setdefault(role_word(word), []):
+                out[role_word(word)].append(pid)
     return {word: ids for word, ids in out.items() if ids}
 
 
@@ -705,27 +706,35 @@ class _Ask(NamedTuple):
     """A refusal that asks him something about the record: why nothing was
     written, then the commands that answer it, likeliest first.
 
-    The workbench's page has no field for a part, so `fha serve` shows `why`
-    and the same commands, to run in the archive folder
-    (`serve._asked_on_the_page`): `why` never leans on a flag he cannot see
-    there. `living` marks the one question that is not about who is who, and
-    `tick` says `--confirm-deceased` alone answers it, so the page can ask
-    with a tick box."""
+    The workbench asks the same question on its page (`serve._asked_on_the_page`),
+    where he chooses each person's part from a list and types no command, so
+    `ways` is not shown there. `roles` is the likeliest set of parts, which the
+    page fills in for him to check; empty when there is nothing to propose, and
+    `p-…` stands for somebody nobody has named yet. `page` is `why` in the page's
+    words, given wherever `why` names a flag or a command. `living` marks the one
+    question that is not about who is who, and `tick` says `--confirm-deceased`
+    alone answers it, so the page can ask with a tick box."""
     why: str
     ways: tuple[Way, ...] = ()
     living: bool = False
     tick: bool = False
+    roles: RoleMap = {}
+    page: str = ''
 
     @property
     def text(self) -> str:
         return '\n'.join([self.why, *(f'{when}\n  {line}' for when, line in self.ways)])
 
 
-def _refuse(result: Result, ask: _Ask) -> Result:
+# What the workbench's list calls the parts whose word is not the plain one.
+_PAGE_PARTS = {'spouse': 'husband or wife', 'deceased': 'the one who died'}
+
+
+def _refuse(result: Result, ask: _Ask, *, status: str = 'refused') -> Result:
     """Refuse with the question, and leave its parts in `data['ask']` for a
     caller that has to word it for another place."""
     result.data['ask'] = ask._asdict()
-    return _fail(result, 'refused', ask.text)
+    return _fail(result, status, ask.text)
 
 
 def _people_with(roles: RoleMap, part: str) -> list[str]:
@@ -811,12 +820,16 @@ def _already_kin(
     old = '' if known else (' The index is older than your files: if you have corrected that '
                             'since, run `fha index` and try again.')
     swap = '' if kin.child else ' (swap the two if it was the other way round)'
+    likely = {**(written or {'spouse': [one]}), part: [other]}
+    why = (f'Two people on a {claim_type} are taken as the couple, but {kin.said(a, b, who)}, so say who married. '
+           f'Nothing was written.{old}')
     return known, _Ask(
-        f'Two people on a {claim_type} are taken as the couple, but {kin.said(a, b, who)}, so say who married. '
-        f'Nothing was written.{old}',
-        offer({**(written or {'spouse': [one]}), part: [other]}, when=(
+        why,
+        offer(likely, when=(
             f'If this is the {claim_type} of {who(one)}, with {who(other)} on it as a {part}{swap}:'))
-        + offer(married, when='If they did marry each other:'))
+        + offer(married, when='If they did marry each other:'),
+        roles=likely,
+        page=f'{why} If they did marry each other, choose "husband or wife" for both.')
 
 
 def _parts_clash(claim_type: str, a: str, b: str) -> bool:
@@ -971,8 +984,12 @@ def _left_with_no_part(
     why = (f'--role replaces every part on the claim, and {_and(map(who, lost))} would be left with '
            'none.' + (' If they keep the parts they have now, leave --role out.'
                       if written in readings else ''))
+    one = len(lost) == 1
     return _Ask(f'{why} Nothing was changed.' + ('' if ways else _in_words(claim_type, written, who)),
-                tuple(ways))
+                tuple(ways), page=(
+        f'{_and(map(who, lost))} had a part on this claim and would be left with none. Choose '
+        f'{"their part" if one else "a part for each of them"} in the list beside the name, or take '
+        'them off the list of people. Nothing was changed.'))
 
 
 def _in_words(claim_type: str, written: RoleMap, who: Who) -> str:
@@ -998,12 +1015,18 @@ def _taken_off_the_list(
            'gives them a part, and whoever is left could then be misread as the person this '
            'record is about (fha lint W133). If they are on the record after all, leave them on '
            'the list of people. Nothing was changed.')
-    ways = offer({word: [unplaced[0] if p == gone[0] else p for p in ids]
-                  for word, ids in written.items()}) if len(gone) == len(unplaced) == 1 else ()
+    page = (f'{_and(map(who, gone))} had a part on this claim and is no longer on it, so say what part '
+            'everyone else had. If they are on the record after all, put them back on the list of '
+            'people. Nothing was changed.')
+    if len(gone) > 1:
+        page = page.replace(' is no longer on it', ' are no longer on it', 1)
+    swapped = {word: [unplaced[0] if p == gone[0] else p for p in ids]
+               for word, ids in written.items()} if len(gone) == len(unplaced) == 1 else {}
+    ways = offer(swapped) if swapped else ()
     if ways:
-        return _Ask(why, ways)
-    more, ways = _who_is_who(archive_root, claim_type, persons, rest, offer)
-    return _Ask(why + more, ways)
+        return _Ask(why, ways, roles=swapped, page=page)
+    more, ways, roles = _who_is_who(archive_root, claim_type, persons, rest, offer)
+    return _Ask(why + more, ways, roles=roles, page=page)
 
 
 class _Settled(NamedTuple):
@@ -1050,10 +1073,11 @@ def _settle_roles(
 
     crowd = _too_many(claim_type, roles if roles is not None else written if retyped else {})
     if crowd and claim_type in _COUPLE_CLAIM_TYPES:
-        return _Settled(_Ask(
-            f'A {claim_type} is between two people, and this gives it {len(crowd)} spouses: '
-            f'{_and(map(naming(crowd), crowd))}. Each {claim_type} is its own claim: keep two '
-            'of them here, and record the other one with `fha claim new`. Nothing was written.'))
+        said = (f'A {claim_type} is between two people, and this gives it {len(crowd)} spouses: '
+                f'{_and(map(naming(crowd), crowd))}. Each {claim_type} is its own claim: keep two '
+                'of them here, and record the other one with ')
+        return _Settled(_Ask(f'{said}`fha claim new`. Nothing was written.',
+                             page=f'{said}"Add a claim" on the page of the record. Nothing was written.'))
     twins = tuple(crowd)
 
     if roles is None:
@@ -1081,7 +1105,10 @@ def _settle_roles(
             f'--role replaces every part on the claim, and it gives one to '
             f'{_and(by_name)}, by a name with no p-id, which would be lost. '
             'Give the whole list of people with --persons p-id[,p-id...], and '
-            'everyone\'s part, in the same command. Nothing was changed.'))
+            'everyone\'s part, in the same command. Nothing was changed.',
+            page=f'This claim gives a part to {_and(by_name)}, by a name that leads to no record, and it '
+                 'would be lost. List everyone on the claim under People, each with their part. '
+                 'Nothing was changed.'))
     # Everyone on the record: by the list he typed, or by the claim's own list
     # and parts (someone listed by name is there too, if the archive knows them).
     unknown: list[str] = []
@@ -1101,7 +1128,9 @@ def _settle_roles(
                'cannot be added to its list safely. Give the whole list in the same command, '
                'with --persons p-id[,p-id...]. Nothing was changed.')
         return _Settled(_Ask(why, () if unknown else offer(
-            roles, people=there, when='If this is everyone on the record:')))
+            roles, people=there, when='If this is everyone on the record:'),
+            page='This claim names someone by a name that leads to no record. List everyone on the '
+                 'claim under People, each with their part. Nothing was changed.'))
     about_a_tie = claim_type in VITAL_SUBJECT_ROLES or claim_type == 'relationship'
     return _Settled(None, there if joins or persons is not None else None, roles, twins=twins,
                     unplaced=tuple(p for p in there if about_a_tie and p not in given))
@@ -1241,18 +1270,18 @@ def _suggested_roles(claim_type: str, people: list[str], written: RoleMap) -> Ro
 
 
 def _who_is_who(archive_root: Path, claim_type: str, people: list[str], written: RoleMap,
-                offer: Offer) -> tuple[str, tuple[Way, ...]]:
+                offer: Offer) -> tuple[str, tuple[Way, ...], RoleMap]:
     """What ends a refusal for want of a part: (words, the command that says
-    who is who). The command comes after the names it stands for ("If the
-    child is Ada Hartley, …") so he can check them against the record. When it
-    would be refused there are only words (`_in_words`)."""
+    who is who, the parts in it). The command comes after the names it stands
+    for ("If the child is Ada Hartley, …") so he can check them against the
+    record. When it would be refused there are only words (`_in_words`)."""
     roles = _suggested_roles(claim_type, people, written)
     names = record_display_names(archive_root, _role_people(roles))
     said = ', '.join(f'the {word.replace("_", " ")} is {_and(map(_naming(names, short=True), ids))}'
                      for word, ids in roles.items())
     ways = offer(roles, when=f'If {said}, type the line below; if not, change the parts to fit '
                              'the record.')
-    return '' if ways else _in_words(claim_type, written, _naming(names)), ways
+    return '' if ways else _in_words(claim_type, written, _naming(names)), ways, roles
 
 
 def _relationship_problem(archive_root: Path, claim: dict, people: list[str], offer: Offer,
@@ -1264,7 +1293,9 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
     the tie of brothers and sisters is read from `sibling:` alone."""
     if slip := next((word for word in claim.get('roles') or () if role_near_miss(word) == 'sibling'), None):
         return _Ask(f'--role {slip} is not a part that makes a tie between two people. Use --role sibling:… '
-                    'instead, with both of them. Nothing was changed.')
+                    'instead, with both of them. Nothing was changed.',
+                    page=f'"{slip}" is not a part that makes a tie between two people. Choose "other" for '
+                         'both of them and type sibling. Nothing was changed.')
     if not claim.get('roles'):
         why = ('A relationship claim has to say who is who, and this one does not '
                '(SPEC §8.3).')
@@ -1276,9 +1307,9 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
         why = (f'This names one person as {have} and nobody beside them, so it would record '
                'no tie.' if have == lack else
                f'This names a {have} and no {lack}, so it would record no tie.')
-    more, ways = _who_is_who(archive_root, 'relationship', people, _written_roles(claim, find), offer)
+    more, ways, roles = _who_is_who(archive_root, 'relationship', people, _written_roles(claim, find), offer)
     return _Ask(f'{why} Nothing was written. For a tie you only suspect, use `fha person relate` '
-                f'instead.{more}', ways)
+                f'instead.{more}', ways, roles=roles, page=f'{why} Nothing was written.')
 
 
 def _invalid_person_ids(raw_ids: list[str]) -> list[str]:
@@ -2487,11 +2518,12 @@ def _accept_question(archive_root: Path, claim: dict, lead: str, offer: Offer,
         unroled, _has = gaps
         who = (f'gives no part to {", ".join(fmt_id_display(p) for p in unroled)}'
                if unroled else f'names no one as the {VITAL_SUBJECT_ROLES[ctype]}')
-        more, ways = _who_is_who(archive_root, ctype, _claim_people(claim)[0],
-                                 _written_roles(claim, find), offer)
-        return _Ask(f'{lead}: it names several people but {who}, so it does not say whose '
-                    f'{ctype} it is. That is how a record ends up on the wrong person. '
-                    f'Nothing was written.{more}', ways)
+        more, ways, roles = _who_is_who(archive_root, ctype, _claim_people(claim)[0],
+                                        _written_roles(claim, find), offer)
+        why = (f'{lead}: it names several people but {who}, so it does not say whose '
+               f'{ctype} it is. That is how a record ends up on the wrong person. '
+               'Nothing was written.')
+        return _Ask(why + more, ways, roles=roles, page=why)
     return None if confirm_deceased else _living_question(archive_root, claim, lead, offer, find)
 
 
@@ -2541,7 +2573,8 @@ def _living_question(archive_root: Path, claim: dict, lead: str, offer: Offer,
             'for their p-id):'))
     # A yes marks only someone named as the deceased; for anyone read as
     # the deceased some other way, who died has to be said as well.
-    return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True, tick=not unstated)
+    return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True, tick=not unstated,
+                roles=roles if unstated else {})
 
 
 def _death_subjects(claim: dict) -> list[str]:
@@ -5069,9 +5102,10 @@ def read_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
     on one of `sources`, the first `limit` of them.
 
     Each is the claim's own columns (`id`, `type`, `value`, `date_edtf`, ...)
-    with `source_title`, `place_name` (the registered place's name) and
-    `people`: [(p-id, name or None)] in the claim's own order. The one reader of
-    them, so the list in the terminal and the Review page cannot differ."""
+    with `source_title`, `place_name` (the registered place's name),
+    `people`: [(p-id, name or None)] in the claim's own order, and `roles`: who
+    is who on it (`_lib.claim_role_lines`). The one reader of them, so the list
+    in the terminal and the Review page cannot differ."""
     where, args = _open_where(looked_at, people, sources)
     facts = [dict(zip(_OPEN_FACT_COLUMNS, row)) for row in conn.execute(
         'SELECT c.id, c.source_id, s.title, c.type, c.subtype, c.value, c.date_edtf, '
@@ -5082,13 +5116,16 @@ def read_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
         f'WHERE {where} ORDER BY c.source_id, c.id LIMIT ?',
         [*args, -1 if limit is None else limit])]
     named: dict[str, list[tuple[str, str | None]]] = {fact['id']: [] for fact in facts}
-    for cid, pid, name in conn.execute(
-            'SELECT cp.claim_id, cp.person_id, n.name FROM claim_persons cp '
+    parts: dict[str, list[tuple[str, str | None]]] = {fact['id']: [] for fact in facts}
+    for cid, pid, name, role in conn.execute(
+            'SELECT cp.claim_id, cp.person_id, n.name, cp.role FROM claim_persons cp '
             f'LEFT JOIN persons n ON n.id = cp.person_id WHERE cp.claim_id {_AMONG_IDS} '
             'ORDER BY cp.rowid', (json.dumps(list(named)),)):
         named[cid].append((pid, name or None))
+        parts[cid].append((pid, role))
     for fact in facts:
         fact['people'] = named[fact['id']]
+        fact['roles'] = claim_role_lines(parts[fact['id']])
     return facts
 
 

@@ -253,6 +253,11 @@
     if (prefill) {
       try {
         var pf = JSON.parse(prefill);
+        $all('[data-wb-parts]', modal).forEach(function (box) {
+          box._type = pf.claim_type || '';
+          box._opened = readParts(pf.roles);
+          box._kept = readParts(pf.roles);
+        });
         for (var pkey in pf) {
           var pval = pf[pkey];
           $all('[name="' + pkey + '"]', modal).forEach(function (c) {
@@ -337,6 +342,9 @@
       if (idEl.hasAttribute('data-wb-keeppair')) return;
       if (idName && pairName && args[idName] !== undefined) delete args[pairName];
     });
+    /* Who is who: only the parts of the people being sent. */
+    var parts = modal.querySelector('[data-wb-parts]');
+    if (parts) addParts(args, parts);
     /* A per-modal builder can rewrite (verb, args) - milestone routing, the
        sex/gender selector, the multi-field name lists. */
     var build = modal.getAttribute('data-wb-build');
@@ -497,6 +505,7 @@
         return;
       }
     }
+    if (dryRun) $all('.wb-parts-asked', modal).forEach(function (n) { n.remove(); });
     setBusy(modal, true);
     apiRun(c.verb, c.args, dryRun).then(function (result) {
       setBusy(modal, false);
@@ -520,6 +529,8 @@
           }
         }
       }
+      if (dryRun && result.ok === false && result.data && result.data.who_is_who &&
+          askWhoIsWho(modal, c, result)) return;
       var host = ensurePreviewStep(modal);
       var ok = result.ok !== false && (result._http === 200);
       /* On a clean preview or a completed apply, most humans want the plain-
@@ -663,6 +674,217 @@
     host.innerHTML = '<p class="wb-kicker">Error</p><h3>Something went wrong</h3>' +
       '<pre class="wb-diff"><span class="del">' + esc(msg) + '</span></pre>' + notDone(modal, again);
     showStep(modal, host);
+  }
+
+  /* --- who is who on a claim ----------------------------------------------- */
+
+  /* Beside each person on a claim, a list of the parts they can have had on the
+     record, in plain words over the words the archive keeps (SPEC 8.3). It
+     never guesses: "no part chosen" sends nothing for that person, and the
+     engine asks when the claim needs it. */
+  var PARTS = [['child', 'child'], ['parent', 'parent'], ['spouse', 'husband or wife'],
+               ['deceased', 'the one who died'], ['informant', 'gave the information'],
+               ['head', 'head of the household'], ['household_member', 'household member'],
+               ['witness', 'witness']];
+  var OTHER_PART = '__other__';
+  /* The parts most likely on each kind of claim stand first in the list. */
+  var LIKELY_PARTS = {
+    birth: ['child', 'parent'], baptism: ['child', 'parent'],
+    marriage: ['spouse'], divorce: ['spouse'],
+    death: ['deceased', 'informant'], burial: ['deceased', 'informant'],
+    census: ['head', 'household_member'], residence: ['head', 'household_member']
+  };
+
+  /* A part as the engine writes it. A colon would end the word in "part:p-id". */
+  function partWord(text) {
+    return String(text || '').replace(/:/g, ' ').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  }
+
+  /* ["child:p-a", "parent:p-b,p-c"] -> {"p-a": ["child"], ...} */
+  function readParts(lines) {
+    var of = {};
+    (lines || []).forEach(function (line) {
+      var at = line.indexOf(':');
+      line.slice(at + 1).split(',').forEach(function (pid) {
+        pid = pid.trim().toLowerCase();
+        (of[pid] = of[pid] || []).push(line.slice(0, at));
+      });
+    });
+    return of;
+  }
+
+  function peopleField(box) { return box.closest('.wb-field').querySelector('input[name="persons"]'); }
+
+  function peopleIn(box) {
+    return peopleField(box).value.split(',').map(function (t) { return t.trim().toLowerCase(); })
+      .filter(function (t, i, all) { return /^p-[0-9a-z]{4,}$/.test(t) && all.indexOf(t) === i; });
+  }
+
+  function claimType(box) {
+    var select = box.closest('.wb-modal').querySelector('[name="claim_type"]');
+    return (select && select.value) || box._type || '';
+  }
+
+  /* One list of parts. A word the claim already has that is not in it (mother,
+     godparent) is offered as it is, so saving never changes it. */
+  function fillPartList(select, type, chosen) {
+    var likely = LIKELY_PARTS[type] || [];
+    var known = PARTS.map(function (p) { return p[0]; });
+    var words = likely.concat(known.filter(function (w) { return likely.indexOf(w) < 0; }));
+    if (chosen && chosen !== OTHER_PART && known.indexOf(chosen) < 0) words.unshift(chosen);
+    select.innerHTML = '<option value="">(no part chosen)</option>' + words.map(function (w) {
+      var i = known.indexOf(w);
+      return '<option value="' + esc(w) + '">' + esc(i < 0 ? w.replace(/_/g, ' ') : PARTS[i][1]) + '</option>';
+    }).join('') + '<option value="' + OTHER_PART + '">other&hellip;</option>';
+    select.value = chosen || '';
+  }
+
+  function addPartList(row, type, word) {
+    var slot = document.createElement('span');
+    slot.className = 'wb-part';
+    slot.innerHTML = '<select data-wb-part></select>' +
+      '<input type="text" data-wb-part-word placeholder="one word, such as godparent" hidden>';
+    fillPartList(slot.firstChild, type, word);
+    row.querySelector('.wb-part-lists').appendChild(slot);
+    labelPartLists(row);
+    return slot.firstChild;
+  }
+
+  /* A list read aloud says whose part it is. */
+  function labelPartLists(row) {
+    var name = row.querySelector('.wb-part-who').textContent;
+    $all('[data-wb-part]', row).forEach(function (s) { s.setAttribute('aria-label', 'What part did ' + name + ' have?'); });
+    $all('[data-wb-part-word]', row).forEach(function (i) { i.setAttribute('aria-label', 'The part ' + name + ' had, in one word'); });
+  }
+
+  function setPersonParts(row, type, words) {
+    row.querySelector('.wb-part-lists').innerHTML = '';
+    (words && words.length ? words : ['']).forEach(function (w) { addPartList(row, type, w); });
+  }
+
+  /* What is chosen in one person's lists, each part once. */
+  function chosenParts(row) {
+    return $all('.wb-part', row).map(function (slot) {
+      var v = slot.firstChild.value;
+      return v === OTHER_PART ? partWord(slot.lastChild.value) : v;
+    }).filter(function (w, i, all) { return w && all.indexOf(w) === i; });
+  }
+
+  /* One row for each person in the People field. Somebody taken off takes
+     their part with them, and has it again when put back. */
+  function renderParts(box) {
+    var type = claimType(box), pids = peopleIn(box), rows = {};
+    box._kept = box._kept || {};
+    $all('.wb-part-row', box).forEach(function (row) {
+      var pid = row.getAttribute('data-pid');
+      box._kept[pid] = chosenParts(row);
+      if (pids.indexOf(pid) < 0) row.remove(); else rows[pid] = row;
+    });
+    if (!box.firstChild) {
+      box.innerHTML = '<p class="wb-hint">What part did each person have on this record? ' +
+        '<span data-wb-couple>Two people on a marriage or divorce are the couple: choose a part only if one of them is not.</span></p>';
+    }
+    pids.forEach(function (pid) {
+      var row = rows[pid];
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'wb-part-row';
+        row.setAttribute('data-pid', pid);
+        row.innerHTML = '<span class="wb-part-who"></span><span class="wb-part-lists"></span>' +
+          '<button type="button" class="wb-lookuptoggle" data-wb-more-parts>+ another part</button>';
+        setPersonParts(row, type, box._kept[pid]);
+      } else if (box._shownType !== type) {
+        $all('[data-wb-part]', row).forEach(function (s) { fillPartList(s, type, s.value); });
+      }
+      var name = idNameCache[pid] || pid;
+      if (row.firstChild.textContent !== name) {
+        row.firstChild.textContent = name;
+        row.firstChild.title = pid;
+        labelPartLists(row);
+      }
+      if (box.children[pids.indexOf(pid) + 1] !== row) box.insertBefore(row, box.children[pids.indexOf(pid) + 1] || null);
+    });
+    box._shownType = type;
+    box.querySelector('[data-wb-couple]').hidden =
+      !(pids.length === 2 && (type === 'marriage' || type === 'divorce'));
+    box.hidden = !pids.length;
+  }
+
+  /* `roles` for the request, as `--role` takes it: "parent:p-a,p-b" for each
+     part. Left out when the claim already says exactly that, so a correction
+     of the date rewrites nothing else. */
+  function addParts(args, box) {
+    renderParts(box);
+    var opened = box._opened || {}, lines = {}, now = [], before = [], newcomer = false, stays = false;
+    $all('.wb-part-row', box).forEach(function (row) {
+      var pid = row.getAttribute('data-pid'), words = chosenParts(row);
+      words.forEach(function (w) { (lines[w] = lines[w] || []).push(pid); now.push(w + ':' + pid); });
+      if (opened[pid]) stays = true;
+      else if (!words.length) newcomer = true;
+    });
+    Object.keys(opened).forEach(function (pid) {
+      opened[pid].forEach(function (w) { before.push(w + ':' + pid); });
+    });
+    if (now.sort().join() === before.sort().join()) return;
+    /* He put one person in place of another and chose nothing: nobody has said
+       what part the new one has, so the engine is left to ask. */
+    if (newcomer && !box._touched) return;
+    if (!now.length && !stays) return;
+    args.roles = Object.keys(lines).map(function (w) { return w + ':' + lines[w].join(','); });
+  }
+
+  /* The engine will not take the claim until it says who is who. Show the form
+     with its question above the names and the likeliest parts filled in, for a
+     yes or a change; nothing is written until he previews that and applies.
+     "Accept as-is" and a milestone have no such form, so the one to correct
+     the claim, or to add it, opens in their place. */
+  function askWhoIsWho(modal, c, result) {
+    var ask = result.data.who_is_who;
+    var form = modal.querySelector('[data-wb-parts]') ? modal : openPartsForm(c, ask.claim_id);
+    if (!form) return false;
+    var box = form.querySelector('[data-wb-parts]');
+    var likely = readParts(ask.roles);
+    renderParts(box);
+    $all('.wb-part-row', box).forEach(function (row) {
+      var words = likely[row.getAttribute('data-pid')];
+      if (words) setPersonParts(row, claimType(box), words);
+    });
+    box._touched = true;
+    var note = document.createElement('div');
+    note.className = 'wb-warn-callout wb-parts-asked';
+    note.setAttribute('role', 'status');
+    result.messages.filter(function (m) { return m.level === 'error'; }).forEach(function (m) {
+      m.text.split('\n').forEach(function (line) {
+        note.appendChild(document.createElement('p')).textContent = line;
+      });
+    });
+    var field = box.closest('.wb-field');
+    field.parentNode.insertBefore(note, field);
+    showStep(form, 0);
+    note.scrollIntoView({ block: 'nearest' });
+    var first = box.querySelector('[data-wb-part]');
+    if (first) first.focus({ preventScroll: true });
+    return true;
+  }
+
+  function openPartsForm(c, claimId) {
+    if (c.verb === 'claim.review') {
+      var opener = $all('[data-wb-open="tpl-claim-edit"]').filter(function (b) {
+        try { return JSON.parse(b.getAttribute('data-wb-args')).claim_id.toLowerCase() === claimId.toLowerCase(); }
+        catch (e) { return false; }
+      })[0];
+      var form = opener && openModal(opener);
+      if (form && c.args.status) form.querySelector('[name="status"]').value = c.args.status;
+      return form;
+    }
+    if (c.verb !== 'claim.new') return null;
+    var btn = document.createElement('button'), filled = {};
+    ['claim_type', 'value', 'date', 'place', 'place_text', 'persons', 'status'].forEach(function (k) {
+      if (c.args[k] !== undefined) filled[k] = c.args[k];
+    });
+    btn.setAttribute('data-wb-args', JSON.stringify({ source_id: c.args.source_id }));
+    btn.setAttribute('data-wb-prefill', JSON.stringify(filled));
+    return openModal(btn, 'tpl-add-claim');
   }
 
   /* --- per-modal (verb, args) builders ------------------------------------ */
@@ -898,24 +1120,30 @@
     if (!input || !document.body.contains(input)) return;
     var field = input.closest('.wb-field');
     if (!field) return;
-    var out = field.querySelector('[data-wb-idnames]');
+    /* On a claim the names stand beside their parts instead. */
+    var box = field.querySelector('[data-wb-parts]');
+    var out = box ? null : field.querySelector('[data-wb-idnames]');
     var ids = input.value.split(',').map(function (t) { return t.trim(); })
       .filter(function (t) { return ID_TOKEN_RE.test(t); });
     if (!ids.length) {
       if (out) { out.hidden = true; out.textContent = ''; }
+      if (box) renderParts(box);
       return;
     }
-    if (!out) {
+    if (box) renderParts(box);
+    if (!box && !out) {
       out = document.createElement('p');
       out.className = 'wb-id-names';
       out.setAttribute('data-wb-idnames', '');
       input.insertAdjacentElement('afterend', out);
     }
-    out.hidden = false;
-    out.textContent = ids.map(function (id) {
-      var label = idNameCache[id.toLowerCase()];
-      return label ? (label + ' (' + id + ')') : (id + ' …');
-    }).join('  ·  ');
+    if (out) {
+      out.hidden = false;
+      out.textContent = ids.map(function (id) {
+        var label = idNameCache[id.toLowerCase()];
+        return label ? (label + ' (' + id + ')') : (id + ' …');
+      }).join('  ·  ');
+    }
     ids.forEach(function (id) {
       var key = id.toLowerCase();
       if (idNameCache[key] !== undefined) return;   /* cached or in flight */
@@ -964,6 +1192,10 @@
         mf._run.args.force = true;
         runVerb(mf, true, mf._run);
       }
+      return;
+    }
+    if ((t = e.target.closest('[data-wb-more-parts]'))) {
+      addPartList(t.closest('.wb-part-row'), claimType(t.closest('[data-wb-parts]')), '').focus();
       return;
     }
     if (e.target.closest('[data-wb-back]')) { showStep(e.target.closest('.wb-modal'), 0); return; }
@@ -1042,6 +1274,16 @@
   document.addEventListener('change', function (e) {
     var m = e.target.closest && e.target.closest('.wb-modal');
     if (m) updateShowIf(m);
+    var parts = m && m.querySelector('[data-wb-parts]');
+    if (parts && e.target.name === 'claim_type') renderParts(parts);
+    if (parts && parts.contains(e.target)) {
+      parts._touched = true;
+      if (e.target.hasAttribute('data-wb-part')) {
+        var word = e.target.nextSibling;
+        word.hidden = e.target.value !== OTHER_PART;
+        if (!word.hidden) word.focus();
+      }
+    }
     if (m && m._run && !m._busy && e.target.hasAttribute('data-wb-confirm-death')) {
       m._run.args.confirm_deceased = e.target.checked;
       runVerb(m, true, m._run);

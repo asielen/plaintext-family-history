@@ -65,7 +65,8 @@ Code map:
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
   _asked_on_the_page        - a claim refused with a question: the tick box for a
-                              death, else the whole command to run instead
+                              death, else the likeliest part for each person
+  _parts_given              - who is who, as the page sends it, read as --role is
   _turn_for                 - the archive and the mutation lock for one action,
                               and the line that says what it waits for
   run_api_pickfile          - /api/pickfile: native OS file-picker, returns the
@@ -110,6 +111,7 @@ from _lib import (  # noqa: E402
     configure_utf8_stdout,
     cooccur_dismissed_paths,
     ASSET_ROOT_ALIASES,
+    claim_role_lines,
     EXIT_CLEAN,
     EXIT_FAILURE,
     FhaConfigError,
@@ -1548,6 +1550,7 @@ def _open_fact_item(fact: dict, sources: dict[str, str], persons: dict[str, str]
         'date_raw': fact['date_edtf'] or '', 'place_text_raw': place_label,
         'place_id_raw': fmt_id_display(fact['place_id']) if fact['place_id'] else '',
         'persons_ids': ','.join(fmt_id_display(pid) for pid in people),
+        'roles': fact['roles'],
     }
 
 
@@ -2090,41 +2093,82 @@ def _coerce(schema: dict, args: dict) -> tuple[dict, str | None]:
     return out, None
 
 
+# "Say who is who with `fha claim c-… --role …`", in a line the engine adds to a
+# claim it did take (`claim._role_command`).
+_WITH_A_ROLE_COMMAND = re.compile(r'with (?:`[^`]* --role …`|--role)(?=[.,])')
+
+
 def _asked_on_the_page(result: Result) -> Result:
     """Word the question a claim was refused with for this page.
 
     `fha claim` will not put an event on the wrong person: it asks who is who,
-    and prints the command that says it. For the death of someone marked as
-    living the page asks with a tick box, "Yes, this is their death"
-    (`confirm_deceased_offer` in the data tells workbench.js to show it).
-    It has no field for a part yet, so there telling him to add a flag would
-    leave him with nothing to do here: the page says what it cannot do and
-    shows the same command, whole and not as a preview, to run in the archive
-    folder. A batch leaves the question with the claim it stopped at."""
+    and prints the command that says it. The page asks the same with what he
+    has in front of him:
+      - the death of someone marked as living: the tick box "Yes, this is their
+        death" (`confirm_deceased_offer` in the data tells workbench.js to
+        show it);
+      - a part nobody gave: the list of parts beside each name. `who_is_who`
+        in the data has the claim and the likeliest parts, in the form `--role`
+        takes, and workbench.js opens the form with them filled in, for his yes
+        or a change. They are a guess, so nothing is written with them until he
+        previews and applies.
+    Any other refusal about parts is said in the page's own words
+    (`_Ask.page`). A batch leaves the question with the claim it stopped at,
+    and the page's answer names that claim. A line about parts on a claim that
+    was taken points to the same list, not to a command."""
     for data in (result.data, *(result.data.get('results') or ())):
         ask = data.pop('ask', None)
         if not ask:
             continue
-        cannot = ('record the death of someone marked as living' if ask['living']
-                  else 'change who is who on a claim')
-        lines = [ask['why']]
+        lines = [ask['page'] or ask['why']]
+        cid = data.get('claim_id') or ''
+        if data is not result.data and cid not in lines[0]:
+            lines[0] = f'{cid}: {lines[0]}'
+        parts = {word: known for word, ids in ask['roles'].items()
+                 if (known := [p for p in ids if p != 'p-…'])}
         if ask['tick']:
             result.data['confirm_deceased_offer'] = True
             lines.append('If you have checked that it really is their death, tick "Yes, this is '
                          'their death". If it is about someone else, change who the claim names.')
-        elif ask['ways']:
-            lines.append(f'This page cannot {cannot} yet. Run '
-                         f'{"this" if len(ask["ways"]) == 1 else "the one that fits"} '
-                         'in the archive folder:')
-            for when, command in ask['ways']:
-                lines += [when, '  ' + command.removesuffix(' --dry-run')]
-        else:
-            lines.append(f'This page cannot {cannot} yet. Do it in the archive folder with '
-                         '`fha claim`, or in the source file.')
+        elif parts:
+            result.data['who_is_who'] = {
+                'claim_id': cid, 'roles': claim_role_lines(
+                    (pid, word) for word, ids in parts.items() for pid in ids)}
+            lines.append('Say who is who in the list beside each name, then preview again. The '
+                         'likeliest parts are filled in there: check them against the record.')
+            if ask['living']:
+                lines.append('If it is about someone else, change who the claim names.')
         for msg in result.messages:
             if msg.level == 'error' and msg.text.startswith(ask['why']):
                 msg.text = '\n'.join(lines)
+    for msg in result.messages:
+        msg.text = _WITH_A_ROLE_COMMAND.sub('in the list beside each name', msg.text)
     return result
+
+
+def _parts_given(kw: dict) -> tuple[dict[str, list[str]] | None, Result | None]:
+    """(who is who, a refusal), from the page's `roles`: one `part:p-id,p-id`
+    for each part, read by the parser of `--role`. None when the page sent no
+    parts, which leaves the claim's own as they are. An empty list says that
+    everybody's part was taken away, which a claim cannot be told."""
+    if 'roles' not in kw:
+        return None, None
+    roles, problem = claim._parse_role_args(kw['roles'])
+    if roles and problem is None:
+        return roles, None
+    refused = Result(ok=False, exit_code=EXIT_FAILURE,
+                     data={'status': 'failed', 'claim_id': kw.get('claim_id', '')})
+    refused.add('error', 'Nobody on this claim has a part any more. Choose at least one in the list '
+                         'beside each name. Nothing was changed.' if problem is None else
+                         'One of the parts does not say who has it. Choose a part beside each name '
+                         'again. Nothing was changed.')
+    return None, refused
+
+
+def _echo_parts(kw: dict) -> list[str]:
+    """`--role child:p-a --role parent:p-b,p-c`, as `fha claim` takes it."""
+    return [word for part in kw.get('roles') or ()
+            for word in ('--role', part if re.fullmatch(r'[\w:,-]+', part) else _q(part))]
 
 
 def _verb_claim_review(state, kw, dry_run):
@@ -2133,13 +2177,16 @@ def _verb_claim_review(state, kw, dry_run):
     # all-or-nothing validation, and all-ID echo included. A single `claim_id`
     # keeps the surgical field-edit form. A multi-source batch returns data with
     # no `source_id`, so _reindex_after correctly falls through to a full rebuild.
+    roles, refused = _parts_given(kw)
+    if refused is not None:
+        return refused
     claim_ids = kw.get('claim_ids')
     if claim_ids:
         return _asked_on_the_page(claim.run_claim_batch(
             state.archive_root, claim_ids=list(claim_ids),
             status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
             claim_type=kw.get('claim_type'), place=kw.get('place'),
-            place_text=kw.get('place_text'), persons=kw.get('persons'),
+            place_text=kw.get('place_text'), persons=kw.get('persons'), roles=roles,
             confidence=kw.get('confidence'), information=kw.get('information'),
             evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
             dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
@@ -2159,7 +2206,7 @@ def _verb_claim_review(state, kw, dry_run):
         state.archive_root, claim_id=kw.get('claim_id', ''),
         status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
         claim_type=kw.get('claim_type'), place=kw.get('place'),
-        place_text=kw.get('place_text'), persons=kw.get('persons'),
+        place_text=kw.get('place_text'), persons=kw.get('persons'), roles=roles,
         confidence=kw.get('confidence'), information=kw.get('information'),
         evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
         dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
@@ -2187,6 +2234,7 @@ def _echo_claim_review(kw):
         parts += ['--place-text', _q(kw['place_text'])]
     if kw.get('persons'):
         parts += ['--persons', ','.join(kw['persons'])]
+    parts += _echo_parts(kw)
     if kw.get('confidence'):
         parts += ['--confidence', kw['confidence']]
     if kw.get('information'):
@@ -2205,11 +2253,14 @@ def _echo_claim_review(kw):
 
 
 def _verb_claim_new(state, kw, dry_run):
+    roles, refused = _parts_given(kw)
+    if refused is not None:
+        return refused
     return _asked_on_the_page(claim.run_claim_new(
         state.archive_root, source_id=kw.get('source_id', ''),
         claim_type=kw.get('claim_type', ''), value=kw.get('value', ''),
         date=kw.get('date'), place=kw.get('place'), place_text=kw.get('place_text'),
-        persons=kw.get('persons'), subtype=kw.get('subtype'),
+        persons=kw.get('persons'), roles=roles, subtype=kw.get('subtype'),
         status=kw.get('status') or 'accepted', confidence=kw.get('confidence'),
         information=kw.get('information'), evidence=kw.get('evidence'),
         anchor=kw.get('anchor'), notes=kw.get('notes'),
@@ -2242,6 +2293,7 @@ def _echo_claim_new(kw):
         parts += ['--place-text', _q(kw['place_text'])]
     if kw.get('persons'):
         parts += ['--persons', ','.join(kw['persons'])]
+    parts += _echo_parts(kw)
     if kw.get('subtype'):
         parts += ['--subtype', kw['subtype']]
     if kw.get('status'):
@@ -2936,13 +2988,13 @@ VERBS: dict[str, dict] = {
     'claim.review': {'schema': {'claim_id': 'str', 'claim_ids': 'list', 'status': 'str',
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
                                'place': 'str', 'place_text': 'str', 'persons': 'list',
-                               'confidence': 'str', 'information': 'str', 'evidence': 'str',
+                               'roles': 'list', 'confidence': 'str', 'information': 'str', 'evidence': 'str',
                                'anchor': 'str', 'notes': 'str', 'keep_living': 'bool',
                                'confirm_deceased': 'bool'},
                      'run': _verb_claim_review, 'echo': _echo_claim_review, 'reindex': 'source'},
     'claim.new': {'schema': {'source_id': 'str', 'claim_type': 'str', 'value': 'str',
                             'date': 'str', 'place': 'str', 'place_text': 'str',
-                            'persons': 'list', 'subtype': 'str', 'status': 'str',
+                            'persons': 'list', 'roles': 'list', 'subtype': 'str', 'status': 'str',
                             'confidence': 'str', 'negated': 'bool', 'claim_id': 'str',
                             'information': 'str', 'evidence': 'str', 'anchor': 'str',
                             'notes': 'str', 'keep_living': 'bool', 'confirm_deceased': 'bool'},
