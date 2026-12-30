@@ -481,6 +481,7 @@
      collect - the "create a separate record anyway" button re-runs the SAME
      preview with args.force set, so the form is not re-read. */
   function runVerb(modal, dryRun, override) {
+    if (dryRun && !override && askForTheWord(modal)) return;
     var c = override || (dryRun ? collect(modal) : (modal._run || collect(modal)));
     if (dryRun) {
       if (!c.verb) return;
@@ -505,7 +506,7 @@
         return;
       }
     }
-    if (dryRun) $all('.wb-parts-asked', modal).forEach(function (n) { n.remove(); });
+    if (dryRun) clearNotes(modal);
     setBusy(modal, true);
     apiRun(c.verb, c.args, dryRun).then(function (result) {
       setBusy(modal, false);
@@ -811,31 +812,67 @@
   }
 
   /* `roles` for the request, as `--role` takes it: "parent:p-a,p-b" for each
-     part. Left out when the claim already says exactly that, so a correction
-     of the date rewrites nothing else. */
+     part. When he changed none, the server is told so (`roles_as_opened`) and
+     leaves the claim's own alone, so a correction of the date rewrites nothing
+     else. Once the engine has asked who is who, what the form shows is his
+     answer, changed or not. */
   function addParts(args, box) {
-    renderParts(box);
-    var opened = box._opened || {}, lines = {}, now = [], before = [], newcomer = false, stays = false;
+    var opened = box._opened || {}, lines = {}, now = [], before = [], newcomer = false;
     $all('.wb-part-row', box).forEach(function (row) {
       var pid = row.getAttribute('data-pid'), words = chosenParts(row);
       words.forEach(function (w) { (lines[w] = lines[w] || []).push(pid); now.push(w + ':' + pid); });
-      if (opened[pid]) stays = true;
-      else if (!words.length) newcomer = true;
+      if (!opened[pid] && !words.length) newcomer = true;
     });
     Object.keys(opened).forEach(function (pid) {
       opened[pid].forEach(function (w) { before.push(w + ':' + pid); });
     });
-    if (now.sort().join() === before.sort().join()) return;
+    var roles = Object.keys(lines).map(function (w) { return w + ':' + lines[w].join(','); });
+    if (!box._asked && now.sort().join() === before.sort().join()) {
+      if (roles.length) { args.roles = roles; args.roles_as_opened = true; }
+      return;
+    }
     /* He put one person in place of another and chose nothing: nobody has said
        what part the new one has, so the engine is left to ask. */
     if (newcomer && !box._touched) return;
-    if (!now.length && !stays) return;
-    args.roles = Object.keys(lines).map(function (w) { return w + ':' + lines[w].join(','); });
+    if (box.querySelector('.wb-part-row')) args.roles = roles;
   }
+
+  /* "other" with nothing typed is no answer: sent as none, two people on a
+     marriage would both be written as the couple. True when it stops here to
+     ask for the word. */
+  function askForTheWord(modal) {
+    var box = modal.querySelector('[data-wb-parts]');
+    if (!box) return false;
+    renderParts(box);
+    var empty = $all('.wb-part', box).filter(function (slot) {
+      return slot.firstChild.value === OTHER_PART && !partWord(slot.lastChild.value);
+    })[0];
+    if (!empty) return false;
+    noteAbove(box, ['What part did ' + empty.closest('.wb-part-row').querySelector('.wb-part-who').textContent +
+      ' have? Type it in the box under "other", or choose another word from the list.']);
+    empty.lastChild.focus({ preventScroll: true });
+    return true;
+  }
+
+  /* What there is to answer, above the People field. */
+  function noteAbove(box, lines) {
+    var modal = box.closest('.wb-modal'), field = box.closest('.wb-field');
+    clearNotes(modal);
+    var note = document.createElement('div');
+    note.className = 'wb-warn-callout wb-parts-asked';
+    note.setAttribute('role', 'status');
+    lines.forEach(function (line) { note.appendChild(document.createElement('p')).textContent = line; });
+    field.parentNode.insertBefore(note, field);
+    showStep(modal, 0);
+    note.scrollIntoView({ block: 'nearest' });
+  }
+  function clearNotes(modal) { $all('.wb-parts-asked', modal).forEach(function (n) { n.remove(); }); }
 
   /* The engine will not take the claim until it says who is who. Show the form
      with its question above the names and the likeliest parts filled in, for a
      yes or a change; nothing is written until he previews that and applies.
+     Each person's part is proposed once: what he then leaves or changes is his
+     answer, "no part chosen" too, and is not filled in over.
      "Accept as-is" and a milestone have no such form, so the one to correct
      the claim, or to add it, opens in their place. */
   function askWhoIsWho(modal, c, result) {
@@ -843,25 +880,26 @@
     var form = modal.querySelector('[data-wb-parts]') ? modal : openPartsForm(c, ask.claim_id);
     if (!form) return false;
     var box = form.querySelector('[data-wb-parts]');
-    var likely = readParts(ask.roles);
+    var likely = readParts(ask.roles), type = claimType(box), filled = false, kept = false;
     renderParts(box);
+    box._offered = box._offered || {};
     $all('.wb-part-row', box).forEach(function (row) {
-      var words = likely[row.getAttribute('data-pid')];
-      if (words) setPersonParts(row, claimType(box), words);
+      var pid = row.getAttribute('data-pid'), words = likely[pid];
+      if (!words || words.join() === chosenParts(row).join()) return;
+      if (box._offered[pid] === type) { kept = true; return; }
+      setPersonParts(row, type, words);
+      filled = true;
     });
-    box._touched = true;
-    var note = document.createElement('div');
-    note.className = 'wb-warn-callout wb-parts-asked';
-    note.setAttribute('role', 'status');
+    Object.keys(likely).forEach(function (pid) { box._offered[pid] = type; });
+    box._touched = box._asked = true;
+    var lines = [];
     result.messages.filter(function (m) { return m.level === 'error'; }).forEach(function (m) {
-      m.text.split('\n').forEach(function (line) {
-        note.appendChild(document.createElement('p')).textContent = line;
-      });
+      lines = lines.concat(m.text.split('\n'));
     });
-    var field = box.closest('.wb-field');
-    field.parentNode.insertBefore(note, field);
-    showStep(form, 0);
-    note.scrollIntoView({ block: 'nearest' });
+    if (filled) lines.push('The likeliest parts are filled in there: check them against the record.');
+    if (kept) lines.push('Your own choices are left as they are, but the claim cannot be recorded with them. ' +
+      'Choose a part for everyone, or "other" to type the word the record uses, or take the person off the list.');
+    noteAbove(box, lines);
     var first = box.querySelector('[data-wb-part]');
     if (first) first.focus({ preventScroll: true });
     return true;

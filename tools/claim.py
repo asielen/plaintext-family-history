@@ -585,6 +585,13 @@ def _checked_roles(
     out: RoleMap = {}
     for raw_word, people in roles.items():
         word = role_word(raw_word)
+        if re.fullmatch(r'[pslche]_[0-9a-z]{10}', word):
+            return _refuse(result, _Ask(
+                f'--role {raw_word!r} is the code of a record, not a part. Write the part first and then '
+                'who had it, e.g. --role child:p-de957bcda1. Nothing was changed.',
+                page=f'"{raw_word}" is the code of a record, not a part somebody had. Type the part in the '
+                     'box, such as godparent, and put the person under People. Nothing was changed.'),
+                status='failed'), None
         if not word.isidentifier() or safe_load_yaml(word) != word:
             return _refuse(result, _Ask(
                 f'--role {raw_word!r} is not a word a part can have. The parts are: {_role_words()}.',
@@ -1137,9 +1144,10 @@ def _settle_roles(
 
 
 def _role_command(cid: str | None) -> str:
-    """`fha claim c-… --role …`, for a line that says where a part is given:
-    the page of the workbench has no such field. Just the flag for a claim
-    that is only being previewed, and has no id yet."""
+    """`fha claim c-… --role …`, for a line that says where a part is given.
+    The workbench points to the list beside each name in its place
+    (`serve._asked_on_the_page`). Just the flag for a claim that is only being
+    previewed, and has no id yet."""
     return f'`{fha_launcher()} claim {cid} --role …`' if cid else '--role'
 
 

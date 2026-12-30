@@ -1914,7 +1914,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "b3d240206a69e73fb8736cc3b4b73a49a6d40bc11004cd7a5a93abb53e221b16",
+      "sha256": "701ea817cd5efead989c2b7c056063b053fba5457c271f4a8387dc7e5dc980b2",
       "spec_version": "2.104",
       "src": "tools/claim.py"
     },
@@ -2348,7 +2348,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "34229ffb37cfef590aa88e356537e086f08ee1f7594c0c9c8ace53274d475e0d",
+      "sha256": "ea1a69dfc2a5e8c7a7ea8fbdd6d6a579495770b5e1411bd74aebd5c094a0f99e",
       "spec_version": "2.104",
       "src": "tools/serve.py"
     },
@@ -3237,7 +3237,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "abe2472c0c8a4fbfa9b861910fc60d8e3c022ca78392120ab687c0d4c8a942ef",
+      "sha256": "821a95148e237510fb206ab197757d5909973cbe44637495276562ecfa7d0656",
       "spec_version": "2.104",
       "src": "tools/templates/workbench/workbench.js"
     },
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "c49a67761553c7507b2c742efe60221205b65f1e44d12453d3e0d3360f169f39",
+      "sha256": "272a91c80275b3b4c94317d8cc66feb11e793127722b25a4753bc62741a967e1",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

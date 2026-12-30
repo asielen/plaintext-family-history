@@ -3630,11 +3630,66 @@ class WhoIsWhoOnThePageTests(_ServeCase):
                                     'roles': self._lines(left)})
         self.assertEqual(self._roles(cid), left)
 
+    def test_a_batch_writes_what_came_before_the_claim_it_stopped_at(self):
+        fine = self._mint('occupation', persons=[self.CALVIN])
+        cid = self._mint('birth', persons=[self.ADA, self.CALVIN, self.LOUISA])
+        after = self._mint('residence', persons=[self.CALVIN])
+        payload = self._payload('claim.review', {'claim_ids': [fine, cid, after], 'status': 'accepted'}, False)
+        self.assertFalse(payload['ok'])
+        self.assertEqual([self._claim(c)['status'] for c in (fine, cid, after)],
+                         ['accepted', 'suggested', 'suggested'])
+        self.assertEqual([c.lower() for c in payload['data']['applied']], [fine.lower()])
+        self.assertEqual(payload['data']['who_is_who']['claim_id'].lower(), cid.lower())
+        self.assertIn(cid.lower(), self._error(payload).lower())
+        said = ' '.join(m['text'] for m in payload['messages']).lower()
+        self.assertIn(fine.lower(), said)
+        self.assertIn(after.lower(), said)
+
+    def test_a_birth_without_its_child_says_to_add_the_child(self):
+        cid = self._mint('birth', roles={'parent': [self.CALVIN, self.LOUISA]})
+        text = self._error(self._refused('claim.review', {'claim_id': cid, 'status': 'accepted'}))
+        self.assertIn('If the child is not on this claim yet, add them under People', text)
+        self.assertNotIn('filled in', text)
+
+    def test_parts_as_the_form_opened_with_leave_the_claim_alone(self):
+        cid = self._mint('birth', roles=self.FAMILY)
+        before = self._claim(cid)['roles']
+        applied = self._done('claim.review', {
+            'claim_id': cid, 'value': 'Ada was born at home', 'roles': self._lines(self.FAMILY),
+            'roles_as_opened': True})
+        self.assertNotIn('--role', applied['cli_echo'])
+        self.assertEqual(self._claim(cid)['roles'], before)
+
+    def test_edit_beside_each_marriage_opens_with_that_marriage(self):
+        index_mod.build_index(self.root, self.config)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            on: dict[str, list[str]] = {}
+            for cid, pid in conn.execute('SELECT claim_id, person_id FROM claim_persons ORDER BY position'):
+                on.setdefault(cid.lower(), []).append(pid.lower())
+        finally:
+            conn.close()
+        # Calvin, Louisa, Ida Castle, Mary Ann Penrose and Susan Lindqvist married more than once.
+        for person, marriages in ((self.CALVIN, 2), (self.LOUISA, 2), ('p-agg57k0gwy', 2),
+                                  ('p-8p7fdc9h7j', 2), ('p-f6atty1zaf', 3)):
+            with self.subTest(person):
+                _s, d, _h = self.req('GET', f'/persons/{person}.html')
+                opened = {}
+                for tag in re.findall(r'<a [^>]*data-wb-open="tpl-claim-edit"[^>]*>', d.decode('utf-8')):
+                    args, prefill = (json.loads(re.search(f"data-wb-{k}='([^']*)'", tag).group(1))
+                                     for k in ('args', 'prefill'))
+                    if prefill['claim_type'] == 'marriage':
+                        opened[args['claim_id'].lower()] = prefill['persons'].lower().split(',')
+                self.assertEqual(len(opened), marriages)
+                self.assertEqual(opened, {cid: on[cid] for cid in opened})
+
     def test_a_part_that_cannot_be_kept_is_refused_in_page_words(self):
         people = [self.ADA, self.CALVIN]
         for roles, said in (
                 ({'child': [self.ADA], '2nd!': [self.CALVIN]}, 'cannot be written as a part'),
                 ({'child': [self.ADA], 'parents': [self.CALVIN]}, 'Choose "parent" from the list'),
+                ({'child': [self.ADA], self.WARREN: [self.CALVIN]}, 'is the code of a record, not a part'),
+                ({'child': [self.ADA], self.WARREN.replace('-', '_'): [self.CALVIN]}, 'is the code of a record'),
                 ({}, 'Choose at least one')):
             with self.subTest(roles):
                 payload = self._refused('claim.new', self._new('birth', people, roles))
@@ -3858,7 +3913,11 @@ class ChoosingPartsInTheBrowserTests(_ServeCase):
     def _apply(self, c: Cdp) -> None:
         c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
         c.value(f'{self.APPLY}.click(); true')
-        c.wait_for(f"!!{self.STEP} && /Applied/.test({self.STEP}.textContent)", 60, 'the answer to Apply')
+        # The page then loads itself again (a warning holds that back). The
+        # server is still at work in the archive until it has.
+        c.wait_for(f"document.readyState === 'complete' && (!document.querySelector('.wb-modal') || (!!{self.STEP}"
+                   f" && /Applied/.test({self.STEP}.textContent) && !!{self.STEP}.querySelector('.wb-warn-callout')))",
+                   60, 'the page after Apply')
 
     def _claims(self) -> list[dict]:
         return read_record(next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md')))['claims']
@@ -3908,6 +3967,100 @@ class ChoosingPartsInTheBrowserTests(_ServeCase):
         claim = next(x for x in self._claims() if str(x['id']).lower() == cid.lower())
         self.assertEqual((claim['status'], self._roles(claim)), ('accepted', self.FAMILY))
 
+    def _asked(self, c: Cdp) -> str:
+        """The question above the People field."""
+        c.wait_for("!!document.querySelector('.wb-modal .wb-parts-asked')", 30, 'the question')
+        return c.value("document.querySelector('.wb-modal .wb-parts-asked').textContent")
+
+    def test_a_child_named_by_a_name_is_accepted_as_shown(self):
+        cid = self._mint('birth', roles=self.FAMILY)
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        head, tail = path.read_text(encoding='utf-8').rsplit('child:', 1)
+        rest = tail.partition('\n')[2]
+        path.write_text(f'{head}child: "[[Ada Jane Hartley]]"\n{rest}', encoding='utf-8', newline='\n')
+        c = self._page('/review')
+        self._click(c, 'tpl-claim-edit', cid)
+        self.assertEqual(self._chosen(c), {self.ADA: ['child'], self.CALVIN: ['parent'], self.LOUISA: ['parent']})
+        self._preview(c)
+        self._apply(c)
+        claim = next(x for x in self._claims() if str(x['id']).lower() == cid.lower())
+        self.assertEqual((claim['status'], self._roles(claim)), ('accepted', self.FAMILY))
+
+    def test_once_asked_the_parts_shown_are_always_sent(self):
+        cid = self._mint('birth', roles=self.FAMILY)
+        c = self._page('/review')
+        self._click(c, 'tpl-claim-edit', cid)
+        self._set(c, 'persons', f'{self.ADA},{self.LOUISA},{self.WARREN}', 'input')
+        self._preview(c)
+        self._asked(c)
+        self._set(c, 'persons', f'{self.ADA},{self.CALVIN},{self.LOUISA}', 'input')
+        args = self._preview(c)
+        self.assertEqual(args['roles'], [f'child:{self.ADA}', f'parent:{self.CALVIN},{self.LOUISA}'])
+        self.assertNotIn('roles_as_opened', args)
+
+    def test_no_part_chosen_is_an_answer(self):
+        cid = self._mint('census', persons=[self.CALVIN, self.WARREN], roles={'head': [self.CALVIN]})
+        c = self._page('/review')
+        self._click(c, 'tpl-claim-edit', cid)
+        self._set(c, 'persons', self.WARREN, 'input')
+        self._preview(c)
+        self.assertIn('likeliest parts are filled in', self._asked(c))
+        self.assertEqual(self._chosen(c), {self.WARREN: ['head']})
+        self._choose(c, self.WARREN, '')
+        self.assertEqual(self._preview(c)['roles'], [])
+        c.wait_for(f'!!{self.STEP} && {self.STEP}.offsetParent !== null', 30, 'the refusal')
+        self.assertIn('cannot be recorded that way', c.value(f'{self.STEP}.textContent'))
+        self.assertEqual(self._chosen(c), {self.WARREN: ['']})
+        # The way out it names.
+        c.value("document.querySelector('.wb-modal [data-wb-back]').click(); true")
+        self._choose(c, self.WARREN, '__other__')
+        c.value(f"{self._row(self.WARREN)}.querySelector('[data-wb-part-word]').value = 'lodger'; true")
+        self._preview(c)
+        self._apply(c)
+        claim = next(x for x in self._claims() if str(x['id']).lower() == cid.lower())
+        self.assertEqual(self._roles(claim), {'lodger': [self.WARREN]})
+
+    def test_a_part_is_proposed_once(self):
+        cid = self._mint('birth', persons=[self.ADA, self.CALVIN, self.LOUISA])
+        c = self._page('/review')
+        self._click(c, 'tpl-confirm', cid, '[data-wb-args*="accepted"]')
+        self.assertIn('likeliest parts are filled in', self._asked(c))
+        self._choose(c, self.LOUISA, '')
+        self._preview(c)
+        said = self._asked(c)
+        self.assertIn('Your own choices are left as they are', said)
+        self.assertNotIn('filled in', said)
+        self.assertEqual(self._chosen(c)[self.LOUISA], [''])
+
+    def test_other_without_a_word_stops_the_preview(self):
+        c = self._page(f'/sources/{self.CERTIFICATE}.html')
+        self._click(c, 'tpl-add-claim')
+        self._set(c, 'claim_type', 'marriage')
+        self._set(c, 'value', 'A wedding')
+        self._set(c, 'persons', 'p-fa7541e871,p-0a1b2c3d4e', 'input')
+        c.wait_for(f"!!{self._row('p-0a1b2c3d4e')}", 30, 'a list for each person')
+        self._choose(c, 'p-0a1b2c3d4e', '__other__')
+        c.value("window.sent = []; document.querySelector('.wb-modal [data-wb-preview]').click(); true")
+        self.assertIn('Type it in the box under "other"', self._asked(c))
+        self.assertEqual(c.value('window.sent.length'), 0)
+        c.value(f"{self._row('p-0a1b2c3d4e')}.querySelector('[data-wb-part-word]').value = 'witness'; true")
+        self.assertEqual(self._preview(c)['roles'], ['witness:p-0a1b2c3d4e'])
+
+    def test_a_birth_without_its_child_can_be_put_right(self):
+        cid = self._mint('birth', roles={'parent': [self.CALVIN, self.LOUISA]})
+        c = self._page('/review')
+        self._click(c, 'tpl-confirm', cid, '[data-wb-args*="accepted"]')
+        said = self._asked(c)
+        self.assertIn('add them under People', said)
+        self.assertNotIn('filled in', said)
+        self._set(c, 'persons', f'{self.CALVIN},{self.LOUISA},{self.ADA}', 'input')
+        c.wait_for(f'!!{self._row(self.ADA)}', 30, 'a list for the child')
+        self._choose(c, self.ADA, 'child')
+        self._preview(c)
+        self._apply(c)
+        claim = next(x for x in self._claims() if str(x['id']).lower() == cid.lower())
+        self.assertEqual((claim['status'], self._roles(claim)), ('accepted', self.FAMILY))
+
     def test_a_milestone_that_must_say_who_married_opens_the_form_for_a_claim(self):
         c = self._page(f'/persons/{self.ADA}.html')
         self._click(c, 'tpl-milestone', self.ADA)
@@ -3930,7 +4083,7 @@ class ChoosingPartsInTheBrowserTests(_ServeCase):
         c = self._page('/review')
         self._click(c, 'tpl-claim-edit', cid)
         self.assertEqual(self._chosen(c), {self.ADA: ['child'], self.LOUISA: ['mother'], self.CALVIN: ['parent']})
-        self.assertNotIn('roles', self._preview(c))       # nothing changed: the claim keeps its own
+        self.assertTrue(self._preview(c)['roles_as_opened'])       # nothing changed: the claim keeps its own
         c.value("document.querySelector('.wb-modal [data-wb-back]').click(); true")
 
         # Taken off, a person takes their part with them.

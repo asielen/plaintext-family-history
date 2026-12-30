@@ -112,6 +112,7 @@ from _lib import (  # noqa: E402
     cooccur_dismissed_paths,
     ASSET_ROOT_ALIASES,
     claim_role_lines,
+    is_valid_id,
     EXIT_CLEAN,
     EXIT_FAILURE,
     FhaConfigError,
@@ -2110,8 +2111,10 @@ def _asked_on_the_page(result: Result) -> Result:
       - a part nobody gave: the list of parts beside each name. `who_is_who`
         in the data has the claim and the likeliest parts, in the form `--role`
         takes, and workbench.js opens the form with them filled in, for his yes
-        or a change. They are a guess, so nothing is written with them until he
-        previews and applies.
+        or a change, and says so there. They are a guess, so nothing is written
+        with them until he previews and applies;
+      - a part nobody on the claim can have, such as the child on a birth that
+        names two parents: add that person first.
     Any other refusal about parts is said in the page's own words
     (`_Ask.page`). A batch leaves the question with the claim it stopped at,
     and the page's answer names that claim. A line about parts on a claim that
@@ -2130,12 +2133,20 @@ def _asked_on_the_page(result: Result) -> Result:
             result.data['confirm_deceased_offer'] = True
             lines.append('If you have checked that it really is their death, tick "Yes, this is '
                          'their death". If it is about someone else, change who the claim names.')
-        elif parts:
+        elif ask['roles']:
             result.data['who_is_who'] = {
                 'claim_id': cid, 'roles': claim_role_lines(
                     (pid, word) for word, ids in parts.items() for pid in ids)}
-            lines.append('Say who is who in the list beside each name, then preview again. The '
-                         'likeliest parts are filled in there: check them against the record.')
+            missing = next((word for word, ids in ask['roles'].items() if 'p-…' in ids), None)
+            if missing:
+                part = claim._PAGE_PARTS.get(missing, missing.replace('_', ' '))
+                lines.append(
+                    f'If {"" if part.startswith("the ") else "the "}{part} is not on this claim yet, add '
+                    f'them under People, choose "{part}" beside their name, and preview again. (Somebody '
+                    'with no record in the archive needs one first.) If they are on it already, change '
+                    'the part beside their name.')
+            else:
+                lines.append('Say who is who in the list beside each name, then preview again.')
             if ask['living']:
                 lines.append('If it is about someone else, change who the claim names.')
         for msg in result.messages:
@@ -2158,11 +2169,32 @@ def _parts_given(kw: dict) -> tuple[dict[str, list[str]] | None, Result | None]:
         return roles, None
     refused = Result(ok=False, exit_code=EXIT_FAILURE,
                      data={'status': 'failed', 'claim_id': kw.get('claim_id', '')})
-    refused.add('error', 'Nobody on this claim has a part any more. Choose at least one in the list '
-                         'beside each name. Nothing was changed.' if problem is None else
+    refused.add('error', 'Nobody on this claim has a part now, and it cannot be recorded that way. '
+                         'Choose at least one in the list beside the names. If no word there fits, choose '
+                         '"other" and type the one the record uses, such as lodger. Nothing was changed.'
+                         if problem is None else
                          'One of the parts does not say who has it. Choose a part beside each name '
                          'again. Nothing was changed.')
     return None, refused
+
+
+def _parts_as_opened(state, kw: dict) -> Path | None:
+    """He changed nobody's part (`roles_as_opened`): leave the claim's own as
+    they are, so correcting a date rewrites nothing else.
+
+    Unless the claim gives a part by a name (`child: "[[Ada Jane Hartley]]"`).
+    The page shows that person's part, but accepting reads p-ids alone and
+    would ask for it again, so then the parts he saw are written. A name that
+    leads to no record is not on his page, so a claim with one keeps its map.
+    Returns the record the claim is in, to save looking for it twice."""
+    if not kw.pop('roles_as_opened', False):
+        return None
+    cid = kw.get('claim_id', '')
+    found = claim._find_claim_record(state.archive_root, cid) if is_valid_id(cid) else None
+    named = found and claim._names_with_a_part(found[1])
+    if not named or claim._names_with_a_part(found[1], claim._name_finder(state.archive_root)):
+        kw.pop('roles', None)
+    return found[0] if found else None
 
 
 def _echo_parts(kw: dict) -> list[str]:
@@ -2177,6 +2209,7 @@ def _verb_claim_review(state, kw, dry_run):
     # all-or-nothing validation, and all-ID echo included. A single `claim_id`
     # keeps the surgical field-edit form. A multi-source batch returns data with
     # no `source_id`, so _reindex_after correctly falls through to a full rebuild.
+    record = _parts_as_opened(state, kw)
     roles, refused = _parts_given(kw)
     if refused is not None:
         return refused
@@ -2210,7 +2243,7 @@ def _verb_claim_review(state, kw, dry_run):
         confidence=kw.get('confidence'), information=kw.get('information'),
         evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
         dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
-        confirm_deceased=bool(kw.get('confirm_deceased', False))))
+        confirm_deceased=bool(kw.get('confirm_deceased', False)), _record_hint=record))
 
 
 def _echo_claim_review(kw):
@@ -2988,7 +3021,8 @@ VERBS: dict[str, dict] = {
     'claim.review': {'schema': {'claim_id': 'str', 'claim_ids': 'list', 'status': 'str',
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
                                'place': 'str', 'place_text': 'str', 'persons': 'list',
-                               'roles': 'list', 'confidence': 'str', 'information': 'str', 'evidence': 'str',
+                               'roles': 'list', 'roles_as_opened': 'bool',
+                               'confidence': 'str', 'information': 'str', 'evidence': 'str',
                                'anchor': 'str', 'notes': 'str', 'keep_living': 'bool',
                                'confirm_deceased': 'bool'},
                      'run': _verb_claim_review, 'echo': _echo_claim_review, 'reindex': 'source'},
