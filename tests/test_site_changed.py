@@ -493,6 +493,32 @@ class TestChangedBuildBattery(_ArchiveCase):
         text = data.read_text(encoding='utf-8')
         self.assertIn('"04-23"', text)
         self.assertNotIn('"04-22"', text)
+        april = (self.out / 'calendar' / '04.html').read_text(encoding='utf-8')
+        self.assertIn('id="d-23"', april)
+        self.assertNotIn('id="d-22"', april)
+        self.assert_matches_full()
+
+    def test_a_quick_build_in_a_new_year_makes_the_new_years_calendar(self) -> None:
+        """Nothing in the archive changed, only the year: every calendar
+        page is made again, and switching the calendar off takes them all
+        away, folder and all."""
+        from unittest import mock
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        with mock.patch.object(site, '_today', return_value='2026-12-31'):
+            self.changed_build()
+        months = sorted((self.out / 'calendar').iterdir())
+        self.assertEqual([p.name for p in months], [f'{n:02d}.html' for n in range(1, 13)])
+        with mock.patch.object(site, '_today', return_value='2027-01-01'):
+            self.changed_build()
+            for page in [self.out / 'calendar.html', *months]:
+                text = page.read_text(encoding='utf-8')
+                self.assertIn('2027', text, page.name)
+                self.assertNotIn('2026', text, page.name)
+            self.assert_matches_full()
+        self.edit('fha.yaml', '  calendar: true\n', '')
+        self.changed_build()
+        self.assertFalse((self.out / 'calendar.html').exists())
+        self.assertFalse((self.out / 'calendar').exists())
         self.assert_matches_full()
 
     def test_a_stub_page_follows_a_quick_build(self) -> None:

@@ -352,8 +352,9 @@ CODE MAP
                                  the family" (section this-month)
       ._calendar_event_is_shown - the site's own privacy rules, per event
       ._calendar_event_entry   - one calendar line, people linked
-      .build_wall_calendar_page - site.calendar: calendar.html, the whole year
-          as a wall calendar, a small face beside each name
+      .build_wall_calendar_pages - site.calendar: calendar/01.html to 12.html,
+          a wall calendar page a month, a small face beside each name, and
+          calendar.html, the year's front page
       ._workbench_week         - workbench only: "This week in the family",
                                  the next seven days, everyone named
       ._vitals_cached: `_person_vitals`, once per person per build
@@ -479,7 +480,7 @@ from _lib import (
     family_calendar_events,
     family_calendar_week,
     family_calendar_year,
-    wall_month_html,
+    wall_month_page_html,
     person_completeness,
     PARKED_CLAIM_SQL,
     CLAIM_UNWORDED,
@@ -9733,7 +9734,7 @@ _PAGE_SYMBOLS = {
     'charts.html': 'page-trees', 'related.html': 'page-trees',
     'questions.html': 'page-questions', 'records-differ.html': 'page-questions',
     'discoveries.html': 'page-discoveries',
-    'calendar.html': 'page-on-this-day',
+    'calendar.html': 'page-on-this-day', 'calendar-month.html': 'page-on-this-day',
     'whats-new.html': 'page-what-s-new', 'whats-new-month.html': 'page-what-s-new',
     'search.html': 'page-search',
     'statistics.html': 'page-numbers',
@@ -9763,6 +9764,7 @@ _CRUMB_PARENTS = {
     'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'whats-new-month.html': [_HOME_CRUMB, ('What’s new', 'whats-new.html')],
+    'calendar-month.html': [_HOME_CRUMB, ('Family calendar', 'calendar.html')],
     'records-by-decade.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'graves.html': [_HOME_CRUMB, ('Places', 'places.html')],
@@ -12202,6 +12204,8 @@ class _SiteBuilder:
         # The further pages of two lists that grew long.
         self.whats_new_dir = out_dir / 'whats-new'
         self.differ_dir = out_dir / 'records-differ'
+        # The family calendar's month pages, at calendar/01.html to 12.html.
+        self.calendar_dir = out_dir / 'calendar'
         # One page per written story (SPEC §17e), at stories/{slug}.html.
         self.stories_dir = out_dir / 'stories'
         self.media_dir = out_dir / 'media'
@@ -35984,28 +35988,29 @@ class _SiteBuilder:
                             'the home page cannot list the dates near today')
         return {'count': len(events) + len(news)}
 
-    def build_wall_calendar_page(self) -> None:
-        """Write calendar.html: a relative can see the whole year of family
-        birthdays, weddings and deaths on one page, each name linked, with
-        the person's chosen portrait beside it. Only people who have died
-        and whose records are open are on it, and a month with nothing to
-        show says so without hinting that anything was left off.
+    def build_wall_calendar_pages(self) -> None:
+        """Write the family calendar: calendar/01.html to calendar/12.html,
+        one page a month, and calendar.html, the year's front page. A relative
+        opens June and sees only June's birthdays, weddings and deaths, each
+        name linked with the person's chosen portrait beside it, and steps to
+        the next month. Only people who have died and whose records are open
+        are on it, and a month with nothing to show says so without hinting
+        that anything was left off.
 
         Built when `site: calendar` is on, in shared and linked builds (the
         workbench keeps its own week panel). The events are
         `_lib.family_calendar_year`'s (accepted claims, dates recorded to the
         month or day), each held to `_calendar_event_is_shown` like the home
-        page's month panel, and the months are laid out by the same
-        `_lib.wall_month_html` as the private printed calendar. The year
-        is the build's own (`_today`): the site is a snapshot, and a rebuild
-        next January makes next year's. A 29 February moves to the 28th in a
-        year without one, as on the printed calendar."""
-        self._page_label = 'calendar.html'
+        page's week, so the counts on the front page are of shown events only.
+        The grid is the private printed calendar's (`_lib._wall_grid_html`).
+        The year is the build's own (`_today`): the site is a snapshot, and a
+        rebuild next January makes next year's. A 29 February moves to the
+        28th in a year without one, as on the printed calendar."""
         try:
             year = int(_today()[:4])
         except ValueError:
             year = datetime.date.today().year
-        page_dir = self.out_dir
+        page_dir = self.calendar_dir
 
         def person(p: dict) -> str:
             link = self._person_link(p['id'], page_dir)
@@ -36015,20 +36020,29 @@ class _SiteBuilder:
             return (f'<img class="wall-face" src="{_escape(href)}" alt="" '
                     f'width="28" height="28" loading="lazy"> {link}')
 
-        months = []
+        # The site holds one year, so December's next month is its January.
+        names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
+        cards = []
         for entry in family_calendar_year(self.conn, year):
             days = {d: [ev for ev in evs if self._calendar_event_is_shown(ev)]
                     for d, evs in entry['days'].items()}
-            months.append({
-                'month': entry['month'],
-                'days': {d: evs for d, evs in days.items() if evs},
-                'month_only': [ev for ev in entry['month_only']
-                               if self._calendar_event_is_shown(ev)]})
+            month = {'month': entry['month'],
+                     'days': {d: evs for d, evs in days.items() if evs},
+                     'month_only': [ev for ev in entry['month_only']
+                                    if self._calendar_event_is_shown(ev)]}
+            at = entry['month'] - 1
+            self._page_label = f'calendar/{names[at]["href"]}'
+            self._write_page(page_dir / names[at]['href'], 'calendar-month.html', {
+                'root_prefix': '..', 'year': year, 'name': names[at]['label'],
+                'months': [{**m, 'current': m is names[at]} for m in names],
+                'previous': names[at - 1], 'next': names[(at + 1) % 12],
+                'body': self._markup(wall_month_page_html(year, month, person))})
+            cards.append({'number': entry['month'], 'label': names[at]['label'],
+                          'href': f'calendar/{names[at]["href"]}',
+                          'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
+        self._page_label = 'calendar.html'
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
-            'root_prefix': '.', 'year': year,
-            'months': [self._markup(wall_month_html(year, m, person, day_list=True,
-                                                    anchor=f"m-{m['month']}"))
-                       for m in months]})
+            'root_prefix': '.', 'year': year, 'months': cards})
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
         """May this calendar event appear on this build's home page?
@@ -38207,7 +38221,7 @@ class _SiteBuilder:
         family group (couple),
         shown event and photo page, plus discoveries.html, index.html and dates.html, plus 404.html (not in the workbench), plus search.html when
         search is on, plus graves.html when anyone has a grave to list, plus
-        calendar.html when the calendar is on (not in the workbench), plus
+        calendar.html and its twelve month pages when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
         questions page is on, plus records-differ.html, plus map.html when a place has a pin, plus
         charts.html when anyone has a page, plus one
@@ -38225,7 +38239,8 @@ class _SiteBuilder:
                 # discoveries.html, index.html and dates.html
                 + 3 + (0 if self.workbench else 1)   # 404.html
                 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
-                + (1 if self._wall_calendar_on() else 0)
+                # calendar.html and a page a month
+                + (13 if self._wall_calendar_on() else 0)
                 + (1 + sum(map(len, self._busy_months().values())) if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
@@ -38255,7 +38270,7 @@ class _SiteBuilder:
                 + len(self.own_pages.rels()))
 
     def _wall_calendar_on(self) -> bool:
-        """Does this build write calendar.html? With `site: calendar` on, yes,
+        """Does this build write calendar.html and its month pages? With `site: calendar` on, yes,
         except in the workbench, which shows the week instead."""
         return bool(self.show_calendar and not self.workbench)
 
@@ -39214,7 +39229,7 @@ class _SiteBuilder:
         step('home', self.build_index_page)
         step('born', self.build_birth_period_pages)
         if self._wall_calendar_on():
-            step('calendar', self.build_wall_calendar_page)
+            step('calendar', self.build_wall_calendar_pages)
         # The indexes come after every place page, whose lists they count.
         step('people', self.build_people_index)
         step('places', self.build_places_index)
@@ -40378,8 +40393,8 @@ class _SiteBuilder:
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
                 self.out_dir / 'questions.html', self.out_dir / 'records-differ.html',
                 # Listed whether the calendar is on or off, so switching it
-                # off, or a person becoming private, removes the old page.
-                self.out_dir / 'calendar.html',
+                # off, or a person becoming private, removes the old pages.
+                self.out_dir / 'calendar.html', self.calendar_dir,
                 # Listed whether "What's new" is on or off, so switching it off
                 # removes the old page.
                 self.out_dir / 'whats-new.html',

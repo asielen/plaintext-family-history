@@ -3393,10 +3393,20 @@ a.ctl:hover { border-color: var(--ink); }
    carry meaning still print. */
 
 .print-only, .print-only-inline { display: none; }
-/* The wall calendar page (calendar.html): the same grid markup as the private
-   printed calendar, in the site's colours. */
+/* The family calendar: calendar.html, a card for each month, and a page a
+   month (calendar/06.html), whose grid is the private printed calendar's in
+   the site's colours, over the month's events in a list, day by day. */
 .wall-calendar { max-width: none; }
-.wall-month-block { margin-bottom: var(--space-6); }
+.wall-year { list-style: none; padding: 0; margin: var(--space-4) 0; max-width: none; display: grid;
+             grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: var(--space-3); }
+.wall-year li { margin: 0; }
+.wall-year a { display: block; height: 100%; padding: var(--space-3); border: 1px solid var(--rule-strong);
+               border-radius: var(--radius-md); color: var(--ink); text-decoration: none; }
+.wall-year a:hover { border-color: var(--ink); }
+.wall-year b { display: block; }
+.wall-year span { color: var(--muted); font-size: var(--text-sm); }
+.wall-nav { margin: var(--space-3) 0 var(--space-4); }
+.wall-steps { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); }
 .wall-month { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .wall-month th { font-size: var(--text-xs); font-weight: 700; text-align: left; padding: 2px 4px; }
 .wall-month td { height: 6.5rem; vertical-align: top; border: 1px solid var(--rule);
@@ -3406,27 +3416,23 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
+/* Every dated event of the month once, under its day. */
+.wall-list { margin: var(--space-2) 0; border-top: var(--rule-heavy); }
+.wall-day { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.wall-day h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700; margin: 0; }
+.wall-day ul { list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
+               grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 0 var(--space-4); }
+.wall-day li { margin: 0; padding: var(--space-1) 0; }
 /* On a phone, or with the text made large, a day's square is too narrow to
-   read a name in: each month is its dated lines instead. The grid stays for
-   a wide screen and for paper. */
-.wall-list { display: none; list-style: none; padding: 0; margin: var(--space-2) 0;
-             border-top: var(--rule-heavy); max-width: none; }
-.wall-list li { margin: 0; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
-.wall-list .wall-day { font-weight: 700; margin-right: var(--space-2); }
+   read a name in: the month is its list alone. The grid stays for a wide
+   screen and for paper. */
 @media screen and (max-width: 40rem) {
-  .wall-calendar .wall-month, .wall-calendar .wall-all { display: none; }
-  .wall-calendar .wall-list { display: block; }
+  .wall-calendar .wall-month { display: none; }
 }
-/* A month with no dated day shows no empty grid on the screen; a month with
-   nothing on file is one quiet line, still in its place in the year.
-   Paper keeps every month's grid. */
+/* A month with no dated day shows no empty grid on the screen. Paper keeps
+   the grid. */
 @media screen {
   .wall-calendar .wall-no-days .wall-month { display: none; }
-  .wall-calendar .wall-nothing { display: flex; flex-wrap: wrap; align-items: baseline;
-                                 gap: 0 var(--space-3); margin-bottom: var(--space-2); }
-  .wall-calendar .wall-nothing h2 { font-size: var(--text-lg); margin: 0; color: var(--ink-soft); }
-  .wall-calendar .wall-nothing .wall-legend { display: none; }
-  .wall-calendar .wall-nothing .wall-more { margin: 0; color: var(--muted); }
 }
 
 /* Printing a chart (charts.html). The page sets data-paper and
@@ -3897,7 +3903,9 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* A Key facts line prints every record number and town, with no "and 11 more" to click. */
   .fn-extra { display: inline; }
   .fn-more { display: none; }
-  .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
+  /* A month of the family calendar: the grid whole on a sheet, then the list. */
+  .wall-nav { display: none; }
+  .wall-month { break-inside: avoid; }
   .wall-month td { height: 4rem; }
   /* People list on paper: the open name flows across pages, buttons and chevrons
      stay off, a family name's small map stays small. */

@@ -1,14 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Family calendar {{ year }} - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The whole year, month by month (fha.yaml `site: calendar: true`, TOOLING
-    §12). Each month is laid out by the same code as the private printed
-    calendar (`fha calendar --format html`); the site only passes in the
-    events its own privacy rules allow. -#}
+{#- The year's front page (fha.yaml `site: calendar: true`, TOOLING §12): a
+    card for each month, which opens that month's page (calendar-month.html).
+    The counts are of the events those pages show, never of what the site's
+    privacy rules left off. The ids m-1 to m-12 keep a bookmark into the year
+    pointing at its month. -#}
 <article class="wall-calendar">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family calendar {{ year }}</h1>
   <p class="note">Births, marriages, deaths and other dated events in the lives of the family's ancestors, by the day of the year. Only dates recorded to the month or the day appear; a year alone cannot be placed. <a href="index.html">Back to the home page</a>.</p>
-  {% for m in months %}{{ m }}
-  {% endfor %}
+  <ul class="wall-year">
+    {% for m in months %}<li id="m-{{ m.number }}"><a href="{{ m.href }}"><b>{{ m.label }}</b> <span>{% if m.count %}{{ '{:,}'.format(m.count) }} event{{ '' if m.count == 1 else 's' }}{% else %}Nothing on file for {{ m.label }} yet.{% endif %}</span></a></li>
+    {% endfor %}
+  </ul>
 </article>
 {% endblock %}
