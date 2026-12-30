@@ -2939,6 +2939,14 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .record-summary p { margin: 0 0 var(--space-2); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
+.place-kind a { color: inherit; }
+/* "Places inside this one": a place and its figures to a line, grouped under
+   the next level down. */
+.places-inside h3 { margin: var(--space-4) 0 var(--space-2); }
+.inside-list { list-style: none; margin: 0; padding: 0; }
+.inside-list li { margin: 0 0 var(--space-2); }
+.inside-figures { margin-left: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
+.inside-more { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }

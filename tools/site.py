@@ -9317,6 +9317,9 @@ def _place_tie_when(word: str, spans: list) -> str:
 _FACT_NAMES_MAX = 6
 # Names on a place page's "Also here" line before "and N more".
 _ALSO_HERE_MAX = 12
+# How many places one list under "Places inside this one" shows before "and N
+# more" (the ones with the most people).
+_PLACES_INSIDE_MAX = 12
 # How many separate stretches the "Family here" row lists before it gives
 # the first and last year and "at several times" instead.
 _FAMILY_YEARS_MAX = 5
@@ -9348,6 +9351,14 @@ def _merged_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             merged.append([lo, hi])
     return [(lo, hi) for lo, hi in merged]
+
+
+def _first_to_last(lo, hi) -> str:
+    """The family's years at a place as the Places list words them: the first
+    and the last ("1850 to 1920"), one year alone, or '' with none."""
+    if lo is None:
+        return ''
+    return f'{int(lo)}' if int(lo) == int(hi) else f'{int(lo)} to {int(hi)}'
 
 
 def _family_years(spans: list[tuple[int, int]]) -> str:
@@ -11753,6 +11764,10 @@ class _SiteBuilder:
         # counts: {'years' (the family's years there, in words), 'first'
         # (the first of them), 'pic' (its first photo, from the site's top)}.
         self._place_glance: dict[str, dict] = {}
+        # Which places sit inside which, and the figures a page lists them
+        # with (`_place_containment`, `_place_figures`).
+        self._place_containment_cache: dict | None = None
+        self._place_figures_cache: dict[str, tuple[int, str]] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
         # The place boxes beside each person's timeline, by p-id
@@ -30021,6 +30036,37 @@ class _SiteBuilder:
         Returns two lists of {'pid', 'html', 'ties'}; `ties` names each tie
         with its own dates, so two weddings read "married 1898, 1903" under
         the bar that spans them."""
+        found, here = self._place_found(claim_rows)
+
+        def first_year(spans) -> int | None:
+            years = [y for span in spans for y in span if y is not None]
+            return min(years) if years else None
+
+        def tie_key(item):
+            _word, (spans, order) = item
+            first = first_year(spans)
+            return (first is None, first or 0, order)
+
+        people = []
+        for pid, entry in found.items():
+            ordered = sorted(entry['ties'].items(), key=tie_key)
+            ties = ', '.join(
+                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
+                for word, (spans, _o) in ordered)
+            first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
+            name = self.person_meta[pid]['name'] or ''
+            people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
+                'pid': pid,
+                'html': self._markup(self._person_link(pid, page_dir)),
+                'ties': ties,
+            }))
+        people.sort(key=lambda kv: kv[0])
+        return ([p for _k, p in people if p['pid'] in here],
+                [p for _k, p in people if p['pid'] not in here])
+
+    def _place_found(self, claim_rows: list) -> tuple[dict[str, dict], set[str]]:
+        """Everyone `_place_people` names, as {p-id: {'ties', 'sources'}},
+        and which of them were here rather than visiting."""
         found: dict[str, dict] = {}
         here: set[str] = set()
         for order, c in enumerate(claim_rows):
@@ -30051,32 +30097,7 @@ class _SiteBuilder:
                 if (sid and sid in self.source_meta and sid not in entry['sources']
                         and (not self._withholds(lambda: sid not in self.source_pages))):
                     entry['sources'].append(sid)
-
-        def first_year(spans) -> int | None:
-            years = [y for span in spans for y in span if y is not None]
-            return min(years) if years else None
-
-        def tie_key(item):
-            _word, (spans, order) = item
-            first = first_year(spans)
-            return (first is None, first or 0, order)
-
-        people = []
-        for pid, entry in found.items():
-            ordered = sorted(entry['ties'].items(), key=tie_key)
-            ties = ', '.join(
-                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
-                for word, (spans, _o) in ordered)
-            first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
-            name = self.person_meta[pid]['name'] or ''
-            people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
-                'pid': pid,
-                'html': self._markup(self._person_link(pid, page_dir)),
-                'ties': ties,
-            }))
-        people.sort(key=lambda kv: kv[0])
-        return ([p for _k, p in people if p['pid'] in here],
-                [p for _k, p in people if p['pid'] not in here])
+        return found, here
 
     def _place_off_timeline(self, claim_rows: list, people: list[dict],
                             visitors: list[dict]) -> set[str]:
@@ -30131,13 +30152,7 @@ class _SiteBuilder:
         'home_years'}; positions are percentages of the axis."""
         if not people:
             return None
-        in_scope = set(scope)
-        is_address = bool(self.place_meta[lid]['within']) and not any(
-            normalize_id(str(m['within'] or '')) == lid for m in self.place_meta.values())
-        spans_of: dict[str, list[dict]] = {}
-        for p in people:
-            spans_of[p['pid']] = [s for s in self._person_place_spans(
-                p['pid'], fold_addresses=not is_address) if s['key'] in in_scope]
+        spans_of = self._place_spans_here(lid, scope, [p['pid'] for p in people])
         years = [y for spans in spans_of.values() for s in spans for y in (s['lo'], s['hi'])]
         axis_lo, axis_hi, ticks = _who_axis(min(years), max(years)) if years else (0, 1, [])
 
@@ -30176,13 +30191,33 @@ class _SiteBuilder:
                 'first_year': min((lo for lo, _hi in all_spans), default=None),
                 'last_year': max((hi for _lo, hi in all_spans), default=None)}
 
+    def _place_spans_here(self, lid: str, scope: list[str], pids) -> dict[str, list[dict]]:
+        """Each person's spans and marks at this place or within it, the span
+        rule's (`_person_place_spans`). An address's own page reads the
+        address, so it can draw who lived at the house; any other place counts
+        an address as its town."""
+        in_scope = set(scope)
+        is_address = bool(self.place_meta[lid]['within']) and lid not in self._place_parent_ids()
+        return {pid: [s for s in self._person_place_spans(pid, fold_addresses=not is_address)
+                      if s['key'] in in_scope] for pid in sorted(pids)}
+
     def _place_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
-        """The place's breadcrumb, outermost first: "Places", then the parts
-        of the hierarchy above the outermost registered place it sits
-        `within:` ("USA", "Kansas", "Breton County"), then those registered
-        places, each linked when it has a page. The place itself is not in
-        it: its name is the heading under it. Hierarchy words are shown as
-        written and never matched to a place by name."""
+        """The place's breadcrumb, outermost first: "Places", then the levels
+        above the place (`_place_trail`), each linked when it has a page. The
+        place itself is not in it: its name is the heading under it."""
+        crumbs = [{'label': 'Places',
+                   'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
+        for shown, up in reversed(self._twin_checked('_place_trail', lid)):
+            href = _rel_href(self.places_dir / _page_filename(up), page_dir) if up else None
+            crumbs.append({'label': shown, 'href': href})
+        return crumbs
+
+    def _place_levels(self, lid: str) -> list[tuple[str, str | None, str]]:
+        """The levels above a place, nearest first, as (trail word, l-id, name
+        shown): the registered places it sits `within:`, then the words of the
+        outermost one's `hierarchy:` above it (no l-id). A shared build leaves
+        out a place it holds back and a word that spells one
+        (`_shared_hierarchy_parts`, SPEC §15: no private address)."""
         chain: list[str] = []
         seen = {lid}
         up = self.place_meta[lid]['within']
@@ -30196,56 +30231,188 @@ class _SiteBuilder:
         top = chain[-1] if chain else lid
         parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
                  if x.strip()]
-        crumbs = [{'label': 'Places',
-                   'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
-        # A hierarchy word that spells a place a shared build holds back is
-        # not printed (`_shared_hierarchy_parts`, as the Places tree does).
-        crumbs += [{'label': part, 'href': None}
-                   for part in self._shared_hierarchy_parts(list(reversed(parts[1:])))]
-        for up in reversed(chain):
-            # A place within a restricted one is restricted too, so a shared
-            # build never reaches here with one; the check keeps it so.
-            if self._withholds(lambda: self._public_place(up) != up):
-                continue
-            href = (_rel_href(self.places_dir / _page_filename(up), page_dir)
-                    if up in self.place_pages else None)
-            crumbs.append({'label': self.place_meta[up]['name'] or fmt_id_display(up),
-                           'href': href})
-        return crumbs
+        # A place within a restricted one is restricted too, so a shared
+        # build never reaches here with one; the check keeps it so.
+        levels = [(self._place_own_word(u), u, str(self.place_meta[u]['name'] or ''))
+                  for u in chain if not self._withholds(lambda: self._public_place(u) != u)]
+        above = reversed(self._shared_hierarchy_parts(list(reversed(parts[1:]))))
+        return levels + [(word, None, word) for word in above]
+
+    def _place_own_word(self, lid: str) -> str:
+        """The word a place goes by in a trail: the first part of its own
+        `hierarchy:`, else its name. A place with `within:` reads by name,
+        since its trail is the registry's chain and not its own words."""
+        meta = self.place_meta[lid]
+        if not meta['within']:
+            first = str(meta['hierarchy'] or '').split(',')[0].strip()
+            if first:
+                return first
+        return str(meta['name'] or '')
 
     def _place_where(self, lid: str) -> list[str]:
         """The places above a place, nearest first, as its trail names them
-        (`_place_crumbs`): the registered places it sits `within:`, then the
-        parts of the outermost one's `hierarchy:` above it. A shared build
-        leaves out a place it holds back, as the trail does."""
-        chain: list[str] = []
-        seen = {lid}
-        up = self.place_meta[lid]['within']
-        while up:
-            up = normalize_id(str(up))
-            if up in seen or up not in self.place_meta:
-                break
-            seen.add(up)
-            chain.append(up)
-            up = self.place_meta[up]['within']
-        top = chain[-1] if chain else lid
-        parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
-                 if x.strip()]
-        names = [str(self.place_meta[u]['name'] or '') for u in chain
-                 if not self._withholds(lambda: self._public_place(u) != u)]
-        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
-        return [n for n in names if n] + above
+        (`_place_levels`)."""
+        return [name for _word, _up, name in self._place_levels(lid) if name]
+
+    def _place_trail_key(self, lid: str, levels: list) -> tuple[str, ...]:
+        """A place's whole trail, itself first, folded for comparing: case,
+        accents and outer spaces make no difference."""
+        words = [self._place_own_word(lid)] + [word for word, _up, _name in levels]
+        return tuple(fold_accents(w).lower().strip() for w in words)
+
+    def _place_containment(self) -> dict:
+        """Which places with a page sit inside which, worked out once. A place
+        is inside another when its `within:` chain names it, or when its trail
+        goes on with the other's whole trail ("Fairview Cemetery, Fairview,
+        Breton County, Kansas, USA" is inside "Fairview, Breton County,
+        Kansas, USA" and inside "Kansas, USA"). Only places with a page on this
+        build take part, so a shared build never lists a place it holds back.
+
+        Returns {'trails': {whole trail: [l-ids]}, 'below': {l-id: [(l-id
+        inside it, the levels between, nearest the inner place first)]},
+        'above': {l-id: [l-ids it is inside]}}."""
+        if self._place_containment_cache is not None:
+            return self._place_containment_cache
+        read = {}
+        trails: dict[tuple[str, ...], list[str]] = {}
+        for lid in sorted(self.place_pages):
+            levels = self._place_levels(lid)
+            read[lid] = (levels, self._place_trail_key(lid, levels))
+            trails.setdefault(read[lid][1], []).append(lid)
+        below: dict[str, list] = {}
+        above: dict[str, list[str]] = {}
+        for lid, (levels, key) in read.items():
+            # For each place around this one, how many levels lie between.
+            around: dict[str, int] = {}
+            for i, (_word, up, _name) in enumerate(levels):
+                if up in self.place_pages:
+                    around.setdefault(up, i)
+            for i in range(1, len(key)):
+                for up in trails.get(key[i:], ()):
+                    around.setdefault(up, i - 1)
+            around.pop(lid, None)
+            for up, between in around.items():
+                below.setdefault(up, []).append((lid, tuple(levels[:between])))
+                above.setdefault(lid, []).append(up)
+        self._place_containment_cache = {'trails': trails, 'below': below, 'above': above}
+        return self._place_containment_cache
+
+    def places_around(self, lid: str) -> list[str]:
+        """The places with a page that this place sits inside
+        (`_place_containment`). `site_changes` reads it too."""
+        return self._place_containment()['above'].get(lid, [])
+
+    def places_within(self, lid: str) -> list[str]:
+        """The places with a page that sit inside this one
+        (`_place_containment`). `site_changes` reads it too."""
+        return [inner for inner, _between in self._place_containment()['below'].get(lid, ())]
+
+    def _place_trail(self, lid: str) -> list[tuple[str, str | None]]:
+        """The levels above a place, nearest first, as (name shown, l-id of
+        the page it links to or None). A registered level links to its page. A
+        `hierarchy:` word links when exactly one place with a page has that
+        level's whole trail, so "Kansas" in a Kansas trail never leads to a
+        Kansas somewhere else."""
+        trails = self._place_containment()['trails']
+        levels = self._place_levels(lid)
+        key = self._place_trail_key(lid, levels)
+        out = []
+        for i, (_word, up, name) in enumerate(levels):
+            if up is not None:
+                out.append((name or fmt_id_display(up), up if up in self.place_pages else None))
+                continue
+            same = [x for x in trails.get(key[i + 1:], ()) if x != lid]
+            out.append((name, same[0] if len(same) == 1 else None))
+        return out
+
+    def _place_figures(self, lid: str) -> tuple[int, str]:
+        """A place's people count and the family's years there, the two
+        figures the Places list gives it (`_place_tally`, `_place_glance`),
+        worked out here because the page listing it may be built first."""
+        if lid not in self._place_figures_cache:
+            scope, claim_rows = self._place_scope_claims(lid)
+            found, here = self._place_found(claim_rows)
+            spans = [s for found_spans in self._place_spans_here(lid, scope, here).values()
+                     for s in found_spans]
+            people = sum(1 for pid in found
+                         if pid in self.person_pages and not self.person_meta[pid]['merged_into'])
+            years = _first_to_last(min((s['lo'] for s in spans), default=None),
+                                   max((s['hi'] for s in spans), default=None))
+            self._place_figures_cache[lid] = (people, years)
+        return self._place_figures_cache[lid]
+
+    def _place_inside(self, lid: str) -> dict | None:
+        """"Places inside this one" on a place's page, or None when nothing
+        is inside it. The places with nothing between them and this one come
+        first; the rest are grouped under the next level down ("Kansas" on the
+        USA's page), a heading that links when that level has a page. Each list
+        shows at most `_PLACES_INSIDE_MAX`, those with the most people, A to Z,
+        and counts the rest. Plain data: {'all' (every l-id inside, for a quick
+        build), 'direct', 'more', 'groups': [{'name', 'lid', 'people', 'years',
+        'places', 'more'}]}, each place {'lid', 'name', 'people', 'years'}."""
+        inside = self._place_containment()['below'].get(lid)
+        if not inside:
+            return None
+        direct = [inner for inner, between in inside if not between]
+        by_word: dict[str, str] = {}
+        for inner in direct:
+            by_word.setdefault(fold_accents(self._place_own_word(inner)).lower().strip(), inner)
+        groups: dict[object, dict] = {}
+        for inner, between in inside:
+            if not between:
+                continue
+            word, up, name = between[-1]
+            folded = fold_accents(word).lower().strip()
+            head = up if up in direct else by_word.get(folded) if up is None else None
+            if head is None and up in self.place_pages:
+                head = up
+            group = groups.setdefault(head or up or ('', folded),
+                                      {'name': name, 'lid': head or '', 'members': []})
+            if inner != head:
+                group['members'].append(inner)
+
+        def entry(inner: str) -> dict:
+            people, years = self._place_figures(inner)
+            return {'lid': inner, 'people': people, 'years': years,
+                    'name': str(self.place_meta[inner]['name'] or fmt_id_display(inner))}
+
+        def by_name(row: dict) -> tuple:
+            return (_index_plain(row['name']), row['lid'])
+
+        def listed(members: list[str]) -> tuple[list[dict], int]:
+            rows = sorted((entry(x) for x in members), key=lambda r: (-r['people'], by_name(r)))
+            return (sorted(rows[:_PLACES_INSIDE_MAX], key=by_name),
+                    max(0, len(rows) - _PLACES_INSIDE_MAX))
+
+        heads = {g['lid'] for g in groups.values() if g['members']}
+        shown, more = listed([x for x in direct if x not in heads])
+        out_groups = []
+        for group in groups.values():
+            if not group['members']:
+                continue
+            head = group['lid']
+            row = entry(head) if head else {'name': group['name'], 'people': 0, 'years': ''}
+            places, hidden = listed(group['members'])
+            out_groups.append({'name': row['name'], 'lid': head, 'people': row['people'],
+                               'years': row['years'], 'places': places, 'more': hidden})
+        out_groups.sort(key=lambda g: (_index_plain(g['name']), g['lid']))
+        return {'all': sorted({inner for inner, _between in inside}), 'direct': shown,
+                'more': more, 'groups': out_groups}
 
     def _place_kind_line(self, lid: str) -> str:
         """What a place is, under its name on its page: its `kind:` word with
         a capital, then the two places nearest above it ("Cemetery, Breton
-        County, Kansas"). Empty when the place has no kind. The word is
-        shown as written in the registry, on the list or not (lint W202 is
-        where an off-list word is named)."""
+        County, Kansas"), each linked when it has a page. Empty when the place
+        has no kind. The word is shown as written in the registry, on the list
+        or not (lint W202 is where an off-list word is named)."""
         kind = str(self.place_meta[lid]['kind'] or '').strip()
         if not kind:
             return ''
-        return ', '.join([kind[:1].upper() + kind[1:]] + self._place_where(lid)[:2])
+        parts = [_escape(kind[:1].upper() + kind[1:])]
+        for shown, up in [t for t in self._twin_checked('_place_trail', lid) if t[0]][:2]:
+            parts.append(f'<a href="{_page_filename(up)}">{_escape(shown)}</a>' if up
+                         else _escape(shown))
+        return self._markup(', '.join(parts))
 
     def _place_page_prose(self, lid: str, name: object) -> dict:
         """What a relative reads about the place in the owner's own words:
@@ -31036,9 +31203,16 @@ class _SiteBuilder:
         lo, hi = (who['first_year'], who['last_year']) if who else (None, None)
         self._place_glance[lid] = {
             # The first year and the last: the page's chart draws the gaps.
-            'years': ('' if lo is None else f'{int(lo)}' if int(lo) == int(hi)
-                      else f'{int(lo)} to {int(hi)}'),
+            'years': _first_to_last(lo, hi),
             'first': lo, 'pic': first_photo}
+
+        # A quick build reads which places this page lists and links above
+        # itself, to build it again when one of them changes (`site_changes`).
+        inside = self._twin_checked('_place_inside', lid)
+        if self._unit is not None:
+            if inside:
+                self._unit['inside'] = set(inside['all'])
+            self._unit['trail'] = {up for _shown, up in self._twin_checked('_place_trail', lid) if up}
 
         # A restricted place inside this one is left off the list, so the
         # town's page never points at a private address (SPEC §15).
@@ -31112,7 +31286,7 @@ class _SiteBuilder:
                 restriction, lambda x: self.place_names.get(x) or fmt_id_display(x))
                 if restriction is not None else ''),
             'map_url': map_url, 'map_embed_url': self._map_embed_url(lat, lon),
-            'facts': facts, 'who': who, 'timeline': timeline,
+            'facts': facts, 'who': who, 'timeline': timeline, 'inside': inside,
             'visitors': self._place_also_here(visitors),
             'home_years': who['home_years'] if who else 0,
             'has_context': any(e['kind'] == 'context' for g in timeline for e in g['entries']),
@@ -39645,7 +39819,7 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
-            for what in ('about', 'counts', 'links', 'profiles'):
+            for what in ('about', 'counts', 'links', 'profiles', 'inside', 'trail'):
                 if unit.get(what):
                     rec[what] = sorted(unit[what])
             if 'swarm' in unit:
