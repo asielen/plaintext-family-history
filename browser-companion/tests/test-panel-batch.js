@@ -2602,6 +2602,84 @@ test('"Add the sources of the person in front of you" queues the clippings they 
   assert.match(p.batchEl('anc-status').textContent, /1 Newspapers\.com clipping found, 1 new to the Newspapers\.com queue/);
 });
 
+// ── a tree person's gravestones and records, queued from either tree ────────
+
+const MEM_PAGE = 'https://www.findagrave.com/memorial/900000001/calvin-george-hartley';
+const TREE_FACTS = 'https://www.ancestry.com/family-tree/person/tree/90000001/person/90000002/facts';
+const TREE_HTML = '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
+  '<a href="/search/collections/90001/records/1000001">1880 United States Federal Census</a>' +
+  '<a href="' + MEM_PAGE + '">Grave</a>' +
+  '<a href="https://example.org/hartleys">county history</a></section></body></html>';
+function ancestryTree(html) {
+  const base = ancestrySite();
+  return (msg, tab) => (msg.action === 'ancestryPersonSources'
+    ? BS.batchAncPersonSources(parse(html), tab.url) : base(msg, tab));
+}
+
+test('"Add the sources of the person in front of you" on Ancestry queues their gravestone in the Find a Grave batch', async () => {
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(TREE_HTML) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001']);
+  const F = p.storage.fagBatchLedger;
+  assert.deepStrictEqual(F.order, ['900000001']);
+  assert.deepStrictEqual([F.items['900000001'].url, F.items['900000001'].persons, F.items['900000001'].foundFor],
+    [MEM_PAGE, ['Calvin Hartley'], ['Calvin Hartley']]);
+  const said = p.batchEl('anc-status').textContent;
+  assert.match(said, /1 Find a Grave memorial found, 1 new to the Find a Grave queue \(press Start there to download it\)\./);
+  assert.match(said, /\(also links to example\.org, not queued\)/);
+  assert.doesNotMatch(said, /findagrave\.com/);
+  // Pressed again: nothing is queued twice, and it says so.
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.storage.fagBatchLedger.order, ['900000001']);
+  assert.deepStrictEqual(p.storage.fagBatchLedger.items['900000001'].persons, ['Calvin Hartley']);
+  assert.match(p.batchEl('anc-status').textContent, /1 Find a Grave memorial found, 0 new to the Find a Grave queue/);
+});
+
+test('an Ancestry person with a gravestone and a web link but no records: the gravestone is queued and the link still named', async () => {
+  const html = TREE_HTML.replace(/<a href="\/search[^<]*<\/a>/, '');
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(html) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.storage.fagBatchLedger.order, ['900000001']);
+  assert.strictEqual(p.batchEl('anc-status').textContent,
+    'Calvin Hartley has no Ancestry records to queue (links to example.org). 1 Find a Grave memorial found, 1 new to ' +
+    'the Find a Grave queue (press Start there to download it).');
+});
+
+test('the FamilySearch button queues the gravestone, Ancestry record and clipping too, each with the person', async () => {
+  const sources = { sourceDescriptions: [
+    { about: 'https://www.familysearch.org/ark:/61903/1:1:HRT1-CEN1', titles: [{ value: 'Calvin Hartley, 1880 census' }] },
+    { about: MEM_PAGE, titles: [{ value: 'Grave' }] },
+    { about: CALVIN, titles: [{ value: '1880 census' }] },
+    { about: ETHEL, titles: [{ value: 'Death index' }] },
+    { about: FOUND, titles: [{ value: 'Hartley barn raising' }] },
+    { about: 'https://example.org/hartleys' },
+  ] };
+  const fetch = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.endsWith('/sources')
+    ? sources : { persons: [{ display: { name: 'Calvin Hartley' } }] }) });
+  const FS_TREE = 'https://www.familysearch.org/tree/person/details/KWHR-T01';
+  const p = await openPanel({ url: FS_TREE, storage: ON, respond: (msg, tab) => (msg.action === 'familysearchPersonSources'
+    ? BS.batchFsPersonSources(tab.url, { fetch, base: tab.url, token: TOKEN }) : { ok: false, error: 'unexpected' }) });
+  await p.batchEl('fs-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.storage.fsBatchLedger.order, ['HRT1-CEN1']);
+  const { fagBatchLedger: F, ancBatchLedger: A, npBatchLedger: N } = p.storage;
+  assert.deepStrictEqual(F.order, ['900000001']);
+  assert.deepStrictEqual(A.order, ['90001:1000001', '90002:2000001']);
+  assert.deepStrictEqual(N.order, ['303']);
+  for (const it of [F.items['900000001'], A.items['90001:1000001'], N.items['303']]) {
+    assert.deepStrictEqual([it.persons, it.foundFor], [['Calvin Hartley'], ['Calvin Hartley']]);
+  }
+  const said = p.batchEl('fs-status').textContent;
+  assert.match(said, /2 Ancestry records found, 2 new to the Ancestry queue \(press Start there to download them\)\./);
+  assert.match(said, /1 Find a Grave memorial found, 1 new to the Find a Grave queue \(press Start there to download it\)\./);
+  assert.match(said, /1 Newspapers\.com clipping found, 1 new to the Newspapers\.com queue \(press Start there to download it\)\./);
+  assert.match(said, /\(also links to example\.org, not queued\)/);
+  assert.doesNotMatch(said, /links to (findagrave|ancestry|newspapers)/);
+});
+
 // ── Find a Grave Index entries: the memorial is saved, not the entry ────────
 
 const ANC_IDX = 'https://www.ancestry.com/search/collections/60525/records/4321';

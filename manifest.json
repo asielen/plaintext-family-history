@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -745,14 +745,14 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "539cac1f9aca1960f495f708444261d6449509d8f682785d4829f4b749193fee",
+      "sha256": "dd0164966c63bf16dbd6fcbb30e49a04cfba4ea946eb03fd8aea7838b4d411ef",
       "spec_version": "2.104",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "9d4b036b4225b13a948478b8c521bf479d856a94aa73bbff20455f9068a67e91",
+      "sha256": "715f09589dc9b9c7af71a73b4f166b461c5e3a735b45da99a1ece08db1788e4f",
       "spec_version": "2.104",
       "src": "browser-companion/src/content.js"
     },
@@ -780,7 +780,7 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
-      "sha256": "bcb097ea577a23744c47292acdc8dab3cc92bd386f9f1652d1ad544398e1390d",
+      "sha256": "90f06829329d9682baaf4c44ac3d9ab028245081a579e9529810478fe402970e",
       "spec_version": "2.104",
       "src": "browser-companion/src/lib/batch-sources.js"
     },

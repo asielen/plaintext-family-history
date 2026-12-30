@@ -1309,21 +1309,13 @@
           'gallery: ' + (r.person || tab.url), whose + ', page ' + (r.page || 1), next);
         return;
       }
-      // The clippings a person's Ancestry sources link: the Newspapers.com
-      // batch saves them, whoever made them, ticked for this person.
-      let clipLine = '';
-      if (siteName === 'ancestry' && Array.isArray(r.clippings) && r.clippings.length) {
-        const NL = {};
-        const [n] = await apply('newspapers', NL, [['addFound',
-          r.clippings.map((c) => Object.assign({ persons: r.person ? [r.person] : [], foundFor: r.person ? [r.person] : [] }, c)),
-          'page: ' + (r.person || tab.url), (r.person || 'This page') + '’s sources']], true);
-        const k = r.clippings.length;
-        clipLine = k + ' Newspapers.com clipping' + (k === 1 ? '' : 's') + ' found, ' + n +
-          ' new to the Newspapers.com queue (press Start there to download ' + (k === 1 ? 'it' : 'them') + ').';
-        if (!r.sources.length) {
-          say(siteName, who + ' has no Ancestry records to queue. ' + clipLine, n ? 'ok' : '');
-          return;
-        }
+      // Gravestones, Ancestry records and clippings among a tree person's
+      // sources are saved by their own batches, ticked for this person.
+      const elsewhere = await queueElsewhere(r, tab.url);
+      if (!r.sources.length && elsewhere.said) {
+        say(siteName, who + ' has no ' + CB().SITES[siteName].name + ' records to queue' +
+          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + elsewhere.said, elsewhere.added ? 'ok' : '');
+        return;
       }
       if (!r.sources.length) {
         say(siteName, r.sectionFound === false
@@ -1336,7 +1328,29 @@
         return;
       }
       await queueRecords(siteName, r.sources.map((s) => Object.assign({ persons: r.person ? [r.person] : [] }, s)),
-        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), clipLine);
+        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), elsewhere.said);
+    }
+
+    // Queue what a tree person's sources hold for the other batches (`r`, as
+    // the page reader answered it), each item with that person's name; one
+    // already queued is not queued again. Answers what to tell her (`said`,
+    // empty when there was nothing) and how many were new (`added`).
+    async function queueElsewhere(r, url) {
+      const names = r.person ? [r.person] : [];
+      const said = [];
+      let added = 0;
+      for (const [site, found, what] of [['ancestry', r.ancestry, 'Ancestry record'],
+        ['findagrave', r.memorials, 'Find a Grave memorial'], ['newspapers', r.clippings, 'Newspapers.com clipping']]) {
+        if (!Array.isArray(found) || !found.length) continue;
+        const [n] = await apply(site, null, [[site === 'newspapers' ? 'addFound' : 'addRecords',
+          found.map((x) => Object.assign({ persons: names, foundFor: names }, x)),
+          'page: ' + (r.person || url), (r.person || 'This page') + '’s sources']], true);
+        const k = found.length;
+        added += n;
+        said.push(k + ' ' + what + (k === 1 ? '' : 's') + ' found, ' + n + ' new to the ' + CB().SITES[site].name +
+          ' queue (press Start there to download ' + (k === 1 ? 'it' : 'them') + ').');
+      }
+      return { said: said.join(' '), added };
     }
 
     // A Capture by hand that met a "slow down" (saved or not) holds that
