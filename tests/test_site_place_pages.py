@@ -219,8 +219,9 @@ class PlacesListTests(_Shared):
     """W1: the Places list is an interface, not a tree of words."""
 
     def rows(self) -> list[str]:
+        """Each place in the tree: its row, or its name on its level."""
         page = self.page('places.html')
-        return re.findall(r'<li class="prow"[^>]*>.*?</li>', page, re.S)
+        return re.findall(r'<li class="prow"[^>]*>.*?</li>|<a [^>]*data-place=[^>]*>.*?</a>', page, re.S)
 
     def test_a_drawn_map_of_the_places_runs_across_the_top(self):
         page = self.page('places.html')
@@ -266,40 +267,41 @@ class PlacesListTests(_Shared):
         sort = re.search(r'<select data-select="sort">(.*?)</select>', page, re.S)
         self.assertIsNotNone(sort)
         self.assertEqual(re.findall(r'<option value="(\w+)"', sort.group(1)),
-                         ['name', 'people', 'records', 'year'])
+                         ['area', 'name', 'people', 'records', 'year'])
         self.assertIn('data-index-pager', page)
 
     def test_every_row_has_a_picture_or_the_place_charm(self):
         rows = self.rows()
         self.assertEqual(len(rows), 3)
         for row in rows:
-            self.assertRegex(row, r'<span class="prow-face is-(pic|charm)"[^>]*><img src="[^"]+"')
+            # A level hands its picture to the row a search makes of it.
+            self.assertRegex(row, r'<span class="prow-face is-(pic|charm)"[^>]*><img src="[^"]+"'
+                                  r'|data-(pic|charm)="[^"]+"')
         easton = next(r for r in rows if f'places/{EASTON}.html' in r)
         self.assertIn('page-place', easton)
 
     @needs_photos
     def test_a_place_with_photos_shows_one(self):
         fairview = next(r for r in self.rows() if f'places/{FAIRVIEW}.html' in r)
-        self.assertIn('is-pic', fairview)
-        self.assertIn('media/', fairview)
+        self.assertRegex(fairview, r'data-pic="media/')
 
-    def test_rows_are_grouped_by_country_and_state(self):
-        page = self.page('places.html')
-        listing = re.search(r'<ul class="prows[^"]*" data-index-list>(.*?)</ul>', page, re.S).group(1)
-        heads = [_text(h) for h in re.findall(r'<li class="index-group">(.*?)</li>', listing, re.S)]
-        self.assertEqual(heads, ['USA › Kansas 2', 'USA › New York 1'])
+    def test_the_tree_goes_from_the_country_down(self):
+        listing = re.search(r'<div class="place-tree.*?</div>', self.page('places.html'), re.S).group(0)
+        heads = [_text(h) for h in re.findall(r'<span class="plevel-name">(.*?)</span> <span class="plevel-n">',
+                                              listing, re.S)]
+        self.assertEqual(heads[:2], ['USA', 'Kansas › Breton County › Fairview'])
         order = re.findall(r'href="places/(l-\w+)\.html"', listing)
         self.assertEqual(order, [FAIRVIEW, CEMETERY, EASTON])
-        self.assertRegex(listing, rf'(?s)data-group="USA › Kansas"[^>]*>\s*<span class="prow-face[^>]*>.*?places/{FAIRVIEW}')
 
     def test_a_row_says_kind_where_years_and_counts(self):
-        fairview = _text(next(r for r in self.rows() if f'places/{FAIRVIEW}.html' in r))
+        fairview = next(r for r in self.rows() if f'places/{FAIRVIEW}.html' in r)
         # The first and last years only: the place's page draws the gaps.
-        self.assertRegex(fairview, r'^Fairview Town · Breton County, Kansas · family here \d{4} to \d{4} ')
-        self.assertRegex(fairview, r'\d+ people · \d+ records$')
-        cemetery = _text(next(r for r in self.rows() if f'places/{CEMETERY}.html' in r))
-        self.assertRegex(cemetery, r'^Fairview Cemetery Cemetery · Fairview, Breton County')
-        self.assertTrue(cemetery.endswith('1 person · 1 record'), cemetery)
+        self.assertRegex(fairview, r'data-line="Town · Breton County, Kansas · family here \d{4} to \d{4}"')
+        self.assertRegex(fairview, r'data-years="\d+ people · \d+ records"')
+        cemetery = next(r for r in self.rows() if f'places/{CEMETERY}.html' in r)
+        self.assertIn('data-line="Cemetery · Fairview, Breton County', cemetery)
+        # In the tree the levels over the row already say where it is.
+        self.assertEqual(_text(cemetery), 'Fairview Cemetery Cemetery · family here 1948 1 person · 1 record')
 
     def test_rows_carry_what_the_filters_and_sorts_read(self):
         row = next(r for r in self.rows() if f'places/{CEMETERY}.html' in r)
@@ -527,7 +529,7 @@ class InTheBrowserTests(_Shared):
     def test_the_map_across_the_places_list_is_no_wider_than_the_list(self):
         got = self.probe('places.html', """
             var f = document.querySelector('.drawn-map').getBoundingClientRect();
-            var l = document.querySelector('[data-index-list]').getBoundingClientRect();
+            var l = document.querySelector('.place-tree').getBoundingClientRect();
             return [f.left, f.right, l.left, l.right];""", width=1440)
         fl, fr, ll, lr = got
         self.assertLessEqual(fr - fl, lr - ll + 1, got)
