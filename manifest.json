@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -682,7 +682,7 @@
     {
       "path": ".fha/browser-companion/README.md",
       "category": "operating",
-      "sha256": "f4007bafe4848307db9ddd28b043b5fc4f2b6db0657d0767c79ad20c3c686549",
+      "sha256": "b2aa25176792ce2c93cbf0001c5962c4919ec24f49be00baa96a0cb4d00cdf4d",
       "spec_version": "2.104",
       "src": "browser-companion/README-ARCHIVE.md"
     },
@@ -927,7 +927,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "5a589c982fbe2bc281e483a1ebc16b8b4dffe8e9f29a4bf3eb86ae01d81b7250",
+      "sha256": "ae3dec13c6820148dc7ecd1abc4ad476054e69274594a99fa96341ec77e708a3",
       "spec_version": "2.104",
       "src": "browser-companion/src/panel.js"
     },
