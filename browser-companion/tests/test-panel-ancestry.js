@@ -1217,7 +1217,7 @@ test('round 4: from the page to the archive, no member who saved the photo is na
         for (const m of MEMBERS) assert.ok(!text.includes(m), name + ' names a member: ' + m);
         assert.ok(!/Saved by 2 members/.test(text), name);
       }
-      assert.ok(Object.keys(got.files).some((n) => /photos[\\/]ancestry-.*-photo\.jpg$/.test(n)), 'the photo is filed');
+      assert.ok(Object.keys(got.files).some((n) => /^photos[\\/]_from-archive[\\/]ancestry-.*-photo\.jpg$/.test(n)), 'the photo is filed');
       assert.match(got.record, /Saved by Aunt Ethel from the 1938 farmhouse fire\./);
       assert.match(got.record, /Hartley farm, 1925/);
     } finally {
