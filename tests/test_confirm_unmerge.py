@@ -40,7 +40,7 @@ import confirm  # noqa: E402
 import fha  # noqa: E402
 import normalize_links  # noqa: E402
 import test_merge_note as noted  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml  # noqa: E402
 from test_merge_note import (  # noqa: E402
     JOHN, NANCY, STEMS, THOMAS, THOS, build, merge, old_record, tree)
 
@@ -89,7 +89,9 @@ class _TempArchive(unittest.TestCase):
         return root, before
 
     def assert_apart(self, result) -> None:
-        self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN),
+        # Exit 1 when there is something for him to check, as after a merge.
+        self.assertEqual((result.data['status'], result.exit_code),
+                         ('ok', EXIT_WARNINGS if result.data['check'] else EXIT_CLEAN),
                          said(result))
 
     def assert_refused(self, root: Path, status: str, *words: str, old: str = THOS) -> str:
@@ -156,7 +158,7 @@ class EverythingComesBack(_TempArchive):
         want[CENSUS] = want[CENSUS].replace(b'```\n\n## Notes\n', added.encode())
         want[JOHN_RECORD] = want[JOHN_RECORD].replace(b'lent a wagon', b'lent a cart')
         self.assertEqual(tree(root), want)
-        self.assertIn(f'added to {THOMAS} since the merge stays', said(result))
+        self.assertIn(f'written about {THOMAS} since the merge stays', said(result))
 
     def test_it_says_what_to_run_next(self) -> None:
         root, _before = self.merged()
@@ -299,13 +301,85 @@ class ItRefusesRatherThanGuesses(_TempArchive):
         edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
              f'  - to: "[[{THOMAS}|Thomas Edward Hartley]]"\n    type: sibling\n'
              '    claims: ["[[c-ff0000000b]]"]\ncreated: 2026-01-01\n')
-        self.assert_refused(root, 'changed-since', JOHN_RECORD, 'c-ff0000000b')
+        self.assert_refused(root, 'cannot-tell', JOHN_RECORD, 'c-ff0000000b')
         # And a tie of Thomas's that rests on a fact that goes back to Thos.
         root, _before = self.merged('moved-claim')
         edit(root, THOMAS_RECORD, 'created: 2026-01-01\n',
              f'  - to: "[[{JOHN}|John Reed]]"\n    type: neighbor\n'
              '    claims: ["[[c-ff00000003]]"]\ncreated: 2026-01-01\n')
-        self.assert_refused(root, 'changed-since', THOMAS_RECORD, 'c-ff00000003')
+        text = self.assert_refused(root, 'cannot-tell', THOMAS_RECORD, 'c-ff00000003')
+        # It may have been so before the merge, so the message does not say it changed.
+        self.assertNotIn('has changed since', text)
+
+    def test_a_tie_that_carries_the_kept_mans_name(self) -> None:
+        for number, extra in enumerate(([], ['--reciprocal'])):
+            root, _before = self.merged(f'arc-{number}')
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                fha.main(['person', 'relate', JOHN, '--sibling', THOMAS, *extra,
+                          '--root', str(root)])
+            self.assertIn(f'[[{THOMAS}|Thomas Edward Hartley]]', (root / JOHN_RECORD).read_text(
+                encoding='utf-8'), out.getvalue())
+            self.assert_refused(root, 'cannot-tell', JOHN_RECORD)
+
+    def tie(self, name: str, words: str, *, to_john: str = '') -> Path:
+        root, _before = self.merged(name)
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
+             f'  - to: {THOMAS}\n    type: sibling\n{words}created: 2026-01-01\n')
+        if to_john:
+            edit(root, THOMAS_RECORD, 'created: 2026-01-01\n', to_john + 'created: 2026-01-01\n')
+        return root
+
+    def test_a_tie_the_kept_record_has_too(self) -> None:
+        root = self.tie('arc', '    status: hypothesis\n',
+                        to_john=f'  - to: {JOHN}\n    type: sibling\n    status: hypothesis\n')
+        self.assert_refused(root, 'cannot-tell', JOHN_RECORD, 'sibling')
+
+    def test_a_tie_with_no_sign_of_its_age_is_named(self) -> None:
+        for number, words in enumerate((
+                '    status: hypothesis\n', '    source: "[[s-eeeeeeeeee]]"\n',
+                '    claims: ["[[c-ff00000005]]"]\n')):      # that claim named both men
+            with self.subTest(words=words):
+                root = self.tie(f'arc-{number}', words)
+                for dry_run in (True, False):
+                    result = unmerge(root, dry_run=dry_run)
+                    self.assert_apart(result)
+                    self.assertTrue([m for m in result.messages if m.level == 'warning'
+                                     and JOHN_RECORD in m.text and 'sibling' in m.text],
+                                    said(result))
+
+    def test_a_link_to_the_kept_man_never_moves(self) -> None:
+        story = 'notes/narratives/the-lakeside-farm.md'
+        new = f'[[{STEMS[THOMAS]}|Thomas Edward Hartley]]'
+        noted_link = f'[[{STEMS[THOMAS]}|Thos. Hartley]] bought it in 1875.'
+        for number, (was, now) in enumerate((
+                (noted_link, f'{new} sold it.\n\n{noted_link}'),         # a paragraph above
+                (noted_link, f'{noted_link} So says {new}.'),             # on the same line
+                (noted_link, f'{noted_link} So says {new[:-23]}he]].'),   # with words that say nothing
+                (noted_link, f'{new[:-23]}He]] sold it.\n\n{noted_link}'))):
+            with self.subTest(now=now):
+                root, _before = self.merged(f'arc-{number}', obsidian=True)
+                edit(root, story, was, now)
+                self.assert_refused(root, 'cannot-tell', story, 'line 1')
+
+    def test_a_list_of_people_that_loses_the_kept_man_is_named(self) -> None:
+        # The note cannot say whether he was missing from the list before.
+        root, before = self.merged()
+        for dry_run in (True, False):
+            result = unmerge(root, dry_run=dry_run)
+            self.assert_apart(result)
+            self.assertIn('c-ff00000001', said(result))
+            self.assertIn(f'fha source set s-gggggggggg --add-person {THOMAS}', said(result))
+        self.assertEqual(tree(root), before)
+
+    def test_a_name_written_since_that_would_go_back_with_him(self) -> None:
+        root, _before = self.merged()
+        rel = 'sources/other/ledger_s-jjjjjjjjjj.md'
+        (root / rel).write_text(
+            '---\nid: s-jjjjjjjjjj\ntitle: Ledger\nsource_type: other\npeople: ["[[Tommy]]"]\n'
+            'created: 2026-01-02\n---\n\n## Claims\n```yaml\n- value: Tommy owed a dollar\n'
+            '  id: c-ff0000000d\n  type: note\n  persons: ["[[Tommy]]"]\n  status: suggested\n'
+            '```\n', encoding='utf-8')
+        self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d')
 
     def test_a_person_is_never_put_back_into_another_part(self) -> None:
         # The merge took Thos.'s line out from under `household_member:`. Two
@@ -399,7 +473,7 @@ class TheCommand(_TempArchive):
         for extra, want in ((['--dry-run'], tree(root)), ([], before)):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 code = confirm._standalone_main(['unmerge', THOS, '--root', str(root), *extra])
-            self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+            self.assertEqual(code, EXIT_WARNINGS, out.getvalue())
             self.assertEqual(tree(root), want)
 
     def test_after_the_refresh_that_follows_a_merge(self) -> None:
@@ -425,7 +499,7 @@ class TheCommand(_TempArchive):
         run('confirm', 'merge', old, '--into', into, '--reason', 'one woman')
         run('views', 'refresh', '--around', into)
         self.assertNotEqual(written(), before)
-        self.assertEqual(run('confirm', 'unmerge', old), EXIT_CLEAN)
+        self.assertIn(run('confirm', 'unmerge', old), (EXIT_CLEAN, EXIT_WARNINGS))
         run('views', 'refresh', '--around', into, old)
         self.assertEqual(written(), before)
 
