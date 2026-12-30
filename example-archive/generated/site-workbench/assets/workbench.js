@@ -563,12 +563,22 @@
           'record. Only if you know this is someone else who shares the name (a father and son, say), ' +
           'create a separate record.</p>'
         : '';
+      /* The death of someone marked as living: the engine refuses it, and only
+         then does the page offer to say yes. Ticking previews again with the
+         yes (`--confirm-deceased`); the box stays so he can take it back.
+         It has no `name`, so Back and a new Preview start without it. */
+      var confirmed = !!(c.args && c.args.confirm_deceased);
+      var tickHtml = (result.data && result.data.confirm_deceased_offer) || (dryRun && confirmed)
+        ? '<p class="wb-preview-explain"><label><input type="checkbox" data-wb-confirm-death'
+          + (confirmed ? ' checked' : '') + '> <strong>Yes, this is their death</strong></label><br>'
+          + 'Tick this only if you have checked the record. Apply then marks them as no longer living.</p>'
+        : '';
       var diffHtml = dupOffer ? '' : '<pre class="wb-diff">' + renderMessages(result) + '</pre>';
       if (ok) diffHtml = '<details class="wb-diff-details"><summary>Show the technical preview</summary>' + diffHtml + '</details>';
       host.innerHTML =
         '<p class="wb-kicker">' + (dryRun ? 'Dry run - nothing written yet' : (ok ? 'Applied' : 'Not applied')) + '</p>' +
         '<h3>' + (dryRun ? (ok ? 'Preview' : 'Cannot apply yet') : (ok ? 'Done' : 'Nothing was written')) + '</h3>' +
-        explain + dupHtml + warnHtml + diffHtml +
+        explain + dupHtml + warnHtml + diffHtml + tickHtml +
         cliBlock('This button is exactly:', result.cli_echo) + cliBlock('To undo:', result.undo) +
         /* data-wb-apply-label lets a verb name its own apply action
            ('Rebuild' for publish). */
@@ -1030,6 +1040,11 @@
   document.addEventListener('change', function (e) {
     var m = e.target.closest && e.target.closest('.wb-modal');
     if (m) updateShowIf(m);
+    if (m && m._run && e.target.hasAttribute('data-wb-confirm-death')) {
+      m._run.args.confirm_deceased = e.target.checked;
+      e.target.disabled = true;
+      runVerb(m, true, m._run);
+    }
   });
 
   /* lookup typing (delegated so it works inside cloned modals) */

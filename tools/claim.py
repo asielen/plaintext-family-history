@@ -708,10 +708,13 @@ class _Ask(NamedTuple):
     The workbench's page has no field for a part, so `fha serve` shows `why`
     and the same commands, to run in the archive folder
     (`serve._asked_on_the_page`): `why` never leans on a flag he cannot see
-    there. `living` marks the one question that is not about who is who."""
+    there. `living` marks the one question that is not about who is who, and
+    `tick` says `--confirm-deceased` alone answers it, so the page can ask
+    with a tick box."""
     why: str
     ways: tuple[Way, ...] = ()
     living: bool = False
+    tick: bool = False
 
     @property
     def text(self) -> str:
@@ -2530,7 +2533,9 @@ def _living_question(archive_root: Path, claim: dict, lead: str, offer: Offer,
                           people=swapped(people), when=(
                 f'If it is about someone else, put them in place of {name} (p-… stands '
                 'for their p-id):'))
-        return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True)
+        # A yes marks only someone named as the deceased; for anyone read as
+        # the deceased some other way, who died has to be said as well.
+        return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True, tick=pid in stated)
     return None
 
 

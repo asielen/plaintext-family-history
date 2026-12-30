@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1914,7 +1914,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "623103e9fb009087feda977ee5d461981cc9d890fb780c53c1cd3ab6e5ff368f",
+      "sha256": "45a4824090559d1e158389d58987098ca479f2380d75376d6ee1979cd0ba7164",
       "spec_version": "2.104",
       "src": "tools/claim.py"
     },
@@ -2348,7 +2348,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "093bc88bed50640fd6f7fb247d58a17830b7288011cdd2f8f3d2efc64a6c9928",
+      "sha256": "e1bd076de2c5aa9f71e84a232d6aa678ebff4d31a89570139d47424990f8ae2d",
       "spec_version": "2.104",
       "src": "tools/serve.py"
     },
@@ -3237,7 +3237,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "4f8d5b988a7ff1fa3568c96d71c9bed6da16ba56a93d51faa8a2b7bc0f0186ab",
+      "sha256": "f337b3800da5929efe175022489cbc1fb7e0cc0e763935edd0ee6a87f0b726c4",
       "spec_version": "2.104",
       "src": "tools/templates/workbench/workbench.js"
     },
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4bfdac15554f684372b799119077343be482dd34da1a834d3a9ea6fe2b0172c7",
+      "sha256": "cb735297ead038a55ddac76c7e22a08308891de0816a5c084b8a5ed40daaf6e1",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
