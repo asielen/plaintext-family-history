@@ -373,11 +373,23 @@ test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a 
     '<a href="https://www.findagrave.com/memorial/900000001">the same grave</a>' +
     '<a href="https://www.findagrave.com/cemetery/55/hartley-cemetery">cemetery</a>' +
     '<a href="https://findagrave.com.evil.example/memorial/900000009">not the site</a>' +
+    '<a href="https://www.findagrave.com/memorial/0">no memorial</a>' +
     '</section></body></html>';
   const r = BS.batchAncPersonSources(parse(html), 'https://www.ancestry.com/family-tree/person/tree/1/person/2/facts');
   assert.deepStrictEqual(r.memorials.map((m) => m.memorialId), ['900000001']);
   assert.deepStrictEqual([r.other, r.otherWhat],
-    [2, 'links to findagrave.com, links to findagrave.com.evil.example']);
+    [3, 'links to findagrave.com (2), links to findagrave.com.evil.example']);
+});
+
+test('memorial number 0 is no memorial: no reader lists it for the Find a Grave batch', async () => {
+  const url = 'https://www.findagrave.com/memorial/0';
+  const f = await BS.batchFagLinks(parse('<html><a href="' + url + '">x</a></html>'),
+    'https://www.findagrave.com/memorial/search', null);
+  assert.deepStrictEqual(f.sources, []);
+  const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [{ about: url }] },
+    '/platform/tree/persons/KWHR-T01': {} });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  assert.deepStrictEqual([r.memorials, r.other], [[], 1]);
 });
 
 test('batchFsPersonSources: the gravestones, Ancestry records and clippings among a tree person\'s sources are listed for their queues', async () => {

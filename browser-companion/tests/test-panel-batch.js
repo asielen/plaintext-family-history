@@ -2634,7 +2634,64 @@ test('"Add the sources of the person in front of you" on Ancestry queues their g
   await settle();
   assert.deepStrictEqual(p.storage.fagBatchLedger.order, ['900000001']);
   assert.deepStrictEqual(p.storage.fagBatchLedger.items['900000001'].persons, ['Calvin Hartley']);
-  assert.match(p.batchEl('anc-status').textContent, /1 Find a Grave memorial found, 0 new to the Find a Grave queue/);
+  const again = p.batchEl('anc-status').textContent;
+  assert.match(again, /1 Find a Grave memorial found, already in the Find a Grave queue\./);
+  assert.doesNotMatch(again, /new to the Find a Grave queue|press Start there/);
+});
+
+const memorials = (ids) => '<html><body><h1>Ethel Hartley</h1><section id="sourcesSection">' +
+  ids.map((id) => '<a href="https://www.findagrave.com/memorial/' + id + '">Grave</a>').join('') + '</section></body></html>';
+// A Find a Grave queue holding these, saved or still to save, all found for Calvin.
+function fagQueue(states) {
+  const L = { version: 1, created: '2026-11-01T00:00:00.000Z', items: {}, order: [], pacing: null, log: [] };
+  for (const [id, state] of Object.entries(states)) {
+    L.items[id] = { key: id, memorialId: id, url: 'https://www.findagrave.com/memorial/' + id,
+      persons: ['Calvin Hartley'], foundFor: ['Calvin Hartley'], title: '', state, tries: 0 };
+    L.order.push(id);
+  }
+  return L;
+}
+async function addSources(ids, states) {
+  const p = await openPanel({ url: TREE_FACTS, respond: ancestryTree(memorials(ids)),
+    storage: Object.assign({}, ON, { fagBatchLedger: fagQueue(states) }) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  return { p, said: p.batchEl('anc-status').textContent, F: p.storage.fagBatchLedger };
+}
+const NONE_OF_ITS_OWN = 'Ethel Hartley has no Ancestry records to queue. ';
+
+test('Start is offered only for what is new, counted by what is new', async () => {
+  const { said } = await addSources(['900000001', '900000002', '900000003'],
+    { 900000001: 'done', 900000002: 'queued' });
+  assert.strictEqual(said, NONE_OF_ITS_OWN + '3 Find a Grave memorials found, 1 new to the Find a Grave queue ' +
+    '(press Start there to download it). 1 record was saved before this page named a person for it, so that name is ' +
+    'not ticked on it.');
+});
+
+test('gravestones already saved or already queued are said to be, never offered for Start', async () => {
+  const all = await addSources(['900000001', '900000002'], { 900000001: 'done', 900000002: 'done' });
+  assert.strictEqual(all.said, NONE_OF_ITS_OWN + '2 Find a Grave memorials found, all already saved. 2 records were ' +
+    'saved before this page named a person for them, so those names are not ticked on them.');
+  const mixed = await addSources(['900000001', '900000002', '900000003'],
+    { 900000001: 'done', 900000002: 'queued', 900000003: 'failed' });
+  assert.match(mixed.said, /3 Find a Grave memorials found: 1 already saved, 1 already in the Find a Grave queue, 1 set aside there\./);
+  const two = await addSources(['900000001', '900000002'], { 900000001: 'queued', 900000002: 'queued' });
+  assert.strictEqual(two.said, NONE_OF_ITS_OWN + '2 Find a Grave memorials found, all already in the Find a Grave queue.');
+});
+
+test('a second person on a queued gravestone keeps both names; on a saved one she is told it is not ticked', async () => {
+  const queued = await addSources(['900000001'], { 900000001: 'queued' });
+  assert.deepStrictEqual([queued.F.items['900000001'].persons, queued.F.items['900000001'].foundFor],
+    [['Calvin Hartley', 'Ethel Hartley'], ['Calvin Hartley', 'Ethel Hartley']]);
+  const done = await addSources(['900000001'], { 900000001: 'done' });
+  const words = NONE_OF_ITS_OWN + '1 Find a Grave memorial found, already saved. 1 record was saved before this page ' +
+    'named a person for it, so that name is not ticked on it.';
+  assert.strictEqual(done.said, words);
+  assert.deepStrictEqual(done.F.items['900000001'].foundFor, ['Calvin Hartley']);
+  // Still true, and still said, when she presses again.
+  await done.p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.strictEqual(done.p.batchEl('anc-status').textContent, words);
 });
 
 test('an Ancestry person with a gravestone and a web link but no records: the gravestone is queued and the link still named', async () => {

@@ -68,7 +68,7 @@ function batchFirstLine(el) {
 // to recognises it.
 function batchAddMemorial(list, href, title) {
   const m = fagParseMemorial(href);
-  if (!m) return false;
+  if (!m || !Number(m.memorialId)) return false; // there is no memorial 0
   if (!list.some((x) => x.memorialId === m.memorialId)) {
     list.push({ memorialId: m.memorialId, slug: m.slug, title: String(title || '').slice(0, 200) });
   }
@@ -314,7 +314,7 @@ async function batchFsPersonSources(href, d) {
 async function batchFagLinks(root, href, d) {
   const out = [];
   const add = (m, name) => {
-    if (m && !out.some((x) => x.memorialId === m.memorialId)) {
+    if (m && Number(m.memorialId) && !out.some((x) => x.memorialId === m.memorialId)) {
       out.push({ memorialId: m.memorialId, slug: m.slug, title: String(name || '').slice(0, 200) });
     }
   };
