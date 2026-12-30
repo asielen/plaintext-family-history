@@ -2738,12 +2738,6 @@ class AssetTests(_Base):
         self.assertNotIn('pic.jpg', html)
 
 
-def _picture_notes(res) -> list[str]:
-    """A shared build's notes, without the lines about optional pages left out."""
-    left_out = site.site_optional.left_out_lines((), linked=False)
-    return [note for note in res['notes'] if note not in left_out]
-
-
 def _age(path: Path, seconds: int = 3600) -> None:
     """Backdate a file, so it reads as an original nobody is still editing
     (`_DERIVATIVE_SETTLE_SECONDS`)."""
@@ -2892,7 +2886,7 @@ class DerivativeCacheTests(_Base):
         res, decoded = self._run_spied(linked=False)
         self.assertEqual(decoded, ['noted.png'], 'only the copy with words in it')
         self.assertEqual(self._media(), good)
-        self.assertEqual(_picture_notes(res), [])
+        self.assertEqual(res['notes'], [])
         self.assertEqual([p.name for p in old if p.exists()], [], 'the old copies are cleared away')
         self.assertFalse([p for p in self._cache_dir().iterdir() if b'SECRETWORDS' in p.read_bytes()])
         self.assertEqual(self._run_spied(linked=False)[1], [], 'once, not on every build')
@@ -3077,7 +3071,7 @@ class DerivativeCacheTests(_Base):
         # Repaired in passing: the next build copies it, quietly.
         res, decoded = self._run_spied(linked=False)
         self.assertEqual(decoded, [])
-        self.assertEqual(_picture_notes(res), [])
+        self.assertEqual(res['notes'], [])
 
         # A note that will not parse is damage too.
         note.write_text('{', encoding='utf-8')
@@ -3711,7 +3705,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual(res['status'], 'ok', res['messages'])
         self.assertEqual(decoded, ['changed.png'])
         self.assertEqual(self._media(), media)
-        self.assertEqual(_picture_notes(res), [], 'an old saved picture was reported as damaged')
+        self.assertEqual(res['notes'], [], 'an old saved picture was reported as damaged')
         # Only new-style entries remain, one per picture, and they are reused.
         fields = [json.loads(n.read_text(encoding='utf-8'))['fields'] for n in self._cache_notes()]
         self.assertEqual(sorted((f.get('root'), f.get('path')) for f in fields),

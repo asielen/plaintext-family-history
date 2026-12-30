@@ -55,7 +55,15 @@ SETTING_OF = {CALENDAR: 'calendar', STATISTICS: 'statistics', WHATS_NEW: 'whats_
 
 def said(lines) -> list[str]:
     """The left-out lines among `lines`, repeats kept."""
+    lines = [line.removeprefix('- ') for line in lines]
     return [line for line in lines if line in EVERY_LINE]
+
+
+def block(lines) -> list[str]:
+    """The "Pages not built:" block as printed: its heading and its lines."""
+    at = lines.index('Pages not built:')
+    end = next((i for i in range(at + 1, len(lines)) if not lines[i].startswith('- ')), len(lines))
+    return lines[at:end]
 
 
 class _Case(family._Base):
@@ -98,6 +106,7 @@ class SharedSiteTests(_Case):
         code, lines = self.command()
         self.assertEqual(code, _lib.EXIT_CLEAN, lines)
         self.assertEqual(sorted(said(lines)), sorted(ALL_OFF))
+        self.assertEqual(sorted(said(block(lines))), sorted(ALL_OFF))
         for page in PAGE_OF.values():
             self.assertFalse((self.root / 'generated' / 'site' / page).exists(), page)
 
@@ -108,13 +117,15 @@ class SharedSiteTests(_Case):
                 result = self.build()
                 self.assertEqual(result['status'], 'ok', result['messages'])
                 self.assertTrue((self.out / PAGE_OF[line]).is_file())
-                self.assertEqual(set(said(result['notes'])), ALL_OFF - {line})
+                self.assertEqual(set(said(result['left_out'])), ALL_OFF - {line})
 
     def test_with_all_of_them_built_nothing_is_said(self):
         self.pin_ethel()
         self.switch_on(*SETTING_OF.values())
         result = self.build()
-        self.assertEqual(said(result['notes']), [])
+        self.assertEqual(result['left_out'], [])
+        _code, lines = self.command()
+        self.assertNotIn('Pages not built:', lines)
         for page in PAGE_OF.values():
             self.assertTrue((self.out / page).is_file(), page)
 
@@ -125,7 +136,8 @@ class SharedSiteTests(_Case):
         self.claim('c-bbbbbbbbbb', 'residence', [family.LIVE], family.ELM_CREEK)
         result = self.build()
         self.assertFalse((self.out / 'map.html').exists())
-        self.assertEqual([n for n in result['notes'] if 'map' in n.lower()], [MAP])
+        self.assertEqual([n for n in result['notes'] + result['left_out'] if 'map' in n.lower()],
+                         [MAP])
 
     def test_the_dry_run_says_the_same(self):
         self.switch_on('statistics')
@@ -133,7 +145,7 @@ class SharedSiteTests(_Case):
         self.assertEqual(code, _lib.EXIT_CLEAN, before)
         self.assertFalse((self.root / 'generated' / 'site').exists())
         _code, after = self.command()
-        self.assertEqual(said(before), said(after))
+        self.assertEqual(block(before), block(after))
         self.assertEqual(set(said(before)), ALL_OFF - {STATISTICS})
 
     def test_a_quick_build_says_them_and_one_with_nothing_to_do_does_not(self):
@@ -148,7 +160,30 @@ class SharedSiteTests(_Case):
         self.ready()
         result = site.run_site(self.root, self.root / 'generated' / 'site', changed=True)
         self.assertIsNotNone(result['rebuilt'], result['notes'])
-        self.assertEqual(set(said(result['notes'])), ALL_OFF)
+        self.assertEqual(set(said(result['left_out'])), ALL_OFF)
+
+    def test_they_are_kept_apart_from_the_notes_and_the_workbench_messages(self):
+        # The workbench's Publish shows a build's messages: a choice he made
+        # is not repeated to him after every publish.
+        result = self.build()
+        self.assertEqual(set(result['left_out']), ALL_OFF)
+        self.assertEqual(said(result['notes']), [])
+        self.assertEqual(said(m.text for m in result.messages), [])
+
+    def test_the_view_on_a_terminal_says_the_same_lines(self):
+        # Without the cemetery, which no record names and a note is about.
+        self.conn.execute('DELETE FROM places WHERE id = ?', (family.CEMETERY,))
+        _code, plain = self.command()
+        self.ready()
+        err = io.StringIO()
+        with unittest.mock.patch.object(site.site_status, 'is_terminal', lambda stream: True), \
+                unittest.mock.patch.object(site.shutil, 'get_terminal_size',
+                                           lambda *a, **k: os.terminal_size((80, 40))), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            site._standalone_main(['--full', '--root', str(self.root), '--no-wait'])
+        drawn = ' '.join(re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', err.getvalue()).split())
+        self.assertIn(' '.join(block(plain)), drawn)
+        self.assertIn('Nothing needs you. Pages not built:', drawn)
 
     def test_updating_one_page_says_nothing_of_them(self):
         self.command()
@@ -162,26 +197,29 @@ class SharedSiteTests(_Case):
 class PreviewTests(_Case):
 
     def test_the_questions_page_is_never_in_the_preview(self):
-        for names in ((), ('questions_page',)):
+        for names, line in (((), QUESTIONS), (('questions_page',), QUESTIONS_PREVIEW)):
             with self.subTest(names):
                 self.switch_on(*names)
                 result = self.build(linked=True)
                 self.assertFalse((self.out / 'questions.html').exists())
-                self.assertEqual(set(said(result['notes'])),
-                                 (ALL_OFF - {QUESTIONS}) | {QUESTIONS_PREVIEW})
+                self.assertEqual(set(said(result['left_out'])), (ALL_OFF - {QUESTIONS}) | {line})
 
     def test_the_workbench_says_nothing(self):
         self.ready()
         result = site.run_site(self.root, self.out, linked=True, workbench=True)
         self.assertEqual(result['status'], 'ok', result['messages'])
-        self.assertEqual(said(result['notes']), [])
+        self.assertEqual(said(result['left_out']), [])
 
     def test_both_sites_in_one_run_say_each_line_once(self):
-        for extra in (['--dry-run'], []):
-            with self.subTest(extra):
-                code, lines = self.command('--both', *extra)
-                self.assertEqual(code, _lib.EXIT_CLEAN, lines)
-                self.assertEqual(sorted(said(lines)), sorted(EVERY_LINE))
+        for names, line in (((), QUESTIONS), (('questions_page',), QUESTIONS_PREVIEW)):
+            self.switch_on(*names)
+            for extra in (['--dry-run'], []):
+                with self.subTest(names=names, extra=extra):
+                    code, lines = self.command('--both', *extra)
+                    self.assertEqual(code, _lib.EXIT_CLEAN, lines)
+                    self.assertEqual(sorted(said(lines)), sorted((ALL_OFF - {QUESTIONS}) | {line}))
+                    self.assertEqual(lines.count('Pages not built:'),
+                                     2 if names and extra else 1)
 
 
 class TableTests(unittest.TestCase):

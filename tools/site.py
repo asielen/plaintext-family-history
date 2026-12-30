@@ -11562,8 +11562,8 @@ class _SiteBuilder:
         # The "Questions for the family" page: off unless fha.yaml says
         # `questions_page: true`, and only in a shared (standalone) build:
         # it is for relatives, and the owner has his own question log.
-        questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
-        self.show_questions = questions_on and not linked
+        self.questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
+        self.show_questions = self.questions_on and not linked
         # Both lists, worked out once per build: their pages and the menu
         # (which leaves out a page with nothing on it) read the same answer.
         self._shared_questions_cache: list[dict] | None = None
@@ -38265,8 +38265,9 @@ class _SiteBuilder:
     def left_out_notes(self) -> list[str]:
         """A line for each optional page this build leaves out, so an owner
         who looks for the map or the statistics page knows how to get it.
-        Told, never a warning: a page left off is a choice. The workbench
-        says nothing, since it shows its own panels in their place."""
+        Kept apart from the notes: a page left off is a choice and needs
+        nothing from him. The workbench says nothing, since it shows its own
+        panels in their place."""
         if self.workbench:
             return []
         built = [name for name, on in (
@@ -38275,7 +38276,7 @@ class _SiteBuilder:
             ('statistics.html', self.show_statistics),
             ('whats-new.html', self.show_whats_new),
             ('questions.html', self.show_questions)) if on]
-        return site_optional.left_out_lines(built, linked=self.linked)
+        return site_optional.left_out_lines(built, questions_on=self.questions_on)
 
     def _symbol_href(self, stem: str, page_dir: Path) -> str | None:
         """The link from a page in `page_dir` to one drawn symbol
@@ -40589,12 +40590,15 @@ def _site_payload(
                       while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
                       Carries an extra 'notes' key: plain lines about places
-                      the address rule held back, the saved-picture cache
-                      (`_DerivativeCache.notes`) and the optional pages
-                      left out (`_SiteBuilder.left_out_notes`) that
+                      the address rule held back and about the
+                      saved-picture cache (`_DerivativeCache.notes`) that
                       need nothing from the human, so - like 'reset_preview'
                       - they live beside 'messages', not in it, and never
-                      count as warnings; 'skipped', the pages that could not
+                      count as warnings; 'left_out', a line for each
+                      optional page not built (`_SiteBuilder.left_out_notes`;
+                      absent when nothing was built, and not among a
+                      Result's messages, so the workbench's Publish does not
+                      repeat them); 'skipped', the pages that could not
                       be built; and 'swapped', False when the finished build
                       was left in staging (skipped pages on a shared build,
                       or a folder that could not be replaced)
@@ -41146,10 +41150,8 @@ def _site_payload(
                           + ([how] if how else []) + ([back_note] if back_note else [])
                           + ([menu_note] if menu_note else [])
                           + ([css_note] if css_note else [])
-                          + waiting_notes
-                          # Last, so the short list on a terminal cuts these
-                          # before a note about this build.
-                          + builder.left_out_notes()),
+                          + waiting_notes),
+                'left_out': builder.left_out_notes(),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
                 'deferred': None if plan is None or resume else list(plan.deferred),
                 'skipped': list(builder.skipped), 'swapped': swapped}
@@ -41462,7 +41464,7 @@ def _dry_run_lines(found: dict, mode_name: str, where: str,
     elif kind in ('full', 'resume') and not found['first']:
         lines.append('The site there now stays as it is until the new one is finished.')
     already = set() if left_out_said is None else left_out_said
-    lines += [line for line in found['left_out'] if line not in already]
+    lines += site_optional.block([line for line in found['left_out'] if line not in already])
     already.update(found['left_out'])
     return lines
 
@@ -42165,7 +42167,7 @@ def _cmd_site_trace(args: argparse.Namespace) -> int:
 
 def _both_result(archive_root: Path, raw: dict) -> dict:
     """`run_both`'s answer in the shape `fha site` reports one build in:
-    both sites' warnings and notes (each once), their pages added up, and
+    both sites' warnings, notes and pages not built (each once), their pages added up, and
     `parts`, each built site with its name, for the "Site built" lines."""
     built = [(raw['shared'], 'standalone snapshot'), (raw['linked'], 'linked preview')]
     built = [(part, name) for part, name in built if part is not None]
@@ -42179,6 +42181,8 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'messages': list(dict.fromkeys(m for part, _name in built
                                        for m in part.get('messages') or [])),
         'notes': list(dict.fromkeys(notes)),
+        'left_out': list(dict.fromkeys(line for part, _name in ok
+                                       for line in part.get('left_out') or [])),
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
         'index_first': bool(raw['shared'].get('index_first')),
@@ -42365,7 +42369,8 @@ def _plain_note(text: str, *, full: bool = False) -> str:
 
 
 def _write_build_log(archive_root: Path, command: str, messages: list[str],
-                     notes: list[str], captured: str = '', error: str = '') -> None:
+                     notes: list[str], captured: str = '', error: str = '',
+                     left_out: list[str] | None = None) -> None:
     """Everything raw about the build (warnings, Pillow messages, the notes
     in full) into `.cache/site-builds/last-build.log`, so the status view
     can say it plainly and point here. A log that cannot be written costs
@@ -42378,6 +42383,8 @@ def _write_build_log(archive_root: Path, command: str, messages: list[str],
         parts.append('Warnings:\n' + '\n'.join(messages))
     if notes:
         parts.append('Notes:\n' + '\n'.join(notes))
+    if left_out:
+        parts.append('\n'.join(site_optional.block(left_out)))
     if captured.strip():
         parts.append('Other messages while building:\n' + captured.strip())
     try:
@@ -42537,13 +42544,14 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                         notes=notes, reason='made-private' if private else '',
                         index_first=bool(result.get('index_first')),
                         next_words=result.get('next') or '',
+                        left_out=result.get('left_out') or [],
                         warnings=[_plain_note(m, full=True) for m in loud + held])
         if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
             why = [m for m in messages if private and str(m).startswith('ERROR')]
             _write_build_log(archive_root, command, [m for m in messages if m not in why],
                              list(result.get('notes') or []),
                              captured.getvalue() if captured is not None else '',
-                             error='\n'.join(why))
+                             error='\n'.join(why), left_out=result.get('left_out') or [])
     if not (ok and screen) or nothing_built:
         # On a terminal the end summary already carries these (not after a
         # build that stopped at once, which draws no summary); the full text
@@ -42603,6 +42611,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         for note in result.get('notes') or []:
             if note not in announced and note not in said:
                 print(note, file=sys.stderr)
+        for line in site_optional.block(result.get('left_out') or []):
+            print(line, file=sys.stderr)
     if not getattr(args, 'linked', False) and not _PIL_AVAILABLE:
         print('Note: Pillow is not installed, so images were omitted. Install it with '
               f'`{pip_command("pillow")}` for photos in the standalone site.', file=sys.stderr)
