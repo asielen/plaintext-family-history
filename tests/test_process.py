@@ -3972,7 +3972,7 @@ class ProcessTestCase(unittest.TestCase):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     self.assertEqual(self._run([str(bundle)]), EXIT_ERRORS)
-                self.assertIn('would lose that mark', err.getvalue())
+                self.assertIn('one of the two would be lost', err.getvalue())
                 self.assertEqual(self._snapshot_tree(self.archive), before)
 
     def test_attach_to_with_type_or_date_is_refused(self) -> None:

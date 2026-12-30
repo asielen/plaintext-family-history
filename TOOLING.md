@@ -1276,7 +1276,7 @@ Transactional: a failure undoes every step in reverse order. `--dry-run` prints 
 12. **Consume the stub:** hints become §14 fields, prose goes to `## Notes` and so does every line a record has no field for, as it was written (`_lines_with_no_field`, TOOLING_INGESTION §1.2). So does what an option of the command replaces, and he is told: "its notes say 1888, and --date makes that 1900" (`_read_notes`). Then the stub is deleted, and the emptied inbox bundle folder is removed (SPEC §12.1).
 13. **Print** record path, filed paths, kept-original line, follow-ups.
 
-**`--people`** (known p-ids only, checked before anything moves) fills the record's `people:` list, with names, for a photo, a document, a bundle or a pointer-only stub. Each photo also gets them as keywords; a document does not. Refused with `--more`, on a folder to triage (its photos are separate), and on an `attach_to:` bundle, whose source has its own list. For another entry on a page he has (below) they are added to that source's list.
+**`--people`** (known p-ids only, checked before anything moves) fills the record's `people:` list, with names, for a photo, a document, a bundle or a pointer-only stub. Each photo also gets them as keywords; a document does not. Refused with `--more`, on a folder to triage (its photos are separate), and on an `attach_to:` bundle, whose source has its own list. For another entry on a census page he has (below) they are added to that source's list.
 
 ### Scaffold
 
@@ -1342,16 +1342,17 @@ A filing cut short before its record was written leaves a photo with a `SOURCE:`
 - **A folder that joins a source** (`attach_to:`) takes a page that carries that source's id, but not one the source has already, byte for byte.
 - `--more` takes a photo that carries the source's own id when the record does not list it.
 
-### Another entry on a page he has (`_same_page_target`)
+### Another entry on a census page he has (`_same_page_target`)
 
 Everyone on a census sheet has an entry of their own on the website, and the capture add-on downloads the page image once. A capture folder whose site data says that its page is saved elsewhere (`record.same_image_as`) is added to the source that has the page, and no second source is made.
 
+- **Census only:** the entry (`--type`, else its notes, else the inbox folder's `intake_defaults:`) and the source must both be of type `census`. Any other page can hold records of different events (two baptisms, two obituaries), and each of those is a source of its own (SPEC §14). It is filed by itself, and the output says why. The preview gives the `attach_to: s-…` line that joins the two when they are one record after all; once filed, the output gives the `fha source merge` command instead.
 - **Which source:** the one whose own site data names the same image (`dbId` and `imageId` on Ancestry, `imageId` on FamilySearch) as saved, and that lists a picture or a PDF. Records and site data are read, never the index, a title or what `same_image_as` says about the place. A memorial's shared photo (`photos[].same_image_as`) does not count.
-- **What is added:** as for `attach_to:` (TOOLING_INGESTION §1.2): the entry's files under names of their own, a `files:` line each, its web address in `external_links:`, and in `## Notes` its title, citation, notes and whatever it says that the record says otherwise. `--people` and the person ids in its notes go into `people:`; a bare name goes into the Notes, as for any capture. The main file and everything else the record says stay as they are. No `merged_from:` is written, since no source went away.
+- **What is added:** as for `attach_to:` (TOOLING_INGESTION §1.2): the entry's files under names of their own, a `files:` line each, its web address in `external_links:`, and in `## Notes` its title, citation, notes and whatever it says that the record says otherwise. `--people` and the person ids in its notes go into `people:`; a bare name goes into the Notes, as for any capture. So does an id when `people:` is written in a way filing does not add to (a list in brackets with a comment, say), and the preview and the result then give the `fha source set … --add-person` that adds it. The main file and everything else the record says stay as they are. No `merged_from:` is written, since no source went away.
 - **What he sees:** the preview names the source, says that no second one is made, and gives the line that files it by itself. The result line names the source again.
 - **His no:** `attach_to: none` at the top of the folder's `notes.md` files it as a source of its own.
-- **A source of its own all the same**, with the reason printed: no source has the page now; two sources have it (`attach_to: s-…` picks one of them); or the entry is marked `restricted` and the source is not.
-- **Refused:** `--type` and `--date`, which describe a new source; and an entry whose page still waits in the inbox, with the command that files the page first.
+- **A source of its own all the same**, with the reason printed: it is no census page; no source has the page now (a source whose site data is damaged and names the image is named, with the file to put right); two sources have it (`attach_to: s-…` picks one of them); or the two do not carry the same `restricted:` mark, none being one too. A source has one mark for all its files, so joining would lose the other: a `by-request` entry would go out with a `restricted: true` source (SPEC §21). `attach_to: s-…` is refused for the same reason.
+- **Refused:** `--type` and `--date`, which describe a new source; a census entry whose page still waits in the inbox, with the command that files the page first; and an entry that source has already, by the website's record number, captured a second time (`_refuse_entry_twice`).
 - **In a batch** such folders go last. When the folder with the page is in the batch, the preview shows the entry joining the source that folder becomes, and one yes files both. An entry is left alone when the source it would join is no longer the one the preview showed.
 
 ### Back scans

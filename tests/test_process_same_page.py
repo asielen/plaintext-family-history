@@ -7,9 +7,12 @@ source he has (TOOLING §6, TOOLING_INGESTION §1.4).
 """
 import argparse
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
+import index
 import lint
+import packet
 import process
 from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, read_record
 from tests.test_process_batch import BatchBase
@@ -174,7 +179,7 @@ class SamePage(BatchBase):
         self.file_it(self.head(page='another_page'))
         out = self.file_it(self.daughter())
         self.assertEqual(len(self.records()), 2)
-        self.assertIn('no source here has it now', out)
+        self.assertIn('no source here says that it has it', out)
 
     def test_two_sources_with_the_page_file_a_new_one_unless_he_names_one(self):
         self.file_it(self.head())
@@ -198,7 +203,152 @@ class SamePage(BatchBase):
         self.held()
         out = self.file_it(self.daughter(notes='restricted: true\n'))
         self.assertEqual(len(self.records()), 2)
-        self.assertIn('keeps that mark', out)
+        self.assertIn('A source has one mark for all its files', out)
+
+    # ── any page that is no census sheet ──
+
+    def two_on_a_page(self, kind, first, second):
+        """Two records of `kind` on one page, the second filed after the first: (the first, its bytes, what was said)."""
+        self.file_it(self.entry('first', first, 1001, saved=True, kind=kind))
+        [record] = self.records()
+        before = record.read_bytes()
+        return record, before, self.file_it(self.entry('second', second, 1002, same=IN_ARCHIVE, kind=kind))
+
+    def test_two_baptisms_on_one_register_page_stay_two_sources(self):
+        record, before, out = self.two_on_a_page('vital-record', 'Thomas Hartley', 'Ethel Hartley')
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(len(self.records()), 2)
+        sid = read_record(record)['meta']['id']
+        [other] = [read_record(p)['meta'] for p in self.records() if p != record]
+        self.assertIn('Ethel Hartley', other['citation'])
+        self.assertIn(f'Its page image is in {sid} too. Only entries on one census sheet are put together', out)
+        self.assertIn(f'source merge {sid} {other["id"]}', out)
+
+    def test_two_obituaries_on_one_newspaper_page_stay_two_sources(self):
+        record, before, _out = self.two_on_a_page('newspaper', 'Thomas Hartley', 'Ethel Hartley')
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_the_line_the_preview_gives_joins_them_when_he_says_so(self):
+        for kind in ('vital-record', 'newspaper'):
+            with self.subTest(kind):
+                page = f'page_{kind}'
+                self.file_it(self.entry(f'first-{kind}', 'Thomas Hartley', f'{kind}1', page=page, saved=True, kind=kind))
+                count = len(self.records())
+                folder = self.entry(f'second-{kind}', 'Ethel Hartley', f'{kind}2', page=page, same=IN_ARCHIVE, kind=kind)
+                out = self.file_it(folder, '--dry-run')
+                line = out.split('add the line `')[1].split('`')[0]
+                self.assertRegex(line, r'^attach_to: s-\w{10}$')
+                notes = self.archive / folder / 'notes.md'
+                notes.write_text(notes.read_text(encoding='utf-8').replace('---\n', f'---\n{line}\n', 1), encoding='utf-8')
+                self.file_it(folder)
+                self.assertEqual(len(self.records()), count)
+
+    def test_a_census_entry_does_not_join_a_source_of_another_type(self):
+        self.file_it(self.head(kind='vital-record'))
+        self.file_it(self.daughter())
+        self.assertEqual(len(self.records()), 2)
+
+    def test_a_sweep_keeps_two_baptisms_apart_and_does_not_wait(self):
+        self.entry('a-ethel', 'Ethel Hartley', 1002, same={'where': 'inbox'}, kind='vital-record')
+        self.head('c-thomas', kind='vital-record')
+        out = self.file_it('inbox/*')
+        self.assertEqual(len(self.records()), 2)
+        self.assertIn('Only entries on one census sheet', out)
+        self.assertIn('attach_to: s-', out)
+
+    # ── the mark that keeps it private ──
+
+    def packet_of_thomas(self):
+        """Every text of the packet made with --include-restricted."""
+        with tempfile.TemporaryDirectory() as out, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(self.archive, {})
+            made = packet.run_packet(self.archive, THOMAS, Path(out), include_restricted=True, no_photos=True)
+            self.assertEqual(made['status'], 'ok', made['messages'])
+            return '\n'.join(p.read_text(encoding='utf-8', errors='replace')
+                             for p in sorted(Path(made['packet_dir']).rglob('*')) if p.is_file())
+
+    def restricted_head(self, mark='true'):
+        [person] = (self.archive / 'people').rglob(f'*{THOMAS}.md')
+        person.write_text(f'---\nid: {THOMAS}\nname: Thomas Hartley\ntier: curated\nliving: false\n---\n\n'
+                          '# Thomas Hartley\n', encoding='utf-8')
+        self.file_it(self.head(notes=f'restricted: {mark}\n'), '--people', THOMAS)
+        [record] = self.records()
+        return record, read_record(record)['meta']['id']
+
+    def test_a_by_request_entry_never_reaches_a_packet_through_a_restricted_source(self):
+        record, sid = self.restricted_head()
+        before = record.read_bytes()
+        out = self.file_it(self.daughter(notes='restricted: by-request\n'), '--people', THOMAS)
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(sorted(str(read_record(p)['meta']['restricted']) for p in self.records()),
+                         ['by-request', 'true'])
+        self.assertIn('this entry is marked `restricted: by-request` and ' + sid, out)
+        text = self.packet_of_thomas()
+        self.assertIn('Thomas Hartley was born in Kansas', text)      # what the flag does open
+        self.assertNotIn('Ethel Hartley was born in Kansas', text)
+
+    def test_naming_the_source_does_not_get_round_a_different_mark(self):
+        record, sid = self.restricted_head()
+        before = record.read_bytes()
+        for number, mark in enumerate(('restricted: by-request\n', 'restricted: dna\n', '')):
+            folder = self.daughter(f'e{number}', record=2000 + number, notes=f'attach_to: {sid}\n{mark}')
+            out = self.file_it(folder, code=EXIT_ERRORS)
+            self.assertIn('Give both the same mark first', out)
+            self.assertEqual(record.read_bytes(), before)
+
+    def test_an_unmarked_entry_stays_out_of_a_restricted_source_and_the_same_mark_joins(self):
+        self.restricted_head()
+        out = self.file_it(self.daughter())
+        self.assertEqual(len(self.records()), 2)
+        self.assertIn('this entry is not restricted and ', out)
+        self.file_it(self.daughter('frances', 'Frances Hartley', 1003, notes='restricted: true\n'))
+        self.assertEqual(len(self.records()), 2)
+
+    # ── the same entry again, a damaged file, a list he typed ──
+
+    def test_the_same_entry_captured_again_is_not_filed_twice(self):
+        record, sid = self.held()
+        self.file_it(self.daughter())
+        before = record.read_bytes()
+        for name, notes in (('again', ''), ('named', f'attach_to: {sid}\n')):
+            out = self.file_it(self.daughter(name, notes=notes), code=EXIT_ERRORS)
+            self.assertIn(f'{name} is an entry which {sid} has already', out)
+            self.assertIn(f'delete the folder inbox/{name}', out)
+        self.assertEqual((record.read_bytes(), self.records()), (before, [record]))
+
+    def test_the_same_entry_twice_in_one_sweep_goes_in_once(self):
+        record, _sid = self.held()
+        self.daughter('a')
+        self.daughter('b')
+        out = self.file_it('inbox/*', code=1)
+        self.assertIn('which is in inbox/a too', out)
+        self.assertEqual(len(self.paths(record, '.json')), 2)
+        self.assertTrue((self.archive / 'inbox/b').is_dir())
+
+    def test_a_source_whose_site_data_is_damaged_is_named(self):
+        record, sid = self.held()
+        [data] = self.paths(record, '.json')
+        path = self.archive / data
+        path.write_bytes(path.read_bytes()[:-5])
+        out = self.file_it(self.daughter(notes=f'attach_to: {sid}\n'), code=EXIT_ERRORS)
+        self.assertIn(f'{data}, is damaged and cannot be read', out)
+        out = self.file_it(self.daughter())
+        self.assertIn(f'{data}, is damaged and cannot be read', out)
+        self.assertNotIn('no source here', out)
+
+    def test_a_person_who_cannot_go_into_a_list_he_typed_is_said_with_the_command(self):
+        record, sid = self.held()
+        text = record.read_text(encoding='utf-8')
+        head, _, rest = text.partition('people:\n')
+        record.write_text(f'{head}people: ["[[{THOMAS}|Thomas Hartley]]"]  # the head\n' + rest.split('\n', 1)[1],
+                          encoding='utf-8')
+        command = f'source set {sid} --add-person {ETHEL}'
+        folder = self.daughter()
+        self.assertIn(command, self.file_it(folder, '--people', ETHEL, '--dry-run'))
+        self.assertIn(command, self.file_it(folder, '--people', ETHEL))
+        self.assertIn(f'People in this entry: {ETHEL}', read_record(record)['body'])
 
     def test_a_type_or_date_for_a_new_source_is_refused(self):
         self.held()

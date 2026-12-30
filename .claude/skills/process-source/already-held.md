@@ -49,9 +49,11 @@ Only these last may back each other up with `corroborates:`, and not when one wa
 
 **Not sure?** Then they stay apart. Tell him what you compared and the one thing that would settle it, such as the page number cut off the clipping.
 
-## Another person on a page the archive holds
+## Another person on a census page the archive holds
 
 The capture add-on downloads a census page once. When he captures another person on it, `fha process` finds the source that has the page and adds that person's entry to it: the preview says so and names the source. Let it. The entry can say more than the head's table does (a birthplace, a birth date), so read its data file and draft what is new, on that source. Add `attach_to: none` to the top of the folder's `notes.md` only when he wants a source of its own. When the output says two sources have the page, show him both: they may need merging first.
+
+On any other shared page (a parish register, a newspaper) each entry gets a source of its own, because two baptisms or two obituaries are two records. Leave them apart. Only when he says that the two are one record, add the `attach_to: s-…` line the preview gives. An entry whose `restricted:` mark differs from the source's is kept apart too; never change a mark to make them fit. When the output says that a source has this entry already, he captured it twice: tell him, and delete the folder only on his yes.
 
 ## If the archive holds it already
 
