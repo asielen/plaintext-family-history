@@ -414,6 +414,7 @@ import datetime
 import functools
 import hashlib
 import bisect
+import calendar
 import html
 import io
 import itertools
@@ -9445,18 +9446,102 @@ def _stat_century(year: int) -> str:
     return f'{year // 100 * 100}s'
 
 
+# The first year a weekday is worked out for: before it an English record's
+# date may be in the old calendar, eleven days off, and fall on another day.
+_STATS_WEEKDAY_FROM = 1752
+
+# Sunday first, as the calendar page's months start.
+_STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
+
+# The most names, or equal days, one record card lists.
+_STATS_CARD_NAMES = 3
+
+
+def _stats_weekday(year: int, month: int, day: int) -> int:
+    """The weekday of a date as a place in `_STATS_WEEKDAYS`."""
+    return (datetime.date(year, month, day).weekday() + 1) % 7
+
+
+def _stats_most(counts: dict) -> tuple[list, int] | None:
+    """The key counted most often and its count, ties included, in the keys'
+    own order. None when there is no such thing to tell a reader: fewer than
+    `_STATS_MIN_PEOPLE` counted in all, nothing counted twice, or more keys
+    tied than a card lists."""
+    top = max(counts.values(), default=0)
+    if sum(counts.values()) < _STATS_MIN_PEOPLE or top < 2:
+        return None
+    keys = sorted(k for k, n in counts.items() if n == top)
+    return (keys, top) if len(keys) <= _STATS_CARD_NAMES else None
+
+
+def _heat_scale(top: int) -> list[tuple[int, int, int]]:
+    """The shades of a chart whose busiest square holds `top`, palest first:
+    (fewest, most, shade 1 to 5). Up to five shades, one to a number while
+    the numbers allow it, so on a small family's chart one birthday and two
+    are always two shades."""
+    steps = min(max(top, 0), 5)
+    return [((k - 1) * top // steps + 1, k * top // steps,
+             5 if steps == 1 else 1 + (k - 1) * 4 // (steps - 1))
+            for k in range(1, steps + 1)]
+
+
+def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
+    """Every day of the year as a square, a row to a month, the deeper the
+    more birthdays (`counts`: (month, day) -> people), with a key under it.
+    Inline SVG, no script. The colour is the `--heat` token at five
+    strengths (`.heat-1` to `.heat-5` in styles.css); a day with no birthday
+    is an empty outline (`.heat-0`), so it is told from one birthday without
+    colour. Pointing at a square gives its day and number."""
+    pitch, size, left, head = 20, 17, 38, 20
+    scale = _heat_scale(max(counts.values(), default=0))
+    width, height = left + 31 * pitch, head + 12 * pitch + 34
+
+    def square(x: int, y: int, shade: int, title: str = '') -> str:
+        inner = f'<title>{_escape(title)}</title>' if title else ''
+        return (f'<rect class="heat-day heat-{shade}" x="{x}" y="{y}" width="{size}" '
+                f'height="{size}" rx="2">{inner}</rect>')
+
+    def words(x: int, y: int, text: str, anchor: str = 'start') -> str:
+        return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" fill="currentColor" '
+                f'font-size="12">{_escape(text)}</text>')
+
+    parts = [f'<svg class="stats-chart heat-chart" xmlns="http://www.w3.org/2000/svg" role="img" '
+             f'aria-label="Birthdays on each day of the year" viewBox="0 0 {width} {height}" '
+             f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
+    for day in (1, 5, 10, 15, 20, 25, 30):
+        parts.append(words(left + (day - 1) * pitch + size // 2, head - 7, str(day), 'middle'))
+    for month in range(1, 13):
+        y = head + (month - 1) * pitch
+        parts.append(words(left - 8, y + 13, _MONTH_NAMES[month - 1][:3], 'end'))
+        # 2000 is a leap year, so 29 February has its square.
+        for day in range(1, calendar.monthrange(2000, month)[1] + 1):
+            n = counts.get((month, day), 0)
+            shade = next((s for lo, hi, s in scale if lo <= n <= hi), 0)
+            said = f'{n} birthday{"" if n == 1 else "s"}' if n else 'no birthdays'
+            parts.append(square(left + (day - 1) * pitch, y, shade,
+                                f'{day} {_MONTH_NAMES[month - 1]}: {said}'))
+    y = height - size - 2
+    for i, (lo, hi, shade) in enumerate([(0, 0, 0), *scale]):
+        x = left + i * 76
+        parts.append(square(x, y, shade))
+        parts.append(words(x + size + 6, y + 13, str(lo) if lo == hi else f'{lo} to {hi}'))
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
 def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
-                   unit: str = '') -> str:
+                   unit: str = '', *, label_w: int = 170, bar_w: int = 300) -> str:
     """A small horizontal bar chart as inline SVG: no script, words in
     `currentColor` and bars in a quiet grey (`.stats-bar`, the
     `--muted` token in styles.css, at least 3:1; red is kept for links and
     conflicts), so it follows the site's light and dark themes and prints in
-    black and white. `rows` is
+    black and white. `label_w` and `bar_w` are the room for the words and for
+    the longest bar, less for a chart that shares its row. `rows` is
     (label, number); the same numbers also go in a table beside it, for screen
     readers and print. Deterministic: a rebuild writes the same bytes."""
     if not rows:
         return ''
-    label_w, bar_w, row_h = 170, 300, 26
+    row_h = 26
     width = label_w + bar_w + 70
     height = row_h * len(rows) + 4
     top = max(max_value, 1)
@@ -37579,6 +37664,120 @@ class _SiteBuilder:
             return None
         return dy - born[pid]
 
+    def _stats_calendar(self, eligible: set[str]) -> dict[str, list[dict]]:
+        """The births and marriages the statistics may count, from the
+        calendar page's own events and under its own privacy rules
+        (`_calendar_event_is_shown`), so a day counted here is a day that
+        page may show. An event of anyone the statistics do not count is
+        left out whole."""
+        out: dict[str, list[dict]] = {'birth': [], 'marriage': []}
+        # A leap year, so 29 February stays where it is.
+        for month in family_calendar_year(self.conn, 2000):
+            for ev in [*month['month_only'], *(e for evs in month['days'].values() for e in evs)]:
+                if (ev['type'] in out and all(p['id'] in eligible for p in ev['people'])
+                        and self._calendar_event_is_shown(ev)):
+                    out[ev['type']].append(ev)
+        return out
+
+    def _stats_birthdays(self, births: list[dict]) -> dict[tuple[int, int], int]:
+        """How many people were born on each (month, day). Each person counts
+        once, on the birth date their page gives, however many records give
+        another; a birth known only to the month or year is on no day."""
+        counts: dict[tuple[int, int], int] = {}
+        seen: set[str] = set()
+        for ev in births:
+            for p in ev['people']:
+                if ev['day'] is None or p['id'] in seen:
+                    continue
+                if str(self._vitals_cached(p['id']).get('birth') or '').strip() == ev['date']:
+                    seen.add(p['id'])
+                    key = (ev['month'], ev['day'])
+                    counts[key] = counts.get(key, 0) + 1
+        return counts
+
+    def _stats_weddings(self, marriages: list[dict]) -> list[tuple[int, int, int | None]]:
+        """(year, month, day or None) of each counted marriage, one entry a
+        couple however many records there are. A person's page says which
+        records are one marriage (`_marriage_groups`); the husband's and the
+        wife's are put together, and the date is the best supported of them
+        all (`_vital_order`). A marriage whose best date is only a year is in
+        neither chart."""
+        by_claim = {cid: ev for ev in marriages for cid in ev['claims']}
+        records: dict[frozenset, dict] = {}
+        for pid in sorted({p['id'] for ev in marriages for p in ev['people']}):
+            for group in self._marriage_groups(pid):
+                couple = frozenset((pid,))
+                for r in group:
+                    named = spouse_parties(claim_role_pairs(
+                        (x['person_id'], x['role']) for x in self.conn.execute(
+                            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                            'ORDER BY position', (r['id'],))))
+                    if pid in named:
+                        couple = frozenset(named)
+                        break
+                if len(couple) <= 2:    # one claim of several marriages dates none of them
+                    records.setdefault(couple, {}).update({r['id']: r for r in group})
+        out = []
+        for couple in sorted(records, key=sorted):
+            rows = [records[couple][cid] for cid in sorted(records[couple])]
+            ev = by_claim.get(sorted(rows, key=self._vital_order(rows))[0]['id'])
+            if ev is not None:
+                out.append((ev['year'], ev['month'], ev['day']))
+        return out
+
+    def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], int],
+                     birthdays: dict[tuple[int, int], int], weekdays: dict[int, int],
+                     months: dict[int, int]) -> list[dict]:
+        """The record holders at the top of the page: {'label', 'figure',
+        'lines' (HTML)} each. A card with nothing sound to say is left out.
+
+        The longest life is the age the person's own page gives
+        (`_lib.age_between`: "89 or 90" when the records give only years),
+        ranked by the age they surely reached."""
+        cards: list[dict] = []
+
+        def link(pid: str) -> str:
+            return self._person_link(pid, self.out_dir)
+
+        def by_name(pid: str) -> tuple[str, str]:
+            return ((self.person_meta[pid]['name'] or '').casefold(), pid)
+
+        def holders(lines: list[str]) -> list:
+            more = len(lines) - _STATS_CARD_NAMES
+            shown = [self._markup(x) for x in lines[:_STATS_CARD_NAMES]]
+            return shown + ([f'and {more} other{"" if more == 1 else "s"}'] if more > 0 else [])
+
+        ages: dict[tuple[int, int], list[str]] = {}
+        for pid in pids:
+            vitals = self._vitals_cached(pid)
+            age = age_between(vitals.get('birth'), vitals.get('death'))
+            if age is not None:
+                ages.setdefault(age, []).append(pid)
+        if sum(map(len, ages.values())) >= _STATS_MIN_PEOPLE and max(ages)[0] > 0:
+            cards.append({'label': 'Longest life', 'figure': f'{age_phrase(max(ages))} years',
+                          'lines': holders([link(p) for p in sorted(ages[max(ages)], key=by_name)])})
+
+        most = max(families.values(), default=0)
+        if len(families) >= _STATS_MIN_PEOPLE and most > 1:
+            cards.append({'label': 'Largest family', 'figure': f'{most} children',
+                          'lines': holders([
+                              f'{link(a)} and {link(b)}' for a, b in sorted(
+                                  (c for c, n in families.items() if n == most),
+                                  key=lambda c: (by_name(c[0]), by_name(c[1])))])})
+
+        for label, counts, name, of in (
+                ('Most common birthday', birthdays,
+                 lambda k: f'{k[1]} {_MONTH_NAMES[k[0] - 1]}', ''),
+                ('Most common wedding day', weekdays, lambda k: _STATS_WEEKDAYS[k], 'weddings'),
+                ('Most common wedding month', months, lambda k: _MONTH_NAMES[k - 1], 'weddings')):
+            found = _stats_most(counts)
+            if found:
+                keys, n = found
+                line = f'{n} of {sum(counts.values())} {of}' if of else f'{n} people'
+                cards.append({'label': label, 'figure': _and_list([name(k) for k in keys]),
+                              'lines': [line + (' each' if len(keys) > 1 else '')]})
+        return cards
+
     def _statistics_context(self) -> dict:
         """Everything the statistics page prints, worked out from counted
         people only (`_stats_eligible`) and dates known to within a couple of
@@ -37630,6 +37829,17 @@ class _SiteBuilder:
             sizes[k] = sizes.get(k, 0) + 1
         child_rows = [{'label': ('11 or more' if k == 11 else str(k)), 'count': sizes[k]}
                       for k in sorted(sizes)]
+
+        events = self._stats_calendar(eligible)
+        birthdays = self._stats_birthdays(events['birth'])
+        weddings = self._stats_weddings(events['marriage'])
+        weekdays: dict[int, int] = {}
+        months: dict[int, int] = {}
+        for year, month, day in weddings:
+            months[month] = months.get(month, 0) + 1
+            if day is not None and year >= _STATS_WEEKDAY_FROM:
+                k = _stats_weekday(year, month, day)
+                weekdays[k] = weekdays.get(k, 0) + 1
 
         # Common names.
         given: dict[str, dict[str, dict[str, int]]] = {'F': {}, 'M': {}}
@@ -37698,6 +37908,11 @@ class _SiteBuilder:
             'married_men': by_century(wedded, ('M',)),
             'no_sex': no_sex,
             'children': child_rows,
+            'cards': self._stats_cards(pids, families, birthdays, weekdays, months),
+            'birthdays': birthdays,
+            'weekdays': weekdays,
+            'months': months,
+            'old_calendar': any(d is not None and y < _STATS_WEEKDAY_FROM for y, _m, d in weddings),
             'women': self._stat_name_rows(given['F']),
             'men': self._stat_name_rows(given['M']),
             'surnames': self._stat_name_rows(surnames),
@@ -37705,9 +37920,10 @@ class _SiteBuilder:
         }
 
     def build_statistics_page(self) -> None:
-        """`statistics.html`: how long the family lived, how old they were at
-        their first marriage, how many children they had, the commonest
-        names, and the direct line generation by generation. Written only
+        """`statistics.html`: who holds the family's records, the birthdays on
+        each day of the year, when they married, how long they lived, how old
+        they were at their first marriage, how many children they had, the
+        commonest names, and the direct line generation by generation. Written only
         when fha.yaml says `site: statistics: true`."""
         self._page_label = 'statistics.html'
         ctx = self._statistics_context()
@@ -37723,6 +37939,23 @@ class _SiteBuilder:
                 return ''
             return self._markup(_stats_bar_svg(shown, max(v for _, v in shown), title, ' years'))
 
+        births = ctx['birthdays']
+        birthday_rows = []
+        for m, month_name in enumerate(_MONTH_NAMES, 1):
+            days = sorted((d, n) for (month, d), n in births.items() if month == m)
+            birthday_rows.append({'label': month_name, 'count': sum(n for _d, n in days),
+                                  'days': ', '.join(f'{d}\u00a0({n})' for d, n in days)})
+
+        def wedding_chart(counts: dict[int, int], names: dict[int, str], title: str) -> dict:
+            """One of the two wedding charts: every day or month in order,
+            the empty ones too; nothing at all from too few weddings."""
+            if sum(counts.values()) < _STATS_MIN_PEOPLE:
+                return {'rows': [], 'svg': ''}
+            rows = [{'label': names[k], 'count': counts.get(k, 0)} for k in names]
+            return {'rows': rows, 'svg': self._markup(_stats_bar_svg(
+                [(r['label'], r['count']) for r in rows], max(counts.values()), title,
+                label_w=90, bar_w=200))}
+
         kids = ctx['children']
         enough_kids = sum(r['count'] for r in kids) >= _STATS_MIN_PEOPLE
         kids_svg = ''
@@ -37731,6 +37964,15 @@ class _SiteBuilder:
                 [(r['label'], r['count']) for r in kids], max(r['count'] for r in kids),
                 'Number of families, by how many children they had'))
         self._write_page(self.out_dir / 'statistics.html', 'statistics.html', {
+            'cards': ctx['cards'],
+            'birthdays': birthday_rows,
+            'birthdays_svg': (self._markup(_birthday_heat_svg(births))
+                              if sum(births.values()) >= _STATS_MIN_PEOPLE else ''),
+            'wed_days': wedding_chart(ctx['weekdays'], dict(enumerate(_STATS_WEEKDAYS)),
+                                      'Weddings by day of the week'),
+            'wed_months': wedding_chart(ctx['months'], dict(enumerate(_MONTH_NAMES, 1)),
+                                        'Weddings by month'),
+            'old_calendar': ctx['old_calendar'],
             'lived': table(ctx['lived']),
             'lived_svg': chart(ctx['lived'], 'Median age at death, by century of birth'),
             'women': table(ctx['married_women']),

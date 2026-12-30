@@ -22,6 +22,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,11 +38,13 @@ _spec.loader.exec_module(site)
 
 
 def _letters(n: int) -> str:
-    """Ten lowercase letters that differ for each n (ids are `p-` plus ten)."""
+    """Ten lowercase letters that differ for each n (ids are `p-` plus ten,
+    from an alphabet with no i, l, o or u)."""
+    letters = 'abcdefghjkmnpqrstvwxyz'
     out = ''
     for _ in range(10):
-        out = chr(ord('a') + n % 26) + out
-        n //= 26
+        out = letters[n % len(letters)] + out
+        n //= len(letters)
     return out
 
 
@@ -477,6 +480,306 @@ class ReviewFixTests(_Base):
                 self.assertIn('Born in the 1800s 64 years 3 people', text)
                 self.assertNotIn('Quinn', text)
                 self.assertNotIn('Rufus', text)
+
+
+class _Records(_Base):
+    """Helpers for the record cards, the birthday chart and the wedding charts."""
+
+    def html(self) -> str:
+        return (self.out / 'statistics.html').read_text(encoding='utf-8')
+
+    def section(self, name: str) -> str:
+        found = re.search(rf'<section id="{name}".*?</section>', self.html(), re.S)
+        return found.group(0) if found else ''
+
+    def words(self, name: str) -> str:
+        return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', self.section(name))).strip()
+
+    def card(self, label: str) -> str:
+        for card in re.findall(r'<li class="stat-card">.*?</li>', self.html(), re.S):
+            if f'>{label}<' in card:
+                return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', card)).strip()
+        return ''
+
+    def titles(self) -> list[str]:
+        return re.findall(r'<rect class="heat-day[^>]*><title>([^<]*)</title>', self.html())
+
+    def square(self, day: str) -> str:
+        return re.search(rf'<rect class="heat-day (heat-\d)"[^>]*><title>{day}: ', self.html()).group(1)
+
+    def wed(self, a: str, b: str, date: str, **kw) -> str:
+        return self.claim('marriage', date, [a, b], roles={a: 'spouse', b: 'spouse'}, **kw)
+
+    def couple(self, n: str, date: str | None = None) -> tuple[str, str]:
+        a = self.person(f'Paul{n} Hale', 'M', born='1800', died='1860')
+        b = self.person(f'Anna{n} Hale', 'F', born='1801', died='1860')
+        if date:
+            self.wed(a, b, date)
+        return a, b
+
+    def family(self, n: str, kids: int) -> tuple[str, str]:
+        a, b = self.couple(n)
+        for _ in range(kids):
+            self.parent_of(self.person('Kid Hale', 'F', born='1830', died='1890'), a, b)
+        return a, b
+
+
+class RecordCardTests(_Records):
+    def test_the_longest_life_is_named_and_linked(self):
+        self.person('Ada Hale', born='1800-01-10', died='1870-02-01')
+        self.person('Bea Hale', born='1800-01-10', died='1880-02-01')
+        cleo = self.person('Cleo Hale', born='1800-05-10', died='1891-02-01')   # 90, not 91
+        self.build()
+        self.assertEqual(self.card('Longest life'), 'Longest life 90 years Cleo Hale')
+        self.assertRegex(self.section('record-holders'), rf'<a [^>]*href="persons/{cleo}\.html"')
+
+    def test_an_age_from_years_alone_reads_as_on_the_persons_page(self):
+        self.lives(1800, [50, 60, 90])
+        self.build()
+        self.assertIn('89 or 90 years', self.card('Longest life'))
+
+    def test_a_tie_names_up_to_three_and_counts_the_rest(self):
+        for n in ('Dora', 'Ada', 'Cleo'):
+            self.person(f'{n} Hale', born='1800-01-10', died='1880-02-01')
+        self.build()
+        self.assertEqual(self.card('Longest life'), 'Longest life 80 years Ada Hale Cleo Hale Dora Hale')
+        self.person('Bea Hale', born='1800-01-10', died='1880-02-01')
+        self.build()
+        self.assertEqual(self.card('Longest life'),
+                         'Longest life 80 years Ada Hale Bea Hale Cleo Hale and 1 other')
+        self.person('Edna Hale', born='1800-01-10', died='1880-02-01')
+        self.build()
+        self.assertTrue(self.card('Longest life').endswith('Cleo Hale and 2 others'))
+
+    def test_the_largest_family_names_the_couple(self):
+        self.family('One', 1)
+        self.family('Two', 4)
+        self.family('Three', 2)
+        self.build()
+        self.assertEqual(self.card('Largest family'),
+                         'Largest family 4 children PaulTwo Hale and AnnaTwo Hale')
+
+    def test_a_living_child_is_not_in_the_largest_family(self):
+        a, b = self.family('One', 2)
+        self.parent_of(self.person('Alive Hale', living='true', born='1990'), a, b)
+        self.family('Two', 1)
+        self.family('Three', 1)
+        self.build()
+        self.assertIn('2 children', self.card('Largest family'))
+
+    def test_cards_with_nothing_sound_to_say_are_left_off(self):
+        self.lives(1800, [50, 60])
+        self.family('One', 3)       # one family is no contest
+        self.build()
+        for label in ('Largest family', 'Most common birthday', 'Most common wedding day',
+                      'Most common wedding month'):
+            self.assertEqual(self.card(label), '')
+        self.assertNotIn('Largest family', self.html())
+
+    def test_no_cards_no_section(self):
+        self.lives(1800, [50, 60])
+        self.build()
+        self.assertEqual(self.section('record-holders'), '')
+
+    def test_the_most_common_birthday(self):
+        for d in ('1801-06-14', '1802-06-14', '1803-06-14', '1804-03-02'):
+            self.person('Mary Hale', born=d, died='1870')
+        self.build()
+        self.assertEqual(self.card('Most common birthday'), 'Most common birthday 14 June 3 people')
+
+    def test_tied_birthdays_are_both_given_and_a_wide_tie_is_no_record(self):
+        for d in ('06-14', '03-02'):
+            for y in (1801, 1802):
+                self.person('Mary Hale', born=f'{y}-{d}', died='1870')
+        self.build()
+        self.assertEqual(self.card('Most common birthday'),
+                         'Most common birthday 2 March and 14 June 2 people each')
+        for d in ('07-01', '08-01'):
+            for y in (1801, 1802):
+                self.person('Mary Hale', born=f'{y}-{d}', died='1870')
+        self.build()
+        self.assertEqual(self.card('Most common birthday'), '')
+
+    def test_the_most_common_wedding_day_and_month(self):
+        # 14 April 1865 was a Friday (Lincoln was shot), so was the 21st;
+        # 1 January 1900 was a Monday.
+        for n, d in (('One', '1865-04-14'), ('Two', '1865-04-21'), ('Three', '1900-01-01')):
+            self.couple(n, d)
+        self.build()
+        self.assertEqual(self.card('Most common wedding day'),
+                         'Most common wedding day Friday 2 of 3 weddings')
+        self.assertEqual(self.card('Most common wedding month'),
+                         'Most common wedding month April 2 of 3 weddings')
+
+
+class BirthdayChartTests(_Records):
+    def test_a_square_for_every_day_with_its_count(self):
+        for d in ('1801-06-14', '1802-06-14', '1804-02-29', '1805', '1806-06'):
+            self.person('Mary Hale', born=d, died='1870')
+        self.build()
+        titles = self.titles()
+        self.assertEqual(len(titles), 366)
+        self.assertIn('14 June: 2 birthdays', titles)
+        self.assertIn('29 February: 1 birthday', titles)
+        self.assertEqual(sum('no birthdays' in t for t in titles), 364)
+        words = self.words('birthdays')
+        self.assertIn('June 2 14 (2)', words)
+        self.assertIn('February 1 29 (1)', words)
+
+    def test_an_empty_day_one_birthday_and_two_are_three_looks(self):
+        for d in ('1801-06-14', '1802-06-14', '1804-02-29'):
+            self.person('Mary Hale', born=d, died='1870')
+        self.build()
+        looks = {self.square(d) for d in ('14 June', '29 February', '1 January')}
+        self.assertEqual(len(looks), 3)
+        self.assertEqual(self.square('1 January'), 'heat-0')
+
+    def test_the_shades_cover_every_count_once(self):
+        for top in range(1, 40):
+            scale = site._heat_scale(top)
+            covered = [n for lo, hi, _s in scale for n in range(lo, hi + 1)]
+            self.assertEqual(covered, list(range(1, top + 1)))
+            shades = [s for _lo, _hi, s in scale]
+            self.assertEqual(shades, sorted(set(shades)))
+            self.assertEqual(shades[-1], 5)
+
+    def test_a_person_with_two_birth_records_counts_once(self):
+        a = self.person('Mary Hale', born='1801-06-14', died='1870')
+        self.claim('birth', '1801-06-14', [a])      # the same day from another record
+        self.claim('birth', '1801-06-14', [a])
+        self.claim('birth', '1801-07-15', [a])      # and one that disagrees
+        for d in ('1802-03-02', '1803-03-03'):
+            self.person('Ann Hale', born=d, died='1870')
+        self.build()
+        counted = [t for t in self.titles() if 'no birthdays' not in t]
+        self.assertEqual(sorted(counted),
+                         ['14 June: 1 birthday', '2 March: 1 birthday', '3 March: 1 birthday'])
+
+    def test_too_few_birthdays(self):
+        for d in ('1801-06-14', '1802-06-14'):
+            self.person('Mary Hale', born=d, died='1870')
+        self.build()
+        self.assertEqual(self.words('birthdays'), 'Birthdays Too few to say.')
+
+    def test_the_drawings_are_well_formed_and_carry_no_colour_of_their_own(self):
+        for d in ('1865-04-14', '1865-04-21', '1900-01-01'):
+            self.couple(d[2:4] + d[8:], d)
+            self.person('Mary Hale', born=d, died='1901')
+        self.build()
+        drawings = re.findall(r'<svg class="stats-chart.*?</svg>', self.html(), re.S)
+        self.assertGreaterEqual(len(drawings), 3)
+        for svg in drawings:
+            ElementTree.fromstring(svg)
+            self.assertNotRegex(svg, r'#[0-9a-fA-F]{3,6}\b|rgb')
+
+
+class WeddingChartTests(_Records):
+    def _row(self, label: str) -> str:
+        found = re.search(rf'<th scope="row">{label}</th><td>(\d+)</td>', self.section('when-they-married'))
+        return found.group(1) if found else ''
+
+    def test_a_marriage_with_two_records_counts_once(self):
+        a, b = self.couple('One', '1865-04-14')
+        self.wed(a, b, '1865-04-14')
+        self.wed(b, a, '1865-04')                   # a paper that gives only the month
+        self.claim('marriage', '1865-04-14', [a], roles={a: 'spouse'})   # one that names only him
+        self.couple('Two', '1865-04-21')
+        self.couple('Three', '1900-01-01')
+        self.build()
+        self.assertEqual((self._row('Friday'), self._row('Monday'), self._row('Sunday')), ('2', '1', '0'))
+        self.assertEqual((self._row('April'), self._row('January'), self._row('June')), ('2', '1', '0'))
+
+    def test_records_that_disagree_are_still_one_wedding(self):
+        a, b = self.couple('One', '1865-04-14')
+        self.wed(a, b, '1865-04-14')
+        self.wed(a, b, '1866-05-15')
+        self.couple('Two', '1865-04-21')
+        self.couple('Three', '1900-01-01')
+        self.build()
+        self.assertEqual((self._row('April'), self._row('May')), ('2', '0'))
+
+    def test_a_second_marriage_is_a_second_wedding(self):
+        a, _b = self.couple('One', '1865-04-14')
+        c = self.person('Clara Hale', born='1810', died='1910')
+        self.wed(a, c, '1900-01-01')
+        self.couple('Two', '1865-04-21')
+        self.build()
+        self.assertEqual((self._row('April'), self._row('January')), ('2', '1'))
+
+    def test_weddings_before_1752_are_in_the_month_chart_only(self):
+        for n, d in (('One', '1865-04-14'), ('Two', '1865-04-21'), ('Three', '1900-01-01')):
+            self.couple(n, d)
+        self.build()
+        self.assertNotIn('1752', self.words('when-they-married'))
+        self.couple('Four', '1751-04-10')
+        self.build()
+        self.assertEqual(self._row('April'), '3')
+        days = [int(self._row(d)) for d in ('Sunday', 'Monday', 'Tuesday', 'Wednesday',
+                                            'Thursday', 'Friday', 'Saturday')]
+        self.assertEqual(sum(days), 3)
+        self.assertIn('Counts weddings from 1752 on, when the calendar changed.',
+                      self.words('when-they-married'))
+
+    def test_a_wedding_known_to_the_month_is_in_the_month_chart_only(self):
+        for n in ('One', 'Two', 'Three'):
+            self.couple(n, '1865-04')
+        self.build()
+        self.assertEqual(self._row('April'), '3')
+        self.assertIn('By day of the week Too few to say.', self.words('when-they-married'))
+
+    def test_too_few_weddings(self):
+        self.couple('One', '1865-04-14')
+        self.couple('Two', '1865-04-21')
+        self.build()
+        self.assertEqual(self.words('when-they-married'), 'When they married Too few to say.')
+
+
+class RecordPrivacyTests(_Records):
+    """No card or chart counts or names anyone the older figures leave out,
+    on the shared site or in the owner's preview."""
+
+    def test_nobody_withheld_is_counted_or_named(self):
+        for n, d in (('One', '1865-04-14'), ('Two', '1865-04-21'), ('Three', '1900-01-01')):
+            self.couple(n, d)
+        for d in ('1801-06-14', '1802-06-14', '1803-03-02'):
+            self.person('Mary Hale', born=d, died='1870')
+        for name, living, extra in (('Alive', 'true', ''), ('Maybe', 'unknown', ''),
+                                    ('Secret', 'false', 'restricted: true\n'),
+                                    ('Quiet', 'false', 'restricted: by-request\n')):
+            # Everything about them is in a source of its own, so that
+            # withholding it holds back nobody else's dates.
+            own = self.ensure_source('s-' + _letters(self._next()))
+            with unittest.mock.patch.object(self, 'ensure_source', return_value=own):
+                gone = self.person(f'{name} Hale', living=living, extra=extra,
+                                   born='1804-03-02', died='1910-01-01')     # the longest life
+                wife = self.person('Ruth Hale')
+                self.wed(gone, wife, '1890-05-05')
+                for _ in range(5):
+                    self.parent_of(self.person('Kid Hale'), gone, wife)
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.build(linked=linked)
+                text = self.page()
+                for name in ('Alive', 'Maybe', 'Secret', 'Quiet'):
+                    self.assertNotIn(name, text)
+                self.assertIn('68 or 69 years Mary Hale', self.card('Longest life'))   # 1801 to 1870
+                self.assertEqual(self.card('Largest family'), '')
+                self.assertIn('14 June 2 people', self.card('Most common birthday'))
+                self.assertIn('2 March: 1 birthday', self.titles())
+                self.assertIn('2 of 3 weddings', self.card('Most common wedding day'))
+                self.assertIn('<th scope="row">May</th><td>0</td>', self.section('when-they-married'))
+
+    def test_two_builds_with_every_part_write_the_same_bytes(self):
+        for n, d in (('One', '1865-04-14'), ('Two', '1865-04-21'), ('Three', '1900-01-01')):
+            self.couple(n, d)
+            self.person('Mary Hale', born=d, died='1901')
+        self.build()
+        first = (self.out / 'statistics.html').read_bytes()
+        self.build()
+        self.assertEqual(first, (self.out / 'statistics.html').read_bytes())
+        names = re.findall(r'<section id="([\w-]+)"', self.html())
+        self.assertEqual(names[:4], ['record-holders', 'birthdays', 'when-they-married',
+                                     'how-long-they-lived'])
 
 
 if __name__ == '__main__':
