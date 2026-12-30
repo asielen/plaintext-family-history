@@ -173,7 +173,8 @@ CODE MAP
     _whose_words, _name_words     - whose name a link shows
     _check_links                  - links the note gives by line number only
     _check_ties                   - family ties: refuse, or name for him to check
-    _check_names_since            - a name typed since that would change person
+    _check_parts                  - parts (roles:) of a claim that goes back
+    _check_names_since            - a name that would change person, or mean nobody
     _merge_to_take_apart_first    - a later merge that stands on this one
 
   Verbs (each returns a Result)
@@ -282,6 +283,7 @@ from _lib import (
     alias_key_text,
     link_parts,
     strip_link_wrapper,
+    yaml_list_link_text,
     FRONT_RE,
     PERSON_SOURCES_PLACEHOLDER,
     SUMMARY_REGION,
@@ -5481,44 +5483,117 @@ class _UnmergePlan(NamedTuple):
     check: list[str]                       # what goes back with no proof, for him to look at
 
 
+def _check_parts(rel: str, text: str, entry: dict, survivor_id: str, old_name: str,
+                 his: list[set[str]], kept: list[set[str]]) -> list[str]:
+    """Refuse when a claim or a list that goes back whole shows the survivor's
+    name, and return a line for each claim with a part nothing shows is his.
+
+    The note says a claim was his and not which parts it had (SPEC §9), so
+    `subject: p-...` added since for the survivor reads like one the merge
+    changed. The words of a link tell the two apart; a bare ID has none.
+    """
+    def whose(value: object) -> list[str]:
+        out = []
+        for item in value if isinstance(value, list) else [value]:
+            link = yaml_list_link_text(item) if isinstance(item, list) else str(item)
+            target, _bar, shown = link.strip().strip('[]').partition('|')
+            if normalize_id(strip_link_wrapper(target)) == survivor_id:
+                out.append(_whose_words(shown, his, kept))
+        return out
+
+    whole = {*entry.get('claims', []), *entry.get('fields', [])} - {*entry.get('named_both', [])}
+    kept_disp = fmt_id_display(survivor_id)
+    places: list[tuple[str, dict]] = []
+    for claim in claims_in_text(text) or []:
+        cid = normalize_id(str(claim.get('id') or '')) if isinstance(claim, dict) else ''
+        if cid in whole:
+            roles = claim.get('roles')
+            places.append((cid, {'persons': claim.get('persons'),
+                                 **(roles if isinstance(roles, dict) else {})}))
+    meta = parse_frontmatter_strict(text) or {}
+    places += [('', {field: meta.get(field)}) for field in ('people', 'subjects')
+               if field in whole]
+    unproved: list[str] = []
+    for cid, parts in places:
+        found = {str(part): whose(value) for part, value in parts.items()}
+        for part, words in found.items():
+            if 'kept' in words:
+                raise _cannot_tell(rel, f'{part}: {"of " + fmt_id_display(cid) + " " if cid else ""}'
+                                        f'shows the name of {kept_disp}, the person who was kept')
+        bare = [part for part, words in found.items() if cid and part != 'persons' and '' in words]
+        if bare:
+            unproved.append(
+                f'{", ".join(bare)} (under roles:) of {fmt_id_display(cid)} in {rel} goes back to '
+                f'{old_name}, and nothing shows whether it was there before the merge. If you gave '
+                f'it to {kept_disp} since, change it there.')
+    return unproved
+
+
 def _check_names_since(
     archive_root: Path, profiles: dict[str, tuple[Path, dict]], plan: _UnmergePlan,
     merged_id: str, survivor_id: str, on_error,
-) -> None:
-    """Refuse when a name typed since the merge would change person with it.
+) -> list[str]:
+    """Refuse when a name on a fact, a list or a tie would change person with
+    the unmerge, and return a line for each such name in a story.
 
     `[[Tommy]]` meant the survivor while he held that name, and means the old
-    person once he has it back. The merge wrote the survivor's ID over every
-    such name it found, so one that is there now is newer than the merge.
+    person once he has it back; a name both of them have means nobody then.
+    The merge wrote the survivor's ID over the names it could tell on facts,
+    lists and ties. It leaves stories and notes alone, so a name there may be
+    older than the merge, and is only named.
     """
     now_map = build_alias_map(dict(meta, id=pid) for pid, (_p, meta) in profiles.items())
-    turned = {key for key, rid in plan.alias_map.items()
-              if rid == merged_id and now_map.get(key) == survivor_id}
+    turned = {key for key, rid in now_map.items() if plan.alias_map.get(key) != rid}
     if not turned:
-        return
+        return []
+    name_re = re.compile(r'(?<!\w)(?:' + '|'.join(
+        re.escape(key) for key in sorted(turned, key=len, reverse=True)) + r')(?!\w)', re.I)
     record = profiles[merged_id][0]
-    paths = [path for path, _meta in profiles.values() if path != record]
-    paths += event_files(archive_root, on_error=on_error)
-    if (archive_root / 'sources').is_dir():
-        paths += walk_files(archive_root / 'sources', suffix='.md', on_error=on_error)
-    for path in read_ahead(sorted(paths)):
+    old, kept = fmt_id_display(merged_id), fmt_id_display(survivor_id)
+    strict = {path for path, _meta in profiles.values()}
+    strict.update(event_files(archive_root, on_error=on_error))
+    paths = set(strict)
+    for tree in ('people', 'sources', 'notes', 'places'):
+        if (archive_root / tree).is_dir():
+            found = set(walk_files(archive_root / tree, suffix='.md', on_error=on_error))
+            paths |= found
+            if tree == 'sources':
+                strict |= found
+
+    def becomes(name: str) -> str:
+        to = plan.alias_map.get(name.lower())
+        return f'means {fmt_id_display(to)} again' if to else 'means nobody, as both of them have it,'
+
+    check: list[str] = []
+    for path in read_ahead(sorted(paths - {record})):
         try:
             text = read_text_exact(path)
         except UnicodeDecodeError:
             continue                 # lint names it; no reader takes a name from it
-        low = text.lower()
-        if not any(key in low for key in turned):
+        if not name_re.search(text) or '<!-- GENERATED' in text[:400]:
             continue
-        moved = {fact for fact in _people_facts(text, plan.alias_map, {})
-                 - _people_facts(text, now_map, {}) if merged_id in fact}
-        if moved:
-            where = ', '.join(sorted({fact[0] for fact in moved}))
+        rel = path.relative_to(archive_root).as_posix()
+        moved = {str(fact[0]) for fact in _people_facts(text, now_map, {})
+                 - _people_facts(text, plan.alias_map, {})}
+        names = list(dict.fromkeys(m.group() for m in name_re.finditer(text)))
+        if moved and path in strict:
             raise _UnmergeRefused(
                 'changed-since',
-                f'{path.relative_to(archive_root).as_posix()}: {where} names somebody by a name '
-                f'that goes back to {fmt_id_display(merged_id)}, and it was written since the '
-                'merge. Put the ID of the person you mean there in place of the name, and run '
-                'this again.')
+                f'{rel}: {", ".join(sorted(moved))} names somebody by a name that would not mean '
+                f'the same person once the merge is apart ({", ".join(f"[[{n}]]" for n in names)}). '
+                f'Write [[{kept}]] or [[{old}]] there in place of the name, whichever of the two '
+                'you mean, and run this again.')
+        advice = f'once the merge is apart. If it is about {kept}, write [[{kept}|'
+        check += [f'{rel}, {field}: the name {name} {becomes(name)} {advice}{name}]] there.'
+                  for field in sorted(moved) for name in names]
+        lines = text.replace('\r\n', '\n').split('\n')
+        for i, kind in enumerate(_link_line_kinds(lines)):
+            if kind not in ('prose', 'table') or '[[' not in lines[i]:
+                continue
+            check += [f'{rel}, line {i + 1}: the name {name} {becomes(name)} {advice}{name}]] there.'
+                      for name in dict.fromkeys(t for t, _d, _f, _s in extract_wikilinks(lines[i]))
+                      if name.lower() in turned]
+    return check
 
 
 def _plan_unmerge(
@@ -5584,11 +5659,11 @@ def _plan_unmerge(
     his, kept = _name_words(metas[merged_id]), _name_words(metas[survivor_id])
 
     check: list[str] = []
+    name = str(metas[merged_id].get('name') or fmt_id_display(merged_id))
     for entry in note:
         path = record if entry is note[-1] else archive_root / entry['file']
         now, was = planned[path]
         if entry.get('links'):
-            name = str(metas[merged_id].get('name') or fmt_id_display(merged_id))
             check += [
                 f'the link at line {n} of {entry["file"]} goes back to {name}, and its words do '
                 f'not show which of the two it is about. If it is about '
@@ -5597,7 +5672,8 @@ def _plan_unmerge(
                                       his, kept)]
         again = _merge_note_entry(entry['file'], was, left[path], merged_id, survivor_id,
                                   alias_map, stems)
-        facts_now = _people_facts(now, alias_map, {})
+        # The old ID in both: he may have written it since, to say whom he means.
+        facts_now = _people_facts(now, alias_map, {merged_id: survivor_id})
         facts_was = _people_facts(was, alias_map, {merged_id: survivor_id})
         if path == record:
             sound = _merge_fm_problem(now, was, _MERGE_TOMBSTONE_KEYS) is None
@@ -5609,6 +5685,7 @@ def _plan_unmerge(
         if again != entry or not sound:
             raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
                                                 'left them')
+        check += _check_parts(entry['file'], left[path], entry, survivor_id, name, his, kept)
         # Off a source's list, though a claim in it names him: it may have been
         # so before the merge, or the claim may be new.
         source_id = normalize_id(str((parse_frontmatter_strict(was) or {}).get('id') or ''))
@@ -5769,8 +5846,8 @@ def run_confirm_unmerge(
                 return take_apart_first(later)
         if problem is None:
             try:
-                _check_names_since(archive_root, profiles, plan, pm, ps,
-                                   unreadable_dir_recorder(unreadable))
+                plan.check.extend(_check_names_since(
+                    archive_root, profiles, plan, pm, ps, unreadable_dir_recorder(unreadable)))
             except _UnmergeRefused as e:
                 problem = e
     except (OSError, UnicodeDecodeError) as e:

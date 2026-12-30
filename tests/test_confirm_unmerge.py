@@ -393,6 +393,89 @@ class ItRefusesRatherThanGuesses(_TempArchive):
             '```\n', encoding='utf-8')
         self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d')
 
+    def ledger(self, root: Path, ref: str, story: str = '') -> str:
+        """A source with one fact, which names one person by `ref`."""
+        rel = 'sources/other/ledger_s-jjjjjjjjjj.md'
+        (root / rel).write_text(
+            '---\nid: s-jjjjjjjjjj\ntitle: Ledger\nsource_type: other\ncreated: 2026-01-02\n---\n\n'
+            f'## Claims\n```yaml\n- value: A dollar owed\n  id: c-ff0000000d\n  type: note\n'
+            f'  persons: ["{ref}"]\n  status: suggested\n```\n{story}', encoding='utf-8')
+        return rel
+
+    def test_a_part_given_to_the_kept_man_since_is_not_moved_unseen(self) -> None:
+        # The note lists the claim and not its parts, so a new one shows only in its words.
+        for number, (ref, refused) in enumerate((
+                (THOMAS, False), (f'"[[{THOMAS}|Thomas Edward Hartley]]"', True))):
+            with self.subTest(ref=ref):
+                root = build(self.tmp / f'arc-{number}')
+                rel = self.ledger(root, f'[[{THOS}]]')
+                self.assertEqual(merge(root).data['status'], 'ok')
+                edit(root, rel, '  status: suggested\n',
+                     f'  status: suggested\n  roles:\n    subject: {ref}\n')
+                if refused:
+                    self.assert_refused(root, 'cannot-tell', rel, 'c-ff0000000d', 'subject')
+                    continue
+                for dry_run in (True, False):
+                    result = unmerge(root, dry_run=dry_run)
+                    self.assert_apart(result)
+                    self.assertRegex('\n'.join(result.data['check']),
+                                     f'subject.*c-ff0000000d in {rel}')
+
+    def test_a_part_that_shows_his_own_name_is_not_named(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, CENSUS, '  notes: the page also',
+             f'  roles:\n    subject: "[[{THOS}|Thos. Hartley]]"\n  notes: the page also')
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        result = unmerge(root)
+        self.assert_apart(result)
+        self.assertEqual(tree(root), before)
+        self.assertNotIn('c-ff00000003', '\n'.join(result.data['check']))
+
+    def shared_name(self, name: str) -> Path:
+        """Both men are Thomas Edward Hartley in their own records."""
+        root = build(self.tmp / name)
+        edit(root, f'people/stubs/{STEMS[THOS]}.md', '  - Tommy\n',
+             '  - Tommy\n  - Thomas Edward Hartley\n')
+        edit(root, 'sources/other/family-notes_s-gggggggggg.md',
+             'persons: [Thomas Edward Hartley, ', f'persons: [{THOMAS}, ')
+        self.assertEqual(merge(root).data['status'], 'ok')
+        return root
+
+    def test_a_shared_name_that_would_mean_nobody(self) -> None:
+        root = self.shared_name('arc')
+        rel = self.ledger(root, '[[Thomas Edward Hartley]]')
+        self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d',
+                            '[[Thomas Edward Hartley]]', f'[[{THOMAS}]]', f'[[{THOS}]]')
+        # Doing what it says is enough, whichever of the two he means.
+        for number, who in enumerate((THOMAS, THOS)):
+            root = self.shared_name(f'pinned-{number}')
+            self.ledger(root, f'[[{who}]]')
+            self.assert_apart(unmerge(root))
+        # Also in a record the merge changed.
+        root = self.shared_name('noted')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n', 'people: ["[[Tommy]]"]\n'
+             'created: 2026-01-01\n')
+        self.assert_refused(root, 'changed-since', JOHN_RECORD, 'people')
+        edit(root, JOHN_RECORD, '[[Tommy]]', f'[[{THOS}]]')
+        self.assert_apart(unmerge(root))
+
+    def test_a_story_link_by_name_that_changes_person_is_named(self) -> None:
+        # The merge leaves names in a story alone, so this may be older than it.
+        root = self.shared_name('arc')
+        rel = self.ledger(root, f'[[{THOMAS}]]', '\n[[Tommy]] paid.\n\n[[Thomas Edward Hartley]] '
+                          'did not.\n')
+        story = 'notes/narratives/a-debt.md'
+        (root / story).write_text('---\ntitle: A debt\npeople: [Tommy]\n---\n\nA dollar.\n',
+                                  encoding='utf-8')
+        for dry_run in (True, False):
+            result = unmerge(root, dry_run=dry_run)
+            self.assert_apart(result)
+            checks = '\n'.join(result.data['check'])
+            self.assertRegex(checks, rf'{rel}, line 17: .*Tommy.*{THOS}')
+            self.assertRegex(checks, rf'{rel}, line 19: .*Thomas Edward Hartley.*both')
+            self.assertRegex(checks, rf'{story}, people: .*Tommy.*{THOS}')
+
     def test_a_person_is_never_put_back_into_another_part(self) -> None:
         # The merge took Thos.'s line out from under `household_member:`. Two
         # lines added above would put him back one part higher, as a head.
