@@ -258,6 +258,8 @@ CHANGES = {
             change(JAMES_RECORD, '\n## Stories\n', '\n## Stories\n\nHe kept bees.\n\n'
                    '<!-- AI-DRAFT 2026-12-01 a story to check -->\n')),
         Row(f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"'),
+        Row(f'confirm unmerge {CAESAR}',
+            first(f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"')),
     ],
     'people': [
         Row('person new "Rose Tillman" --sex F --birth 1871'),

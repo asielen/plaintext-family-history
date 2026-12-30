@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "067b8ec6ad52f7b4076c25b16755d1ba1328fbe1ef62dd2b00ac8c0f9c78ba77",
+      "sha256": "012d9831d9aeb7a0fd4ee5e0f02ff3a1c6b888338aeecd226b450b8e347f24d4",
       "spec_version": "2.104",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "067b8ec6ad52f7b4076c25b16755d1ba1328fbe1ef62dd2b00ac8c0f9c78ba77",
+      "sha256": "012d9831d9aeb7a0fd4ee5e0f02ff3a1c6b888338aeecd226b450b8e347f24d4",
       "spec_version": "2.104"
     },
     {
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "4f5117890644656e8d9de172c7eff317a102f0f64428d748629c827e91acf336",
+      "sha256": "58600d49bc3e1a6973cc6ce8748c5d20091adb02a08aba59ed2405ebfa2dbf04",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "583a763a02835621f3bc23a983f3428605760b2f495638d6c02b22a2370da8d0",
+      "sha256": "18c8377b6937e70f2d1521102d1a42d0818bd961e907853c29afe60d5b02d030",
       "spec_version": "2.104",
       "src": "tools/confirm.py"
     },
@@ -3321,7 +3321,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "2750ce051e111e114bb5ed9eaa0272f2ebd53e10989e8701b2d27b491b53d6d8",
+      "sha256": "b5400091493055c22cac8166c3620a1d6da90a961ab01fa39217e7f2df584cfd",
       "spec_version": "2.104"
     },
     {
@@ -3346,7 +3346,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "5d717da07f9dd7f55a37252c317a1a3a1c26b67bab5fb19377ee908a4112ef25",
+      "sha256": "daa0aa059e87737e180f5959a51419b97447134f734e46003338366a8739cb6d",
       "spec_version": "2.104"
     },
     {
@@ -3364,7 +3364,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "e9d4ae81cfa50c80b3f50f9f41219cc7e114fd4e0fdaaee3f8a754a565e46796",
+      "sha256": "8181f52f3e64cd633e80913c009e56823f7680d9ebbe4a1c4ea900ccdf765617",
       "spec_version": "2.104"
     },
     {
@@ -3413,14 +3413,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4bfdac15554f684372b799119077343be482dd34da1a834d3a9ea6fe2b0172c7",
+      "sha256": "a50a91bfb0c4f63cd1b127f4711ee9bfc476b5ce427d513e8c4502dc70dc7c22",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "e999b6703866c167f90d29d57e986dce181a1b2168da12973b1f8f4504e8be81",
+      "sha256": "43f5263c621621f79bdedaf723e7c8b6fb2b004025b0b751a7eb8a03f01a722b",
       "spec_version": "2.104"
     },
     {

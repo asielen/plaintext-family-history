@@ -217,7 +217,7 @@ fha claim new --from-file DRAFTS.yaml [--dry-run]   write the new people and fac
 fha claim list [--around ID] what is still open? every drafted fact he has not said yes or no to,
                             record by record (--limit N, --json); reads only the index
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
-                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
+                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/unmerge/event);
                             `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win
 fha event new --title … --kind … --subjects P-IDS|none   start an event record (a wedding,
                             a funeral, a reunion) from claims, sources and people; add|remove

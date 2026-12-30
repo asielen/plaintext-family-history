@@ -31,7 +31,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `claim.py` | fha claim: human-directed claim review + minting, and the list of open facts (AGENTS.md, SPEC §8) |
 | `claim_file.py` | `fha claim new --from-file`: the new people and facts of many records, written in one go from a YAML file (TOOLING §3b) |
 | `compare.py` | fha compare: every record about one fact of one person, side by side, or with a second person the two of them side by side (TOOLING §7d). Flags: `--fact` (one person only), `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person, no records for that fact or one record named twice, 2 bad ID, a name that matches several people or `--fact` with two people, 3 index missing |
-| `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry |
+| `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry. `confirm unmerge` (take a wrong merge of two people apart, TOOLING §14a3): `--dry-run`, `--root` ✓ implemented; exit codes 0 done, previewed or not merged, 3 refused or put back after a failure |
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |

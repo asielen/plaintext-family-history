@@ -15,6 +15,7 @@ and confirmed decisions (AGENTS.md, TOOLING §14a / §14a2 / §14a3 / §15a).
   fha confirm discovery --list | --edit N "<new words>" [--refs S-…] | --remove N [--dry-run]
   fha confirm draft     <P-id|S-id|E-id> [--dry-run]
   fha confirm merge     <p-merged> --into <p-survivor> --reason "<why>" [--dry-run]
+  fha confirm unmerge   <p-merged> [--dry-run]
 
 The deterministic *detection* tools (`fha xref`, `fha cooccur`, `fha places
 candidates`) only ever read - they print candidate pairs/clusters for a human to
@@ -99,6 +100,13 @@ THE WRITE-BACKS
                human; this verb only enacts a decision already made, and it may
                WARN on evidence (an existing relationship edge between the two)
                but never refuses on evidence grounds.
+  unmerge    - take a wrong merge apart: the merged person gets back his
+               claims, his ties and his own record, from the note the merge
+               left on it (`merge_moved:`, SPEC §9). Only for a merge nothing
+               has touched since: where a noted line reads differently now, or
+               a later merge stands on this one, it refuses and writes
+               nothing, since a guess would put a fact on the wrong person
+               with no sign of it.
 
 Every verb ships `--dry-run` (previews, writes nothing) and returns a `_lib.Result`
 whose `changed[]` lists each file written. Source/registry edits are **surgical**
@@ -156,10 +164,19 @@ CODE MAP
     _merge_note_entry, _merge_note,
     _add_merge_note               - the old record's note of what the merge moved
 
+  Taking a merge apart (confirm unmerge)
+    _UnmergeRefused               - why it cannot be done, with a status
+    _merge_note_of                - the note on a merged record, checked
+    _put_lines_back               - one file's text as it was before the merge
+    _people_facts                 - who a record names, and as what
+    _plan_unmerge                 - every file as it was, or a refusal
+    _tie_added_since              - a family tie that is newer than the merge
+    _merge_to_take_apart_first    - a later merge that stands on this one
+
   Verbs (each returns a Result)
     run_confirm_xref, run_confirm_cooccur, run_dismiss,
     run_confirm_place, run_add_discovery, run_accept_draft,
-    run_confirm_merge
+    run_confirm_merge, run_confirm_unmerge
 
   CLI
     _emit, _cmd_*, register, _standalone_main
@@ -239,6 +256,7 @@ from _lib import (
     load_cooccur_dismissed,
     load_not_same_person,
     MERGE_NOTE_FIELD,               # merge_moved:, what a merge changed (SPEC §9)
+    merge_note_problem,
     ids_in_use,
     mint_ids,
     normalize_id,
@@ -4374,8 +4392,8 @@ def run_confirm_merge(
         return _fail(result, 'already-merged-elsewhere',
                      f'{pm_disp} is already merged into '
                      f'{fmt_id_display(existing_target) or "another person"}. To '
-                     f'move it to {ps_disp} instead, undo the earlier merge by '
-                     'hand first (edit the tombstone record), then re-run.')
+                     f'move it to {ps_disp} instead, take the earlier merge apart '
+                     f'first (fha confirm unmerge {pm_disp} --dry-run), then re-run.')
     if is_merged_meta(survivor_meta):
         final = _final_survivor(profiles, ps)
         final_disp = fmt_id_display(final)
@@ -4637,7 +4655,7 @@ def run_confirm_merge(
         # refresh` regenerating companion views for a person who no longer
         # exists as an identity. Absent tier reads as stub everywhere.
         tombstone_text = _remove_fm_key(tombstone_text, 'tier')
-        # A note left by an earlier merge that was undone by hand.
+        # A note left by an earlier merge that was taken apart by hand.
         tombstone_text = _remove_fm_key(tombstone_text, MERGE_NOTE_FIELD)
         before_pages = tombstone_text
         tombstone_text = _strip_external_id_keys(tombstone_text, page_plan['strip_ids'])
@@ -5184,6 +5202,471 @@ def _add_name_lines(result: Result, name_plan: dict, survivor_disp: str, *,
                    f"for that field, swap the two in the survivor's record {when}.")
 
 
+# ── Verb: confirm unmerge (take a wrong merge apart) ─────────────────────────────
+#
+# The reverse of `_merge_note_entry`. The note says what the merge changed, and
+# this puts it back only where the files still are what the merge left. Every
+# check below exists because the wrong answer would be silent: a claim, a part
+# in a household or a family tie on the wrong man reads like any other.
+
+_BY_HAND = ('ask your assistant to move the facts back one at a time (the merge-identities '
+            'skill, step 4b)')
+
+
+class _UnmergeRefused(Exception):
+    """The merge cannot be taken apart as things stand: a status and why."""
+
+    def __init__(self, status: str, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def _changed_since(rel: str, what: str) -> _UnmergeRefused:
+    return _UnmergeRefused(
+        'changed-since',
+        f'{rel}: {what}. It has changed since the merge, and guessing could leave a fact on '
+        'the wrong person. Put it back as the merge left it (`fha undo --list` shows recent '
+        f'changes) and run this again, or {_BY_HAND}.')
+
+
+def _merge_note_of(record: Path, text: str, survivor_id: str) -> list[dict]:
+    """The note on a merged person's record, once it is sure to be whole.
+
+    The merged record's own entry comes last (`_merge_note`) under the name it
+    had, so that name and the file's name now have to agree.
+    """
+    # Read with the newline that ends the header: FRONT_RE leaves it out, and
+    # the last words the note quotes would lose a blank line they ended in.
+    lines = text.replace('\r\n', '\n').split('\n')
+    fm = frontmatter_fence_span(lines)
+    try:
+        meta = safe_load_yaml('\n'.join(lines[1:fm[1]]) + '\n') if fm else None
+    except yaml.YAMLError:
+        meta = None
+    meta = meta if isinstance(meta, dict) else {}
+    if MERGE_NOTE_FIELD not in meta:
+        raise _UnmergeRefused(
+            'no-note',
+            f'{record.name} has no note of what its merge moved ({MERGE_NOTE_FIELD}:), so '
+            'nothing says which facts were whose. The merge was made before the tools kept '
+            f'that note, or by hand. To take it apart, {_BY_HAND}.')
+    note = meta[MERGE_NOTE_FIELD]
+    problem = merge_note_problem(note)
+    if problem is None:
+        outside = next((e['file'] for e in note if Path(e['file']).is_absolute()
+                        or '..' in Path(e['file']).parts), None)
+        own = Path(note[-1]['file']).name
+        if outside is not None:
+            problem = f'it names a file outside the archive ({outside})'
+        elif record.name != f'MERGED-INTO-{fmt_id_display(survivor_id)}__{own}':
+            problem = f'its last entry is about {own}, and this record is named {record.name}'
+    if problem is not None:
+        raise _UnmergeRefused(
+            'damaged-note',
+            f'The note of what the merge moved ({MERGE_NOTE_FIELD}: in {record.name}) is '
+            f'damaged: {problem}. Put the record back as the merge left it, with `fha undo` or '
+            f'from a backup, and run this again. If you cannot, {_BY_HAND}.')
+    return note
+
+
+def _put_lines_back(text: str, entry: dict, rel: str, merged_id: str, survivor_id: str,
+                    stems: tuple[str, str]) -> str:
+    """One file as it was before the merge, from the file now and its entry in
+    the note (SPEC §9): put the old name and ID where the survivor's are on
+    the noted lines, then each `changed` line as it was."""
+    lines = text.replace('\r\n', '\n').split('\n')
+    for change in entry.get('changed', []):
+        now = change['now'].split('\n') if 'now' in change else []
+        at = change['line'] - 1
+        if not 0 <= at <= len(lines) or lines[at:at + len(now)] != now:
+            raise _changed_since(rel, f'the merge left this at line {change["line"]}, and it is '
+                                      f'not there now: {" / ".join(ln.strip() for ln in now)}')
+    places, naming = _merge_line_places(lines)
+    moved = {*entry.get('claims', []), *entry.get('fields', [])} - {*entry.get('named_both', [])}
+    swap = {i for i in naming if places[i] in moved} | {n - 1 for n in entry.get('links', [])}
+    survivor_re = _person_token_re(survivor_id)
+    lines = [survivor_re.sub(fmt_id_display(merged_id), line.replace(*stems)) if i in swap else line
+             for i, line in enumerate(lines)]
+    for change in reversed(entry.get('changed', [])):
+        at = change['line'] - 1
+        now = change['now'].split('\n') if 'now' in change else []
+        lines[at:at + len(now)] = change['was'].split('\n') if 'was' in change else []
+    return '\n'.join(lines)
+
+
+def _people_facts(text: str, alias_map: dict[str, str], same: dict[str, str]) -> set[tuple]:
+    """Who a record names, and as what: one tuple for each person on a claim
+    and in a part of it, on a header list, and for each family tie with the
+    claims and words it carries. `same` reads one person as another."""
+    def person(ref: object) -> str:
+        rid = resolve_typed_ref(ref, alias_map, want='P') or str(ref)
+        return same.get(rid, rid)
+
+    facts: set[tuple] = set()
+    for claim in claims_in_text(text) or []:
+        if not isinstance(claim, dict):
+            continue
+        cid = normalize_id(str(claim.get('id') or ''))
+        facts |= {(cid, 'persons', person(r)) for r in link_field_refs(claim.get('persons'))}
+        roles = claim.get('roles')
+        for role, value in (roles.items() if isinstance(roles, dict) else ()):
+            facts |= {(cid, role, person(r)) for r in link_field_refs(value)}
+    meta = parse_frontmatter_strict(text) or {}
+    for field in ('people', 'subjects'):
+        facts |= {(field, person(r)) for r in link_field_refs(meta.get(field))}
+    ties = meta.get('relationships')
+    for entry in ties if isinstance(ties, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        to, kind, subtype, _guess = _relationship_edge_key(entry, alias_map)
+        tie = ('relationships', same.get(to, to), kind, subtype)
+        facts.add(tie)
+        facts |= {(*tie, 'claims', c) for c in relationship_entry_claim_ids(entry)}
+        # A folded duplicate may lose these, never anything else he wrote.
+        facts |= {(*tie, key, str(value)) for key, value in entry.items() if key not in (
+            'to', 'type', 'subtype', 'claims', 'source', 'status', 'hypothesis')}
+    return facts
+
+
+def _tie_added_since(
+    metas: dict[str, dict], paths: dict[str, Path], archive_root: Path, note: list[dict],
+    merged_id: str, survivor_id: str, alias_map: dict[str, str],
+) -> _UnmergeRefused | None:
+    """A family tie written after the merge that would end on the wrong man.
+
+    `metas` are the records as they would be afterwards. Two shapes show it:
+    a tie to the survivor that rests on a claim going back to the old person,
+    and a tie going back to the old person that rests on a claim the merge
+    never moved.
+    """
+    all_moved = {c for e in note for c in e.get('claims', [])}
+    his = all_moved - {c for e in note for c in e.get('named_both', [])}
+    his_lists = {e['file'] for e in note if 'relationships' in e.get('fields', [])
+                 and 'relationships' not in e.get('named_both', [])}
+    for pid, meta in metas.items():
+        ties = meta.get('relationships')
+        if pid == merged_id or not isinstance(ties, list):
+            continue
+        rel = paths[pid].relative_to(archive_root).as_posix()
+        for entry in ties:
+            if not isinstance(entry, dict):
+                continue
+            to = _relationship_edge_key(entry, alias_map)[0]
+            cited = set(relationship_entry_claim_ids(entry))
+            wrong = set()
+            if survivor_id in (pid, to):
+                wrong = cited & his
+            elif to == merged_id and rel in his_lists:
+                wrong = cited - all_moved
+            if wrong:
+                return _changed_since(
+                    rel, 'a relationships: entry rests on '
+                    f'{", ".join(fmt_id_display(c) for c in sorted(wrong))}, and the merge did '
+                    'not leave it so')
+    return None
+
+
+def _plan_unmerge(
+    archive_root: Path, profiles: dict[str, tuple[Path, dict]], merged_id: str,
+    pending: dict[Path, str] | None = None,
+) -> tuple[dict[Path, tuple[str, str]], Path]:
+    """Every file one merge changed, as {path now: (text now, text before the
+    merge)}, and the path the old record had. Raises `_UnmergeRefused`.
+
+    Reads `pending` for a file it holds, so a merge can be tried as things
+    would stand once another one is taken apart. Two checks prove the text is
+    the one from before: comparing it with the file now must give the very
+    note the merge wrote, and the people it names must be the people the file
+    names now, with the old person read as the survivor. The second catches a
+    line put back into another part of a claim, which the first cannot see.
+    """
+    pending = pending or {}
+
+    def read(path: Path) -> str:
+        return pending[path] if path in pending else read_text_exact(path)
+
+    record, record_meta = profiles[merged_id]
+    survivor_id = normalize_id(str(record_meta.get('merged_into') or ''))
+    record_text = read(record)
+    note = _merge_note_of(record, record_text, survivor_id)
+    if survivor_id not in profiles:
+        raise _UnmergeRefused(
+            'not-found', f'{record.name} was merged into {fmt_id_display(survivor_id)}, and no '
+            f'record has that ID. Check it with `fha find {fmt_id_display(survivor_id)}`.')
+    survivor = profiles[survivor_id][0]
+    home = archive_root / note[-1]['file']
+    if home.parent != record.parent:
+        raise _changed_since(note[-1]['file'], 'the old record is in another folder now '
+                             f'({record.relative_to(archive_root).parent.as_posix()})')
+    stems = (survivor.stem, home.stem)
+
+    planned: dict[Path, tuple[str, str]] = {}
+    left: dict[Path, str] = {}       # each file as the merge left it, for the comparison
+    for entry in note:
+        path = record if entry is note[-1] else archive_root / entry['file']
+        try:
+            now = read(path)
+        except FileNotFoundError:
+            raise _changed_since(entry['file'], 'the file is not there now') from None
+        left[path] = now
+        if path == record:
+            for key in _MERGE_OWN_FIELDS:
+                left[path] = _remove_fm_key(left[path], key)
+        was = _put_lines_back(left[path], entry, entry['file'], merged_id, survivor_id, stems)
+        planned[path] = (now, was)
+
+    # Names resolve as they did before the merge: the two records as they were.
+    paths = {pid: path for pid, (path, _meta) in profiles.items()}
+    metas = {}
+    for pid, (path, meta) in profiles.items():
+        text = planned[path][1] if path in planned else pending.get(path)
+        metas[pid] = meta if text is None else parse_frontmatter_strict(text)
+        if metas[pid] is None:
+            raise _changed_since(path.relative_to(archive_root).as_posix(),
+                                 'its header would no longer read as a set of fields')
+    alias_map = build_alias_map(dict(meta, id=pid) for pid, meta in metas.items())
+
+    for entry in note:
+        path = record if entry is note[-1] else archive_root / entry['file']
+        now, was = planned[path]
+        again = _merge_note_entry(entry['file'], was, left[path], merged_id, survivor_id,
+                                  alias_map, stems)
+        facts_now = _people_facts(now, alias_map, {})
+        facts_was = _people_facts(was, alias_map, {merged_id: survivor_id})
+        if path == record:
+            sound = _merge_fm_problem(now, was, _MERGE_TOMBSTONE_KEYS) is None
+        elif path == survivor:       # it gained ties in the merge, and lost none
+            sound = (_merge_fm_problem(now, was, _MERGE_SURVIVOR_KEYS) is None
+                     and facts_was <= facts_now)
+        else:
+            sound = facts_was == facts_now
+        if again != entry or not sound:
+            raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
+                                                'left them')
+    refused = _tie_added_since(metas, paths, archive_root, note, merged_id, survivor_id, alias_map)
+    if refused is not None:
+        raise refused
+    return planned, home
+
+
+def _merge_to_take_apart_first(
+    archive_root: Path, profiles: dict[str, tuple[Path, dict]], merged_id: str,
+    plan: tuple[dict[Path, tuple[str, str]], Path] | None,
+) -> str | None:
+    """The merged person whose merge stands on this one, or None.
+
+    A note counts the lines of a file as its own merge left it, so merges that
+    share a file come apart last first. The records give the day of a merge
+    and not the hour. For two of one day the files answer: the later merge is
+    the one that comes apart now, and the earlier one only after it.
+    `plan` is this merge's own `_plan_unmerge`, None when it has none.
+    """
+    def comes_apart_after(person_id: str, first: str, its_plan: tuple) -> bool:
+        """Would one merge come apart once `first` had been, by its plan?"""
+        files, home = its_plan
+        record, meta = profiles[first]
+        pending = {home if path == record else path: was for path, (_now, was) in files.items()}
+        try:
+            _plan_unmerge(archive_root, {**profiles, first: (home, meta)}, person_id, pending)
+        except (_UnmergeRefused, OSError, UnicodeDecodeError):
+            return False
+        return True
+
+    def files(meta: dict) -> set[str]:
+        note = meta.get(MERGE_NOTE_FIELD)
+        return {str(e.get('file')) for e in note if isinstance(e, dict)} \
+            if isinstance(note, list) else set()
+
+    mine = profiles[merged_id][1]
+    day = str(mine.get('merged_date') or '')
+    into = normalize_id(str(mine.get('merged_into') or ''))
+    found: list[tuple[str, str]] = []
+    for pid, (_path, meta) in profiles.items():
+        other_day = str(meta.get('merged_date') or '')
+        if pid == merged_id or not is_merged_meta(meta) or other_day < day:
+            continue
+        if other_day > day and normalize_id(str(meta.get('merged_into') or '')) == into:
+            found.append((other_day, pid))
+            continue
+        if not files(mine) & files(meta):
+            continue
+        try:
+            theirs = _plan_unmerge(archive_root, profiles, pid)
+        except (_UnmergeRefused, OSError, UnicodeDecodeError):
+            continue
+        if plan is None:
+            if comes_apart_after(merged_id, pid, theirs):
+                found.append((other_day, pid))
+        elif not comes_apart_after(pid, merged_id, plan):
+            found.append((other_day, pid))
+    return max(found)[1] if found else None
+
+
+def run_confirm_unmerge(
+    archive_root: Path, *, person_merged: str, dry_run: bool = False,
+) -> Result:
+    """Take a merge of two people apart, when nothing it wrote has changed since.
+
+    `data` is {'status', 'unmerged', 'survivor', 'restored': [paths],
+    'renamed_to'}. The old person's claims, ties and record come back from the
+    note the merge left (`merge_moved:`, SPEC §9); what was written elsewhere
+    since stays, with the survivor. Planned whole in memory, shown as diffs by
+    `--dry-run`, written with an undo journal like the merge. Exit: 0 done, or
+    `already` for a person who is not merged; 3 for a refusal or a failure
+    that was put back.
+
+    It never decides whose a changed line is. A merge with no note, a damaged
+    one, a later merge on top, or a noted line that reads differently now is a
+    refusal that says what to do next.
+    """
+    result = Result(data={'status': None, 'unmerged': None, 'survivor': None,
+                          'restored': [], 'renamed_to': None})
+
+    def refuse(status: str, message: str) -> Result:
+        return _fail(result, status, f'{message} Nothing was written.')
+
+    if not (is_valid_id(person_merged) and id_type_of(person_merged) == 'P'):
+        return refuse('invalid-id', f'{person_merged!r} is not a valid person ID. p-ids look '
+                                    'like p-de957bcda1.')
+    pm = normalize_id(person_merged)
+    pm_disp = fmt_id_display(pm)
+    result.data['unmerged'] = pm_disp
+
+    unreadable: list[Path] = []
+    profiles = _scan_person_profiles(archive_root, unreadable_dir_recorder(unreadable))
+    if unreadable:
+        shown = ', '.join(sorted(_display_dir(d, archive_root) for d in unreadable)[:5])
+        return refuse('unreadable-folders',
+                      f'{len(unreadable)} folder(s) could not be opened, so a later merge could '
+                      f'go unseen: {shown}. Reconnect the drive, or restore your access to the '
+                      'folder, and run this again.')
+    if pm not in profiles:
+        return refuse('not-found', f'No person record for {pm_disp} under '
+                      f'{archive_root / "people"}. Check the ID with `fha find {pm_disp}`.')
+    record, meta = profiles[pm]
+    ps = normalize_id(str(meta.get('merged_into') or ''))
+    ps_disp = fmt_id_display(ps)
+    if is_merged_meta(meta) != bool(ps):
+        return refuse('half-merged', f'{record.name} is only half marked as merged: it needs both '
+                      'status: merged and merged_into:. `fha lint` says how to put it right.')
+    if not ps:
+        into_him = [fmt_id_display(pid) for pid, (_p, m) in profiles.items() if is_merged_meta(m)
+                    and normalize_id(str(m.get('merged_into') or '')) == pm]
+        if into_him:
+            return refuse('not-merged', f'{pm_disp} is the person who was kept. Name the old '
+                          'record instead: '
+                          + ' or '.join(f'fha confirm unmerge {p}' for p in into_him) + '.')
+        result.data['status'] = 'already'
+        result.add('info', f'{pm_disp} is not merged into anyone. Nothing to do.')
+        return result
+    result.data['survivor'] = ps_disp
+
+    def take_apart_first(other: str) -> Result:
+        into = fmt_id_display(normalize_id(str(profiles[other][1].get('merged_into') or '')))
+        other = fmt_id_display(other)
+        return refuse('later-merge',
+                      f'{other} was merged into {into} after this merge, and merges come apart '
+                      f'last first. Take that one apart first: fha confirm unmerge {other} '
+                      '--dry-run. If it was right, make it again afterwards.')
+
+    if ps in profiles and is_merged_meta(profiles[ps][1]):
+        return take_apart_first(ps)
+    problem: _UnmergeRefused | None = None
+    plan = None
+    try:
+        try:
+            plan = _plan_unmerge(archive_root, profiles, pm)
+        except _UnmergeRefused as e:
+            problem = e
+        if problem is None or problem.status == 'changed-since':
+            later = _merge_to_take_apart_first(archive_root, profiles, pm, plan)
+            if later is not None:
+                return take_apart_first(later)
+    except (OSError, UnicodeDecodeError) as e:
+        return refuse('failed', f'A record could not be read: {e}. Close any program holding it '
+                                'and run this again.')
+    if problem is not None:
+        return refuse(problem.status, str(problem))
+    planned, home = plan
+    if home.exists():
+        return refuse('rename-collision',
+                      f'The old record cannot have its name back: {home.name} already exists in '
+                      f'{home.parent}. Move that file aside, then run this again.')
+    result.data['restored'] = [str(home if path == record else path) for path in planned]
+    result.data['renamed_to'] = str(home)
+
+    if dry_run:
+        result.data['status'] = 'ok'
+        result.add('info', f'[dry-run] Would take the merge of {pm_disp} into {ps_disp} apart.')
+        for path, (now, was) in planned.items():
+            # Without the note: it goes, and it only repeats the diffs beside it.
+            shown = _remove_fm_key(now, MERGE_NOTE_FIELD) if path == record else now
+            for line in difflib.unified_diff(shown.splitlines(), was.splitlines(),
+                                             fromfile=f'{path} (now)', tofile=f'{path} (after)',
+                                             lineterm=''):
+                result.add('info', line)
+        result.add('info', '[dry-run] Would take the note of what moved (merge_moved:) off the '
+                           'old record.')
+        result.add('info', f'[dry-run] Would rename {record.name} -> {home.name}')
+        result.add('info', f'[dry-run] Anything added to {ps_disp} since the merge would stay '
+                           'with them.')
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+
+    undo: list[tuple] = []           # (what it puts back, how), once a step has landed
+
+    def put_back() -> str:
+        """Undo every step that landed; name what could not be put back."""
+        stuck = []
+        for what, step in reversed(undo):
+            try:
+                step()
+            except OSError as e:
+                stuck.append(f'{what} ({e})')
+        return '; '.join(stuck)
+
+    try:
+        for path, (now, was) in planned.items():
+            write_text_exact_atomic(path, reapply_newline(was, now))
+            undo.append((path.name, lambda p=path, t=now: write_text_exact_atomic(p, t)))
+        record.rename(home)          # last, as in the merge
+    except (OSError, KeyboardInterrupt, SystemExit) as e:
+        stuck = put_back()
+        stopped = not isinstance(e, OSError)
+        why = 'it was stopped (Ctrl+C)' if stopped else f'a file could not be written: {e}'
+        if stuck:
+            message = (f'The merge was not taken apart ({why}), and putting things back could not '
+                       f'finish. Not put back: {stuck}. Close any program holding those files, '
+                       'then put them back with `fha undo`, or from a backup, and run `fha lint`.')
+        else:
+            message = (f'The merge was not taken apart ({why}). Every file was put back, so '
+                       'nothing changed.')
+        if stopped:
+            print(f'ERROR: {message}', file=sys.stderr)
+            raise
+        return _fail(result, 'failed', message)
+
+    for path in planned:
+        if path != record:
+            result.note_changed(path)
+    result.note_changed(home)
+    result.data['status'] = 'ok'
+    result.add('info', f'Took the merge of {pm_disp} into {ps_disp} apart. {len(planned)} '
+                       f'record(s) have back what it changed, and the old record has its name '
+                       f'back: {home.name}.', path=home)
+    result.add('info', f'Anything added to {ps_disp} since the merge stays with them. If some of '
+                       f'it belongs to {pm_disp}, move it with `fha claim <c-id> --persons`.')
+    result.add('info', f'So the report does not offer the two as one person again: fha confirm '
+                       f'dismiss {ps_disp} {pm_disp} --not-same-person')
+    result.add('info', 'Next: run `fha index` so both people enter the query surface.',
+               next_step='fha index')
+    refresh = f'fha views refresh --around {ps_disp} {pm_disp}'
+    result.add('info', f'Then write both people\'s timelines and lists of sources again: {refresh}',
+               next_step=refresh)
+    result.add('info', 'Finish with `fha lint`.', next_step='fha lint')
+    return result
+
+
 # ── Result helpers ──────────────────────────────────────────────────────────────
 
 def _fail(result: Result, status: str, message: str) -> Result:
@@ -5352,6 +5835,15 @@ def _cmd_merge(args: argparse.Namespace) -> int:
         reason=args.reason, dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_unmerge(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha confirm unmerge', args, archive_root, run_confirm_unmerge(
+        archive_root, person_merged=args.person_merged,
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -> None:
     """Build the `confirm` subparsers (shared by main fha + standalone)."""
     def root_arg(p: argparse.ArgumentParser) -> None:
@@ -5515,6 +6007,16 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     root_arg(mg_p)
     mg_p.set_defaults(func=_cmd_merge)
 
+    um_p = subs.add_parser(
+        'unmerge',
+        help='Take a wrong merge apart: both people get their own facts and records back')
+    um_p.add_argument('person_merged', metavar='p-merged',
+                      help='The old record, the one whose file name starts with MERGED-INTO-.')
+    um_p.add_argument('--dry-run', action='store_true', dest='dry_run',
+                      help='Preview every line that would go back, without writing.')
+    root_arg(um_p)
+    um_p.set_defaults(func=_cmd_unmerge)
+
 
 # User-facing --help text (the module docstring stays developer-facing).
 _CLI_DESCRIPTION = """\
@@ -5530,17 +6032,18 @@ Write down a suggestion you've decided to accept.
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
   fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
+  fha confirm unmerge <p-merged>
 
 Each verb writes one kind of decision you have made into the records: a
-link, a connection, a place, an event, a note, a draft, or an identity merge. Every verb
-previews with --dry-run first."""
+link, a connection, a place, an event, a note, a draft, or an identity merge (and
+unmerge takes a wrong merge apart). Every verb previews with --dry-run first."""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Register 'confirm' onto the main fha parser."""
     p = subs.add_parser(
         'confirm',
-        help='Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge)',
+        help='Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge/unmerge)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

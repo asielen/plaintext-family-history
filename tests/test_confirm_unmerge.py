@@ -1,0 +1,438 @@
+"""
+test_confirm_unmerge.py - a wrong merge of two people, taken apart.
+
+He merged two men who were not one. `fha confirm unmerge` gives each of them
+back his facts, his family ties and his own record, as they were. Covered here:
+
+- merge then unmerge leaves every file byte for byte as it was, in both link
+  modes and both kinds of line ending, on the fixture and on example-archive;
+- what he wrote elsewhere since the merge stays;
+- where the note cannot say for certain whose a line is, nothing is written
+  and the message names the file, the line or the merge to take apart first;
+- the preview writes nothing, and a failure part way puts every file back.
+
+The fixture archive is the one of test_merge_note.py. Synthetic archives and
+temp copies of example-archive only.
+
+Run: py -3.14 -m pytest tests/test_confirm_unmerge.py -q
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import itertools
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+for folder in (ROOT / 'tools', HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import confirm  # noqa: E402
+import fha  # noqa: E402
+import normalize_links  # noqa: E402
+import test_merge_note as noted  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml  # noqa: E402
+from test_merge_note import (  # noqa: E402
+    JOHN, NANCY, STEMS, THOMAS, THOS, build, merge, old_record, tree)
+
+CENSUS = 'sources/census/1880-census-lakeside_s-eeeeeeeeee.md'
+NANCY_RECORD = f'people/connections/{STEMS[NANCY]}.md'
+JOHN_RECORD = f'people/connections/{STEMS[JOHN]}.md'
+THOMAS_RECORD = f'people/040 Thomas/{STEMS[THOMAS]}.md'
+THIRD = 'p-kkkkkkkkkk'
+
+
+def unmerge(root: Path, old: str = THOS, **kwargs):
+    return confirm.run_confirm_unmerge(root, person_merged=old, **kwargs)
+
+
+def said(result) -> str:
+    return '\n'.join(m.text for m in result.messages)
+
+
+def edit(root: Path, rel: str, was: str, now: str) -> None:
+    path = root / rel
+    text = path.read_text(encoding='utf-8')
+    assert text.count(was) == 1, f'{was!r} is there {text.count(was)} times in {rel}'
+    path.write_text(text.replace(was, now), encoding='utf-8', newline='\n')
+
+
+def third_man(root: Path, name: str = 'Tom Hartley') -> None:
+    """One more record of the same name, with a fact of his own in the census."""
+    (root / f'people/stubs/hartley__tom_{THIRD}.md').write_text(
+        f'---\nid: {THIRD}\naliases: [{THIRD}, {name}]\nname: {name}\nliving: false\n'
+        f'created: 2026-01-01\ntier: stub\n---\n\n# {name}\n', encoding='utf-8', newline='\n')
+    edit(root, CENSUS, '- value: Thos. Hartley was a farmer\n',
+         f'- value: {name} was a miller\n  id: c-ff00000009\n  type: occupation\n'
+         f'  persons: [{THIRD}]\n  status: suggested\n\n- value: Thos. Hartley was a farmer\n')
+
+
+class _TempArchive(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix='fha-unmerge-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def merged(self, name: str = 'arc', **form) -> tuple[Path, dict[str, bytes]]:
+        root = build(self.tmp / name, **form)
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        return root, before
+
+    def assert_apart(self, result) -> None:
+        self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN),
+                         said(result))
+
+    def assert_refused(self, root: Path, status: str, *words: str, old: str = THOS) -> str:
+        """Refused, live and in the preview alike, with nothing written."""
+        before = tree(root)
+        for dry_run in (True, False):
+            result = unmerge(root, old, dry_run=dry_run)
+            text = said(result)
+            self.assertEqual((result.data['status'], result.exit_code), (status, EXIT_FAILURE),
+                             text)
+            for word in words:
+                self.assertIn(word, text)
+            self.assertIn('Nothing was written', text)
+            self.assertEqual(result.changed, [])
+            self.assertEqual(tree(root), before)
+        return text
+
+
+class EverythingComesBack(_TempArchive):
+
+    def test_every_form_in_both_link_modes_and_line_endings(self) -> None:
+        for obsidian, crlf, margin in itertools.product((False, True), repeat=3):
+            with self.subTest(obsidian=obsidian, crlf=crlf, margin=margin):
+                root, before = self.merged(f'{obsidian}-{crlf}-{margin}', obsidian=obsidian,
+                                           crlf=crlf, margin=margin)
+                self.assert_apart(unmerge(root))
+                self.assertEqual(tree(root), before)
+
+    def test_example_archive_people_in_both_link_modes(self) -> None:
+        pairs = (('p-cd795c61e0', 'p-de957bcda1'), ('p-83e768cacb', 'p-c4b26bb4bc'))
+        for obsidian in (False, True):
+            root = self.tmp / f'example-{obsidian}'
+            shutil.copytree(noted.EXAMPLE, root, ignore=shutil.ignore_patterns(
+                '.cache', 'generated', 'documents', 'photos'))
+            if obsidian:
+                config = root / 'fha.yaml'
+                config.write_text(config.read_text(encoding='utf-8') + '\nlinks: obsidian\n',
+                                  encoding='utf-8')
+                normalize_links.run_normalize_links(root, load_fha_yaml(root), write=True)
+            for old, into in pairs:
+                with self.subTest(obsidian=obsidian, old=old):
+                    before = tree(root)
+                    self.assertEqual(merge(root, old, into).data['status'], 'ok')
+                    self.assertNotEqual(tree(root), before)
+                    self.assert_apart(unmerge(root, old))
+                    self.assertEqual(tree(root), before)
+
+    def test_it_can_be_merged_again_afterwards(self) -> None:
+        root, _before = self.merged()
+        once = tree(root)
+        self.assert_apart(unmerge(root))
+        self.assertEqual(merge(root).data['status'], 'ok')
+        self.assertEqual(tree(root), once)
+
+    def test_what_he_wrote_elsewhere_since_stays(self) -> None:
+        root, before = self.merged()
+        added = (f'- value: Thomas kept bees\n  id: c-ff0000000a\n  type: note\n'
+                 f'  persons: [{THOMAS}]\n  status: suggested\n```\n\n## Notes\n')
+        edit(root, CENSUS, '```\n\n## Notes\n', added)
+        edit(root, JOHN_RECORD, 'John lent a wagon', 'John lent a cart')
+        result = unmerge(root)
+        self.assert_apart(result)
+        want = dict(before)
+        want[CENSUS] = want[CENSUS].replace(b'```\n\n## Notes\n', added.encode())
+        want[JOHN_RECORD] = want[JOHN_RECORD].replace(b'lent a wagon', b'lent a cart')
+        self.assertEqual(tree(root), want)
+        self.assertIn(f'added to {THOMAS} since the merge stays', said(result))
+
+    def test_it_says_what_to_run_next(self) -> None:
+        root, _before = self.merged()
+        result = unmerge(root)
+        self.assertIn(f'fha views refresh --around {THOMAS} {THOS}', said(result))
+        self.assertIn(f'fha confirm dismiss {THOMAS} {THOS} --not-same-person', said(result))
+        self.assertIn('fha lint', said(result))
+        self.assertIn(root / f'people/stubs/{STEMS[THOS]}.md', [Path(p) for p in result.changed])
+
+
+class OneMergeOnTopOfAnother(_TempArchive):
+
+    def test_the_kept_person_was_merged_on(self) -> None:
+        root = build(self.tmp / 'chain')
+        first = tree(root)
+        merge(root)
+        second = tree(root)
+        merge(root, THOMAS, JOHN)
+        self.assert_refused(root, 'later-merge', f'fha confirm unmerge {THOMAS}')
+        self.assert_apart(unmerge(root, THOMAS))
+        self.assertEqual(tree(root), second)
+        self.assert_apart(unmerge(root))
+        self.assertEqual(tree(root), first)
+
+    def test_an_earlier_merge_into_the_old_person_does_not_stand_in_the_way(self) -> None:
+        root = build(self.tmp / 'arc')
+        merge(root, THOS, JOHN)
+        between = tree(root)
+        merge(root, JOHN, THOMAS)
+        self.assert_apart(unmerge(root, JOHN))
+        self.assertEqual(tree(root), between)
+
+    def test_a_second_record_merged_in_the_same_day(self) -> None:
+        # With a name of his own, and with one the kept record has already, so
+        # that nothing on the kept record tells which merge came second.
+        for name in ('Tom Hartley', 'Thomas Edward Hartley'):
+            with self.subTest(name=name):
+                root = build(self.tmp / name.replace(' ', '-'))
+                third_man(root, name)
+                merge(root)
+                between = tree(root)
+                merge(root, THIRD, THOMAS)
+                if name == 'Tom Hartley':
+                    self.assert_refused(root, 'later-merge', f'fha confirm unmerge {THIRD}')
+                self.assert_apart(unmerge(root, THIRD))
+                self.assertEqual(tree(root), between)
+
+    def test_a_second_record_merged_in_on_a_later_day(self) -> None:
+        root = build(self.tmp / 'arc')
+        third_man(root, 'Thomas Edward Hartley')
+        merge(root)
+        with mock.patch.object(confirm, '_today', return_value='2099-01-01'):
+            merge(root, THIRD, THOMAS)
+        self.assert_refused(root, 'later-merge', f'fha confirm unmerge {THIRD}')
+
+    def test_a_later_merge_of_somebody_on_the_same_facts(self) -> None:
+        # Nancy, his wife, was merged into John afterwards: her note quotes
+        # lines that name Thomas, so hers comes apart first.
+        root = build(self.tmp / 'arc')
+        first = tree(root)
+        merge(root)
+        second = tree(root)
+        merge(root, NANCY, JOHN)
+        self.assert_refused(root, 'later-merge', f'fha confirm unmerge {NANCY}')
+        self.assert_apart(unmerge(root, NANCY))
+        self.assertEqual(tree(root), second)
+        self.assert_apart(unmerge(root))
+        self.assertEqual(tree(root), first)
+
+
+class ItRefusesRatherThanGuesses(_TempArchive):
+
+    def test_a_person_who_is_not_merged(self) -> None:
+        root = build(self.tmp / 'arc')
+        before = tree(root)
+        result = unmerge(root)
+        self.assertEqual((result.data['status'], result.exit_code), ('already', EXIT_CLEAN))
+        self.assertIn('not merged into anyone', said(result))
+        self.assertEqual(tree(root), before)
+
+    def test_the_kept_person_named_instead_of_the_old_one(self) -> None:
+        root, _before = self.merged()
+        self.assert_refused(root, 'not-merged', f'fha confirm unmerge {THOS}', old=THOMAS)
+
+    def test_an_id_that_is_no_person_and_one_nobody_has(self) -> None:
+        root, _before = self.merged()
+        self.assert_refused(root, 'invalid-id', 'p-', old='s-eeeeeeeeee')
+        self.assert_refused(root, 'not-found', 'fha find', old='p-zzzzzzzzzz')
+
+    def test_a_merge_with_no_note(self) -> None:
+        root, _before = self.merged()
+        record = old_record(root)
+        head, tail = record.read_text(encoding='utf-8').split('merge_moved:', 1)
+        record.write_text(head + '---' + tail.split('\n---', 1)[1], encoding='utf-8')
+        self.assert_refused(root, 'no-note', 'merge-identities', 'step 4b')
+
+    def test_a_damaged_note(self) -> None:
+        for was, now, says in (
+                (f'  - file: {CENSUS}\n    claims:', '  - claims:', 'which file'),
+                (f'  - file: {CENSUS}\n', '  - file: ../elsewhere.md\n', 'outside')):
+            with self.subTest(now=now):
+                root, _before = self.merged(says.replace(' ', '-'))
+                edit(root, old_record(root).relative_to(root).as_posix(), was, now)
+                self.assert_refused(root, 'damaged-note', says, 'fha undo')
+
+    def test_a_line_that_has_changed_since(self) -> None:
+        for number, (rel, was, now) in enumerate((
+                (THOMAS_RECORD, 'name_variants: [', 'name_variants: [Tommy H., '),
+                (CENSUS, '    head: p-aaaaaaaaaa', '    lodger: p-aaaaaaaaaa'),
+                # A line put in above moves every noted line down.
+                (NANCY_RECORD, 'name: Nancy Webb\n', 'name: Nancy Webb\nsex: F\n'))):
+            with self.subTest(rel=rel):
+                root, _before = self.merged(f'arc-{number}')
+                edit(root, rel, was, now)
+                self.assert_refused(root, 'changed-since', rel)
+
+    def test_a_fact_the_merge_moved_that_names_somebody_else_now(self) -> None:
+        root, _before = self.merged()
+        edit(root, CENSUS, '  type: occupation\n  persons:\n    - "[[p-aaaaaaaaaa|',
+             '  type: occupation\n  persons:\n    - "[[p-cccccccccc|')
+        self.assert_refused(root, 'changed-since', CENSUS)
+
+    def test_a_link_line_that_moved(self) -> None:
+        root, _before = self.merged(obsidian=True)
+        edit(root, 'notes/narratives/the-lakeside-farm.md', '# The Lakeside farm\n',
+             '# The Lakeside farm\n\nA new line.\n')
+        self.assert_refused(root, 'changed-since', 'notes/narratives/the-lakeside-farm.md')
+
+    def test_a_file_that_is_gone_or_a_name_that_is_taken(self) -> None:
+        root, _before = self.merged()
+        (root / JOHN_RECORD).rename(root / f'people/stubs/{STEMS[JOHN]}.md')
+        self.assert_refused(root, 'changed-since', JOHN_RECORD)
+        (root / f'people/stubs/{STEMS[JOHN]}.md').rename(root / JOHN_RECORD)
+        (root / f'people/stubs/{STEMS[THOS]}.md').write_text('mine\n', encoding='utf-8')
+        self.assert_refused(root, 'rename-collision', f'{STEMS[THOS]}.md')
+
+    def test_a_tie_added_since_is_nobodys_to_guess(self) -> None:
+        # A brother found after the merge: is he Thomas's or Thos.'s?
+        root, _before = self.merged('new-claim')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
+             f'  - to: "[[{THOMAS}|Thomas Edward Hartley]]"\n    type: sibling\n'
+             '    claims: ["[[c-ff0000000b]]"]\ncreated: 2026-01-01\n')
+        self.assert_refused(root, 'changed-since', JOHN_RECORD, 'c-ff0000000b')
+        # And a tie of Thomas's that rests on a fact that goes back to Thos.
+        root, _before = self.merged('moved-claim')
+        edit(root, THOMAS_RECORD, 'created: 2026-01-01\n',
+             f'  - to: "[[{JOHN}|John Reed]]"\n    type: neighbor\n'
+             '    claims: ["[[c-ff00000003]]"]\ncreated: 2026-01-01\n')
+        self.assert_refused(root, 'changed-since', THOMAS_RECORD, 'c-ff00000003')
+
+    def test_a_person_is_never_put_back_into_another_part(self) -> None:
+        # The merge took Thos.'s line out from under `household_member:`. Two
+        # lines added above would put him back one part higher, as a head.
+        root = build(self.tmp / 'arc')
+        edit(root, CENSUS, '    household_member: [p-cccccccccc, p-aaaaaaaaaa]\n',
+             '      - p-cccccccccc\n    household_member:\n      - p-aaaaaaaaaa\n'
+             '      - p-bbbbbbbbbb\n')
+        edit(root, CENSUS, '    head: p-bbbbbbbbbb\n', '    head:\n')
+        edit(root, CENSUS, '    - "[[p-bbbbbbbbbb|Thos. Hartley]]"      # the head\n', '')
+        edit(root, CENSUS, '\n  - "[[p-bbbbbbbbbb|Thos. Hartley]]"\n', '\n')
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        clean = tree(root)
+        edit(root, CENSUS, 'source_type: census\n',
+             'source_type: census\nrepository: Lakeside library\ncitation: Page 4\n')
+        self.assert_refused(root, 'changed-since', CENSUS)
+        (root / CENSUS).write_bytes(clean[CENSUS])
+        self.assert_apart(unmerge(root))
+        self.assertEqual(tree(root), before)
+
+
+class NothingIsLeftHalfDone(_TempArchive):
+
+    def test_the_preview_writes_nothing(self) -> None:
+        root, _before = self.merged()
+        after = tree(root)
+        result = unmerge(root, dry_run=True)
+        self.assert_apart(result)
+        self.assertEqual(tree(root), after)
+        self.assertEqual(result.changed, [])
+        self.assertIn(f'[dry-run] Would take the merge of {THOS} into {THOMAS} apart', said(result))
+        self.assertIn('-    head: p-aaaaaaaaaa\n+    head: p-bbbbbbbbbb', said(result))
+        self.assertIn(f'-> {STEMS[THOS]}.md', said(result))
+
+    def test_a_failure_part_way_puts_every_file_back(self) -> None:
+        root, _before = self.merged(crlf=True)
+        after = tree(root)
+        real = confirm.write_text_exact_atomic
+        files = len(noted.header(old_record(root))['merge_moved'])
+        for error in (OSError('the disk is full'), KeyboardInterrupt()):
+            for n in range(files):
+                calls = itertools.count()
+
+                def flaky(path, text):
+                    if next(calls) == n:
+                        raise error
+                    real(path, text)
+
+                with self.subTest(n=n, error=error), \
+                        mock.patch.object(confirm, 'write_text_exact_atomic', flaky), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    if isinstance(error, OSError):
+                        result = unmerge(root)
+                        self.assertEqual(result.exit_code, EXIT_FAILURE)
+                        self.assertEqual(result.changed, [])
+                        self.assertIn('put back', said(result))
+                    else:
+                        with self.assertRaises(KeyboardInterrupt):
+                            unmerge(root)
+                        self.assertIn('nothing changed', err.getvalue())
+                self.assertEqual(tree(root), after)
+
+    def test_a_rename_that_fails_puts_every_file_back(self) -> None:
+        root, _before = self.merged()
+        after = tree(root)
+        with mock.patch.object(Path, 'rename', side_effect=OSError('locked')):
+            result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(tree(root), after)
+
+    def test_a_file_that_cannot_be_put_back_is_named(self) -> None:
+        root, _before = self.merged()
+        real, calls = confirm.write_text_exact_atomic, itertools.count()
+
+        def flaky(path, text):
+            if next(calls) >= 1:
+                raise OSError('held open')
+            real(path, text)
+
+        with mock.patch.object(confirm, 'write_text_exact_atomic', flaky):
+            result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertRegex(said(result), re.compile(r'could not finish.*\.md.*fha undo', re.S))
+
+
+class TheCommand(_TempArchive):
+
+    def test_from_the_command_line(self) -> None:
+        root, before = self.merged()
+        for extra, want in ((['--dry-run'], tree(root)), ([], before)):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = confirm._standalone_main(['unmerge', THOS, '--root', str(root), *extra])
+            self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+            self.assertEqual(tree(root), want)
+
+    def test_after_the_refresh_that_follows_a_merge(self) -> None:
+        # The refresh rewrites the summary and sources on the kept record and
+        # his family's. Those are not his words, so they stand in no way.
+        old, into = 'p-cd795c61e0', 'p-de957bcda1'
+        root = self.tmp / 'example'
+        shutil.copytree(noted.EXAMPLE, root, ignore=shutil.ignore_patterns(
+            '.cache', 'generated', 'documents', 'photos'))
+
+        def run(*words: str) -> int:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                return fha.main([*words, '--root', str(root)])
+
+        def written() -> dict[str, bytes]:      # without the day a list was made
+            return {rel: re.sub(rb' on \d{4}-\d\d-\d\d -->', b' -->', data)
+                    for rel, data in tree(root).items()}
+
+        run('index')
+        run('views', 'refresh')
+        before = written()
+        run('confirm', 'merge', old, '--into', into, '--reason', 'one woman')
+        run('views', 'refresh', '--around', into)
+        self.assertNotEqual(written(), before)
+        self.assertEqual(run('confirm', 'unmerge', old), EXIT_CLEAN)
+        run('views', 'refresh', '--around', into, old)
+        self.assertEqual(written(), before)
+
+    def test_merging_him_elsewhere_names_the_command(self) -> None:
+        root, _before = self.merged()
+        self.assertIn(f'fha confirm unmerge {THOS}', said(merge(root, THOS, JOHN)))
+
+
+if __name__ == '__main__':
+    unittest.main()
