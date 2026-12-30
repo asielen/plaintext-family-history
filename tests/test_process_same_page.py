@@ -203,7 +203,7 @@ class SamePage(BatchBase):
         self.held()
         out = self.file_it(self.daughter(notes='restricted: true\n'))
         self.assertEqual(len(self.records()), 2)
-        self.assertIn('A source has one mark for all its files', out)
+        self.assertIn('would no longer be kept as private', out)
 
     # ── any page that is no census sheet ──
 
@@ -255,7 +255,22 @@ class SamePage(BatchBase):
         out = self.file_it('inbox/*')
         self.assertEqual(len(self.records()), 2)
         self.assertIn('Only entries on one census sheet', out)
-        self.assertIn('attach_to: s-', out)
+        # The page's source has no id yet that he could type.
+        self.assertNotIn('attach_to: s-', out)
+        self.assertNotRegex(out, r'page image is in s-')
+        self.assertIn('file inbox/c-thomas first, then add a line `attach_to:` with the id it was given', out)
+
+    def test_an_entry_filed_alone_while_its_register_page_waits_gives_no_id_either(self):
+        self.head('c-thomas', kind='vital-record')
+        folder = self.entry('a-ethel', 'Ethel Hartley', 1002, same={'where': 'inbox'}, kind='vital-record')
+        self.assertIn('file inbox/c-thomas first', self.file_it(folder, '--dry-run'))
+        self.assertRegex(self.file_it(folder), r'once inbox/c-thomas is filed too: `.*source merge <its id> s-')
+
+    def test_the_result_says_that_another_household_on_the_sheet_joins_too(self):
+        _record, sid = self.held()
+        out = self.file_it(self.daughter())
+        self.assertIn(f'An entry of another household on this sheet joins {sid} too', out)
+        self.assertIn('attach_to: none', out)
 
     # ── the mark that keeps it private ──
 
@@ -284,7 +299,7 @@ class SamePage(BatchBase):
         self.assertEqual(record.read_bytes(), before)
         self.assertEqual(sorted(str(read_record(p)['meta']['restricted']) for p in self.records()),
                          ['by-request', 'true'])
-        self.assertIn('this entry is marked `restricted: by-request` and ' + sid, out)
+        self.assertIn('the new one is marked `restricted: by-request` and ' + sid, out)
         text = self.packet_of_thomas()
         self.assertIn('Thomas Hartley was born in Kansas', text)      # what the flag does open
         self.assertNotIn('Ethel Hartley was born in Kansas', text)
@@ -292,19 +307,38 @@ class SamePage(BatchBase):
     def test_naming_the_source_does_not_get_round_a_different_mark(self):
         record, sid = self.restricted_head()
         before = record.read_bytes()
-        for number, mark in enumerate(('restricted: by-request\n', 'restricted: dna\n', '')):
+        for number, mark in enumerate(('restricted: by-request\n', 'restricted: dna\n')):
             folder = self.daughter(f'e{number}', record=2000 + number, notes=f'attach_to: {sid}\n{mark}')
             out = self.file_it(folder, code=EXIT_ERRORS)
-            self.assertIn('Give both the same mark first', out)
+            self.assertIn(f'Change the mark of {sid} first', out)
             self.assertEqual(record.read_bytes(), before)
 
-    def test_an_unmarked_entry_stays_out_of_a_restricted_source_and_the_same_mark_joins(self):
-        self.restricted_head()
-        out = self.file_it(self.daughter())
-        self.assertEqual(len(self.records()), 2)
-        self.assertIn('this entry is not restricted and ', out)
-        self.file_it(self.daughter('frances', 'Frances Hartley', 1003, notes='restricted: true\n'))
-        self.assertEqual(len(self.records()), 2)
+    def test_a_less_restricted_entry_takes_on_the_mark_of_its_source_and_he_is_told(self):
+        for mark in ('true', 'by-request'):
+            with self.subTest(mark):
+                record, sid = self.restricted_head(mark)
+                said = f'takes on the mark of {sid}, `restricted: {mark}`'
+                folder = self.daughter()
+                self.assertIn(said, self.file_it(folder, '--dry-run'))
+                self.assertIn(said, self.file_it(folder))
+                self.daughter('frances', f'Frances {mark} Hartley', 1003)
+                self.assertIn(said, self.file_it('inbox/*'))                       # the preview of a batch
+                self.assertNotIn('takes on', self.file_it(
+                    self.daughter('caleb', 'Caleb Hartley', 1004, notes=f'restricted: {mark}\n')))
+                self.assertEqual(self.records(), [record])
+                self.assertEqual(read_record(record)['meta']['restricted'], mark)
+                record.unlink()
+
+    def test_which_marks_may_join_which(self):
+        marks = (None, 'plain', 'deadname', 'dna', 'by-request')     # of the source, across
+        table = {None:         (True, True, True, False, True),
+                 'plain':      (False, True, True, False, True),
+                 'deadname':   (False, True, True, False, True),
+                 'dna':        (False, False, False, True, False),
+                 'by-request': (False, False, False, False, True)}
+        for entry, row in table.items():
+            for source, may in zip(marks, row, strict=True):
+                self.assertIs(process._mark_covers(entry, source), may, f'{entry} into {source}')
 
     # ── the same entry again, a damaged file, a list he typed ──
 

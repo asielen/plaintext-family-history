@@ -4632,11 +4632,11 @@ def _pages_waiting(archive_root: Path, fha_config: dict, keys: set[str], folder:
 
 def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sidecar_meta: dict, assets: list[Path], *,
                       source_type: str | None, source_date: str | None, dry_run: bool,
-                      ) -> tuple[dict | None, str, str | None]:
+                      ) -> tuple[dict | None, str, tuple[str, str] | None]:
     """The source this capture's entry joins because it is on a census page
     that source has, as `_bundle_attach_target` gives it, or None; and when it
     looked for one and files a new source after all, why, and the source he may
-    still put it in himself.
+    still put it in himself: its id, or '' when it has none yet, and its folder.
 
     For him: he has a census sheet under the head of the household and captures
     the daughter's own entry on it. The sheet is one piece of evidence (SPEC
@@ -4648,11 +4648,10 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
 
     Which source it is comes from the page image's own number, in this
     capture's site data and in the source's, never from a title or from what
-    `same_image_as` says about where the page was. The two must also carry the
-    same `restricted:` mark, or none: a source has one mark for all its files,
-    so the other one would be lost. While the page still waits in the inbox, a
-    census entry waits for it, but in a batch that files both the page goes
-    first and this joins it (`_RUN.planned`).
+    `same_image_as` says about where the page was. The source must also be at
+    least as restricted as the entry (`_mark_covers`). While the page still
+    waits in the inbox, a census entry waits for it, but in a batch that files
+    both the page goes first and this joins it (`_RUN.planned`).
     """
     if str(sidecar_meta.get('attach_to') or '').strip():
         return None, '', None           # he has said where it goes, `none` too
@@ -4665,7 +4664,7 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
     held, unread = _pages_held(archive_root, fha_config)
     records = sorted({record for key in keys for record in held.get(key, ())})
     waiting = _pages_waiting(archive_root, fha_config, keys, folder)
-    planned = [_RUN.planned[key] for at in waiting if (key := os.path.normcase(at)) in _RUN.planned] \
+    planned = [(at, _RUN.planned[key]) for at in waiting if (key := os.path.normcase(at)) in _RUN.planned] \
         if dry_run and _RUN is not None else []
     if census and not records and waiting and (len(waiting) > 1 or not planned):
         shown = _rel(waiting[0], archive_root)
@@ -4676,11 +4675,13 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
             f'add the line `attach_to: none` to the top of {_rel(notes, archive_root)}. Nothing was changed.')
 
     found = []
-    for target in [*({'record_path': r, 'old_text': read_text_exact(r), 'home': None} for r in records),
-                   *({'record_path': p['record'], 'old_text': p['text'], 'home': p['home']} for p in planned)]:
+    for target in [*({'record_path': r, 'old_text': read_text_exact(r), 'home': None, 'folder': ''} for r in records),
+                   *({'record_path': p['record'], 'old_text': p['text'], 'home': p['home'], 'folder': _rel(at, archive_root)}
+                     for at, p in planned)]:
         meta = parse_frontmatter_strict(target['old_text']) or {}
         rtype = str(meta.get('source_type') or '')
-        found.append({**target, 'sid': fmt_id_display(str(meta['id'])), 'page': True,
+        sid = fmt_id_display(str(meta['id']))
+        found.append({**target, 'sid': sid, 'shown': target['folder'] or sid, 'page': True,
                       'planned': target['record_path'] not in records,
                       'mark': _restricted_type_of(meta.get('restricted')),
                       'source_type': rtype if rtype in SOURCE_TYPES else None,
@@ -4692,27 +4693,50 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
     alone = 'so this is filed as a source of its own.'
     only_census = ('Only entries on one census sheet are put together without asking: any other page can hold records '
                    f'of different events, {alone}')
-    ids = ', '.join(one['sid'] for one in found)
+    ids = ', '.join(one['shown'] for one in found)          # an id only a preview gave is no use to him
     if not found:
         if waiting and not census:
-            return None, f'Its page image is in {_rel(waiting[0], archive_root)} too. {only_census}', None
+            at = _rel(waiting[0], archive_root)
+            return None, f'Its page image is in {at} too. {only_census}', ('', at)
         return None, f'{_why_no_page(archive_root, unread, keys)}, {alone}', None
     mark = _restricted_type_of(sidecar_meta.get('restricted'))
-    fits = [one for one in found if one['mark'] == mark]
+    fits = [one for one in found if _mark_covers(mark, one['mark'])]
     if not fits:
-        return None, (f'Its page image is in {ids} too, but this entry is {_mark_shown(mark)} and {found[0]["sid"]} is '
-                      f'{_mark_shown(found[0]["mark"])}. A source has one mark for all its files, {alone}'), None
+        return None, (f'Its page image is in {ids} too, but '
+                      f'{_why_marks_part(mark, found[0]["mark"], found[0]["shown"])}, {alone}'), None
+    may_join = ('' if fits[0]['folder'] else fits[0]['sid']), fits[0]['folder']
     if not census or any(one['source_type'] != 'census' for one in found):
-        return None, f'Its page image is in {ids} too. {only_census}', fits[0]['sid']
+        return None, f'Its page image is in {ids} too. {only_census}', may_join
     if len(found) > 1:
         return None, (f'Its page image is in more than one source ({ids}), and the tools cannot tell which one this '
-                      f'entry belongs with, {alone}'), fits[0]['sid']
+                      f'entry belongs with, {alone}'), may_join
     if source_type is not None or source_date is not None:
         raise ProcessError(
             f'{folder.name} is one more entry on a page you have already as {ids}, which has its own type and '
             'date, so --type and --date do not apply. Drop them, or add the line `attach_to: none` to the top of '
             f'{_rel(notes, archive_root)} to file it as a source of its own. Nothing was changed.')
     return found[0], '', None
+
+
+def _mark_covers(entry: str | None, source: str | None) -> bool:
+    """Whether an entry with this `restricted:` mark (`_restricted_type_of`) is
+    kept at least as private in a source with that one.
+
+    A source has one mark for all its files. The order is read from what an
+    export opens (SPEC §19, §21): no mark is shown, `true` and any other word
+    open with --include-restricted, `by-request` never opens. `dna` names a
+    kind of evidence too, so DNA is with DNA only."""
+    if 'dna' in (entry, source):
+        return entry == source
+    rank = {None: 0, 'by-request': 2}
+    return rank.get(source, 1) >= rank.get(entry, 1)
+
+
+def _why_marks_part(entry: str | None, source: str | None, shown: str) -> str:
+    """Why an entry may not go into that source (`_mark_covers`), in his words."""
+    return (f'the new one is {_mark_shown(entry)} and {shown} is {_mark_shown(source)}. '
+            + ('DNA material and other records are never put in one source' if 'dna' in (entry, source) else
+               'A source has one mark for all its files, and the new one would no longer be kept as private as you marked it'))
 
 
 def _mark_shown(mark: str | None) -> str:
@@ -4736,8 +4760,8 @@ def _bundle_attach_target(
     Everything that could stop the attach is checked here, before anything
     moves: the value must be a source id, the source must exist and read
     cleanly, `--type` and `--date` (which describe a new source) must not be
-    given, the bundle and the source must carry the same `restricted:` mark or
-    none, so that no privacy mark is dropped or weakened on the way in, and
+    given, the source must be at least as restricted as the bundle
+    (`_mark_covers`), so that no privacy mark is weakened on the way in, and
     the bundle's site data must name a FamilySearch film image within two
     of one the source already holds on the same film (`_film_positions`),
     so a mistyped or hand-edited s-id cannot fold a different record in.
@@ -4781,10 +4805,10 @@ def _bundle_attach_target(
             f'the details at the top of {_rel(record_path, archive_root)} cannot be read, so '
             f'nothing was added to it. Run `{_fha("lint")}` to see what is wrong, or {instead}')
     mark, its_mark = (_restricted_type_of(m.get('restricted')) for m in (sidecar_meta, meta))
-    if mark != its_mark:
+    if not _mark_covers(mark, its_mark):
         raise ProcessError(
-            f'the files in {folder.name} are {_mark_shown(mark)} and {sid} is {_mark_shown(its_mark)}. A source has '
-            f'one mark for all its files, so one of the two would be lost. Give both the same mark first, or {instead}')
+            f'the notes in {folder.name} say to add these files to {sid} (attach_to), but '
+            f'{_why_marks_part(mark, its_mark, sid)}. Change the mark of {sid} first, or {instead}')
     # The one-event-one-source guard: the panel only offers a source that
     # holds an image of the same film within two of this one, and the notes
     # line can be edited by hand, so the same is checked here against the
@@ -4824,7 +4848,7 @@ def _bundle_attach_target(
             f'{instead}')
     rtype = str(meta.get('source_type') or '')
     return {'sid': sid, 'record_path': record_path, 'old_text': old_text,
-            'source_type': rtype if rtype in SOURCE_TYPES else None, 'files': held, 'page': page}
+            'source_type': rtype if rtype in SOURCE_TYPES else None, 'files': held, 'page': page, 'mark': its_mark}
 
 
 def _people_given(record_text: str, people: list[str], archive_root: Path,
@@ -5060,12 +5084,17 @@ def process_bundle(
     attach = _bundle_attach_target(archive_root, sidecar_meta, folder,
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets, dry_run=dry_run)
-    apart, may_join, unlisted = '', None, ''
+    apart, may_join, unlisted, by_itself = '', None, '', False
     if attach is None:
         attach, apart, may_join = _same_page_target(
             archive_root, fha_config, folder, sidecar_meta, assets,
             source_type=source_type, source_date=source_date, dry_run=dry_run)
+        by_itself = attach is not None
     same_page = attach is not None and attach['page']
+    takes_mark = ''
+    if attach is not None and attach['mark'] != _restricted_type_of(sidecar_meta.get('restricted')):
+        takes_mark = (f'What is added takes on the mark of {attach["sid"]}, {_mark_shown(attach["mark"])[7:]}, and is '
+                      'kept out of what you share as the rest of that source is.')
     if shown_joins is not None and shown_joins != (attach['sid'] if attach is not None else ''):
         raise ProcessError(f'the source {folder.name} goes into is not the one the preview showed, because the '
                            'archive changed since. Run the command again to see where it goes now. Nothing was changed.')
@@ -5224,12 +5253,20 @@ def process_bundle(
 
     sid = (attach['sid'] if attach is not None else fmt_id_display(again) if again
            else _mint_one_source_id(archive_root, source_id=source_id))
-    if may_join and dry_run:
-        apart += (f' If the two are one record, add the line `attach_to: {may_join}` to the top of '
-                  f'{_rel(notes_path, archive_root)} before you file it.')
-    elif may_join:
-        apart += (' If the two are one record, make them one source with '
-                  f'`{_fha(f"source merge {may_join} {sid}")}`.')
+    if may_join:
+        its_id, its_folder = may_join
+        if its_id:
+            apart += (f' If the two are one record, add the line `attach_to: {its_id}` to the top of '
+                      f'{_rel(notes_path, archive_root)} before you file it.' if dry_run else
+                      ' If the two are one record, make them one source with '
+                      f'`{_fha(f"source merge {its_id} {sid}")}`.')
+        elif dry_run:
+            apart += (f' If the two are one record, file {its_folder} first, then add a line `attach_to:` with the id '
+                      f'it was given to the top of {_rel(notes_path, archive_root)}, and file this one. Or file both '
+                      f'as they are, and make them one with `{_fha("source merge <its id> <the id of this one>")}`.')
+        else:
+            apart += (f' If the two are one record, make them one source once {its_folder} is filed '
+                      f'too: `{_fha(f"source merge <its id> {sid}")}`.')
     # A bundle's documents stay together in the source's own folder,
     # `documents/{type}/{slug}_{s-id}/`, so the pages of one capture are not
     # scattered among every other source of that type (SPEC §12.1). A bundle
@@ -5392,7 +5429,7 @@ def process_bundle(
         joined = parse_frontmatter_strict(attach['old_text']) or {} if attach is not None else {}
         report.update(follow=[one.shown for one in follow], source_id=sid, title=joined.get('title') or final_title, type=source_type,
                       record=record_path, joins=attach is not None, first_move=first_move,
-                      same_page=same_page, joins_new=bool(attach and attach.get('planned')), apart=apart or unlisted,
+                      same_page=same_page, joins_new=bool(attach and attach.get('planned')), apart=' '.join(filter(None, [apart, takes_mark, unlisted])),
                       files=[(item['src'], item['dest']) for item in plan])
 
     text = _attached_record_text(
@@ -5469,8 +5506,8 @@ def process_bundle(
         if attach is not None:
             print(f'[dry-run] Would list them in {_rel(record_path, archive_root)} and add {and_link}'
                   'their notes to its Notes')
-            if unlisted:
-                print(f'[dry-run] {unlisted}')
+            for said in filter(None, [takes_mark, unlisted]):
+                print(f'[dry-run] {said}')
         else:
             print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
             if people:
@@ -5585,7 +5622,8 @@ def process_bundle(
         _flush_backup_messages(backup)
     if same_page:
         print(f'Added the entry "{final_title}" ({counted}) to {into}, the source you already had: it is on the '
-              'same page')
+              'same page' + (f'. An entry of another household on this sheet joins {sid} too; the line `attach_to: none` '
+                             'at the top of a folder\'s notes.md keeps one apart.' if by_itself else ''))
     elif attach is not None:
         print(f'Added {len(assets)} files from bundle {folder.name} to {sid}, '
               'the source you said they belong with')
@@ -5619,8 +5657,8 @@ def process_bundle(
     _say_who_follows(follow, dry_run=False)
     if attach is not None:
         print(f'Listed them in {_rel(record_path, archive_root)} and added {and_link}their notes to its Notes')
-        if unlisted:
-            print(unlisted)
+        for said in filter(None, [takes_mark, unlisted]):
+            print(said)
     else:
         print(f'Scaffolded {_rel(record_path, archive_root)} with {len(assets)} files')
         if people:
