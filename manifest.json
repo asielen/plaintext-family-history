@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -160,14 +160,14 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "e9275da2646da1c804382d4ec63bb1a2b577bd1863b16bebfa622aa229bdc9a7",
+      "sha256": "6ce4e9432f153ec08d6097233cc31caf67f1eca77634cf2675281295f1d382cc",
       "spec_version": "2.104",
       "src": ".claude/skills/process-source/SKILL.md"
     },
     {
       "path": ".agents/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "12bb5758ec68d5e17faf9601e6a98c5bfff5e642b59d23921484b2794a15d2f3",
+      "sha256": "2c0f1c6ba78a76224f119ac9eb341368eb1a12241d44498768be0517ae26c8de",
       "spec_version": "2.104",
       "src": ".claude/skills/process-source/already-held.md"
     },
@@ -502,13 +502,13 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "e9275da2646da1c804382d4ec63bb1a2b577bd1863b16bebfa622aa229bdc9a7",
+      "sha256": "6ce4e9432f153ec08d6097233cc31caf67f1eca77634cf2675281295f1d382cc",
       "spec_version": "2.104"
     },
     {
       "path": ".claude/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "12bb5758ec68d5e17faf9601e6a98c5bfff5e642b59d23921484b2794a15d2f3",
+      "sha256": "2c0f1c6ba78a76224f119ac9eb341368eb1a12241d44498768be0517ae26c8de",
       "spec_version": "2.104"
     },
     {
@@ -1774,7 +1774,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "ee79114806274a3ea9342c6cca6847072f61103f067f8bd6b6741fcdf507c68d",
+      "sha256": "09fa0f44c5e1330d866cd316575ae4b8ce7922e5ac2f6dff96197702cbfbdfa0",
       "spec_version": "2.104",
       "src": "tools/capture.py"
     },
@@ -2047,7 +2047,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "f38ca62ddbf9e5e590a75ff00de40f74a50f17fac7f6efe34e703c137abdf9a4",
+      "sha256": "bdfbae4fbbccbaebd9e586f5a1c4c8756a2654f81aee8d8c0a8d1ffd1072b913",
       "spec_version": "2.104",
       "src": "tools/lint.py"
     },
@@ -2103,7 +2103,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "5d6f1d0149a054a6cd2c7e494a1498fd5de000710828faba8b4b4828e57a103c",
+      "sha256": "43d99758a3b5ca837386cd0b1e0ec4bfc395c7d197841ce81e3469023e0477a0",
       "spec_version": "2.104",
       "src": "tools/process.py"
     },
@@ -3364,7 +3364,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "e9d4ae81cfa50c80b3f50f9f41219cc7e114fd4e0fdaaee3f8a754a565e46796",
+      "sha256": "89f80442e4b895a2720c752554476e013efcc871981798a955c33ed60cedaeff",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4bfdac15554f684372b799119077343be482dd34da1a834d3a9ea6fe2b0172c7",
+      "sha256": "feb1a8245c697ee0c07ad003c05eea9844713ab828dd998eaf238bb13648f4c8",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

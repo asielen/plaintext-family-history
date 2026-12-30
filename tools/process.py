@@ -204,6 +204,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    process_photo_group       - one S-id over a variation set (transactional)
 #    process_folder            - triage a folder, process selected groups
 #    process_bundle            : file a notes.md bundle as one source (documents into its own folder)
+#    _pages_held / _pages_waiting / _same_page_target - the source that has this entry's page already
+#                                 (`same_image_as`), which the entry joins
 #    _given_to_source          - what the notes of a bundle give the source it joins (attach_to:)
 #    attach_more               - relocate --more's file out of inbox/ if needed (#111),
 #                                 then hand off to the engine below
@@ -268,6 +270,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
+    ID_RE,
     check_transcript_markers,
     source_text_files,
     FILENAME_SOURCE_ID_RE,
@@ -408,6 +411,7 @@ from _lib import (
     documents_home_for_existing_source,
     split_file_line_value,
     rewrite_file_line,
+    walk_files,
 )
 
 configure_utf8_stdout()
@@ -2496,6 +2500,12 @@ def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool, u
     return [p for p in paragraphs if p]
 
 
+def _own_source_asked(meta: dict) -> bool:
+    """`attach_to: none`: he wants this filed as a source of its own, though
+    the archive has its page already (`_same_page_target`)."""
+    return str(meta.get('attach_to') or '').strip().lower() == 'none'
+
+
 def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False, unused=()) -> tuple[dict, str]:
     """Parse a stub sidecar into (hint frontmatter, prose body).
 
@@ -2539,7 +2549,7 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False, u
         errors = '; '.join(msg for _, msg in rec['parse_errors'])
         raise ProcessError(f'{sidecar.name} has malformed frontmatter: {errors}')
     meta = rec.get('meta') or {}
-    if not bundle and str(meta.get('attach_to') or '').strip():
+    if not bundle and str(meta.get('attach_to') or '').strip() and not _own_source_asked(meta):
         target = str(meta['attach_to']).strip()
         raise ProcessError(
             f'{sidecar.name} says to add its file to {target} (attach_to), which works only in a '
@@ -4475,6 +4485,154 @@ def _film_positions(data_files) -> list[tuple[str, int]]:
     return out
 
 
+def _page_keys(data_files, *, has_picture: bool) -> tuple[set[str], set[str]]:
+    """The page images a set of site-data files say are saved with them, and
+    those they say are saved somewhere else (`same_image_as`).
+
+    For him: everyone on a census sheet has an entry of their own on the site,
+    and all of them name one image. The capture add-on downloads it once. A
+    page counts as saved here by the rule Seen It marks it by: the data says
+    `imageSaved: true`, or was written before that field existed. Either way
+    `has_picture` has to say a picture is there. Only the numbers the capture
+    wrote are read, never a title.
+    """
+    here: set[str] = set()
+    elsewhere: set[str] = set()
+    for path in data_files:
+        try:
+            data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        film = data.get('image')
+        if isinstance(film, dict) and film.get('imageId') and has_picture:
+            here.add('fsimg:' + str(film['imageId']).upper())
+        listed = data.get('records') if isinstance(data.get('records'), list) else []
+        for rec, alone in [(data.get('record'), True), *((r, False) for r in listed)]:
+            if not isinstance(rec, dict) or not rec.get('imageId'):
+                continue
+            image = str(rec['imageId'])
+            if rec.get('fsId'):
+                key = 'fsimg:' + image.upper()
+            elif rec.get('dbId'):
+                key = f'img:{rec["dbId"]}:{image}'
+            else:
+                continue
+            if rec.get('imageSaved') is True or ('imageSaved' not in rec and alone and not rec.get('same_image_as')):
+                if has_picture:
+                    here.add(key)
+            elif alone and rec.get('same_image_as'):
+                elsewhere.add(key)
+    return here, elsewhere
+
+
+def _is_picture(name: str) -> bool:
+    return Path(name).suffix.lower() in (*PHOTO_EXTENSIONS, '.pdf')
+
+
+def _pages_held(archive_root: Path, fha_config: dict) -> dict[str, list[Path]]:
+    """Each saved page image the filed sources' own site data names, with the
+    records that have it. Read from the records, so that a missing or old index
+    never sends an entry to the wrong place. A batch reads it once and adds
+    what it files (`process_bundle`)."""
+    if _RUN is not None and _RUN.names_now().pages is not None:
+        return _RUN.pages
+    pages: dict[str, list[Path]] = {}
+    for record in sorted(walk_files(archive_root / 'sources', suffix='.md')):
+        try:
+            text = read_text_exact(record)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '.json' not in text or is_template_file(record):
+            continue
+        meta = parse_frontmatter_strict(text) or {}
+        files = [str(entry['file']) for entry in _one_or_more(meta.get('files'))
+                 if isinstance(entry, dict) and entry.get('file')]
+        data = [resolve_path(f, fha_config, archive_root) for f in files if f.lower().endswith('.json')]
+        if data and id_type_of(str(meta.get('id') or '')) == 'S':
+            for key in _page_keys(data, has_picture=any(map(_is_picture, files)))[0]:
+                pages.setdefault(key, []).append(record)
+    if _RUN is not None:
+        _RUN.pages = pages
+    return pages
+
+
+def _pages_waiting(archive_root: Path, fha_config: dict, keys: set[str], folder: Path) -> list[Path]:
+    """The capture folders in the inbox, other than `folder`, that hold one of these page images."""
+    inbox = resolve_path('inbox', fha_config, archive_root)
+    folders = {p.parent for p in walk_files(inbox, suffix='.json', skip_top=(_INBOX_PROCESSED_DIRNAME,))}
+    return sorted(at for at in folders if not same_dir(at, folder) and (at / 'notes.md').is_file()
+                  and keys & _page_keys(at.glob('*.json'), has_picture=any(_is_picture(p.name) for p in at.iterdir()))[0])
+
+
+def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sidecar_meta: dict, assets: list[Path], *,
+                      source_type: str | None, source_date: str | None, dry_run: bool,
+                      ) -> tuple[dict | None, str]:
+    """The source this capture's entry joins because its page image is there
+    already, as `_bundle_attach_target` gives it, or None; and what to tell him
+    when it looked for one and files a new source after all.
+
+    For him: he has a census sheet under the head of the household and captures
+    the daughter's own entry on it. The page is one piece of evidence (SPEC §7),
+    so her entry goes to the source he has, with its own data, address and
+    citation, and he does not end up with a source for each person on a sheet.
+
+    Which source it is comes from the page image's own number, in this
+    capture's site data and in the source's, never from a title or from what
+    `same_image_as` says about where the page was. With no source to be sure
+    of, nothing is guessed: it is filed by itself, as a new source. While the
+    page still waits in the inbox, this waits for it, but in a batch that files
+    both the page goes first and this joins it (`_RUN.planned`).
+    """
+    if str(sidecar_meta.get('attach_to') or '').strip():
+        return None, ''                 # he has said where it goes, `none` too
+    _here, keys = _page_keys((a for a in assets if a.suffix.lower() == '.json'), has_picture=False)
+    if not keys:
+        return None, ''
+    notes = _rel(folder / 'notes.md', archive_root)
+    held = _pages_held(archive_root, fha_config)
+    records = sorted({record for key in keys for record in held.get(key, ())})
+    waiting = _pages_waiting(archive_root, fha_config, keys, folder)
+    planned = [_RUN.planned[key] for at in waiting if (key := os.path.normcase(at)) in _RUN.planned] \
+        if dry_run and _RUN is not None else []
+    if not records and waiting and (len(waiting) > 1 or not planned):
+        shown = _rel(waiting[0], archive_root)
+        raise ProcessError(
+            f'{folder.name} is one more entry on a page that is still in your inbox, in '
+            + ' and in '.join(_rel(at, archive_root) for at in waiting) + '. File that first, and this one is then '
+            f'added to it: `{_fha(f"process {shell_quote(shown)}")}`. To file this one as a source of its own, '
+            f'add the line `attach_to: none` to the top of {notes}. Nothing was changed.')
+    ids = [fmt_id_display(str(parse_frontmatter_strict(read_text_exact(r))['id'])) for r in records]
+    ids += [report['source_id'] for report in planned]
+    if not ids:
+        return None, ('Its page image was not downloaded because you had it already, but no source here has it now, '
+                      'so this is filed as a source of its own.')
+    if len(ids) > 1:
+        return None, (f'Its page image is in more than one source ({", ".join(ids)}), so the tools cannot tell which '
+                      'one this entry belongs with, and it is filed as a source of its own. To add it to one of them '
+                      f'instead, add the line `attach_to: {ids[0]}` to the top of {notes} before you file it.')
+    if records:
+        old_text = read_text_exact(records[0])
+        target = {'record_path': records[0], 'old_text': old_text, 'home': None}
+    else:
+        target = {'record_path': planned[0]['record'], 'old_text': planned[0]['text'], 'home': planned[0]['home']}
+    meta = parse_frontmatter_strict(target['old_text']) or {}
+    if _restricted_type_of(sidecar_meta.get('restricted')) and not _restricted_type_of(meta.get('restricted')):
+        return None, (f'Its page image is in {ids[0]}, but this one is marked restricted and {ids[0]} is not, so it '
+                      'is filed as a source of its own and keeps that mark.')
+    if source_type is not None or source_date is not None:
+        raise ProcessError(
+            f'{folder.name} is one more entry on a page you have already as {ids[0]}, which has its own type and '
+            'date, so --type and --date do not apply. Drop them, or add the line `attach_to: none` to the top of '
+            f'{notes} to file it as a source of its own. Nothing was changed.')
+    rtype = str(meta.get('source_type') or '')
+    return {**target, 'sid': ids[0], 'page': True, 'planned': not records,
+            'source_type': rtype if rtype in SOURCE_TYPES else None,
+            'files': [resolve_path(str(entry['file']), fha_config, archive_root)
+                      for entry in _one_or_more(meta.get('files')) if isinstance(entry, dict) and entry.get('file')]}, ''
+
+
 def _bundle_attach_target(
     archive_root: Path, sidecar_meta: dict, folder: Path, *,
     source_type: str | None, source_date: str | None,
@@ -4496,11 +4654,14 @@ def _bundle_attach_target(
     the bundle's site data must name a FamilySearch film image within two
     of one the source already holds on the same film (`_film_positions`),
     so a mistyped or hand-edited s-id cannot fold a different record in.
-    Returns {sid, record_path, old_text, source_type, files}: `files` are the
-    ones that source has.
+    A source that has the page image this capture's entry is on passes too:
+    that is how he picks one when two sources have the page
+    (`_same_page_target`). `attach_to: none` joins nothing.
+    Returns {sid, record_path, old_text, source_type, files, page}: `files`
+    are the ones that source has, `page` says the page is what ties them.
     """
     raw = sidecar_meta.get('attach_to')
-    if raw is None or str(raw).strip() == '':
+    if raw is None or str(raw).strip() == '' or _own_source_asked(sidecar_meta):
         return None
     shown = str(raw).strip()
     instead = (f'delete the attach_to line from {folder.name}/notes.md to file these files as a '
@@ -4540,8 +4701,12 @@ def _bundle_attach_target(
     # holds an image of the same film within two of this one, and the notes
     # line can be edited by hand, so the same is checked here against the
     # files themselves. A wrong yes would merge two records into one source.
-    here = _film_positions(a for a in assets if a.suffix.lower() == '.json')
-    if not here:
+    data = [a for a in assets if a.suffix.lower() == '.json']
+    entry_on = _page_keys(data, has_picture=False)[1]
+    page = bool(entry_on) and any(
+        record_path in _pages_held(archive_root, fha_config or {}).get(key, ()) for key in entry_on)
+    here = _film_positions(data)
+    if not here and not page:
         raise ProcessError(
             f'the notes in {folder.name} say to add these files to {sid} (attach_to), but they '
             'carry no FamilySearch film and image number, and attach_to is only for the next '
@@ -4550,7 +4715,7 @@ def _bundle_attach_target(
     held = [resolve_path(str(entry['file']), fha_config or {}, archive_root)
             for entry in meta.get('files') or [] if isinstance(entry, dict) and entry.get('file')]
     there = _film_positions(path for path in held if path.suffix.lower() == '.json')
-    if not any(d == hd and abs(n - hn) <= _ATTACH_SPAN for d, n in here for hd, hn in there):
+    if not page and not any(d == hd and abs(n - hn) <= _ATTACH_SPAN for d, n in here for hd, hn in there):
         shown_here = ', '.join(f'film {d} image {n}' for d, n in here)
         shown_there = (', '.join(f'film {d} image {n}' for d, n in there)
                        or 'no FamilySearch film image')
@@ -4561,7 +4726,29 @@ def _bundle_attach_target(
             f'{instead}')
     rtype = str(meta.get('source_type') or '')
     return {'sid': sid, 'record_path': record_path, 'old_text': old_text,
-            'source_type': rtype if rtype in SOURCE_TYPES else None, 'files': held}
+            'source_type': rtype if rtype in SOURCE_TYPES else None, 'files': held, 'page': page}
+
+
+def _people_given(record_text: str, people: list[str], archive_root: Path,
+                  fha_config: dict) -> tuple[str, list[str]]:
+    """The record with each of these people it does not list yet added to its
+    `people:`, or as it was when they cannot be added without losing something
+    he typed there; and those who could not be."""
+    listed = _one_or_more((parse_frontmatter_strict(record_text) or {}).get('people'))
+    has = {normalize_id(m.group(0)) for m in ID_RE.finditer(str(listed))}
+    names = record_display_names(archive_root, people)
+    said = {' '.join(str(ref).casefold().split()) for ref in link_field_refs(listed)}
+    new = [p for p in people if normalize_id(p) not in has
+           and ' '.join(names.get(normalize_id(p), p).casefold().split()) not in said]
+    text = record_text
+    with contextlib.suppress(ValueError, yaml.YAMLError):
+        for line in link_list_lines('people', new, names, links=_links_for(archive_root, fha_config))[1:]:
+            text = _append_file_entry(text, [line], 'people')
+    before, after = parse_frontmatter_strict(record_text) or {}, parse_frontmatter_strict(text) or {}
+    got = _one_or_more(after.pop('people', None))
+    before.pop('people', None)
+    kept = after == before and got[:len(listed)] == listed and len(got) == len(listed) + len(new)
+    return (text, []) if kept and not comments_dropped(record_text, text) else (record_text, new)
 
 
 def _given_to_source(record_text: str, meta: dict) -> tuple[str, set[str]]:
@@ -4596,7 +4783,7 @@ def _given_to_source(record_text: str, meta: dict) -> tuple[str, set[str]]:
 
 def _attached_record_text(
     old_text: str, entries: list[dict], *, record_label: str,
-    bundle_title: str, citation: str | None, notes_body: str,
+    bundle_title: str, citation: str | None, notes_body: str, page: bool = False,
 ) -> str:
     """An existing source record with a bundle's files and notes added.
 
@@ -4623,8 +4810,10 @@ def _attached_record_text(
     span = frontmatter_fence_span(lines)
     body_start = (span[1] + 1) if span is not None else 0
     cr = '\r' if '\r\n' in old_text else ''
-    pieces = [f'Added {_today()} from the capture "{bundle_title}" ({len(entries)} files), '
-              'which you said belongs with this source.']
+    count = f'{len(entries)} file{"" if len(entries) == 1 else "s"}'
+    pieces = [f'Added {_today()} from the capture "{bundle_title}" ({count}), '
+              + ('another entry on the page this source holds.' if page else
+                 'which you said belongs with this source.')]
     if citation and citation.strip() not in (notes_body or ''):
         pieces.append(f'Its citation: {citation.strip()}')
     if (notes_body or '').strip():
@@ -4671,6 +4860,7 @@ def process_bundle(
     source_id: str | None = None,
     report: dict | None = None,
     make_again: bool = False,
+    shown_joins: str | None = None,
 ) -> int:
     """Dissolve a `notes.md` bundle folder into one source (SPEC §12.1).
 
@@ -4719,6 +4909,12 @@ def process_bundle(
     added to its `## Notes`. Everything else the record says is left as it is
     (`_bundle_attach_target`, `_given_to_source`, `_attached_record_text`).
 
+    An entry whose page image a source here has already (`same_image_as` in
+    its site data) joins that source the same way without being told
+    (`_same_page_target`), and `people` go into its `people:` list too.
+    `shown_joins` is what a batch's preview showed, the id it joins or '':
+    when it would be another now, nothing is filed.
+
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the folder under the id its preview showed.
     With `make_again`, a folder with files that carry the id of a source that
@@ -4766,8 +4962,16 @@ def process_bundle(
     attach = _bundle_attach_target(archive_root, sidecar_meta, folder,
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
+    apart = ''
+    if attach is None:
+        attach, apart = _same_page_target(archive_root, fha_config, folder, sidecar_meta, assets,
+                                          source_type=source_type, source_date=source_date, dry_run=dry_run)
+    same_page = attach is not None and attach['page']
+    if shown_joins is not None and shown_joins != (attach['sid'] if attach is not None else ''):
+        raise ProcessError(f'the source {folder.name} goes into is not the one the preview showed, because the '
+                           'archive changed since. Run the command again to see where it goes now. Nothing was changed.')
 
-    if attach is not None and people:
+    if attach is not None and people and not same_page:
         sid_shown = fmt_id_display(attach['sid'])
         raise ProcessError(
             f'the notes in {folder.name} say to add these files to {sid_shown} (attach_to), which '
@@ -4788,6 +4992,16 @@ def process_bundle(
         joined_text, unused = _given_to_source(attach['old_text'], sidecar_meta)
         _, notes_body = _read_sidecar(notes_path, bundle=True, unused=unused)
         and_link = 'their web address to its external_links and ' if joined_text != attach['old_text'] else ''
+        if same_page:
+            known = scan_person_record_ids(archive_root)
+            named = [fmt_id_display(ref) for ref in link_field_refs(_one_or_more(sidecar_meta.get('people')))
+                     if id_type_of(ref) == 'P' and normalize_id(ref) in known]
+            wanted = list(dict.fromkeys([*(people or []), *named]))
+            with_people, left = _people_given(joined_text, wanted, archive_root, fha_config)
+            if with_people != joined_text:
+                joined_text, and_link = with_people, f'the people to its people list, {and_link}'
+            if left:
+                notes_body = f'{notes_body}\n\nPeople in this entry: {", ".join(left)}'.strip()
     final_title = title or (
         str(sidecar_meta['title']) if sidecar_meta.get('title')
         else _title_from_name(folder.name))
@@ -4920,6 +5134,7 @@ def process_bundle(
         doc_dir, first_move = _documents_home_for_existing_source(
             archive_root, fha_config, attach['record_path'], attach_meta,
             attach['old_text'], sid, adding=doc_count)
+        doc_dir = attach.get('home') or doc_dir         # its files are on their way there
     elif doc_count >= SOURCE_FOLDER_MIN_FILES:
         doc_dir = source_documents_folder(documents_root, source_type, f'{final_slug}_{sid}')
     else:
@@ -5067,12 +5282,13 @@ def process_bundle(
         joined = parse_frontmatter_strict(attach['old_text']) or {} if attach is not None else {}
         report.update(follow=[one.shown for one in follow], source_id=sid, title=joined.get('title') or final_title, type=source_type,
                       record=record_path, joins=attach is not None, first_move=first_move,
+                      same_page=same_page, joins_new=bool(attach and attach.get('planned')), apart=apart,
                       files=[(item['src'], item['dest']) for item in plan])
 
     text = _attached_record_text(
         joined_text, [item['entry'] for item in plan],
         record_label=_rel(record_path, archive_root), bundle_title=final_title,
-        citation=_sidecar_str(sidecar_meta, 'citation'), notes_body=notes_body,
+        citation=_sidecar_str(sidecar_meta, 'citation'), notes_body=notes_body, page=same_page,
     ) if attach is not None else _scaffold_text(
         sid, final_title, source_type, [item['entry'] for item in plan],
         notes_body=notes_body,
@@ -5091,6 +5307,14 @@ def process_bundle(
                 f'folder. Run `{_fha("lint")}` to find the spot, fix it by hand, then process the '
                 'bundle again. Nothing was changed.')
 
+    if report is not None:
+        report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None)
+    into = ''
+    if attach is not None:
+        its_title = (parse_frontmatter_strict(attach['old_text']) or {}).get('title')
+        into = f'{sid}, "{its_title}"' if its_title else sid
+    counted = f'{len(assets)} file{"" if len(assets) == 1 else "s"}'
+
     # The files the keyword goes into, so a safety-copy warning names the
     # right kind of file (PR #287).
     embed_targets = [item['dest'] for item in plan if item['embed']]
@@ -5101,10 +5325,17 @@ def process_bundle(
     if dry_run:
         if any(item['embed'] for item in plan):
             _open_backup(archive_root, fha_config, backup, embed_targets)
-        if attach is not None:
+        if same_page:
+            print(f'[dry-run] Would add the entry "{final_title}" ({counted}) to {into}, which you already have: '
+                  'it is on the same page, so no second source is made')
+            print('[dry-run] To file it as a source of its own instead, add the line `attach_to: none` to the '
+                  f'top of {_rel(notes_path, archive_root)}')
+        elif attach is not None:
             print(f'[dry-run] Would add {len(assets)} files from bundle {folder.name} to {sid}, '
                   'the source you said they belong with')
         else:
+            if apart:
+                print(f'[dry-run] {apart}')
             _say_which_id(sid, again, dry_run=True, what=f' for bundle {folder.name} ({len(assets)} files)')
         if first_move is not None:
             print(f'[dry-run] Would make the folder {_rel(doc_dir, archive_root)} for this '
@@ -5233,15 +5464,26 @@ def process_bundle(
         return EXIT_FAILURE
 
     _discard_undo_copies(undo_copies)
+    if _RUN is not None and _RUN.pages is not None:
+        for key in _page_keys((item['dest'] for item in plan if item['dest'].suffix.lower() == '.json'),
+                              has_picture=any(_is_picture(item['dest'].name) for item in plan))[0]:
+            if record_path not in _RUN.pages.setdefault(key, []):
+                _RUN.pages[key].append(record_path)
     if backup is not None:
         _flush_backup_messages(backup)
-    if attach is not None:
+    if same_page:
+        print(f'Added the entry "{final_title}" ({counted}) to {into}, the source you already had: it is on the '
+              'same page')
+    elif attach is not None:
         print(f'Added {len(assets)} files from bundle {folder.name} to {sid}, '
               'the source you said they belong with')
+    if attach is not None:
         if first_move is not None:
             print(f'Made the folder {_rel(doc_dir, archive_root)} for this source\'s files '
                   f'and moved {first_move["src"].name} into it')
     else:
+        if apart:
+            print(apart)
         _say_which_id(sid, again, dry_run=False, what=f' for bundle {folder.name}')
     for item in plan:
         if item['kind'] == 'photo':
@@ -8168,6 +8410,7 @@ class _BatchRun:
         self.filed_already: list[str] = []          # the items' files that lie in the archive, as listed
         self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
+        self.planned: dict[str, dict] = {}          # a folder in the preview -> what it becomes (`report`)
 
     def read_names(self) -> None:
         """Those of `people`, and the file names that links are written with."""
@@ -8175,6 +8418,7 @@ class _BatchRun:
         self.names = record_display_names(self.archive_root, self.people)
         self.links = link_writer(self.archive_root, self.fha_config)
         self.lists: dict[str, list] = {}
+        self.pages: dict[str, list[Path]] | None = None     # `_pages_held`
 
     def who_lists(self, aliases: Iterable[str]) -> dict[str, list]:
         """`_who_lists`, asked once for the files of every item, and again when
@@ -8552,10 +8796,11 @@ def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool
     """One item through the ordinary single-file code. Its own printing is
     held back: `item.report` has what it did, `item.why` why it could not, and
     a warning is passed on once, not once for every file it is true of."""
-    sid = item.report.get('source_id')
+    sid, joins = item.report.get('source_id'), item.report.get('joins')
     item.report, item.why = {}, ''
     one = argparse.Namespace(**{
         **vars(args), 'file': str(item.path), 'dry_run': dry_run, 'source_id': sid,
+        'shown_joins': None if dry_run or joins is None else sid if joins else '',
         'title': None, 'slug': None, 'more': None, 'batch_item': item})
     _RUN.kept = []
     out, err = io.StringIO(), io.StringIO()
@@ -8759,7 +9004,11 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     report = item.report
     print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.kind == 'folder' else ''))
     if report.get('joins'):
-        print(f'       joins {report["source_id"]}, "{report["title"]}"')
+        print(f'       joins {report["source_id"]}, "{report["title"]}"'
+              + (': it is another entry on the page that source has' if report.get('same_page') else ''))
+        if report.get('same_page'):
+            print(f'       (for a source of its own, add the line `attach_to: none` to the top of '
+                  f'{item.shown}/notes.md)')
     else:
         print(f'       a new source: {report["title"]} ({report["type"]})')
     for dest in item.moves_to:
@@ -8772,7 +9021,7 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
         print('       stays where it is')
-    for said in report.get('replaced', ()):
+    for said in (*report.get('replaced', ()), *filter(None, [report.get('apart')])):
         print(f'       {said}')
 
 
@@ -8918,7 +9167,7 @@ def _what_he_saw(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
     for item in ready:
         report, sid = item.report, item.report['source_id']
         goes = [str(dest) for dest in item.moves_to]
-        if not report.get('joins'):
+        if not report.get('joins') or report.get('joins_new'):
             goes, sid = [dest.replace(sid, '') for dest in goes], ''
         seen += [item.shown, sorted(item.seen.items()), report['title'], report['type'], sid, goes,
                  report.get('first_move')]
@@ -9018,6 +9267,9 @@ def _preview_and_ask(
         held.wait_for(p for item in items for p in item.files)
         going: dict[Path, str] = {}         # a file being filed -> the item it is in
         claimed = _RUN.claimed
+        # An entry whose page is in another folder comes after that folder, whose source it joins.
+        items.sort(key=lambda item: item.kind == 'folder' and bool(_page_keys(
+            (p for p in item.files if p.suffix.lower() == '.json'), has_picture=False)[1]))
         for item in items:
             if why := _filed_apart(args, archive_root, fha_config, item.path):
                 skipped.append((item.name, why))
@@ -9065,6 +9317,7 @@ def _preview_and_ask(
             notes += said + [f'{item.shown}: {path.name} is {_same_as_words(path, copy, going, archive_root)}.'
                              for path, copy in item.copies.items()]
             ready.append(item)
+            _RUN.planned[os.path.normcase(item.path)] = item.report
         _remember_keywords([copy for item in doubles for copy in item.copies.values()
                             if copy not in going and _is_under(copy, photos)])
         # Asked here for all of them at once, for `_why_a_double`.
@@ -10042,6 +10295,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                     source_type=source_type, title=args.title, slug=args.slug,
                     photo_dest_dir=photo_dest_dir, offer_dest=offer_dest, people=people,
                     source_id=source_id_override, report=mint_report, make_again=by_name,
+                    shown_joins=getattr(args, 'shown_joins', None),
                 )
             if people:
                 raise ProcessError(
