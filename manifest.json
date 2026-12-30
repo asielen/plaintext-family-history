@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "02d8c7d3baab4e818b56cce323848fa3bde74e0e0460efdbdd876206ad28cff3",
+      "sha256": "239789fd8721adaec8151630841fe15eddbc93369be45a4acbba7dc9bb54231e",
       "spec_version": "2.104",
       "src": "browser-companion/manifest.json"
     },
