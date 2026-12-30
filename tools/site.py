@@ -11562,8 +11562,8 @@ class _SiteBuilder:
         # The "Questions for the family" page: off unless fha.yaml says
         # `questions_page: true`, and only in a shared (standalone) build:
         # it is for relatives, and the owner has his own question log.
-        self.questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
-        self.show_questions = self.questions_on and not linked
+        questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
+        self.show_questions = questions_on and not linked
         # Both lists, worked out once per build: their pages and the menu
         # (which leaves out a page with nothing on it) read the same answer.
         self._shared_questions_cache: list[dict] | None = None
@@ -38262,11 +38262,13 @@ class _SiteBuilder:
         except in the workbench, which shows the week instead."""
         return bool(self.show_calendar and not self.workbench)
 
-    def left_out_notes(self) -> list[str]:
+    def left_out_notes(self, *, switched_off: bool) -> list[str]:
         """A line for each optional page this build leaves out, so an owner
         who looks for the map or the statistics page knows how to get it.
         Kept apart from the notes: a page left off is a choice and needs
-        nothing from him. The workbench says nothing, since it shows its own
+        nothing from him. `switched_off` says whether to name the pages that
+        are off by choice (a full build and a dry run) or only the map (a
+        quick build). The workbench says nothing, since it shows its own
         panels in their place."""
         if self.workbench:
             return []
@@ -38276,7 +38278,7 @@ class _SiteBuilder:
             ('statistics.html', self.show_statistics),
             ('whats-new.html', self.show_whats_new),
             ('questions.html', self.show_questions)) if on]
-        return site_optional.left_out_lines(built, questions_on=self.questions_on)
+        return site_optional.left_out_lines(built, linked=self.linked, switched_off=switched_off)
 
     def _symbol_href(self, stem: str, page_dir: Path) -> str | None:
         """The link from a page in `page_dir` to one drawn symbol
@@ -41151,7 +41153,7 @@ def _site_payload(
                           + ([menu_note] if menu_note else [])
                           + ([css_note] if css_note else [])
                           + waiting_notes),
-                'left_out': builder.left_out_notes(),
+                'left_out': builder.left_out_notes(switched_off=plan is None or resume),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
                 'deferred': None if plan is None or resume else list(plan.deferred),
                 'skipped': list(builder.skipped), 'swapped': swapped}
@@ -41394,18 +41396,15 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
         'first': not (out_dir / 'index.html').is_file(),
         'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,
         # Putting a finished build in place says nothing of them either.
-        'left_out': [] if kind == 'swap' else builder.left_out_notes(),
+        **({} if kind == 'swap' else {'left_out': builder.left_out_notes(switched_off=True)}),
     }
 
 
 _DRY_RUN_NAMES = 10
 
 
-def _dry_run_lines(found: dict, mode_name: str, where: str,
-                   left_out_said: set[str] | None = None) -> list[str]:
-    """The dry run's answer in plain sentences (`_dry_run_payload`).
-    `left_out_said` holds the lines about pages left out that the other site
-    of `--both` has given, which are not said again; this site's are added."""
+def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
+    """The dry run's answer in plain sentences (`_dry_run_payload`)."""
     def n(count: int, one: str, many: str | None = None) -> str:
         return f'{count:,} {one if count == 1 else many or one + "s"}'
 
@@ -41463,9 +41462,6 @@ def _dry_run_lines(found: dict, mode_name: str, where: str,
                      + ', '.join(found['reset_preview']) + '.')
     elif kind in ('full', 'resume') and not found['first']:
         lines.append('The site there now stays as it is until the new one is finished.')
-    already = set() if left_out_said is None else left_out_said
-    lines += site_optional.block([line for line in found['left_out'] if line not in already])
-    already.update(found['left_out'])
     return lines
 
 
@@ -42073,17 +42069,19 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return _cmd_site_pictures(args)
     if getattr(args, 'both', False) and getattr(args, 'dry_run', False):
         # `--both` is each site's own build, one after the other, so its dry
-        # run is each site's own dry run. A page both leave out is said once.
+        # run is each site's own dry run, then the pages left out of both.
         codes = []
-        left_out_said: set[str] = set()
+        sites: list = []
         for linked in (False, True):
             codes.append(_cmd_site_build(argparse.Namespace(**{**vars(args), 'both': False,
                                                                'linked': linked,
-                                                               'left_out_said': left_out_said})))
+                                                               'dry_run_sites': sites})))
             if codes[0] == EXIT_FAILURE:
                 print('Your private preview would not be built either: `fha site --both` stops '
                       'when the shareable site cannot be built.', file=sys.stderr)
                 break
+        for line in site_optional.block(site_optional.for_both(sites)):
+            print(line)
         return max(codes)
     return _cmd_site_build(args)
 
@@ -42181,8 +42179,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'messages': list(dict.fromkeys(m for part, _name in built
                                        for m in part.get('messages') or [])),
         'notes': list(dict.fromkeys(notes)),
-        'left_out': list(dict.fromkeys(line for part, _name in ok
-                                       for line in part.get('left_out') or [])),
+        'left_out': site_optional.for_both(part for part, _name in ok),
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
         'index_first': bool(raw['shared'].get('index_first')),
@@ -42590,8 +42587,14 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
     if status == 'dry-run':
-        for line in _dry_run_lines(result, mode, where, getattr(args, 'left_out_said', None)):
+        for line in _dry_run_lines(result, mode, where):
             print(line)
+        sites = getattr(args, 'dry_run_sites', None)
+        if sites is not None:
+            sites.append(result.data)       # `--both` says the pages left out once, at the end
+        else:
+            for line in site_optional.block(result.get('left_out') or []):
+                print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
     if not screen or nothing_built:

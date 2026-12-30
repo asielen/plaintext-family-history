@@ -38,15 +38,13 @@ import test_site_map as family  # noqa: E402
 site = family.site
 
 MAP = ('Family map: not built. No accepted fact on this site is at a place with a map position '
-       'yet. Run `fha places geocode --all --dry-run` to see which places could get one.')
+       'yet. `fha places geocode --all` looks up the places that have none and asks before it '
+       'saves.')
 CALENDAR = 'Family calendar: off. Turn it on with `fha site set calendar true`.'
 STATISTICS = 'Family statistics: off. Turn it on with `fha site set statistics true`.'
 WHATS_NEW = "What's new: off. Turn it on with `fha site set whats_new true`."
 QUESTIONS = 'Questions for the family: off. Turn it on with `fha site set questions_page true`.'
-QUESTIONS_PREVIEW = ('Questions for the family: never in the private preview. It is a page of the '
-                     'shareable site only.')
 ALL_OFF = {MAP, CALENDAR, STATISTICS, WHATS_NEW, QUESTIONS}
-EVERY_LINE = ALL_OFF | {QUESTIONS_PREVIEW}
 PAGE_OF = {MAP: 'map.html', CALENDAR: 'calendar.html', STATISTICS: 'statistics.html',
            WHATS_NEW: 'whats-new.html', QUESTIONS: 'questions.html'}
 SETTING_OF = {CALENDAR: 'calendar', STATISTICS: 'statistics', WHATS_NEW: 'whats_new',
@@ -56,7 +54,7 @@ SETTING_OF = {CALENDAR: 'calendar', STATISTICS: 'statistics', WHATS_NEW: 'whats_
 def said(lines) -> list[str]:
     """The left-out lines among `lines`, repeats kept."""
     lines = [line.removeprefix('- ') for line in lines]
-    return [line for line in lines if line in EVERY_LINE]
+    return [line for line in lines if line in ALL_OFF]
 
 
 def block(lines) -> list[str]:
@@ -148,7 +146,7 @@ class SharedSiteTests(_Case):
         self.assertEqual(block(before), block(after))
         self.assertEqual(set(said(before)), ALL_OFF - {STATISTICS})
 
-    def test_a_quick_build_says_them_and_one_with_nothing_to_do_does_not(self):
+    def test_a_quick_build_says_only_the_map_and_one_with_nothing_to_do_says_nothing(self):
         self.command()
         for extra in ([], ['--dry-run']):
             _code, lines = self.command(*extra, indexed=False)
@@ -157,10 +155,12 @@ class SharedSiteTests(_Case):
         path = self.root / f'people/hartley_{family.THOMAS}.md'
         path.write_text(path.read_text(encoding='utf-8') + '\n## Biography\n\nHe kept bees.\n',
                         encoding='utf-8')
-        self.ready()
+        # A page switched off is a choice he is not reminded of at every edit.
+        _code, lines = self.command('--dry-run')
+        self.assertEqual(set(said(lines)), ALL_OFF)
         result = site.run_site(self.root, self.root / 'generated' / 'site', changed=True)
         self.assertIsNotNone(result['rebuilt'], result['notes'])
-        self.assertEqual(set(said(result['left_out'])), ALL_OFF)
+        self.assertEqual(result['left_out'], [MAP])
 
     def test_they_are_kept_apart_from_the_notes_and_the_workbench_messages(self):
         # The workbench's Publish shows a build's messages: a choice he made
@@ -196,13 +196,13 @@ class SharedSiteTests(_Case):
 
 class PreviewTests(_Case):
 
-    def test_the_questions_page_is_never_in_the_preview(self):
-        for names, line in (((), QUESTIONS), (('questions_page',), QUESTIONS_PREVIEW)):
+    def test_a_preview_says_nothing_of_the_questions_page_it_never_has(self):
+        for names in ((), ('questions_page',)):
             with self.subTest(names):
                 self.switch_on(*names)
                 result = self.build(linked=True)
                 self.assertFalse((self.out / 'questions.html').exists())
-                self.assertEqual(set(said(result['left_out'])), (ALL_OFF - {QUESTIONS}) | {line})
+                self.assertEqual(set(said(result['left_out'])), ALL_OFF - {QUESTIONS})
 
     def test_the_workbench_says_nothing(self):
         self.ready()
@@ -211,18 +211,50 @@ class PreviewTests(_Case):
         self.assertEqual(said(result['left_out']), [])
 
     def test_both_sites_in_one_run_say_each_line_once(self):
-        for names, line in (((), QUESTIONS), (('questions_page',), QUESTIONS_PREVIEW)):
+        for names, want in (((), ALL_OFF), (('questions_page',), ALL_OFF - {QUESTIONS})):
             self.switch_on(*names)
-            for extra in (['--dry-run'], []):
+            for extra in (['--dry-run'], ['--full']):
                 with self.subTest(names=names, extra=extra):
                     code, lines = self.command('--both', *extra)
                     self.assertEqual(code, _lib.EXIT_CLEAN, lines)
-                    self.assertEqual(sorted(said(lines)), sorted((ALL_OFF - {QUESTIONS}) | {line}))
-                    self.assertEqual(lines.count('Pages not built:'),
-                                     2 if names and extra else 1)
+                    self.assertEqual(sorted(said(lines)), sorted(want))
+                    self.assertEqual(lines.count('Pages not built:'), 1)
+
+    def test_both_sites_say_nothing_of_a_map_the_preview_has(self):
+        # Only a private person is placed: the preview has a map of it and the
+        # shareable site has none. "Not built" would be false, and naming the
+        # one site would tell that someone hidden is behind it.
+        self.person(family.SECRET, 'Rupert Sequester', extra='restricted: true\n')
+        self.claim('c-aaaaaaaaaa', 'residence', [family.SECRET], family.FAIRVIEW)
+        for extra in (['--dry-run'], []):
+            with self.subTest(extra):
+                _code, lines = self.command('--both', *extra)
+                self.assertEqual(set(said(lines)), ALL_OFF - {MAP}, lines)
+        shared, preview = (self.root / 'generated' / name / 'map.html'
+                           for name in ('site', 'site-linked'))
+        self.assertEqual((shared.exists(), preview.exists()), (False, True))
+        # The preview is up to date and only the shareable site is built.
+        page = self.root / 'generated' / 'site' / 'persons' / f'{family.THOMAS}.html'
+        page.write_bytes(page.read_bytes() + b'\n')
+        for extra in (['--dry-run'], []):
+            with self.subTest(extra, preview='up to date'):
+                _code, lines = self.command('--both', *extra, indexed=False)
+                self.assertTrue(any('is up to date' in line for line in lines), lines)
+                self.assertNotIn(MAP, said(lines))
 
 
 class TableTests(unittest.TestCase):
+
+    # The other on and off settings: a part of a page, or on unless he turns
+    # it off, so a build that lacks it needs no line.
+    NOT_PAGES = {'completeness_rings', 'timeline_record_pictures', 'search', 'surname_pages'}
+
+    def test_a_new_optional_page_cannot_be_forgotten(self):
+        switches = {s.name for s in _lib.SITE_SETTINGS if s.kind == 'bool'}
+        table = {p.setting for p in site_optional.PAGES if p.setting}
+        self.assertEqual(switches - self.NOT_PAGES, table,
+                         'a new switch: add its page to site_optional.PAGES and to '
+                         '_SiteBuilder.left_out_notes, or name it in NOT_PAGES here')
 
     def test_every_setting_named_is_one_fha_site_set_knows(self):
         names = [p.setting for p in site_optional.PAGES if p.setting]
