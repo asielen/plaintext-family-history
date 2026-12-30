@@ -1914,7 +1914,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "45a4824090559d1e158389d58987098ca479f2380d75376d6ee1979cd0ba7164",
+      "sha256": "60a2a5552b410f0f9b5099cc2600b3a8fe28e32b8caef0b46529c01ce0bcdf5e",
       "spec_version": "2.104",
       "src": "tools/claim.py"
     },
@@ -3237,7 +3237,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "f337b3800da5929efe175022489cbc1fb7e0cc0e763935edd0ee6a87f0b726c4",
+      "sha256": "84fe9b8c5749633814a60e1809418e95d27e9969de51ee751c98ff5eeacddf54",
       "spec_version": "2.104",
       "src": "tools/templates/workbench/workbench.js"
     },

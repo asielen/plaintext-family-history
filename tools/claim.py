@@ -2509,34 +2509,39 @@ def _living_question(archive_root: Path, claim: dict, lead: str, offer: Offer,
     known = _death_subjects(before) if before else []
     stated = set(claim_death_reading(claim).named) if found else set()
     ctype = str(claim.get('type') or '').strip().lower()
+    living: dict[str, str] = {}                 # p-id -> name, everyone one yes would mark
     for pid in found:
         _path, meta = _read_person(archive_root, pid)
-        if pid in known or not meta or normalize_living(meta.get('living')) != 'true':
-            continue
-        name = str(meta.get('name') or '').strip() or fmt_id_display(pid)
-        event = f'the {ctype.upper()} of {name} ({fmt_id_display(pid)}), who is marked as living'
-        roles = _written_roles(claim, find)
-        said = f'it records {event}.'
-        if pid not in stated:
-            # --confirm-deceased marks only a person the claim names `deceased:`,
-            # so for anyone it only reads as the deceased the command says that too.
-            said = f'the archive reads it as {event}, because {death_reading_why(claim, pid)}.'
-            roles['deceased'] = [pid]
-        ways = offer(None if pid in stated else roles, confirm=True, when=(
-            f'If you have checked that it really is the {ctype} of {name}, this records it '
-            'and marks them as no longer living:'))
-        people, by_name = _claim_people(claim)
-        if not by_name:
-            def swapped(ids: list[str]) -> list[str]:
-                return ['p-…' if p == pid else p for p in ids]
-            ways += offer({word: swapped(ids) for word, ids in roles.items()} or None,
-                          people=swapped(people), when=(
-                f'If it is about someone else, put them in place of {name} (p-… stands '
-                'for their p-id):'))
-        # A yes marks only someone named as the deceased; for anyone read as
-        # the deceased some other way, who died has to be said as well.
-        return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True, tick=pid in stated)
-    return None
+        if pid not in known and meta and normalize_living(meta.get('living')) == 'true':
+            living[pid] = str(meta.get('name') or '').strip() or fmt_id_display(pid)
+    if not living:
+        return None
+    one = len(living) == 1
+    names = _and(list(living.values()))
+    of_whom = _and([f'of {name} ({fmt_id_display(pid)})' for pid, name in living.items()])
+    event = f'the {ctype.upper()} {of_whom}, who {"is" if one else "are"} marked as living'
+    roles = _written_roles(claim, find)
+    said = f'it records {event}.'
+    unstated = [pid for pid in living if pid not in stated]
+    if unstated:
+        # --confirm-deceased marks only a person the claim names `deceased:`,
+        # so for anyone it only reads as the deceased the command says that too.
+        said = f'the archive reads it as {event}, because {death_reading_why(claim, unstated[0])}.'
+        roles['deceased'] = [*(pid for pid in living if pid in stated), *unstated]
+    ways = offer(roles if unstated else None, confirm=True, when=(
+        f'If you have checked that it really is the {ctype} of {names}, this records it '
+        f'and marks {"them" if one else "each of them"} as no longer living:'))
+    people, by_name = _claim_people(claim)
+    if not by_name:
+        def swapped(ids: list[str]) -> list[str]:
+            return ['p-…' if p in living else p for p in ids]
+        ways += offer({word: swapped(ids) for word, ids in roles.items()} or None,
+                      people=swapped(people), when=(
+            f'If it is about someone else, put them in place of {names} (p-… stands '
+            'for their p-id):'))
+    # A yes marks only someone named as the deceased; for anyone read as
+    # the deceased some other way, who died has to be said as well.
+    return _Ask(f'{lead}: {said} Nothing was written.', ways, living=True, tick=not unstated)
 
 
 def _death_subjects(claim: dict) -> list[str]:

@@ -3594,6 +3594,13 @@ class WhoIsWhoOnThePageTests(_ServeCase):
         applied = self._ticked('claim.new', args)
         self.assertEqual(self._claim(applied['data']['claim_id'])['status'], 'accepted')
 
+    def test_correcting_an_accepted_death_onto_someone_living_offers_the_tick(self):
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        cid = self._mint('death', 'accepted', persons=[self.CALVIN])
+        args = {'claim_id': cid, 'persons': [self.ALEX]}
+        self._asks_for_the_tick('claim.review', args)
+        self._ticked('claim.review', args)
+
     def test_no_tick_box_when_the_tick_alone_would_not_mark_them(self):
         # The claim does not name him `deceased:`, so saying yes is not enough:
         # the command that also says who died is still shown.
@@ -3616,7 +3623,9 @@ class DeathTickBoxInTheBrowserTests(_ServeCase):
     BOX = "document.querySelector('.wb-modal [data-wb-confirm-death]')"
     APPLY = "document.querySelector('.wb-modal [data-wb-apply-run]')"
 
-    def test_tick_then_apply(self):
+    def _open(self, button: str, **wanted) -> tuple[Cdp, str]:
+        """A suggested death of a living person, and the Review page's button
+        for it, clicked. The browser, and the records as they were."""
         serve.person.run_set_living(self.root, self.ALEX, 'true')
         cid = serve.claim.run_claim_new(
             self.root, source_id=self.CERTIFICATE, claim_type='death', value='Alex died',
@@ -3626,11 +3635,28 @@ class DeathTickBoxInTheBrowserTests(_ServeCase):
         c = Cdp(site_indexes.CHROME, 1280, 900, shared=True)
         self.addCleanup(c.close)
         c.open(f'http://127.0.0.1:{self.port}/review')
-        accept = ("Array.prototype.find.call(document.querySelectorAll('[data-wb-direct][data-wb-args]'),"
-                  " function (b) { var a = JSON.parse(b.getAttribute('data-wb-args'));"
-                  f" return a.status === 'accepted' && a.claim_id.toLowerCase() === '{cid.lower()}'; }})")
-        c.wait_for(f'!!({accept})', 30, 'the Accept button')
-        c.value(f'({accept}).click(); true')
+        found = (f"Array.prototype.find.call(document.querySelectorAll('{button}'),"
+                 " function (b) { var a = JSON.parse(b.getAttribute('data-wb-args'));"
+                 f" return a.claim_id.toLowerCase() === '{cid.lower()}'"
+                 + ''.join(f" && a.{k} === '{v}'" for k, v in wanted.items()) + '; })')
+        c.wait_for(f'!!({found})', 30, 'the button')
+        c.value(f'({found}).click(); true')
+        return c, before
+
+    def test_back_and_a_new_preview_starts_unticked(self):
+        c, before = self._open('[data-wb-open="tpl-claim-edit"]')
+        preview = "document.querySelector('.wb-modal [data-wb-preview]').click(); true"
+        c.value(preview)
+        c.wait_for(f'!!{self.BOX}', 30, 'the tick box')
+        c.value(f'{self.BOX}.click(); true')
+        c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
+        c.value("document.querySelector('.wb-modal [data-wb-back]').click(); true")
+        c.value(preview)
+        c.wait_for(f'!{self.APPLY} && !!{self.BOX} && !{self.BOX}.checked', 30, 'the refusal again')
+        self.assertEqual(_tree_hash(self.root / 'sources'), before)
+
+    def test_tick_then_apply(self):
+        c, before = self._open('[data-wb-direct][data-wb-args]', status='accepted')
 
         c.wait_for(f'!!{self.BOX}', 30, 'the tick box')
         self.assertFalse(c.value(f'{self.BOX}.checked'))
@@ -3647,7 +3673,13 @@ class DeathTickBoxInTheBrowserTests(_ServeCase):
 
         c.value(f'{self.BOX}.click(); true')
         c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
-        c.value(f'{self.APPLY}.click(); true')
+        # While Apply is saving the box is grey, and a change of it asks
+        # nothing: it could no longer take the yes back.
+        held = c.value(f'{self.APPLY}.click(); var box = {self.BOX}, grey = box.disabled; '
+                       'box.checked = false; box.dispatchEvent(new Event("change", {bubbles: true})); grey')
+        self.assertTrue(held)
+        c.wait_for("/Applied/.test((document.querySelector('.wb-modal .wb-step-dynamic .wb-kicker')"
+                   " || {}).textContent)", 60, 'the answer to Apply')
         deadline = time.monotonic() + 60
         while _tree_hash(self.root / 'sources') == before and time.monotonic() < deadline:
             time.sleep(0.1)

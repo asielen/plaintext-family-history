@@ -636,7 +636,9 @@
      command works in the archive; then a line above the buttons says so. */
   function setBusy(modal, busy) {
     var mine = modal._busy = busy ? {} : null;
-    $all('button', modal).forEach(function (b) { b.disabled = busy; });
+    /* The death tick box too: unticked while Apply saves, it would take
+       nothing back, and its new preview would cover the answer. */
+    $all('button, [data-wb-confirm-death]', modal).forEach(function (b) { b.disabled = busy; });
     var line = modal.querySelector('.wb-waiting');
     if (line) line.remove();
     if (!busy) return;
@@ -1040,9 +1042,8 @@
   document.addEventListener('change', function (e) {
     var m = e.target.closest && e.target.closest('.wb-modal');
     if (m) updateShowIf(m);
-    if (m && m._run && e.target.hasAttribute('data-wb-confirm-death')) {
+    if (m && m._run && !m._busy && e.target.hasAttribute('data-wb-confirm-death')) {
       m._run.args.confirm_deceased = e.target.checked;
-      e.target.disabled = true;
       runVerb(m, true, m._run);
     }
   });
