@@ -382,6 +382,8 @@ CODE MAP
           vendor/fha-map.js over the vendored world outline
       ._whats_new / .build_whats_new_page: whats-new.html (site.whats_new),
           what was accepted each month, shown facts only
+      .left_out_notes: a line for each optional page this build leaves out,
+          and the command that brings it (site_optional)
       ._surname_groups / .build_surname_pages: surnames/*.html, one page per
           family name the build shows a person for
       ._map_traveller / ._map_journeys / ._map_life: each dead person's
@@ -701,6 +703,7 @@ import site_shared  # noqa: E402 - shared pages written only when they change
 import site_touched  # noqa: E402 - the files a build changed without finishing
 import site_page  # noqa: E402 - `fha site page`: a few pages now, the rest later
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
+import site_optional  # noqa: E402 - the pages a build can leave out, and what it says of them
 import site_sections  # noqa: E402 - the published names of every page and section
 import site_towns  # noqa: E402 - which town a place is in
 import site_milestones  # noqa: E402 - the timeline as one row per fact
@@ -11557,8 +11560,8 @@ class _SiteBuilder:
         # ask nothing.
         self.contact_email, contact_warning = _site_contact_email(site_cfg)
         # The "Questions for the family" page: off unless fha.yaml says
-        # `questions_page: true`, and only in a shared (standalone) build -
-        # the working views already show open questions on person pages.
+        # `questions_page: true`, and only in a shared (standalone) build:
+        # it is for relatives, and the owner has his own question log.
         questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
         self.show_questions = questions_on and not linked
         # Both lists, worked out once per build: their pages and the menu
@@ -38259,6 +38262,21 @@ class _SiteBuilder:
         except in the workbench, which shows the week instead."""
         return bool(self.show_calendar and not self.workbench)
 
+    def left_out_notes(self) -> list[str]:
+        """A line for each optional page this build leaves out, so an owner
+        who looks for the map or the statistics page knows how to get it.
+        Told, never a warning: a page left off is a choice. The workbench
+        says nothing, since it shows its own panels in their place."""
+        if self.workbench:
+            return []
+        built = [name for name, on in (
+            ('map.html', self._map_data() is not None),
+            ('calendar.html', self._wall_calendar_on()),
+            ('statistics.html', self.show_statistics),
+            ('whats-new.html', self.show_whats_new),
+            ('questions.html', self.show_questions)) if on]
+        return site_optional.left_out_lines(built, linked=self.linked)
+
     def _symbol_href(self, stem: str, page_dir: Path) -> str | None:
         """The link from a page in `page_dir` to one drawn symbol
         (design/symbols/{stem}.svg), such as 'page-person' beside Ida Mae
@@ -40571,8 +40589,9 @@ def _site_payload(
                       while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
                       Carries an extra 'notes' key: plain lines about places
-                      the address rule held back and about the
-                      saved-picture cache (`_DerivativeCache.notes`) that
+                      the address rule held back, the saved-picture cache
+                      (`_DerivativeCache.notes`) and the optional pages
+                      left out (`_SiteBuilder.left_out_notes`) that
                       need nothing from the human, so - like 'reset_preview'
                       - they live beside 'messages', not in it, and never
                       count as warnings; 'skipped', the pages that could not
@@ -41127,7 +41146,10 @@ def _site_payload(
                           + ([how] if how else []) + ([back_note] if back_note else [])
                           + ([menu_note] if menu_note else [])
                           + ([css_note] if css_note else [])
-                          + waiting_notes),
+                          + waiting_notes
+                          # Last, so the short list on a terminal cuts these
+                          # before a note about this build.
+                          + builder.left_out_notes()),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
                 'deferred': None if plan is None or resume else list(plan.deferred),
                 'skipped': list(builder.skipped), 'swapped': swapped}
@@ -41369,14 +41391,19 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
         'where': choice.how if kind in ('resume', 'swap') else None,
         'first': not (out_dir / 'index.html').is_file(),
         'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,
+        # Putting a finished build in place says nothing of them either.
+        'left_out': [] if kind == 'swap' else builder.left_out_notes(),
     }
 
 
 _DRY_RUN_NAMES = 10
 
 
-def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
-    """The dry run's answer in plain sentences (`_dry_run_payload`)."""
+def _dry_run_lines(found: dict, mode_name: str, where: str,
+                   left_out_said: set[str] | None = None) -> list[str]:
+    """The dry run's answer in plain sentences (`_dry_run_payload`).
+    `left_out_said` holds the lines about pages left out that the other site
+    of `--both` has given, which are not said again; this site's are added."""
     def n(count: int, one: str, many: str | None = None) -> str:
         return f'{count:,} {one if count == 1 else many or one + "s"}'
 
@@ -41434,6 +41461,9 @@ def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
                      + ', '.join(found['reset_preview']) + '.')
     elif kind in ('full', 'resume') and not found['first']:
         lines.append('The site there now stays as it is until the new one is finished.')
+    already = set() if left_out_said is None else left_out_said
+    lines += [line for line in found['left_out'] if line not in already]
+    already.update(found['left_out'])
     return lines
 
 
@@ -42041,11 +42071,13 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return _cmd_site_pictures(args)
     if getattr(args, 'both', False) and getattr(args, 'dry_run', False):
         # `--both` is each site's own build, one after the other, so its dry
-        # run is each site's own dry run.
+        # run is each site's own dry run. A page both leave out is said once.
         codes = []
+        left_out_said: set[str] = set()
         for linked in (False, True):
             codes.append(_cmd_site_build(argparse.Namespace(**{**vars(args), 'both': False,
-                                                               'linked': linked})))
+                                                               'linked': linked,
+                                                               'left_out_said': left_out_said})))
             if codes[0] == EXIT_FAILURE:
                 print('Your private preview would not be built either: `fha site --both` stops '
                       'when the shareable site cannot be built.', file=sys.stderr)
@@ -42550,7 +42582,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
     if status == 'dry-run':
-        for line in _dry_run_lines(result, mode, where):
+        for line in _dry_run_lines(result, mode, where, getattr(args, 'left_out_said', None)):
             print(line)
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.104",
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "4f5117890644656e8d9de172c7eff317a102f0f64428d748629c827e91acf336",
+      "sha256": "8cedf4ccca7a41d08df4f69e9be7219289a031e37d9371d2093c16f31d02c683",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
@@ -2369,7 +2369,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "94576cb113eef020d2ecae5d35f1c1ec03449b7c2b6830d9cd3f0e159e194fe7",
+      "sha256": "6af7d711c79421215c183d1095a83f831447f3ca870de7137b986457bc6c3e41",
       "spec_version": "2.104",
       "src": "tools/site.py"
     },
@@ -2456,6 +2456,13 @@
       "sha256": "957172e70874b2e6d6a94b77d44dd3664e74475b0172b63333057ab362f90618",
       "spec_version": "2.104",
       "src": "tools/site_noop.py"
+    },
+    {
+      "path": ".fha/tools/site_optional.py",
+      "category": "operating",
+      "sha256": "88cd7c68052f7b1eefa28a0b10b6db060871046f57279075635a7fb1ccc27a1f",
+      "spec_version": "2.104",
+      "src": "tools/site_optional.py"
     },
     {
       "path": ".fha/tools/site_order.py",
@@ -3358,7 +3365,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "0afd9a39cc56e19d5e9abc99d894ab7b2e01556c40952b816228468dcd8682d3",
+      "sha256": "b084263c2404fbcf67ec85391162de85b2df5874a4b30e8644c5305ecc470f4c",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3420,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4bfdac15554f684372b799119077343be482dd34da1a834d3a9ea6fe2b0172c7",
+      "sha256": "1b74988d1f5cbe0b8d46e5dafa3e6130df17216fcc019daecd6e601108841ddf",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

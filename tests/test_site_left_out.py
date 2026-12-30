@@ -1,0 +1,204 @@
+"""
+test_site_left_out.py - after a build, `fha site` says which optional pages it
+left out and how to get each (tools/site_optional.py; TOOLING §12, "Pages left
+out").
+
+What the owner gains: someone who read about the family map or the statistics
+page, and cannot find it on the site, is told whether it is off or waiting for
+information, and the command that brings it.
+
+What these protect: a line is there exactly when its page is not; it is never a
+warning, so a clean build still ends with exit code 0; the dry run says the
+same; `fha site page`, the workbench and a build with nothing to do say
+nothing; and the map's line never tells that a hidden person is behind it.
+
+Run:
+    py -3.14 -m pytest tests/test_site_left_out.py -q
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import re
+import sys
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _lib  # noqa: E402
+import site_optional  # noqa: E402
+import test_site_map as family  # noqa: E402
+
+site = family.site
+
+MAP = ('Family map: not built. No accepted fact on this site is at a place with a map position '
+       'yet. Run `fha places geocode --all --dry-run` to see which places could get one.')
+CALENDAR = 'Family calendar: off. Turn it on with `fha site set calendar true`.'
+STATISTICS = 'Family statistics: off. Turn it on with `fha site set statistics true`.'
+WHATS_NEW = "What's new: off. Turn it on with `fha site set whats_new true`."
+QUESTIONS = 'Questions for the family: off. Turn it on with `fha site set questions_page true`.'
+QUESTIONS_PREVIEW = ('Questions for the family: never in the private preview. It is a page of the '
+                     'shareable site only.')
+ALL_OFF = {MAP, CALENDAR, STATISTICS, WHATS_NEW, QUESTIONS}
+EVERY_LINE = ALL_OFF | {QUESTIONS_PREVIEW}
+PAGE_OF = {MAP: 'map.html', CALENDAR: 'calendar.html', STATISTICS: 'statistics.html',
+           WHATS_NEW: 'whats-new.html', QUESTIONS: 'questions.html'}
+SETTING_OF = {CALENDAR: 'calendar', STATISTICS: 'statistics', WHATS_NEW: 'whats_new',
+              QUESTIONS: 'questions_page'}
+
+
+def said(lines) -> list[str]:
+    """The left-out lines among `lines`, repeats kept."""
+    return [line for line in lines if line in EVERY_LINE]
+
+
+class _Case(family._Base):
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seed_family()
+
+    def switch_on(self, *names: str) -> None:
+        body = ''.join(f'  {name}: true\n' for name in names)
+        (self.root / 'fha.yaml').write_text(
+            'roots: {}\n' + (f'site:\n{body}' if body else ''), encoding='utf-8')
+
+    def pin_ethel(self) -> None:
+        self.claim('c-aaaaaaaaaa', 'birth', [family.ETHEL], family.FAIRVIEW,
+                   roles={family.ETHEL: 'child'})
+
+    def ready(self) -> None:
+        """The index up to date with the records, as after `fha index`."""
+        self.conn.commit()
+        future = time.time() + 5
+        os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
+        _lib.write_path_manifest(_lib.index_manifest_path(self.root),
+                                 _lib.record_path_manifest(self.root))
+
+    def command(self, *words: str, indexed: bool = True) -> tuple[int, list[str]]:
+        """`fha site ...` as typed: its exit code and every line it printed.
+        `indexed=False` leaves the index alone, so nothing has changed."""
+        if indexed:
+            self.ready()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = site._standalone_main([*words, '--root', str(self.root), '--no-wait'])
+        return code, out.getvalue().splitlines() + err.getvalue().splitlines()
+
+
+class SharedSiteTests(_Case):
+
+    def test_every_page_left_out_is_said_and_the_build_is_still_clean(self):
+        code, lines = self.command()
+        self.assertEqual(code, _lib.EXIT_CLEAN, lines)
+        self.assertEqual(sorted(said(lines)), sorted(ALL_OFF))
+        for page in PAGE_OF.values():
+            self.assertFalse((self.root / 'generated' / 'site' / page).exists(), page)
+
+    def test_a_page_that_is_built_has_no_line(self):
+        for line, name in SETTING_OF.items():
+            with self.subTest(name):
+                self.switch_on(name)
+                result = self.build()
+                self.assertEqual(result['status'], 'ok', result['messages'])
+                self.assertTrue((self.out / PAGE_OF[line]).is_file())
+                self.assertEqual(set(said(result['notes'])), ALL_OFF - {line})
+
+    def test_with_all_of_them_built_nothing_is_said(self):
+        self.pin_ethel()
+        self.switch_on(*SETTING_OF.values())
+        result = self.build()
+        self.assertEqual(said(result['notes']), [])
+        for page in PAGE_OF.values():
+            self.assertTrue((self.out / page).is_file(), page)
+
+    def test_a_map_only_hidden_people_would_fill_has_the_same_line(self):
+        self.person(family.SECRET, 'Rupert Sequester', extra='restricted: true\n')
+        self.person(family.LIVE, 'Walter Livesey', living='true')
+        self.claim('c-aaaaaaaaaa', 'residence', [family.SECRET], family.FAIRVIEW)
+        self.claim('c-bbbbbbbbbb', 'residence', [family.LIVE], family.ELM_CREEK)
+        result = self.build()
+        self.assertFalse((self.out / 'map.html').exists())
+        self.assertEqual([n for n in result['notes'] if 'map' in n.lower()], [MAP])
+
+    def test_the_dry_run_says_the_same(self):
+        self.switch_on('statistics')
+        code, before = self.command('--dry-run')
+        self.assertEqual(code, _lib.EXIT_CLEAN, before)
+        self.assertFalse((self.root / 'generated' / 'site').exists())
+        _code, after = self.command()
+        self.assertEqual(said(before), said(after))
+        self.assertEqual(set(said(before)), ALL_OFF - {STATISTICS})
+
+    def test_a_quick_build_says_them_and_one_with_nothing_to_do_does_not(self):
+        self.command()
+        for extra in ([], ['--dry-run']):
+            _code, lines = self.command(*extra, indexed=False)
+            self.assertTrue(any('is up to date' in line for line in lines), lines)
+            self.assertEqual(said(lines), [])
+        path = self.root / f'people/hartley_{family.THOMAS}.md'
+        path.write_text(path.read_text(encoding='utf-8') + '\n## Biography\n\nHe kept bees.\n',
+                        encoding='utf-8')
+        self.ready()
+        result = site.run_site(self.root, self.root / 'generated' / 'site', changed=True)
+        self.assertIsNotNone(result['rebuilt'], result['notes'])
+        self.assertEqual(set(said(result['notes'])), ALL_OFF)
+
+    def test_updating_one_page_says_nothing_of_them(self):
+        self.command()
+        for extra in ([], ['--dry-run']):
+            code, lines = self.command('page', family.THOMAS, *extra)
+            self.assertEqual(code, _lib.EXIT_CLEAN, lines)
+            self.assertTrue(any('ebuil' in line for line in lines), lines)
+            self.assertEqual(said(lines), [])
+
+
+class PreviewTests(_Case):
+
+    def test_the_questions_page_is_never_in_the_preview(self):
+        for names in ((), ('questions_page',)):
+            with self.subTest(names):
+                self.switch_on(*names)
+                result = self.build(linked=True)
+                self.assertFalse((self.out / 'questions.html').exists())
+                self.assertEqual(set(said(result['notes'])),
+                                 (ALL_OFF - {QUESTIONS}) | {QUESTIONS_PREVIEW})
+
+    def test_the_workbench_says_nothing(self):
+        self.ready()
+        result = site.run_site(self.root, self.out, linked=True, workbench=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assertEqual(said(result['notes']), [])
+
+    def test_both_sites_in_one_run_say_each_line_once(self):
+        for extra in (['--dry-run'], []):
+            with self.subTest(extra):
+                code, lines = self.command('--both', *extra)
+                self.assertEqual(code, _lib.EXIT_CLEAN, lines)
+                self.assertEqual(sorted(said(lines)), sorted(EVERY_LINE))
+
+
+class TableTests(unittest.TestCase):
+
+    def test_every_setting_named_is_one_fha_site_set_knows(self):
+        names = [p.setting for p in site_optional.PAGES if p.setting]
+        self.assertEqual(sorted(names), sorted(SETTING_OF.values()))
+        for name in names:
+            setting = _lib.SITE_SETTING_BY_NAME[name]
+            self.assertEqual((setting.kind, setting.default), ('bool', 'off'), name)
+
+    def test_every_page_is_called_what_its_own_heading_says(self):
+        for page in site_optional.PAGES:
+            text = (ROOT / 'tools' / 'templates' / page.file).read_text(encoding='utf-8')
+            heading = re.search(r'<h1.*?_page_symbol\.html" %}(.*?)</h1>', text).group(1)
+            self.assertEqual(heading.replace(' {{ year }}', ''), page.title)
+
+
+if __name__ == '__main__':
+    unittest.main()
