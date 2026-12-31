@@ -13,6 +13,7 @@ already.
 import contextlib
 import io
 import json
+import re
 import shlex
 import shutil
 import sqlite3
@@ -366,6 +367,28 @@ class TestWhatStays(PlanCase):
         self.run_commands([living])
         self.assertIn('living: unknown', (self.root / 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md').read_text('utf-8'))
 
+    def test_a_birth_does_not_prove_a_guess_of_adoption(self):
+        """Caleb is his father by birth, and was he adopted by him too? The guess stays a question."""
+        rel, born = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md', 'c-c000000000'
+        self.write('sources/vital/thomas_s-ffffffffff.md', source('s-ffffffffff', 'Baptism', [THOMAS, CALEB], [
+            claim(born, 'relationship', 'Thomas, son of Caleb', [THOMAS, CALEB],
+                  extra=f'  subtype: biological\n  roles: {{child: {THOMAS}, parent: {CALEB}}}\n')], 'vital-record'))
+        entry = '    type: parent\n'
+        for nature, listed in ('adoptive', True), ('biological', False):
+            with self.subTest(nature):
+                self.change(rel, entry, f'    type: parent\n    subtype: {nature}\n    status: hypothesis\n')
+                entry = f'    type: parent\n    subtype: {nature}\n    status: hypothesis\n'
+                ties = self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties']
+                self.assertEqual(CALEB in [t['person'] for t in ties], listed)
+        for nature, listed in ('adoptive', True), ('biological', False):
+            with self.subTest(nature, on='his father'):
+                self.write('people/stubs/hartley__caleb_p-cccccccccc.md', person_file(
+                    CALEB, 'Caleb Hartley', f'living: false\nrelationships:\n  - to: "[[{THOMAS}]]"\n    type: child\n'
+                                            f'    subtype: {nature}\n    status: hypothesis\n'))
+                self.index()
+                ties = self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties']
+                self.assertEqual(CALEB in [t['on'] for t in ties], listed)
+
     def test_facts_are_said_in_words(self):
         """An id alone tells him nothing."""
         out, _err = self.shown('--claims', f'{WORK},{BIRTH}', '--as', 'Tom Hartley', '--reason', 'x')
@@ -558,6 +581,198 @@ class TestOneNameForTwoRecords(PlanCase):
                 self.assertEqual(names['name'], 'Thomas Hartley')
                 self.assertEqual([(u['path'], u['line']) for u in names['unclear']],
                                  [('people/stubs/hartley__ethel_p-eeeeeeeeee.md', n) for n in (7, 14)])
+
+
+class TestEveryPlaceThatNamesAPerson(PlanCase):
+    """Three reviews in a row found a place the plan did not look. This is the
+    list of them, by kind of file and field (SPEC §9, §12, §14, §15, §15a, §17,
+    A.8, A.10). A new one fails here until it is given a line."""
+
+    # What he wrote: (file, what is in it with {} where the person stands).
+    # Each is tried with his id, with the id of a record merged into his, and
+    # with his bare name, and has to be shown.
+    RECORD = 'sources/newspaper/1871-notice_s-bbbbbbbbbb.md'
+    EVENT_FILE = 'events/wedding_e-aaaaaaaaaa.md'
+    WORDS = {
+        'a note': ('notes/ideas.md', 'I think {} went west.\n'),
+        'a family name page': ('notes/surnames/hartley.md', 'It began with {}.\n'),
+        'the home page': ('notes/home.md', 'We come from {}.\n'),
+        'the discoveries': ('notes/discoveries.md', '- 2026-07-03: Found {}.\n'),
+        'a story': ('notes/narratives/west.md', '---\ntitle: West\n---\n\n{} went west.\n'),
+        "a story's people": ('notes/narratives/west.md', '---\ntitle: West\npeople:\n  - "{}"\n---\n\nHe went.\n'),
+        "a story's author": ('notes/narratives/west.md', '---\ntitle: West\nauthor: "{}"\n---\n\nWe went.\n'),
+        'a question': ('notes/questions.md', '# Q\n\n## Q: Who was it?\n- status: open\n- context: {} knew\n'),
+        'a search': ('notes/research-log.md', '- date: 2026-06-12\n  question: "death of {}"\n  result: nil\n'),
+        'a record to get': ('notes/records-to-get.md', '# Get\n\n- A will of {}. Free.\n'),
+        'a note waiting in the inbox': ('inbox/letter.notes.md', 'A letter from {}.\n'),
+        'the first page': ('START_HERE.md', 'This began with {}.\n'),
+        "a question in somebody else's research file": (
+            'people/stubs/cole__margaret_research_p-dddddddddd.md',
+            f'---\nid: {MARGARET}\n---\n\n## Open Questions\n\n## Q: Whom did she marry?\n- context: {{}} perhaps\n'),
+        "somebody else's life story": (
+            'people/stubs/cole__margaret_p-dddddddddd.md',
+            person_file(MARGARET, 'Margaret Cole', body=f'\nShe married {{}} [[{WED}]].\n')),
+        "somebody else's summary": (
+            'people/stubs/cole__margaret_p-dddddddddd.md',
+            person_file(MARGARET, 'Margaret Cole', f'living: false\nsummary: "Wife of {{}} [[{WED}]]"\n')),
+        "a place's page": ('places/fairview_l-aaaaaaaaaa.md',
+                           f'---\naliases: [l-aaaaaaaaaa, Fairview]\n---\n\n# Fairview\n\n## Stories\n{{}} married here [[{WED}]].\n'),
+        'the list of places': ('places/places.yaml',
+                               f'- id: l-aaaaaaaaaa\n  name: Fairview\n  notes: "{{}} married here [[{WED}]]"\n'),
+        'the note under the title of a record': (RECORD, 'display_note: "{} married here."\n', 'created:'),
+        "a fact's own note": (RECORD, '  notes: "{} was a guest."\n', '  reviewed:'),
+        "a record's notes": (RECORD, '\n## Notes\n{} kept it.\n', None),
+        "an event's summary": (EVENT_FILE, 'summary: "{} married."\n', 'created:'),
+        "an event's story": (EVENT_FILE, '{} married.\n', None),
+    }
+    # A bare id, with no brackets round it, where SPEC writes one.
+    BARE = {
+        'the person the archive is centred on': ('fha.yaml', FILES['fha.yaml'] + 'root_person: {}\n'),
+        'a person on the site': ('fha.yaml', FILES['fha.yaml'] + 'site:\n  featured_person: {}\n'),
+        'the refs of a question': ('notes/questions.md', '# Q\n\n## Q: Who?\n- refs: [c-e000000000, {}]\n'),
+        'the refs in his own research file': (
+            'people/stubs/hartley__thomas_research_p-aaaaaaaaaa.md',
+            f'---\nid: {THOMAS}\n---\n\n## Open Questions\n\n## Q: Where was he?\n- refs: [{{}}]\n'),
+        "the refs in somebody else's": (
+            'people/stubs/cole__margaret_research_p-dddddddddd.md',
+            f'---\nid: {MARGARET}\n---\n\n## Open Questions\n\n## Q: Where was she?\n- refs: [{MARGARET}, {{}}]\n'),
+        'the refs of a record to get': ('notes/records-to-get.md', '# Get\n\n- A will. Free. Refs: {}\n'),
+        'who can answer': ('notes/questions.md', '# Q\n\n## Q: Who?\n- ask: {}\n'),
+        'a note': ('notes/ideas.md', 'See {}.\n'),
+    }
+    # The fields the tools read, which are moved or shown with the record.
+    FIELDS = {
+        'people': None, 'tested_person': 'tested_person: "{}"\n', 'speakers': 'speakers: ["{}"]\n',
+        'quotes': 'quotes:\n  - speaker: "{}"\n    text: Hello.\n',
+        'named_as': 'named_as:\n  - person: "{}"\n    as_written: T. Hartley\n',
+    }
+    # Places that name a person and are left out on purpose.
+    LEFT_OUT = {
+        'notes/cooccur_dismissed.json': 'what he decided about the first person still holds for him; the "not the '
+                                        'same person" pair of these two is read and said',
+        'notes/gedcom-imports/*.csv': 'which record each person of an imported file became, a log of that day',
+        'notes/obsidian/canvas/*.canvas': 'made again by the tools',
+        'notes/site-pages/*.html': 'finished pages of his own that no tool reads',
+        'generated/': 'made again by the tools', 'docs/': 'the manual',
+        'documents/': 'the originals and their transcripts, which are never changed',
+        'inbox/processed/': 'the originals of what is filed',
+        'set-aside/': 'out of the archive',
+        'places/ files of his that are no place page': 'the index does not read them',
+        "a merged person's page": 'nobody reads it, and the ties to it go through the merge',
+        'the caption in a photo': 'words, not a link; the photo itself is listed when it is marked with him',
+        "somebody else's page that only names him": 'it is still about them, and says nothing of what moves',
+    }
+    # Every table of the index that says who somebody is, and what reads it.
+    TABLES = {
+        'persons': 'the two people', 'person_variants': 'own_fields', 'person_face_tags': 'own_fields',
+        'person_files': 'notes', 'person_external': 'own_fields', 'person_other_pages': 'own_fields',
+        'source_named_as': 'records', 'claim_persons': 'facts', 'claim_role_people': 'facts',
+        'open_names': 'names', 'source_people': 'records', 'relationships': 'ties', 'search_log': 'notes',
+        'hypotheses': 'notes', 'hypothesis_persons': 'notes', 'citations': 'notes', 'aliases': 'names',
+        'names_in_sources': 'names', 'names_in_links': 'names', 'event_people': 'events',
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.write(f'people/stubs/MERGED-INTO-{THOMAS}__hartley__tom_{OLD}.md', person_file(
+            OLD, 'Tommy Boy', f'living: false\nstatus: merged\nmerged_into: {THOMAS}\n'))
+
+    def places(self, **asked):
+        """Every file the plan points at, for a second person of the same name."""
+        plan = self.plan(as_name='Thomas Hartley', **asked)
+        names = plan['names'] or {}
+        return {x['path'] for x in (*plan['stays']['notes'], *(names.get('prose') or ()), *(names.get('pin') or ()))}
+
+    def put(self, rel, text, before=None, add=False):
+        old = (self.root / rel).read_text('utf-8') if (self.root / rel).is_file() else ''
+        self.write(rel, text if not add else old + text if before is None else old.replace(before, text + before, 1))
+        return old
+
+    def back(self, rel, old):
+        if old:
+            self.write(rel, old)
+        else:
+            (self.root / rel).unlink()
+
+    def test_what_he_wrote_is_shown(self):
+        spelled = {'his id': f'[[{THOMAS}|Thomas]]', 'the merged id': f'[[{OLD}|Tom]]', 'his name': '[[Thomas Hartley]]'}
+        for kind, (rel, text, *before) in self.WORDS.items():
+            for how, who in spelled.items():
+                with self.subTest(kind, how=how):
+                    old = self.put(rel, text.replace('{}', who), *before, add=bool(before))
+                    self.index()
+                    self.assertIn(rel, self.places(sources=[NOTICE]))
+                    self.back(rel, old)
+
+    def test_a_bare_id_is_shown(self):
+        for kind, (rel, text) in self.BARE.items():
+            for who in THOMAS, OLD:
+                with self.subTest(kind, who=who):
+                    old = self.put(rel, text.replace('{}', who))
+                    self.index()
+                    self.assertIn(rel, self.places(claims=[WORK]))
+                    self.back(rel, old)
+
+    def test_the_fields_of_a_record(self):
+        from _lib import SOURCE_PERSON_ENTRY_LISTS, SOURCE_PERSON_ID_LISTS, SOURCE_PERSON_SCALARS
+        self.assertEqual(set(self.FIELDS), {'people', *SOURCE_PERSON_ID_LISTS, *SOURCE_PERSON_SCALARS,
+                                            *(key for key, _person in SOURCE_PERSON_ENTRY_LISTS)})
+        for field, text in self.FIELDS.items():
+            for who in f'[[{THOMAS}]]', f'[[{OLD}]]', '[[Thomas Hartley]]':
+                with self.subTest(field, who=who):
+                    if text:
+                        old = self.put(self.RECORD, text.replace('{}', who), 'created:', add=True)
+                    else:
+                        old = (self.root / self.RECORD).read_text('utf-8')
+                        self.write(self.RECORD, old.replace(f'  - "[[{THOMAS}]]"', f'  - "{who}"', 1))
+                    self.index()
+                    record = self.plan(sources=[NOTICE], as_name='Thomas Hartley')
+                    self.assertIn(field, [f['field'] for f in record['moves']['records'][0]['fields']])
+                    self.assertNotIn(self.RECORD, [p['path'] for p in (record['names'] or {}).get('pin', ())],
+                                     'it passes to the second person, so it is not pinned to the first')
+                    self.back(self.RECORD, old)
+
+    def test_the_people_of_an_event_that_goes_whole(self):
+        old = (self.root / self.EVENT_FILE).read_text('utf-8')
+        for who in f'[[{THOMAS}]]', f'[[{OLD}]]', '[[Thomas Hartley]]':
+            with self.subTest(who):
+                self.write(self.EVENT_FILE, old.replace(f'[[{THOMAS}]]', who))
+                self.index()
+                plan = self.plan(sources=[NOTICE], as_name='Thomas Hartley')
+                self.assertEqual([f['field'] for f in plan['moves']['events'][0]['fields']], ['subjects', 'people'])
+                self.assertNotIn(self.EVENT_FILE, [p['path'] for p in (plan['names'] or {}).get('pin', ())])
+
+    def test_every_table_that_names_a_person_has_a_reader(self):
+        naming = {'person_id', 'other_id', 'person_ref', 'canonical_id', 'token', 'hypothesis_persons'}
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn:
+            tables = [name for name, in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+            found = {name for name in tables if naming & {c[1] for c in conn.execute(f'PRAGMA table_info("{name}")')}}
+        self.assertEqual(found - set(self.TABLES), set(), 'a new table names people: does the plan read it?')
+
+    def test_every_setting_that_names_a_person_is_read(self):
+        from _lib import SITE_SETTINGS
+        for name in ('root_person', *(s.name for s in SITE_SETTINGS if s.kind == 'person')):
+            with self.subTest(name):
+                self.write('fha.yaml', FILES['fha.yaml'] + ('' if name == 'root_person' else 'site:\n  ')
+                           + f'{name}: {THOMAS}\n')
+                self.index()
+                self.assertIn('fha.yaml', self.places(claims=[WORK]))
+
+    def test_every_folder_of_the_archive_is_accounted_for(self):
+        """From the tree in SPEC §12, so that a new folder has to be decided on."""
+        spec = (ROOT / 'SPEC.md').read_text('utf-8').split('## 12. The on-disk tree', 1)[1].split('```', 2)[1]
+        folders = set(re.findall(r'^  ([a-z-]+)/', spec, re.M))
+        looked = {rel.split('/')[0] for rel, *_ in (*self.WORDS.values(), *self.BARE.values())} | {'sources', 'events'}
+        out = {rel.split('/')[0] for rel in self.LEFT_OUT}
+        self.assertTrue({'people', 'notes', 'sources'} <= folders, folders)
+        self.assertEqual(folders - looked - out - {'photos'}, set())
+
+    def test_what_is_left_out_on_purpose(self):
+        for rel in ('docs/HELP.md', 'generated/x.md', 'documents/letters/x.md', 'inbox/processed/x.md'):
+            with self.subTest(rel):
+                self.write(rel, f'[[{THOMAS}|Thomas]] married [[{WED}]].\n')
+                self.index()
+                self.assertNotIn(rel, [n['path'] for n in self.plan(claims=[WED])['stays']['notes']])
 
 
 class TestLookFirst(PlanCase):

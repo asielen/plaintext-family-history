@@ -49,7 +49,7 @@ CODE MAP
     look_first                   - what he should see before the rest
   _header_fields                 - where a source's header and household name a person
   _lines_with                    - the line numbers of a field that name a person
-  _writing                       - the parts of a file that are his own words
+  _writing / _lines_of_other_facts - the parts of a file that are his own words
   _fill_in                       - put the words for the new id over the stand-in
   _said / _fact_line / _short_fact - a fact's words, wherever its id is printed
   _org                           - the organization a fact names, to compare
@@ -99,12 +99,12 @@ from _lib import (
     link_writer,
     load_not_same_person,
     merged_source_holder,
+    name_items,
     normalize_id,
     normalize_living,
     open_index_quietly,
     open_photo_catalog,
     parse_frontmatter_strict,
-    parse_questions,
     person_name_key,
     person_other_name_entries,
     plan_relationship_changes,
@@ -115,6 +115,7 @@ from _lib import (
     relationship_entry_claim_ids,
     relationship_entry_hypothesis,
     relationship_entry_is_guess,
+    relationship_entry_proofs,
     relationship_entry_target,
     relationship_plan_lines,
     relink_claims_in_source,
@@ -131,7 +132,7 @@ _NEW_WORDS = '<new id>'
 _INDEX_TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'claim_role_people', 'claim_links',
                  'source_files', 'source_people', 'events', 'event_people', 'event_sources',
                  'event_claims', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
-                 'person_files', 'relationships')
+                 'person_files', 'relationships', 'hypotheses', 'notes_fts')
 
 # Two facts of these kinds from one record are one fact when the date and the
 # place agree, however each is worded. Others have to be worded alike too. With
@@ -148,7 +149,8 @@ _FIELD_WORDS = {'birth': 'your estimate of the birth', 'birth_place': 'your esti
                 'profile_photo': 'the portrait', 'external_ids': 'pages on other sites',
                 'external_duplicates': 'second pages on other sites', 'name_variants': 'another name',
                 'name_at_birth': 'the name at birth', 'married_name': 'the married name',
-                'also_known_as': 'a nickname or other spelling', 'summary': 'your summary', 'tags': 'a tag'}
+                'also_known_as': 'a nickname or other spelling', 'summary': 'your summary', 'tags': 'a tag',
+                'face_tags': 'a name on faces in photos'}
 # Words of four letters or more that say nothing about which fact a summary means.
 _COMMON_WORDS = frozenset('about after also before born came child children county daughter died family father from '
                           'have household into lived married mother named near person record state that their '
@@ -156,6 +158,18 @@ _COMMON_WORDS = frozenset('about after also before born came child children coun
 _LIST_WORDS = {'people': 'the list of people', 'named_as': 'the name as the record writes it',
                'speakers': 'the speakers', 'quotes': 'a quote', 'tested_person': 'whose DNA was tested',
                'household': 'the household row', 'subjects': 'the people it is about'}
+
+# The fields whose text is his own and may link somebody the tools do not move.
+_SAYING_KEYS = frozenset({'title', 'display_title', 'display_note', 'value', 'as_written', 'notes', 'citation',
+                          'summary', 'note', 'text', 'author', 'series', 'provenance', 'needs_info_reason',
+                          'place_text', 'value_org'})
+# The fields of a record and of an event that pass to the second person when it follows.
+_PASSING_KEYS = frozenset({'people', 'person', 'speakers', 'speaker',
+                           'tested_person', 'named_as', 'quotes', 'subjects'})
+# How an entry of each list begins. Elsewhere a question is the one entry there is.
+_QUESTION_RE = re.compile(r'^#{2,6}\s+Q:')
+_ENTRY_STARTS = {'notes/questions.md': re.compile(r'^##\s'), 'notes/research-log.md': re.compile(r'^-\s'),
+                 'notes/records-to-get.md': re.compile(r'^(?:[-*+]|\d+[.)])\s')}
 
 _SHOWN_PHOTOS = 10
 _HEADING_RE = re.compile(r'^#{1,6}\s+(.*?)\s*$')
@@ -331,6 +345,7 @@ class _Split:
         self.facts: dict[str, dict] = {}         # the ones that move, by id
         self.asked_for: set[str] = set()         # records given with --sources
         self.records: dict[str, dict] = {}
+        self.following: set[str] = set()         # the files of the records and events that go whole
         self.texts: dict[str, str] = {}          # record id -> its text with the facts moved
         self.before: dict[str, dict] = {}        # fact id -> the claim as it is, and as it would be
         self.after: dict[str, dict] = {}
@@ -568,7 +583,8 @@ class _Split:
 
         def place(row: dict) -> tuple:
             return (row['place_id'] or '', '' if row['place_id'] else person_name_key(row['place_text']))
-        same = ((mine['date_edtf'] or any(place(mine))) and _plain_name(mine['subtype']) == _plain_name(theirs['subtype']) and ours == others
+        same = ((mine['date_edtf'] or any(place(mine)))
+                and _plain_name(mine['subtype']) == _plain_name(theirs['subtype']) and ours == others
                 and _org(mine) == _org(theirs) and (mine['date_edtf'] or '') == (theirs['date_edtf'] or '')
                 and place(mine) == place(theirs)
                 and (mine['type'] in _WORDING_FREE
@@ -652,7 +668,7 @@ class _Split:
         """The ties no fact makes: a guess, or an entry with nothing behind it."""
         out = []
         for entry, other, kind in self._unproven(self.first):
-            if other and self._proven(self.first, kind, other):
+            if other and self._proven(entry, self.first, kind, other):
                 continue
             name = self.who(other) if other else ' '.join(link_field_refs(entry.get('to'))) or 'somebody'
             out.append({'person': other, 'name': name, 'type': kind, 'on': self.first,
@@ -679,7 +695,7 @@ class _Split:
         for owner in sorted(set(self.people) - {self.first, self.second}):
             for entry, other, kind in self._unproven(owner):
                 if (other != self.first or (owner, _OTHER_SIDE.get(kind, kind)) in listed
-                        or self._proven(owner, kind, self.first)):
+                        or self._proven(entry, owner, kind, self.first)):
                     continue
                 out.append({'person': owner, 'name': self.who(owner), 'type': kind, 'on': owner,
                             'guess': relationship_entry_is_guess(entry), **self._tie_commands(
@@ -695,12 +711,13 @@ class _Split:
                 yield (entry, relationship_entry_target(entry, self.names_mean),
                        str(entry.get('type') or '').strip().lower())
 
-    def _proven(self, pid: str, kind: str, other: str) -> bool:
-        """Whether a fact that stays makes this tie, so that there is nothing to do about it."""
-        return any(row['claim_id'] and row['claim_id'] not in self.facts for row in self._rows(
-            'SELECT claim_id FROM relationships WHERE (person_id = ? AND rel = ? AND other_id = ?) '
-            'OR (person_id = ? AND rel = ? AND other_id = ?)',
-            pid, kind, other, other, _OTHER_SIDE.get(kind, kind), pid))
+    def _proven(self, entry: dict, pid: str, kind: str, other: str) -> bool:
+        """Whether a fact that stays makes this very tie, so that there is
+        nothing to do about it. A birth does not prove a guess of adoption."""
+        near = {row['claim_id'] for row in self._rows(
+            'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? AND other_id = ?', pid, kind, other)}
+        return bool(near - {None, *self.facts}) and any(cid not in self.facts for cid in relationship_entry_proofs(
+            entry, pid, accepted_claims_naming(self.root, [(pid, other)], self.names_mean), self.names_mean))
 
     def _tie_commands(self, entry: dict, gives: tuple[str, str, str], takes: tuple[str, str]) -> dict:
         """The command that gives the second person a tie, unless a fact that
@@ -737,7 +754,7 @@ class _Split:
     def _answers(self) -> set[str]:
         """The ids of the working answers there are: a command naming another is refused."""
         if self.answers is None:
-            self.answers = {normalize_id(str(q['id'])) for q in parse_questions(self.root).values() if q.get('id')}
+            self.answers = {row['id'] for row in self._rows('SELECT id FROM hypotheses')}
         return self.answers
 
     def living(self) -> list[str]:
@@ -783,7 +800,8 @@ class _Split:
         said = [f['text'] for r in self.records.values() for f in r['fields'] if f['field'] == 'named_as' and f['text']]
         said += [str(f['value']) for f in self.facts.values() if f['type'] == 'name']
         keys = [f' {person_name_key(words)} ' for words in said]
-        for field, name, _marker in person_other_name_entries(meta):
+        for field, name in (*((f, n) for f, n, _marker in person_other_name_entries(meta)),
+                            *(('face_tags', str(tag)) for tag in name_items(meta.get('face_tags')))):
             key = person_name_key(name)
             if key and any(f' {key} ' in words for words in keys):
                 out.append({'field': field, 'value': name})
@@ -797,67 +815,88 @@ class _Split:
         return out
 
     def notes(self) -> list[dict]:
-        """The lines he wrote that may be about the second person: on the first
-        one's own pages those that cite a record or fact that moves, and in the
-        questions, searches, records to get, stories, events and the notes of a
-        record that moves every one that names him.
+        """The lines he wrote that may be about the second person, wherever in
+        the archive they are; `_look_for` has what counts in each kind of file.
 
-        The three lists are read whole (there is one of each). Anywhere else the
-        index knows the line, and only a story's own file is opened for its words."""
+        The index says which files name either of the two or what moves, by a
+        link (`citations`) or by a bare id (`notes_fts`), so only those are
+        opened, with the few lists there is one of."""
         moved = [*self.records, *self.facts]
-        cites = _any_of(moved)
-        about = re.compile(f'{cites.pattern}|{self.token.pattern}', re.I)
-        ids, id_marks = set(self.ids), ','.join('?' * len(self.ids))
-        own = [self._under_root(self.people[self.first][0]), *(
-            self._rel(r['path']) for r in self._rows(
-                f'SELECT f.path FROM person_files f JOIN persons p ON p.id = f.person_id WHERE f.person_id IN '
-                f"({id_marks}) AND COALESCE(f.generated, 0) = 0 AND (f.kind != 'profile' OR p.id = ?) ORDER BY f.path",
-                *self.ids, self.first))]
+        ids = set(self.ids)
+        linked: dict[str, dict[int, set[str]]] = {}
+        for row in self._rows(f"SELECT token, path, line FROM citations WHERE token IN "
+                              f"({','.join('?' * len(moved + self.ids))}) ORDER BY path, line", *moved, *self.ids):
+            linked.setdefault(self._rel(row['path']), {}).setdefault(row['line'], set()).add(row['token'])
+
+        def written(tokens: Iterable[str]) -> set[str]:
+            return {self._rel(r['path']) for r in self._rows(
+                'SELECT path FROM notes_fts WHERE notes_fts MATCH ?', ' OR '.join(f'"{x}"' for x in tokens))}
+        him = written(self.ids) | {rel for rel, at in linked.items() if any(ids & found for found in at.values())}
+        what = written(moved) | {rel for rel, at in linked.items() if any(found - ids for found in at.values())}
         # The page left where a record was merged away: nobody reads it for his story.
         left = {self._rel(r['path']) for r in self._rows(
-            f'SELECT path FROM persons WHERE id IN ({id_marks}) AND id != ?', *self.ids, self.first)}
-        lists = ['notes/questions.md', 'notes/research-log.md',
-                 self._under_root(records_to_get_path(self.root))]
-        cited: dict[str, dict[int, set[str]]] = {}
-        for row in self._rows(f"SELECT token, path, line FROM citations WHERE token IN ({','.join('?' * len(moved))},"
-                              f'{id_marks}) ORDER BY path, line', *moved, *self.ids):
-            cited.setdefault(self._rel(row['path']), {}).setdefault(row['line'], set()).add(row['token'])
+            f"SELECT path FROM persons WHERE id IN ({','.join('?' * len(ids))}) AND id != ?", *self.ids, self.first)}
+        kept = {self._rel(r['path']): (r['person_id'], r['kind']) for r in self._rows(
+            'SELECT path, person_id, kind FROM person_files WHERE COALESCE(generated, 0) = 0 '
+            f"AND (kind = 'research' OR person_id IN ({','.join('?' * len(ids))}))", *self.ids)}
+        own = sorted(rel for rel, (pid, _kind) in kept.items() if pid in ids and rel not in left)
+        own.sort(key=lambda rel: rel != self._under_root(self.people[self.first][0]))
+        always = [rel for rel in ('notes/questions.md', 'notes/research-log.md',
+                                  self._under_root(records_to_get_path(self.root)), 'fha.yaml', 'places/places.yaml')
+                  if (self.root / rel).is_file()]
+        find = _any_of([*self.ids, *moved])
+        tests = {'named': lambda found: found & ids, 'moved': lambda found: found - ids,
+                 'both': lambda found: found & ids and found - ids, 'any': bool, 'every': lambda found: True}
         out = []
-        for rel in dict.fromkeys(own):
-            out += self._note_lines(rel, cites, None)
-        for rel, start in zip(lists, (r'^##\s', r'^-\s', r'^-\s')):
-            if (self.root / rel).is_file():
-                # A name with no id in it is known to the index, not to the pattern.
-                out += self._note_lines(rel, about, re.compile(start), set(cited.get(rel, ())))
-        records = {r['path'] for r in self.records.values()}
-        for rel, found in cited.items():
-            if rel in (*own, *lists, *left) or '_view_' in rel:
+        for rel in dict.fromkeys([*own, *always, *sorted(him | what)]):
+            if rel in left or '_view_' in rel:
                 continue
-            if rel.startswith(('notes/', 'events/')) or rel in records:
-                wanted = set(found)
-            elif rel.startswith('sources/'):
-                # Another record's notes, a proof above all, may rest on what moves.
-                wanted = {n for n, tokens in found.items() if tokens - ids}
-            elif rel.startswith(('people/', 'places/')):
-                # On somebody else's page the first person's name alone says nothing new.
-                wanted = {n for n, tokens in found.items() if tokens & ids and tokens - ids}
-            else:
+            look = self._look_for(rel, rel in own, kept.get(rel, ('', ''))[1] == 'research')
+            if look is None or rel not in (*own, *always) and not (
+                    rel in him and rel in what if look == ('both', 'both') else
+                    rel in what if look[0] == 'moved' else rel in him or rel in what):
                 continue
-            if wanted:
-                out += self._note_lines(rel, None, None, wanted)
+            out += self._note_lines(rel, find, linked.get(rel, {}), tests[look[0]], tests[look[1]])
         return out
 
-    def _note_lines(self, rel: str, pattern: re.Pattern | None, start: re.Pattern | None,
-                    wanted: set[int] = frozenset()) -> list[dict]:
-        """The lines of one file that match, with their words. In a list whose
-        entries begin at `start`, one line per entry, at its beginning."""
+    def _look_for(self, rel: str, own: bool, research: bool) -> tuple[str, str] | None:
+        """Which lines of a file are for him to go through: those that name the
+        first person (`named`), that cite what moves (`moved`), `both` on one
+        line, or `any` of these. Second, the same for a line inside an entry of
+        a list (a question, a search), where `every` one can count. None for a file nobody has to look at:
+        an original, a page the tools make, the manual."""
+        if own:
+            # All of it is about him, so his name says nothing there. A question may be about the other one,
+            # and one that names nobody is about him (SPEC §17b).
+            return 'moved', 'every' if research else 'moved'
+        if rel in ('fha.yaml', 'START_HERE.md') or rel.startswith(('notes/', 'events/')):
+            return 'any', 'any'
+        if rel.startswith('inbox/') and not rel.startswith('inbox/processed/'):
+            return 'any', 'any'                    # his note on something still to be filed
+        if rel.startswith('sources/'):
+            follows = {r['path']: r['follows'] for r in self.records.values()}.get(rel)
+            # A proof above all may rest on what moves. Where the whole record
+            # moves, what it says of its own facts still holds.
+            return {None: ('moved', 'moved'), True: ('named', 'named'), False: ('any', 'any')}[follows]
+        if rel.startswith(('people/', 'places/')):
+            # On somebody else's page the first person's name alone says nothing new.
+            return 'both', 'any' if research else 'both'
+        return None
+
+    def _note_lines(self, rel: str, find: re.Pattern, linked: dict[int, set[str]], outside, inside) -> list[dict]:
+        """The lines of one file that pass, with their words: `outside` an entry
+        of a list, or `inside` one, which is shown once, by its first line."""
         out: list[dict] = []
+        start = _ENTRY_STARTS.get(rel) or (_ENTRY_STARTS['notes/records-to-get.md'] if rel == self._under_root(
+            records_to_get_path(self.root)) else _QUESTION_RE)
         begin, seen = None, None
-        for number, line, heading in _writing(self._text(self.root / rel), rel.startswith('notes/'),
-                                              rel.startswith('sources/')):
-            if start is not None and start.match(line):
+        for number, line, heading in _writing(self._text(self.root / rel), rel, set(self.facts)):
+            if start.match(line):
                 begin = number, line
-            if number not in wanted and not (pattern and pattern.search(line)):
+            elif _HEADING_RE.match(line):
+                begin = None
+            found = {normalize_id(x) for x in find.findall(line)} | linked.get(number, set())
+            if not (inside if begin else outside)(found):
                 continue
             at, words = begin if begin else (number, line)
             if begin and at == seen:
@@ -937,6 +976,10 @@ class _Split:
             'SELECT s.id, s.path FROM names_in_sources n JOIN sources s ON s.id = n.source_id WHERE n.name = ?', key)}
         paths |= {rel: paths.get(rel) for r in self._rows('SELECT path FROM names_in_links WHERE name = ?', key)
                   for rel in [self._rel(r['path'])]}
+        # The place list is no page, so the index does not know the links in it.
+        places = self.root / 'places' / 'places.yaml'
+        if places.is_file() and f'[[{key}' in self._text(places).lower():
+            paths.setdefault(self._under_root(places), None)
         by_path = {r['path']: sid for sid, r in self.records.items()}
         for rel, _sid in sorted(paths.items()):
             sid = by_path.get(rel)
@@ -960,8 +1003,8 @@ class _Split:
                     for part in re.split(r'[\[\]{},]|(?<!\S)-\s|:\s', line))
                 if not linked and not bare:
                     continue
-                if header and sid and owner == self.first and self.records[sid]['follows']:
-                    continue               # this list gets the second person's id
+                if structured and owner == self.first and rel in self.following and field in _PASSING_KEYS:
+                    continue               # this one gets the second person's id
                 yield {'path': rel, 'line': number, 'structured': structured and field not in _WORD_KEYS}
 
     # ── What he should see first ──────────────────────────────────────────────
@@ -1021,6 +1064,7 @@ class _Split:
         self._refuse_living()
         twins = self.twins()
         events, other_events = self.events()
+        self.following = {x['path'] for x in (*self.records.values(), *events) if x['follows']}
         ties, typed = self.ties(twins)
         moving_photos, staying_photos, known = self.photos()
         facts = [{'id': cid, 'source': f['source_id'], 'type': f['type'], 'subtype': f['subtype'],
@@ -1090,24 +1134,56 @@ def _header_fields(meta: dict, text: str, pid: str, names, token: re.Pattern) ->
     return sorted(out, key=lambda f: order.index(f['field']))
 
 
-def _writing(text: str, header: bool = False, record: bool = False) -> Iterator[tuple[int, str, str]]:
-    """(line number, line, the heading it is under) for his own words in a
-    file: not a list the tools make, nor, without `header`, its top part, nor
-    in a `record` the fenced lists of facts and household."""
+def _writing(text: str, rel: str, moving: set[str]) -> Iterator[tuple[int, str, str]]:
+    """(line number, line, the heading it is under) for his own words in one
+    file: not a list the tools make. A note is his to its first line. In a
+    record's top part, and in its lists of facts and household, only the fields
+    that hold words count (`_SAYING_KEYS`), and of the facts only those that
+    are `moving`: the lists of people there are the plan's own business."""
     lines = text.splitlines()
-    top = frontmatter_fence_span(lines)
+    top = None if rel.startswith(('notes/', 'inbox/')) else frontmatter_fence_span(lines)
     generated = generated_region_line_mask(lines)
-    heading, fence = '', False
-    for i in range(top[1] + 1 if top and not header else 0, len(lines)):
-        if record and lines[i].lstrip().startswith('```'):
-            fence = not fence
+    staying = _lines_of_other_facts(lines, moving) if rel.startswith('sources/') else set()
+    heading, fence, field = '', False, ''
+    for i, line in enumerate(lines):
+        header = bool(top) and i <= top[1]
+        if not header and rel.startswith('sources/') and line.lstrip().startswith('```'):
+            fence, field = not fence, ''
             continue
-        if fence:
+        if header or fence:
+            found = _KEY_RE.match(line)
+            field = found[1] if found else field
+            if field in _SAYING_KEYS and i not in staying:
+                yield i + 1, line, heading
             continue
-        if (found := _HEADING_RE.match(lines[i])):
+        if rel.endswith('.yaml'):
+            line = '' if line.lstrip().startswith('#') else line.split(' #')[0]
+        elif (found := _HEADING_RE.match(line)):
             heading = found[1]
-        if not generated[i] and lines[i].strip():
-            yield i + 1, lines[i], heading
+        if not generated[i] and line.strip():
+            yield i + 1, line, heading
+
+
+def _lines_of_other_facts(lines: list[str], moving: set[str]) -> set[int]:
+    """The lines (from 0) of the facts in a record that do not move."""
+    out: set[int] = set()
+    fence, item, cid = False, [], None
+
+    def close() -> None:
+        if cid and cid not in moving:
+            out.update(item)
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith('```'):
+            close()
+            fence, item, cid = not fence, [], None
+        elif fence:
+            if re.match(r'-\s', line):
+                close()
+                item, cid = [], None
+            item.append(i)
+            if (found := re.match(r'(?:-\s+|\s+)id:\s*["\']?(c-[0-9a-z]{10})', line, re.I)):
+                cid = normalize_id(found[1])
+    return out
 
 
 def _in_words(line: str, limit: int = 100) -> str:
