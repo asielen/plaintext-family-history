@@ -10195,20 +10195,33 @@ _PLAIN_WORDS_RE = re.compile(r'[a-z0-9]+')
 _HOUSE_NUMBER_RE = re.compile(r'(\d+)(?:[a-z]|[-/]\d+[a-z]?|\s+\d/\d)?\s+(?=\S*[^\W\d_])(.+)', re.IGNORECASE)
 _STREET_END_RE = re.compile(
     r'\b(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|place|pl|court|ct|way|highway|hwy|'
-    r'terrace|circle|alley|square|row|pike|broadway)\.?(?:\s+(?:[nsew]{1,2}|north|south|east|west)\.?)?$',
-    re.IGNORECASE)
+    r'terrace|circle|alley|square|row|pike|broadway|trail|trl|loop)\.?(?:\s+(?:[nsew]{1,2}|north|south|east|west)\.?)?$'
+    r'|\b(?:road|rd|highway|hwy|route)\.?\s+\d+[a-z]?$', re.IGNORECASE)
+# "RR 2 Box 114", "R.F.D. 3", "Route 1 Box 20", "P.O. Box 12". A route alone
+# ("Route 66") is a road, not a house.
+_RURAL_BOX_RE = re.compile(
+    r'(?:(?:rural\s+route|r\.?\s*r|r\.?\s*f\.?\s*d)\b\.?\s*(?:(?:no\.?|#)\s*)?\d+[a-z]?(?:\W+box\W+\w+)?'
+    r'|(?:route|rte|rt)\b\.?\s*(?:(?:no\.?|#)\s*)?\d+[a-z]?\W+box\W+\w+'
+    r'|(?:p\.?\s*o\.?\s*)?box\s+(?:(?:no\.?|#)\s*)?\d+[a-z]?)', re.IGNORECASE)
+_POLISH_POSTCODE_RE = re.compile(r'\d\d-\d{3}\s')
 
 
 def _house_address(word: str) -> bool:
     """Does a word of a hierarchy read like a house's address? A long number
-    in front of a town is its postcode ("10115 Berlin", "66101 Kansas City"),
-    unless a street follows it ("12045 Mill Road")."""
-    found = _HOUSE_NUMBER_RE.fullmatch(word.strip())
+    in front of a town is its postcode ("10115 Berlin", "66101 Kansas City",
+    "00-001 Warszawa"), unless a street follows it ("12045 Mill Road")."""
+    word = word.strip()
+    if _RURAL_BOX_RE.fullmatch(word):
+        return True
+    found = _HOUSE_NUMBER_RE.fullmatch(word)
     if not found:
         return False
     number, rest = found.groups()
-    return (len(number) < 4 or (len(number) == 4 and len(rest.split()) > 1)
-            or bool(_STREET_END_RE.search(rest)))
+    if _STREET_END_RE.search(rest):
+        return True
+    if _POLISH_POSTCODE_RE.match(word):
+        return False
+    return len(number) < 4 or (len(number) == 4 and len(rest.split()) > 1)
 
 
 @functools.lru_cache(maxsize=100_000)

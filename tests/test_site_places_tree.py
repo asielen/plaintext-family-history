@@ -680,10 +680,14 @@ class PrivateAddressTests(_Tree):
 
     def test_what_reads_like_a_house_address(self):
         for words in ('9 Hidden Lane', '12B Mill Road', '214 N. 5th St', '12-14 Mill Road', '12 1/2 Mill Road',
-                      '1204 Oak Hill', '1204 Broadway', '12045 Mill Road', '12045 Mill Rd. North', '7 \u00c9cole Row'):
+                      '1204 Oak Hill', '1204 Broadway', '12045 Mill Road', '12045 Mill Rd. North', '7 \u00c9cole Row',
+                      'RR 2 Box 114', 'RR 2, Box 114', 'R.R. 2', 'Rural Route 3', 'R.F.D. No. 3', 'Route 1 Box 20',
+                      'P.O. Box 12', 'Box 114', '12045 Oak Trail', '12045 SE Oak Loop', '12045 County Road 9',
+                      '12-140 Mill Road'):
             self.assertTrue(site._house_address(words), words)
         for words in ('Ward 5', 'Section 12', 'District 7', '2nd Ward', '12th Ward', '10115 Berlin', '1000 Brussels',
-                      '66101 Kansas City', '66101', 'Hartley Home', ''):
+                      '66101 Kansas City', '66101', '00-001 Warszawa', '44-100 Gliwice', 'Route 66', 'Box Elder',
+                      'Rural Hall', 'Hartley Home', ''):
             self.assertFalse(site._house_address(words), words)
 
     def test_the_path_as_the_registry_writes_it_always_counts(self):
