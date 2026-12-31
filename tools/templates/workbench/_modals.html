@@ -44,8 +44,15 @@
         <option>census</option><option>occupation</option><option>education</option>
         <option>military</option><option>immigration</option><option>divorce</option>
         <option>name</option><option>event</option><option>note</option>
-        <option value="" disabled>relationship - not editable here (needs a roles: map; use relate / cooccur)</option>
+        <option>relationship</option>
       </select>
+    </div>
+    <div class="wb-field" data-wb-showif="claim_type:relationship">
+      <p class="wb-hint">This page cannot change what kind of relationship a claim records (adoptive, step,
+        half and so on): the kind it has stays, and with none a parent and child are read as by birth. For
+        another kind, or for friends, associates and neighbors, use "Add a claim" on the record's page and
+        set this claim to rejected. Or open the record's file and change the word after <code>subtype:</code>
+        under this claim.</p>
     </div>
     <div class="wb-field">
       <label>Value</label>
@@ -361,8 +368,47 @@
         <option>baptism</option><option>burial</option><option selected>residence</option>
         <option>census</option><option>occupation</option><option>education</option>
         <option>military</option><option>immigration</option><option>divorce</option>
-        <option>name</option><option>event</option><option>note</option>
+        <option>name</option><option>relationship</option><option>event</option><option>note</option>
       </select>
+    </div>
+    <div class="wb-field" data-wb-showif="claim_type:relationship">
+      <label>Kind of relationship</label>
+      {# `subtype`, in plain words. data-wb-needs: the parts that kind is recorded
+         with, which stand first in the lists under People. A kind with no value
+         is one the archive writes no word for: the parts say it all. #}
+      <select name="subtype">
+        <option value="">Choose one&hellip;</option>
+        <optgroup label="Parent and child">
+          <option value="biological" data-wb-needs="child,parent">parent and child, by birth</option>
+          <option value="adoptive" data-wb-needs="child,parent">adoptive parent and child</option>
+          <option value="step" data-wb-needs="child,parent">step-parent and stepchild</option>
+          <option value="foster" data-wb-needs="child,parent">foster parent and child</option>
+          <option value="guardian" data-wb-needs="child,parent">guardian (as parent) and ward (as child)</option>
+          <option value="social" data-wb-needs="child,parent">raised as their child, with no other tie</option>
+          <option value="surrogate-gestational" data-wb-needs="child,parent">surrogate who carried the child</option>
+          <option value="surrogate-genetic" data-wb-needs="child,parent">surrogate who is also the genetic mother</option>
+          <option value="donor-sperm" data-wb-needs="child,parent">sperm donor and child</option>
+          <option value="donor-egg" data-wb-needs="child,parent">egg donor and child</option>
+        </optgroup>
+        <optgroup label="Brothers and sisters">
+          <option value="" data-wb-needs="sibling">brothers and sisters</option>
+          <option value="half" data-wb-needs="sibling">half-brothers and half-sisters</option>
+        </optgroup>
+        <optgroup label="Husband and wife">
+          <option value="" data-wb-needs="spouse">a married couple (for the wedding itself, choose marriage above)</option>
+        </optgroup>
+        <optgroup label="Outside the family">
+          <option value="friend" data-wb-needs="friend">friends</option>
+          <option value="associate" data-wb-needs="associate">associates</option>
+          <option value="neighbor" data-wb-needs="neighbor">neighbors</option>
+          <option value="employer" data-wb-needs="employee,employer">employee and employer</option>
+          <option value="enslaver" data-wb-needs="enslaver,enslaved">enslaver and the person enslaved</option>
+          <option value="member-of" data-wb-needs="member">member of a lodge, church, unit or other group</option>
+        </optgroup>
+      </select>
+      <p class="wb-hint">Put everyone in the tie under People below: a parent needs their child there, and
+        a brother his sister. A member needs nobody else, nor does an employee of a company: name the group
+        or the company in the assertion.</p>
     </div>
     <div class="wb-field"><label>The assertion, in plain words</label><input type="text" name="value" value=""></div>
     <div class="wb-row2">

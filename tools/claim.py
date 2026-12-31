@@ -244,6 +244,8 @@ CODE MAP
     _already_kin              - not when the archive has them as parent and child, or
                                 brother and sister: the question he is asked instead
     _relationship_problem     - a relationship claim must name both sides of a tie
+                                (_one_side_only: which part it has and which it lacks)
+    relationship_kind_parts   - the parts each kind of relationship is recorded with
     _who_is_who / _suggested_roles - the whole --role command for a claim that does not say
     _typed_flags / _persons_flag / _role_flags - what he typed, as it goes back into a command
     _role_command             - "fha claim c-… --role …", where a line says how to add a part
@@ -348,6 +350,11 @@ from _lib import (
     role_word,
     fha_launcher,
     relationship_sides_missing,
+    relationship_claim_records_tie,
+    relationship_nature_word,
+    claim_persons_with_roles,
+    SOCIAL_TIE_SUBTYPES,
+    RELATIONSHIP_NATURES,
     role_meaning,
     role_near_miss,
     shell_flag,
@@ -442,6 +449,7 @@ from _lib import (
     resolve_typed_ref,
     claim_person_pids,
     relationship_plan_lines,
+    relationship_plan_ties,
     reapply_newline,
     resolve_root_arg,
     result_fail,
@@ -734,7 +742,23 @@ class _Ask(NamedTuple):
 
 
 # What the workbench's list calls the parts whose word is not the plain one.
-_PAGE_PARTS = {'spouse': 'husband or wife', 'deceased': 'the one who died'}
+_PAGE_PARTS = {'spouse': 'husband or wife', 'deceased': 'the one who died',
+               'sibling': 'brother or sister', 'enslaved': 'the person enslaved'}
+
+
+def relationship_kind_parts(subtype: object) -> tuple[str, ...]:
+    """The parts a kind of relationship is recorded with (SPEC §8.2, §8.3): a
+    parent and a child for every nature of parentage, two of the same part for
+    half-siblings and the social ties, both sides of a power tie, and `member`
+    alone, whose other side is an organisation named in the value. () for no
+    kind, or a word of his own."""
+    word = relationship_nature_word(subtype)
+    if word in SOCIAL_TIE_SUBTYPES:
+        return (word,)
+    odd = {'half': ('sibling',), 'member-of': ('member',),
+           'enslaver': ('enslaver', 'enslaved'), 'enslaved-by': ('enslaver', 'enslaved'),
+           'employer': ('employee', 'employer'), 'employee': ('employee', 'employer')}
+    return odd.get(word) or (('child', 'parent') if word in RELATIONSHIP_NATURES else ())
 
 
 def _refuse(result: Result, ask: _Ask, *, status: str = 'refused') -> Result:
@@ -1251,7 +1275,8 @@ def _role_flags(roles: RoleMap) -> str:
                     for word, ids in roles.items())
 
 
-def _suggested_roles(claim_type: str, people: list[str], written: RoleMap) -> RoleMap:
+def _suggested_roles(claim_type: str, people: list[str], written: RoleMap,
+                     subtype: object = None) -> RoleMap:
     """A full set of parts to show in a refusal, for him to correct: the ones
     the claim has, with everyone who has none given the likeliest.
 
@@ -1261,10 +1286,22 @@ def _suggested_roles(claim_type: str, people: list[str], written: RoleMap) -> Ro
     waiting = [p for p in people if p not in _role_people(roles)]
     # Each part in turn: how many it needs, and how many it can take.
     if claim_type == 'relationship':
-        pair = next((p for p in map(role_meaning, roles) if p in ('spouse', 'sibling')), None)
+        meant = [*map(role_meaning, roles)]
+        # With no part chosen yet, the kind of relationship says which there are.
+        kind = () if meant else relationship_kind_parts(subtype)
+        pair = next((p for p in (*meant, *kind) if p in {'spouse', 'sibling'} | SOCIAL_TIE_SUBTYPES), None)
         # A tie between two equals (a couple, two sisters): the other one.
         equals = pair and bool(_people_with(roles, 'parent')) == bool(_people_with(roles, 'child'))
-        turns = [(pair, 2, 2)] if equals else [('child', 1, 1), ('parent', 1, math.inf)]
+        power = next((sides for sides in (('enslaver', 'enslaved'), ('employee', 'employer'))
+                      if set(sides) & {*meant, *kind}), None)
+        if equals:
+            turns = [(pair, 2, 2)]
+        elif power and not {'child', 'parent'} & set(meant):
+            turns = [(power[0], 1, 1), (power[1], 1, math.inf)]
+        elif kind == ('member',):
+            turns = [('member', 1, math.inf)]
+        else:
+            turns = [('child', 1, 1), ('parent', 1, math.inf)]
     else:
         turns = {'child': [('child', 1, 1), ('parent', 0, 2), ('informant', 0, math.inf)],
                  'spouse': [('spouse', 1, 2), ('witness', 0, math.inf)],
@@ -1278,18 +1315,38 @@ def _suggested_roles(claim_type: str, people: list[str], written: RoleMap) -> Ro
 
 
 def _who_is_who(archive_root: Path, claim_type: str, people: list[str], written: RoleMap,
-                offer: Offer) -> tuple[str, tuple[Way, ...], RoleMap]:
+                offer: Offer, subtype: object = None) -> tuple[str, tuple[Way, ...], RoleMap]:
     """What ends a refusal for want of a part: (words, the command that says
     who is who, the parts in it). The command comes after the names it stands
     for ("If the child is Ada Hartley, …") so he can check them against the
     record. When it would be refused there are only words (`_in_words`)."""
-    roles = _suggested_roles(claim_type, people, written)
+    roles = _suggested_roles(claim_type, people, written, subtype)
     names = record_display_names(archive_root, _role_people(roles))
     said = ', '.join(f'the {word.replace("_", " ")} is {_and(map(_naming(names, short=True), ids))}'
                      for word, ids in roles.items())
     ways = offer(roles, when=f'If {said}, type the line below; if not, change the parts to fit '
                              'the record.')
     return '' if ways else _in_words(claim_type, written, _naming(names)), ways, roles
+
+
+def _one_side_only(claim: dict, find: Callable[[str], str | None]) -> tuple[str, str] | None:
+    """(the part this claim names, the part it lacks) when it names one side of
+    a tie, or None. `relationship_sides_missing` answers for the family ties;
+    here are the others: one friend, an enslaver and nobody enslaved, an
+    employer and nobody employed. An employee alone is whole, since the employer
+    is most often a company named in the value, and so is a member."""
+    if halves := relationship_sides_missing(claim):
+        return halves[0][0], halves[0][1]
+    roles = _written_roles(claim, find, names=True)
+    if relationship_claim_records_tie(claim_persons_with_roles(claim), claim.get('subtype')):
+        return None
+    for word in sorted(SOCIAL_TIE_SUBTYPES):
+        if len(_people_with(roles, word)) == 1:
+            return word, word
+    for have, lack in (('enslaver', 'enslaved'), ('enslaved', 'enslaver'), ('employer', 'employee')):
+        if _people_with(roles, have) and not _people_with(roles, lack):
+            return have, lack
+    return None
 
 
 def _relationship_problem(archive_root: Path, claim: dict, people: list[str], offer: Offer,
@@ -1302,22 +1359,28 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
     if slip := next((word for word in claim.get('roles') or () if role_near_miss(word) == 'sibling'), None):
         return _Ask(f'--role {slip} is not a part that makes a tie between two people. Use --role sibling:… '
                     'instead, with both of them. Nothing was changed.',
-                    page=f'"{slip}" is not a part that makes a tie between two people. Choose "other" for '
-                         'both of them and type sibling. Nothing was changed.')
+                    page=f'"{slip}" is not a part that makes a tie between two people. Choose "brother or '
+                         'sister" for both of them. Nothing was changed.')
     if not claim.get('roles'):
         why = ('A relationship claim has to say who is who, and this one does not '
                '(SPEC §8.3).')
+        page = 'A relationship has to say what each person was to the other, and this one does not yet.'
     else:
-        halves = relationship_sides_missing(claim)
-        if not halves:
+        sides = _one_side_only(claim, find)
+        if not sides:
             return None
-        have, lack, _keys = halves[0]
-        why = (f'This names one person as {have} and nobody beside them, so it would record '
-               'no tie.' if have == lack else
-               f'This names a {have} and no {lack}, so it would record no tie.')
-    more, ways, roles = _who_is_who(archive_root, 'relationship', people, _written_roles(claim, find), offer)
+
+        def one_side(have: str, lack: str) -> str:
+            if have == lack:
+                return f'This names one person as {have} and nobody beside them, so it would record no tie.'
+            a = '' if have.startswith('the ') else 'an ' if have[0] in 'aeiou' else 'a '
+            no = f'does not name {lack}' if lack.startswith('the ') else f'no {lack}'
+            return f'This names {a}{have} and {no}, so it would record no tie.'
+        why, page = one_side(*sides), one_side(*(_PAGE_PARTS.get(s, s) for s in sides))
+    more, ways, roles = _who_is_who(archive_root, 'relationship', people, _written_roles(claim, find), offer,
+                                    claim.get('subtype'))
     return _Ask(f'{why} Nothing was written. For a tie you only suspect, use `fha person relate` '
-                f'instead.{more}', ways, roles=roles, page=f'{why} Nothing was written.')
+                f'instead.{more}', ways, roles=roles, page=f'{page} Nothing was written.')
 
 
 def _invalid_person_ids(raw_ids: list[str]) -> list[str]:
@@ -3003,11 +3066,14 @@ def _apply_relationships(
     claim's own change stands whatever happens to a person record: one that
     could not be written, read or edited is a warning and exit 1.
     `data['relationships_updated']` lists the people whose records changed
-    (or would), so `fha serve` rebuilds the person rows."""
+    (or would), so `fha serve` rebuilds the person rows. On a dry run
+    `data['ties']` has every tie of the claims in words, with what happens to
+    each person's record (`_lib.relationship_plan_ties`), for the workbench to
+    show in its preview."""
     uncited = [normalize_id(c) for c in uncited]
     was, now = corrected or ({}, {})
     named = [*accepted, was, now]
-    people, plan = {}, {'edits': {}, 'problems': []}
+    people, aliases, plan = {}, {}, {'edits': {}, 'problems': []}
     links = None
     if any(str(c.get('type') or '') in KIN_CLAIM_TYPES for c in named) or (
             (uncited or corrected) and _people_may_cite(
@@ -3058,6 +3124,9 @@ def _apply_relationships(
             continue
         result.note_changed(path)
     shown = dict(plan, edits={p: e for p, e in plan['edits'].items() if p not in failed})
+    if dry_run:
+        result.data['ties'] = relationship_plan_ties(
+            plan, [*accepted, now] if corrected else accepted, people, aliases, claim_sources=sources)
     pids = [edit['pid'] for edit in shown['edits'].values()]
     result.data.setdefault('relationships_updated', []).extend(map(fmt_id_display, pids))
     if corrected and (pids or any(was.get(f) != now.get(f) for f in _TIE_FIELDS)):
@@ -3529,7 +3598,9 @@ def run_claim(
     if settled.problem is not None:
         return _refuse(result, settled.problem)
     persons_norm, roles_norm = settled.persons, settled.roles
-    if final_type == 'relationship' and (claim_type is not None or roles_norm is not None):
+    # The type it has already, given again, asks nothing: a date can be put right
+    # on a claim that names one side only (lint W159 reports it).
+    if final_type == 'relationship' and (retyped or roles_norm is not None):
         final = {**current, 'type': final_type}
         if stale:
             del final['subtype']

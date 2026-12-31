@@ -134,7 +134,7 @@
       var ctrl = modal.querySelector('[name="' + spec[0] + '"]');
       var show = ctrl && ctrl.value === spec[1];
       el.hidden = !show;
-      if (!show) $all('input, textarea', el).forEach(function (i) { i.value = ''; });
+      if (!show) $all('input, textarea, select', el).forEach(function (i) { i.value = ''; });
     });
   }
 
@@ -481,7 +481,7 @@
      collect - the "create a separate record anyway" button re-runs the SAME
      preview with args.force set, so the form is not re-read. */
   function runVerb(modal, dryRun, override) {
-    if (dryRun && !override && askForTheWord(modal)) return;
+    if (dryRun && !override && (askForTheKind(modal) || askForTheWord(modal))) return;
     var c = override || (dryRun ? collect(modal) : (modal._run || collect(modal)));
     if (dryRun) {
       if (!c.verb) return;
@@ -555,6 +555,15 @@
             return '<p>' + esc(m.text) + '</p>';
           }).join('') + '</div>'
         : '';
+      /* The family ties a claim makes: who will be listed as whose father, and
+         whose record stays as it is. It is the part of the preview he can check
+         against the paper, so it stands open. The server gives each as a
+         sentence (`data.ties`). */
+      var ties = (dryRun && ok && result.data && result.data.ties) || [];
+      var tiesHtml = ties.length
+        ? '<div class="wb-ties"><strong>The ties this makes, person by person:</strong><ul>' +
+          ties.map(function (t) { return '<li>' + esc(t.text) + '</li>'; }).join('') + '</ul></div>'
+        : '';
       /* A name that already has a record (person.run_new's 'duplicate-name'
          refusal, issue #282) is a question, not a dead end: two people can
          share a name (a father and son). Say so in plain words and offer
@@ -590,7 +599,7 @@
       host.innerHTML =
         '<p class="wb-kicker">' + (dryRun ? 'Dry run - nothing written yet' : (ok ? 'Applied' : 'Not applied')) + '</p>' +
         '<h3>' + (dryRun ? (ok ? 'Preview' : 'Cannot apply yet') : (ok ? 'Done' : 'Nothing was written')) + '</h3>' +
-        explain + dupHtml + warnHtml + diffHtml + tickHtml +
+        explain + dupHtml + tiesHtml + warnHtml + diffHtml + tickHtml +
         cliBlock('This button is exactly:', result.cli_echo) + cliBlock('To undo:', result.undo) +
         /* data-wb-apply-label lets a verb name its own apply action
            ('Rebuild' for publish). */
@@ -687,13 +696,18 @@
                ['deceased', 'the one who died'], ['informant', 'gave the information'],
                ['head', 'head of the household'], ['household_member', 'household member'],
                ['witness', 'witness']];
+  /* The parts of the other ties, listed on a relationship only. */
+  var TIE_PARTS = [['sibling', 'brother or sister'], ['friend', 'friend'], ['associate', 'associate'],
+                   ['neighbor', 'neighbor'], ['employee', 'employee'], ['employer', 'employer'],
+                   ['enslaver', 'enslaver'], ['enslaved', 'the person enslaved'], ['member', 'member']];
   var OTHER_PART = '__other__';
   /* The parts most likely on each kind of claim stand first in the list. */
   var LIKELY_PARTS = {
     birth: ['child', 'parent'], baptism: ['child', 'parent'],
     marriage: ['spouse'], divorce: ['spouse'],
     death: ['deceased', 'informant'], burial: ['deceased', 'informant'],
-    census: ['head', 'household_member'], residence: ['head', 'household_member']
+    census: ['head', 'household_member'], residence: ['head', 'household_member'],
+    relationship: ['child', 'parent', 'sibling', 'spouse']
   };
 
   /* A part as the engine writes it. A colon would end the word in "part:p-id". */
@@ -726,16 +740,36 @@
     return (select && select.value) || box._type || '';
   }
 
+  /* What the lists of parts are for: the type of the claim, and on a
+     relationship the parts its kind is recorded with ("relationship:child,parent"),
+     so another kind draws them again. */
+  function listsFor(box) {
+    var type = claimType(box);
+    var kind = type === 'relationship' && box.closest('.wb-modal').querySelector('select[name="subtype"]');
+    var needs = kind && kind.selectedOptions[0] && kind.selectedOptions[0].getAttribute('data-wb-needs');
+    return needs ? type + ':' + needs : type;
+  }
+  function likelyParts(lists) {
+    var needs = lists.split(':')[1];
+    return needs ? needs.split(',') : (LIKELY_PARTS[lists] || []);
+  }
+  /* Friends, sisters, a couple: everyone has the same part, so choosing the kind
+     has said it, and it is filled in. Who is the child is his to choose. */
+  function sharedPart(lists) {
+    return lists.indexOf(':') > 0 && likelyParts(lists).length === 1 ? likelyParts(lists)[0] : '';
+  }
+
   /* One list of parts. A word the claim already has that is not in it (mother,
      godparent) is offered as it is, so saving never changes it. */
   function fillPartList(select, type, chosen) {
-    var likely = LIKELY_PARTS[type] || [];
-    var known = PARTS.map(function (p) { return p[0]; });
-    var words = likely.concat(known.filter(function (w) { return likely.indexOf(w) < 0; }));
-    if (chosen && chosen !== OTHER_PART && known.indexOf(chosen) < 0) words.unshift(chosen);
+    var likely = likelyParts(type), all = PARTS.concat(TIE_PARTS);
+    var known = all.map(function (p) { return p[0]; });
+    var listed = (/^relationship/.test(type) ? all : PARTS).map(function (p) { return p[0]; });
+    var words = likely.concat(listed.filter(function (w) { return likely.indexOf(w) < 0; }));
+    if (chosen && chosen !== OTHER_PART && words.indexOf(chosen) < 0) words.unshift(chosen);
     select.innerHTML = '<option value="">(no part chosen)</option>' + words.map(function (w) {
       var i = known.indexOf(w);
-      return '<option value="' + esc(w) + '">' + esc(i < 0 ? w.replace(/_/g, ' ') : PARTS[i][1]) + '</option>';
+      return '<option value="' + esc(w) + '">' + esc(i < 0 ? w.replace(/_/g, ' ') : all[i][1]) + '</option>';
     }).join('') + '<option value="' + OTHER_PART + '">other&hellip;</option>';
     select.value = chosen || '';
   }
@@ -774,7 +808,8 @@
   /* One row for each person in the People field. Somebody taken off takes
      their part with them, and has it again when put back. */
   function renderParts(box) {
-    var type = claimType(box), pids = peopleIn(box), rows = {};
+    var type = listsFor(box), pids = peopleIn(box), rows = {};
+    var shared = sharedPart(type), filled = box._shared || '';
     box._kept = box._kept || {};
     $all('.wb-part-row', box).forEach(function (row) {
       var pid = row.getAttribute('data-pid');
@@ -793,9 +828,11 @@
         row.setAttribute('data-pid', pid);
         row.innerHTML = '<span class="wb-part-who"></span><span class="wb-part-lists"></span>' +
           '<button type="button" class="wb-lookuptoggle" data-wb-more-parts>+ another part</button>';
-        setPersonParts(row, type, box._kept[pid]);
+        setPersonParts(row, type, box._kept[pid] || [shared]);
       } else if (box._shownType !== type) {
-        $all('[data-wb-part]', row).forEach(function (s) { fillPartList(s, type, s.value); });
+        /* What another kind filled in goes with that kind; what he chose stays. */
+        if (chosenParts(row).join() === filled) setPersonParts(row, type, [shared]);
+        else $all('[data-wb-part]', row).forEach(function (s) { fillPartList(s, type, s.value); });
       }
       var name = idNameCache[pid] || pid;
       if (row.firstChild.textContent !== name) {
@@ -806,6 +843,7 @@
       if (box.children[pids.indexOf(pid) + 1] !== row) box.insertBefore(row, box.children[pids.indexOf(pid) + 1] || null);
     });
     box._shownType = type;
+    box._shared = shared;
     box.querySelector('[data-wb-couple]').hidden =
       !(pids.length === 2 && (type === 'marriage' || type === 'divorce'));
     box.hidden = !pids.length;
@@ -835,6 +873,17 @@
        what part the new one has, so the engine is left to ask. */
     if (newcomer && !box._touched) return;
     if (box.querySelector('.wb-part-row')) args.roles = roles;
+  }
+
+  /* A relationship says what kind it is: with none, a parent and child would be
+     recorded as by birth without his having said so. True when it stops to ask. */
+  function askForTheKind(modal) {
+    var kind = modal.querySelector('[data-wb-showif="claim_type:relationship"] select[name="subtype"]');
+    var box = modal.querySelector('[data-wb-parts]');
+    if (!kind || !box || kind.closest('.wb-field').hidden || kind.selectedIndex > 0) return false;
+    noteAbove(box, ['What kind of relationship is it? Choose one from the list under "Kind of relationship".']);
+    kind.focus();
+    return true;
   }
 
   /* "other" with nothing typed is no answer: sent as none, two people on a
@@ -880,7 +929,7 @@
     var form = modal.querySelector('[data-wb-parts]') ? modal : openPartsForm(c, ask.claim_id);
     if (!form) return false;
     var box = form.querySelector('[data-wb-parts]');
-    var likely = readParts(ask.roles), type = claimType(box), filled = false, kept = false;
+    var likely = readParts(ask.roles), type = listsFor(box), filled = false, kept = false;
     renderParts(box);
     box._offered = box._offered || {};
     $all('.wb-part-row', box).forEach(function (row) {
@@ -1233,7 +1282,7 @@
       return;
     }
     if ((t = e.target.closest('[data-wb-more-parts]'))) {
-      addPartList(t.closest('.wb-part-row'), claimType(t.closest('[data-wb-parts]')), '').focus();
+      addPartList(t.closest('.wb-part-row'), listsFor(t.closest('[data-wb-parts]')), '').focus();
       return;
     }
     if (e.target.closest('[data-wb-back]')) { showStep(e.target.closest('.wb-modal'), 0); return; }
@@ -1313,7 +1362,7 @@
     var m = e.target.closest && e.target.closest('.wb-modal');
     if (m) updateShowIf(m);
     var parts = m && m.querySelector('[data-wb-parts]');
-    if (parts && e.target.name === 'claim_type') renderParts(parts);
+    if (parts && (e.target.name === 'claim_type' || e.target.name === 'subtype')) renderParts(parts);
     if (parts && parts.contains(e.target)) {
       parts._touched = true;
       if (e.target.hasAttribute('data-wb-part')) {

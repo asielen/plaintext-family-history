@@ -2364,7 +2364,8 @@ def _echo_claim_new(kw):
         parts += ['--persons', ','.join(kw['persons'])]
     parts += _echo_parts(kw)
     if kw.get('subtype'):
-        parts += ['--subtype', kw['subtype']]
+        word = kw['subtype']
+        parts += ['--subtype', word if re.fullmatch(r'[\w-]+', word) else _q(word)]
     if kw.get('status'):
         parts += ['--status', kw['status']]
     if kw.get('confidence'):
