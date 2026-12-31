@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.105, companion to SPEC.md v2.105 and TOOLING.md v2.105 (versions track the SPEC).**
+**Version 2.106, companion to SPEC.md v2.106 and TOOLING.md v2.106 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -107,7 +107,7 @@ A `files:` entry may also carry `original_filename:` (§1.2) and `copy:` (which 
 4. **Scaffolds the record** from the frontmatter (§1.2) and the role hints (§1.3), with the notes body, and what the record has no field for, as `## Notes`.
 5. **Consumes the stub.** The notes file is gone once the record holds its content; the original files are copied into their roots and the inbox originals parked in `inbox/processed/` (SPEC §12.1). Nothing is deleted.
 
-Every step before the record write can fail cleanly, and a failure leaves the inbox exactly as it was. Drafting claims from the stub is the `process-source` skill's job, after Stage A (TOOLING_INTERFACE.md §2.1): the notes and the name hints seed `suggested` claims, never accepted facts.
+Every step before the record write can fail cleanly, and a failure leaves the inbox exactly as it was. When a capture looks like a record he has from the other website (Ancestry or FamilySearch), it is filed all the same, and the result says so in one line with the command that previews joining the two (TOOLING.md §6, "The same record from another website"). Drafting claims from the stub is the `process-source` skill's job, after Stage A (TOOLING_INTERFACE.md §2.1): the notes and the name hints seed `suggested` claims, never accepted facts.
 
 ### 1.5 Conformance
 

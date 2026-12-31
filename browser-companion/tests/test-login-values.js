@@ -101,6 +101,17 @@ test('a signed pass goes wherever it is written, in an address or not', () => {
   ]) assert.strictEqual(stripLoginValues(from), to);
 });
 
+test('a page holding a megabyte of base64 is cleaned quickly, and a pass inside it still goes', () => {
+  // Data that happens to hold the first letters of a pass every 270 or so.
+  const block = ('eyJ' + 'QUJDREVGR0hJSktM'.repeat(17)).repeat(4000);
+  assert.ok(block.length > 1e6);
+  const t = process.hrtime.bigint();
+  const out = stripLoginValues('{"data":"' + block + '","page_token":"' + PASS + '","more":"' + block + '/' + PASS + '"}');
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.strictEqual(out, '{"data":"' + block + '","page_token":"","more":"' + block + '/"}');
+  assert.ok(ms < 1000, 'took ' + Math.round(ms) + ' ms');
+});
+
 test('a saved Newspapers.com page keeps no page pass, and the capture can still read it from the open page', async () => {
   const flight = '1:{"user":{"id":7,"username":"MeMember"}}\n2:' + JSON.stringify({ clipping: { clipping_id: 123456, page_id: 987654,
     title: 'Obituary for Calvin Hartley', user_id: 7, rectangle: { x: 1, y: 2, width: 3, height: 4 }, page_width: 40, page_height: 50,
