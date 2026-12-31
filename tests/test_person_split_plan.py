@@ -13,6 +13,7 @@ already.
 import contextlib
 import io
 import json
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -27,7 +28,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import index  # noqa: E402
 import person  # noqa: E402
 import person_split  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml, parse_frontmatter_strict  # noqa: E402
 
 THOMAS, THOMAS_JR = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'
 CALEB, MARGARET, ETHEL, SUSAN = 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'
@@ -301,6 +302,69 @@ class TestWhatStays(PlanCase):
         self.assertEqual([t['type'] for t in ties], ['sibling', 'parent'])
         self.assertEqual(ties[1]['commands'], [f'fha person relate {SUSAN} --parent {THOMAS_JR}',
                                                f'fha person relate {SUSAN} --remove {THOMAS}'])
+
+    def run_commands(self, commands):
+        """Type each printed command, as he would."""
+        for command in commands:
+            words = shlex.split(command)
+            self.assertEqual(words[:2], ['fha', 'person'])
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(person._standalone_main([*words[2:], '--root', str(self.root)]), 0,
+                                 f'{command}: {err.getvalue()}')
+
+    def entries(self, rel, other):
+        meta = parse_frontmatter_strict((self.root / rel).read_text('utf-8'))
+        return [e for e in meta.get('relationships') or [] if other in e['to']]
+
+    def test_the_commands_keep_what_a_guess_says(self):
+        """Its working answer, its nature in his words, and the other side of it."""
+        thomas, susan, jr = ('people/stubs/hartley__thomas_p-aaaaaaaaaa.md', 'people/stubs/cole__susan_p-ffffffffff.md',
+                             'people/stubs/hartley__thomas_p-bbbbbbbbbb.md')
+        answer = 'h-aaaaaaaaaa'
+        guess = f'    subtype: half, by Caleb\n    status: hypothesis\n    hypothesis: "[[{answer}]]"\n'
+        self.write('notes/questions.md', f'# Open Questions\n\n## Q: Was Susan his sister?\n- id: {answer}\n'
+                                         '- status: open\n- guess: yes\n- basis: a letter\n- verify: the Bible\n')
+        self.change(thomas, '    type: sibling\n    status: hypothesis\n', '    type: sibling\n' + guess)
+        self.change(susan, 'living: false\n', f'living: false\nrelationships:\n  - to: "[[{THOMAS}]]"\n'
+                                              '    type: sibling\n' + guess)
+        ties = [t for t in self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties'] if t['person'] == SUSAN]
+        self.assertEqual(len(ties), 1)
+        self.assertEqual(ties[0]['by_hand'], [])
+        self.run_commands(ties[0]['commands'])
+        for rel, other in (jr, SUSAN), (susan, THOMAS_JR):
+            entry, = self.entries(rel, other)
+            self.assertEqual((entry['type'], entry['subtype'], entry['status'], answer in entry['hypothesis']),
+                             ('sibling', 'half, by Caleb', 'hypothesis', True), rel)
+        self.assertEqual(self.entries(thomas, SUSAN) + self.entries(susan, THOMAS), [])
+
+    def test_what_a_command_cannot_carry_is_said(self):
+        rel = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'
+        self.change(rel, '    type: sibling\n    status: hypothesis\n',
+                    '    type: sibling\n    status: hypothesis\n    hypothesis: h-bbbbbbbbbb\n'
+                    f'    source: "[[{NOTICE}]]"\n    note: Aunt Rose said so\n')
+        caleb, susan = self.plan(claims=[BIRTH], to=THOMAS_JR)['stays']['ties']
+        self.assertEqual(caleb['by_hand'], ['It is written as a guess (`status: hypothesis`). Take that line out '
+                                            'if you are sure of it.'])
+        # No question has that id, so the command would be refused with it.
+        self.assertNotIn('--working-answer', susan['commands'][0])
+        self.assertEqual(susan['by_hand'], [f'Before the second command, copy these lines over by hand: hypothesis: h-bbbbbbbbbb; '
+                                            f'source: [[{NOTICE}]]; note: Aunt Rose said so'])
+        out, _err = self.shown('--claims', BIRTH, '--to', THOMAS_JR, '--reason', 'x')
+        self.assertIn('note: Aunt Rose said so', out)
+        self.run_commands(caleb['commands'] + susan['commands'])
+
+    def test_the_other_commands_run_as_printed(self):
+        import claim as claim_tool
+        self.change('sources/other/roster_s-eeeeeeeeee.md',
+                    f'persons: ["[[{THOMAS_JR}]]"]\n  status: accepted', f'persons: ["[[{THOMAS_JR}]]"]\n  status: suggested')
+        plan = self.plan(claims=[MEMBER, DEATH], to=THOMAS_JR)
+        twin = next(f['twin'] for f in plan['moves']['facts'] if f['id'] == MEMBER)
+        living = next(x['command'] for x in plan['look_first'] if x['about'] == 'living')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertIn(claim_tool._standalone_main([*shlex.split(twin['command'])[2:], '--root', str(self.root)]), (0, 1))
+        self.assertIn('status: superseded', (self.root / 'sources/other/roster_s-eeeeeeeeee.md').read_text('utf-8'))
+        self.run_commands([living])
+        self.assertIn('living: unknown', (self.root / 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md').read_text('utf-8'))
 
     def test_facts_are_said_in_words(self):
         """An id alone tells him nothing."""
