@@ -2305,7 +2305,7 @@ a.ctl:hover { border-color: var(--ink); }
 .plevel-name a { display: inline-block; min-height: 2.75rem; padding: .6rem .25rem; margin: calc(-1 * var(--space-1)) -.25rem; box-sizing: border-box; }
 .plevel-n { color: var(--muted); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums lining-nums; }
 .plevel > details > ul { padding-left: var(--space-5); }
-.plevel-at { display: block; scroll-margin-top: 10rem; }
+.plevel-at { display: block; scroll-margin-top: 16rem; }
 @media (max-width: 40rem) {
   .plevel summary { grid-template-columns: 1.25rem minmax(0, 1fr); }
   .plevel-n { grid-column: 2; text-align: left; margin-top: calc(-1 * var(--space-1)); padding-bottom: var(--space-1); }

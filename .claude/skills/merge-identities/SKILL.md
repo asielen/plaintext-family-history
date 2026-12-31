@@ -62,7 +62,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    fha confirm merge <p-old> --into <p-survivor> --reason "<the human's stated reason>"
    ```
    The verb performs the full SPEC §9 write in one pass:
-   - the tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`), and `merge_moved:`, the note of every claim, list and line the merge changed. If he later finds the merge was wrong, that note says what to put back where (SPEC §9);
+   - the tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`), and `merge_moved:`, the note of every claim, list and line the merge changed. If he later finds the merge was wrong, the merge comes apart from that note ("When a merge proves wrong", below);
    - the `MERGED-INTO-p-survivor__` rename (the file **persists forever** and is never deleted);
    - the folds: names by kind (a birth or married name fills the survivor's empty field, and goes into `name_variants` when the survivor already has a different one; the preview says which, so walk those lines with him), other names, name variants (restricted mapping forms preserved), external IDs, and `relationships:` entries, deduped, with the tombstone's frontmatter stripped of what folded and its `aliases:` reduced to the bare p-id;
    - the relinks: every claim naming `p-old` *whatever its status* (W107 lists claims of every status), other profiles' `relationships:` edges (stale ones trip W115), source `people:` lists, and event records' `subjects:` and `people:` lists (a wedding the duplicate was on now names the survivor).
@@ -71,6 +71,12 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    - a line saying *the survivor now has 2 pages there* means the two records point at different WikiTree/Ancestry profiles. Both are kept, the survivor's as the main page and the other under `external_duplicates:`. Tell him: he may want to merge the two on that site (`fha find --duplicate-pages` lists them), or make the other one the main page (`fha person set-external-id <p-id> SITE ID --replace`);
    - an *existing relationship edge between the two* is evidence they may be two different people. The tool warns and proceeds (the decision was the human's), but reopen the conversation if he didn't know about the edge;
    - a *W115 heads-up* means the survivor's opted-in `relationships:` block should take the relinked accepted kin claims. Show him `fha lint --fix-applied --dry-run`, and on his yes run `fha lint --fix-applied` to write those entries. **Never create a new claim on the merged p-id** (that is exactly what W107 reports).
+
+   **When a merge proves wrong**, take it apart with the verb, on his yes this session. Name the old record, the one whose file starts with `MERGED-INTO-`:
+   ```
+   fha confirm unmerge <p-old> --dry-run
+   ```
+   Walk the preview with him: which facts and ties go back to whom. Then run it without `--dry-run`. When it counts roles that go back with the facts, ask whether he has given anybody a role (`roles:`) on this person's facts since the merge; if he may have, add `--list-parts` to the preview and look at those with him. Go through every "Please check" line with him: a family tie, a link in a story or a list of people that goes back with nothing to show whose it is, or a name in a story that will lead to someone else, or to nobody. A fact written about the survivor since the merge stays with the survivor, so ask him whose each of those is, and move what belongs to the other person as in step 4b. Then run the `fha confirm dismiss … --not-same-person` it prints, also on his yes (step 3b). When it refuses, it has written nothing. Tell him why in plain words: a later merge has to come apart first (it names which), a line has changed since, it cannot tell whose a tie, a part in a fact or a link is, or a fact names somebody by a name that would lead to someone else or to nobody. For that last one, ask him which of the two he means, and do what the message says: write that person's ID in place of the name, or take the name out and write it again afterwards. Never edit the files in any other way, or the note, to get past a refusal. When the old record has no note, or a changed line cannot be put back, go fact by fact as in step 4b. Make a new record for the other person there: the old one stays marked as merged, and a fact put on it still counts for the survivor.
 
 4b. **On a confirmed SPLIT (conflation), reassign deliberately (SPEC §9).** Splitting an identity is research judgment, so it stays guided:
    - look for the other person first, with the searches of `process-source` step 5 (the name both ways, then the surname alone): the record may be here already;
@@ -89,7 +95,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 5. **Verify, once after the last merge or split of the session.**
    ```
    fha index --changed                         # only when something was edited by hand; the commands above keep the index current
-   fha views refresh --around <p-id> <p-id> …  # every survivor of a merge and both people of every split
+   fha views refresh --around <p-id> <p-id> …  # every survivor of a merge, and both people of every split or merge taken apart
    fha lint --changed                          # plain `fha lint` in an archive without Git
    ```
    Name them all in the one refresh, those of the first merge of the session too: a merge moves a whole life onto the survivor, and the timeline and the list of sources show it only after a refresh. It works for a stub as well. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
@@ -100,7 +106,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 - Evidence for **and against** is laid out before any proposal.
 - A name match alone is never the case for a merge, and an unexplained impossibility always blocks one.
 - Never record "not the same person" (`fha confirm dismiss --not-same-person`) without his explicit statement this session.
-- The merge write belongs to `fha confirm merge` alone (SPEC §9 exactly: tombstone rename, four fields, folds, relinks), always dry-run first. The skill never hand-edits a merge or a split and invents no mechanics.
+- The merge write belongs to `fha confirm merge` alone (SPEC §9 exactly: tombstone rename, four fields, folds, relinks), and taking one apart to `fha confirm unmerge`, always dry-run first. The skill never hand-edits a merge or a split and invents no mechanics.
 - Post-merge lint is clean of **new** W107/W115; merged files are renamed and kept, never deleted.
 - Any record ID written into prose (a split note on a record, a reason narrated into `## Notes`) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured fields and tool arguments (_STANDARD.md §11).
 - A split note or merge reason written into a record's `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
