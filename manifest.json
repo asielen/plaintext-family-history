@@ -1249,7 +1249,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "67ef2daebc46da4c1c47207e43d262c3fdc5ff4ce5c4ef7d51da449e1b631c99",
+      "sha256": "d76cb92ccf8e6cef240a93ee6b34546565110ddf5356dac2ea1cbacebe5f9dc4",
       "spec_version": "2.105",
       "src": "design/styles.css"
     },
@@ -1732,7 +1732,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "263fad0ce2c6e8c5bb341a06fecf0ad4d2bdb0d31b64067958d375046f1d1b67",
+      "sha256": "69cca149134c1d2bd78657502b22afdc3a892206c97a070b55a749c5519d79a7",
       "spec_version": "2.105",
       "src": "docs/DESIGN.md"
     },
@@ -2376,7 +2376,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "83379b71064220079f992c687aee945e0927460ab8add78834f0dc7cef1277ba",
+      "sha256": "3294735feb4de32c8dcab5e773a80b1f8a1743e4777f4667a78cda4b41c3fe2f",
       "spec_version": "2.105",
       "src": "tools/site.py"
     },
@@ -2901,7 +2901,7 @@
     {
       "path": ".fha/tools/templates/places.html",
       "category": "operating",
-      "sha256": "ee4b0d58c093ec0902268f0c60d24222054c8a68954deda09fae0751b3ce48c7",
+      "sha256": "79c5bb7c9aa82e0f2df971747ee551ca5406de2cdd1a217c1056d2b54a294f87",
       "spec_version": "2.105",
       "src": "tools/templates/places.html"
     },
@@ -3062,7 +3062,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "14917473d94a5b505c8506b182a9b9be8666c00933055d7b25abebc4baa4897c",
+      "sha256": "6456eb6200d741bc3c057469c8ac0ab995e800d7498d87ec01a7631d247b4b96",
       "spec_version": "2.105",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -3441,7 +3441,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "5a44cd3e291f15757148422646b5cf28d802fb5b67602bc0fe51f40c0049c353",
+      "sha256": "68db067da81f49835eedc4d2cba5d3b836c834fff60505ff2a6b76a114fc7f75",
       "spec_version": "2.105",
       "src": "TOOLING.md"
     },
