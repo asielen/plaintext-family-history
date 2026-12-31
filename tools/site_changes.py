@@ -1323,6 +1323,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                            ('page:source', sources), ('row:source', sources),
                            ('page:place', places), ('row:place', places),
                            ('row:place_name', places), ('row:place_history', places),
+                           # What a private address takes out of a public
+                           # place's trail: a new name for the private one
+                           # changes it, with nothing changed on the public one.
+                           ('row:place_words', places),
                            ('page:event', events), ('row:event', events)):
         into |= changed_in(category)
     # A registry change that makes a claim's place a different town (a
