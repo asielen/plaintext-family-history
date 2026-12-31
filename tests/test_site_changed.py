@@ -537,6 +537,46 @@ class TestChangedBuildBattery(_ArchiveCase):
                 self.assertIn('(1898)', listed)
                 self.assert_matches_full()
 
+    def test_a_quick_build_puts_a_newspaper_article_on_its_day(self) -> None:
+        """A clipping filed, redated, retitled, made private or taken out
+        reaches the calendar month it lands on, and leaves the one it was on,
+        in a quick build that equals a full one."""
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        self.changed_build()
+        march, april = (self.out / 'calendar' / f'{n}.html' for n in ('03', '04'))
+        title = 'Obituary - Louisa May Hartley, Fairview Gazette, March 1948'
+        self.assertIn(title, march.read_text(encoding='utf-8'))
+        self.assertIn('1 newspaper article printed on 4 March', march.read_text(encoding='utf-8'))
+
+        self.edit(OBITUARY_1948, "source_date: '1948-03-04'", "source_date: '1948-04-05'")
+        self.assert_targeted(self.changed_build())
+        self.assertNotIn(title, march.read_text(encoding='utf-8'))
+        self.assertIn('1 newspaper article printed on 5 April', april.read_text(encoding='utf-8'))
+        self.assert_matches_full('redated')
+
+        self.edit(OBITUARY_1948, f'title: {title}', 'title: Mrs. Louisa Hartley')
+        self.edit(OBITUARY_1948, 'newspaper: Fairview Gazette', 'newspaper: Easton Star')
+        self.changed_build()
+        self.assertRegex(april.read_text(encoding='utf-8'), 'Easton Star \u00b7 1948</span> <a [^>]*>Mrs. Louisa Hartley<')
+        self.assert_matches_full('retitled')
+
+        new = 'sources/newspaper/barn-raising_s-a1b2c3d4e5.md'
+        self.write(new, '---\nid: s-a1b2c3d4e5\ntitle: Barn raising at Fairview\nsource_type: newspaper\n'
+                        "source_date: '1890-04-05'\nnewspaper: Fairview Champion\n"
+                        'citation: "Fairview Champion, 5 April 1890 (fictional example record)."\n---\n\n## Claims\n')
+        self.changed_build()
+        self.assertIn('2 newspaper articles printed on 5 April', april.read_text(encoding='utf-8'))
+        self.assert_matches_full('filed')
+
+        self.edit(new, 'source_type: newspaper', 'source_type: newspaper\nrestricted: true')
+        self.changed_build()
+        for page in sorted((self.out / 'calendar').iterdir()):
+            self.assertNotIn('Barn raising', page.read_text(encoding='utf-8'), page.name)
+        self.assertIn('1 newspaper article printed on 5 April', april.read_text(encoding='utf-8'))
+        quick = {p.name: p.read_bytes() for p in (self.out / 'calendar').iterdir()}
+        self.full_build()
+        self.assertEqual(quick, {p.name: p.read_bytes() for p in (self.out / 'calendar').iterdir()})
+
     def test_a_quick_build_takes_a_person_made_private_off_the_calendar(self) -> None:
         """Calvin asks to be left off: his wedding day is gone from the
         month's page, the year's count and the panel's data at once, without
