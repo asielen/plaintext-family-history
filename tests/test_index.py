@@ -1814,8 +1814,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25;
         # an index left empty by a rebuild that was cut short bumped 25 -> 26; the names each
         # file uses bumped 26 -> 27; the names that mean no one person, 27 -> 28;
-        # person_other_pages, the second page a person has on a site, 28 -> 29.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 29)
+        # person_other_pages, the second page a person has on a site, 28 -> 29;
+        # sources.site_collection and site_subjects, which record on which site, 29 -> 30.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 30)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
@@ -2003,6 +2004,7 @@ _LOOKUP_INDEXES = {
     'idx_person_external_person_id': ('person_external', 'person_id'),
     'idx_person_other_pages_person_id': ('person_other_pages', 'person_id'),
     'idx_sources_path': ('sources', 'path'),
+    'idx_sources_site_collection': ('sources', 'site_collection'),
     'idx_source_places_source_id': ('source_places', 'source_id'),
     'idx_source_places_place_id': ('source_places', 'place_id'),
     'idx_source_copies_source_id': ('source_copies', 'source_id'),
