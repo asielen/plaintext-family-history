@@ -672,6 +672,7 @@ from _lib import (
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
+from _lib import _whole_years_between  # noqa: E402 - an age on a day, for the statistics page
 from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build read, for its last look
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
@@ -6466,6 +6467,25 @@ def _fold_range(r) -> tuple[int, int] | None:
     return both
 
 
+def _marriage_dates_meet(a, b) -> bool:
+    """Whether the dates of two marriage records leave them one marriage: the
+    same date; or ranges that overlap; or, when at least one is approximate
+    or open, dates within two years of each other. Two exact dates that
+    differ never meet, and an undated record meets nothing."""
+    da, db = str(a['date_edtf'] or '').strip(), str(b['date_edtf'] or '').strip()
+    if not da or not db:
+        return False
+    if da == db:
+        return True
+    ra, rb = _fold_range(a), _fold_range(b)
+    if ra is None or rb is None:
+        return False
+    if ra[0] <= rb[1] and rb[0] <= ra[1]:
+        return True
+    return ((_date_is_loose(da) or _date_is_loose(db))
+            and ra[0] <= rb[1] + _FOLD_DAYS and rb[0] <= ra[1] + _FOLD_DAYS)
+
+
 def _date_is_loose(edtf: str) -> bool:
     """An approximate, uncertain, open or ranged date: "1922~", "1906?",
     "before 1920", "between 1920 and 1925"."""
@@ -9450,6 +9470,9 @@ def _stat_century(year: int) -> str:
 # date may be in the old calendar, eleven days off, and fall on another day.
 _STATS_WEEKDAY_FROM = 1752
 
+# The oldest age the page takes from two dates; past it a date is wrong.
+_STATS_MAX_AGE = 120
+
 # Sunday first, as the calendar page's months start.
 _STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
 
@@ -9472,6 +9495,43 @@ def _stats_most(counts: dict) -> tuple[list, int] | None:
         return None
     keys = sorted(k for k, n in counts.items() if n == top)
     return (keys, top) if len(keys) <= _STATS_CARD_NAMES else None
+
+
+def _stats_age_span(birth, death) -> tuple[int, int] | None:
+    """The youngest and oldest whole years someone can have reached, by the
+    dates given, or None when either is missing or unreadable or no age up to
+    `_STATS_MAX_AGE` fits. "About 1800" to 1905 is (103, 106), and an open
+    date ("before 1800") has no far end."""
+    if not birth or not death:
+        return None
+    try:
+        b_lo, b_hi = edtf_bounds_strict(str(birth))
+        d_lo, d_hi = edtf_bounds_strict(str(death))
+        lo, hi = _whole_years_between(b_hi, d_lo), _whole_years_between(b_lo, d_hi)
+    except (ValueError, TypeError):
+        return None
+    if hi < 0 or lo > _STATS_MAX_AGE:
+        return None
+    return max(lo, 0), hi
+
+
+def _stats_one_wedding_each(records: list) -> list[list]:
+    """One person's marriage records that name no spouse, a list to a
+    wedding: dates that cannot be one event (1841 and 1860) are two weddings,
+    as the age at first marriage on the same page reads them. An undated
+    record says nothing of when and is left out."""
+    def width(r) -> tuple:
+        span = _fold_range(r)
+        return (span[1] - span[0] if span else math.inf, _date_is_loose(str(r['date_edtf'])), r['id'])
+
+    out: list[list] = []
+    for r in sorted((r for r in records if r['date_edtf']), key=width):
+        home = next((g for g in out if all(_marriage_dates_meet(r, x) for x in g)), None)
+        if home is None:
+            out.append([r])
+        else:
+            home.append(r)
+    return out
 
 
 def _heat_scale(top: int) -> list[tuple[int, int, int]]:
@@ -19522,26 +19582,11 @@ class _SiteBuilder:
 
     def _marriage_records_meet(self, a, b) -> bool:
         """Whether two marriage records may be one marriage (`_marriage_fold`):
-        the same date; or dates whose ranges overlap; or, when at least one
-        is approximate or open ("about", "between", "before", "after"),
-        dates within two years of each other. Two exact dates that differ
-        never meet. An open date ("before 1920") counts only at its known
+        dates that may be one day (`_marriage_dates_meet`). An open date ("before 1920") counts only at its known
         end, so it does not meet every earlier marriage. And no conflict of
         town: only two records that each name a town (`_town_of`, so a house
         and its town agree) can disagree on the place."""
-        da, db = str(a['date_edtf'] or '').strip(), str(b['date_edtf'] or '').strip()
-        if not da or not db:
-            return False
-        if da != db:
-            ra, rb = _fold_range(a), _fold_range(b)
-            if ra is None or rb is None:
-                return False
-            if not (ra[0] <= rb[1] and rb[0] <= ra[1]):
-                if not (_date_is_loose(da) or _date_is_loose(db)):
-                    return False
-                if ra[0] > rb[1] + _FOLD_DAYS or rb[0] > ra[1] + _FOLD_DAYS:
-                    return False
-        return not self._marriage_towns_clash(a, b)
+        return _marriage_dates_meet(a, b) and not self._marriage_towns_clash(a, b)
 
     def _marriage_towns_clash(self, a, b) -> bool:
         """Two records (rows or certainty dicts) name different towns."""
@@ -37660,7 +37705,7 @@ class _SiteBuilder:
         if pid not in born:
             return None
         dy = _stat_year(self._vitals_cached(pid).get('death'))
-        if dy is None or not 0 <= dy - born[pid] <= 120:
+        if dy is None or not 0 <= dy - born[pid] <= _STATS_MAX_AGE:
             return None
         return dy - born[pid]
 
@@ -37697,13 +37742,20 @@ class _SiteBuilder:
 
     def _stats_weddings(self, marriages: list[dict]) -> list[tuple[int, int, int | None]]:
         """(year, month, day or None) of each counted marriage, one entry a
-        couple however many records there are. A person's page says which
-        records are one marriage (`_marriage_groups`); the husband's and the
-        wife's are put together, and the date is the best supported of them
-        all (`_vital_order`). A marriage whose best date is only a year is in
-        neither chart."""
+        wedding however many records there are.
+
+        A person's page says which records are one marriage
+        (`_marriage_groups`); the husband's and the wife's are put together,
+        and the date is the best supported of them all (`_vital_order`). A
+        marriage whose best date is only a year is in neither chart.
+
+        Records that name one person and no spouse are held apart by date
+        (`_stats_one_wedding_each`), then his and hers are joined when the
+        archive ties the two as a couple (`_stats_join_couples`). With no such
+        tie they stay two weddings: nothing says they are one."""
         by_claim = {cid: ev for ev in marriages for cid in ev['claims']}
-        records: dict[frozenset, dict] = {}
+        couples: dict[frozenset, dict] = {}
+        singles: list[tuple[str, dict]] = []      # (person, records by claim id)
         for pid in sorted({p['id'] for ev in marriages for p in ev['people']}):
             for group in self._marriage_groups(pid):
                 couple = frozenset((pid,))
@@ -37715,15 +37767,57 @@ class _SiteBuilder:
                     if pid in named:
                         couple = frozenset(named)
                         break
-                if len(couple) <= 2:    # one claim of several marriages dates none of them
-                    records.setdefault(couple, {}).update({r['id']: r for r in group})
+                if len(couple) == 1:
+                    singles += [(pid, {r['id']: r for r in one})
+                                for one in _stats_one_wedding_each(group)]
+                elif len(couple) == 2:    # one claim of several marriages dates none of them
+                    couples.setdefault(couple, {}).update({r['id']: r for r in group})
         out = []
-        for couple in sorted(records, key=sorted):
-            rows = [records[couple][cid] for cid in sorted(records[couple])]
+        for found in [*(couples[c] for c in sorted(couples, key=sorted)),
+                      *self._stats_join_couples(singles, set(couples))]:
+            rows = [found[cid] for cid in sorted(found)]
             ev = by_claim.get(sorted(rows, key=self._vital_order(rows))[0]['id'])
             if ev is not None:
                 out.append((ev['year'], ev['month'], ev['day']))
         return out
+
+    def _stats_join_couples(self, singles: list[tuple[str, dict]],
+                            couples: set[frozenset]) -> list[dict]:
+        """The one-name wedding records of `singles`, his and hers joined
+        where a marriage record names both (`couples`, dated or not) or a
+        spouse tie this build may show joins them, and the dates do not rule
+        each other out. Records of the same day are joined first, so a man
+        married twice is matched to the right wife."""
+        of: dict[str, list[int]] = {}
+        for i, (pid, _rows) in enumerate(singles):
+            of.setdefault(pid, []).append(i)
+        spouses: dict[str, set[str]] = {pid: set() for pid in of}
+        for couple in couples:
+            for pid in couple & of.keys():
+                spouses[pid] |= couple - {pid}
+        for pid in of:
+            for r in self._tree_relationship_rows(pid, 'spouse'):
+                other = r['other_id']
+                if other in of and not self._withholds(
+                        lambda: not self._tie_row_shown(pid, other, r)):
+                    spouses[pid].add(other)
+        pairs = []
+        for i, (pid, mine) in enumerate(singles):
+            for other in spouses[pid]:
+                for j in of.get(other, ()):
+                    theirs = singles[j][1]
+                    if i != j and all(_marriage_dates_meet(a, b)
+                                      for a in mine.values() for b in theirs.values()):
+                        same_day = ({r['date_edtf'] for r in mine.values()}
+                                    & {r['date_edtf'] for r in theirs.values()})
+                        pairs.append((not same_day, min(i, j), max(i, j)))
+        joined: set[int] = set()
+        out = []
+        for _loose, i, j in sorted(set(pairs)):
+            if not joined & {i, j}:
+                joined |= {i, j}
+                out.append({**singles[i][1], **singles[j][1]})
+        return out + [rows for i, (_pid, rows) in enumerate(singles) if i not in joined]
 
     def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], int],
                      birthdays: dict[tuple[int, int], int], weekdays: dict[int, int],
@@ -37731,9 +37825,11 @@ class _SiteBuilder:
         """The record holders at the top of the page: {'label', 'figure',
         'lines' (HTML)} each. A card with nothing sound to say is left out.
 
-        The longest life is the age the person's own page gives
-        (`_lib.age_between`: "89 or 90" when the records give only years),
-        ranked by the age they surely reached."""
+        The longest life is ranked by the age surely reached, so someone who
+        was 90 and someone who was 90 or 91 share it ("90 or 91 years"). Only
+        an age known to within a year ("89 or 90", from years alone) is
+        given, and the card is left out when anyone whose two dates are
+        looser than that may have lived longer."""
         cards: list[dict] = []
 
         def link(pid: str) -> str:
@@ -37747,15 +37843,23 @@ class _SiteBuilder:
             shown = [self._markup(x) for x in lines[:_STATS_CARD_NAMES]]
             return shown + ([f'and {more} other{"" if more == 1 else "s"}'] if more > 0 else [])
 
-        ages: dict[tuple[int, int], list[str]] = {}
+        known: list[tuple[int, int, str]] = []
+        may_have_reached = 0
         for pid in pids:
             vitals = self._vitals_cached(pid)
-            age = age_between(vitals.get('birth'), vitals.get('death'))
-            if age is not None:
-                ages.setdefault(age, []).append(pid)
-        if sum(map(len, ages.values())) >= _STATS_MIN_PEOPLE and max(ages)[0] > 0:
-            cards.append({'label': 'Longest life', 'figure': f'{age_phrase(max(ages))} years',
-                          'lines': holders([link(p) for p in sorted(ages[max(ages)], key=by_name)])})
+            span = _stats_age_span(vitals.get('birth'), vitals.get('death'))
+            if span is None:
+                continue
+            if span[1] - span[0] <= 1:
+                known.append((*span, pid))
+            else:
+                may_have_reached = max(may_have_reached, min(span[1], _STATS_MAX_AGE))
+        reached = max((lo for lo, _hi, _p in known), default=0)
+        oldest = max((hi for lo, hi, _p in known if lo == reached), default=0)
+        if len(known) >= _STATS_MIN_PEOPLE and reached > 0 and may_have_reached <= oldest:
+            cards.append({'label': 'Longest life', 'figure': f'{age_phrase((reached, oldest))} years',
+                          'lines': holders([link(p) for p in sorted(
+                              (p for lo, _hi, p in known if lo == reached), key=by_name)])})
 
         most = max(families.values(), default=0)
         if len(families) >= _STATS_MIN_PEOPLE and most > 1:

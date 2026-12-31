@@ -60,7 +60,7 @@
   {{ section_open('birthdays') }}
   <h2 class="section-heading">Birthdays</h2>
   {% if birthdays_svg %}
-  <div class="heat-box">{{ birthdays_svg }}</div>
+  <div class="heat-box" tabindex="0" role="region" aria-label="Birthdays on each day of the year">{{ birthdays_svg }}</div>
   <table class="claims stats-table">
     <caption class="note">Birthdays in each month, and how many fall on each day</caption>
     <thead><tr><th scope="col">Month</th><th scope="col">Birthdays</th><th scope="col">Days</th></tr></thead>

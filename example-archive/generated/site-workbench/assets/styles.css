@@ -2316,6 +2316,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .heat-1 { fill-opacity: 0.18; } .heat-2 { fill-opacity: 0.38; } .heat-3 { fill-opacity: 0.58; }
 .heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
 .heat-box { max-width: 100%; }
+.heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart { min-width: 36rem; } }
 .stats-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 var(--space-6); }
 .stats-pair > div { min-width: 0; }
