@@ -1150,6 +1150,63 @@ class TestChangedBuildPlaceNames(_ArchiveCase):
         self.assert_matches_full()
 
 
+class TestChangedBuildPrivateAddress(_ArchiveCase):
+    """A public graveyard on a private farm, both in the registry, with a
+    record of Arthur Penrose there before and after the state was made. When
+    the farm is given the name the graveyard's `hierarchy:` uses, the next
+    quick build takes that name off the graveyard's page and off his, though
+    nothing about the graveyard changed."""
+
+    FARM = '- id: l-zz11111111\n  name: Farm\n'
+    GRAVEYARD, ARTHUR_PAGE = 'places/l-zz22222222.html', 'persons/p-scy53nxt2z.html'
+    HIERARCHY = 'Oak Graveyard, 9 Hidden Lane, Fairview, Breton County, Kansas, USA'
+    HISTORY = 'Oak Graveyard, Fairview, Kansas Territory'
+    BEFORE = [GRAVEYARD, ARTHUR_PAGE]     # the pages that print the address until then
+
+    def prepare_archive(self) -> None:
+        self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n',
+                  f'{self.FARM}  within: l-7c1a9f4e22\n  restricted: true\n'
+                  '- id: l-zz22222222\n  name: Oak Graveyard\n  kind: cemetery\n'
+                  f'  hierarchy: {self.HIERARCHY}\n'
+                  f"  history:\n    - {{period: 1850/1890, hierarchy: '{self.HISTORY}'}}\n"
+                  '- id: l-7c1a9f4e22\n')
+        claims = ''.join(
+            f'- value: Arthur Penrose lived by the graveyard\n  id: c-zz1111111{n}\n  type: residence\n'
+            f'  persons: ["[[p-scy53nxt2z|Arthur Penrose]]"]\n  date: {year}\n  place: l-zz22222222\n'
+            f'  status: accepted\n  reviewed: 2026-06-14\n  reviewed_by: human\n  confidence: high\n'
+            for n, year in enumerate((1880, 1900)))
+        self.write('sources/other/graveyard-book_s-zz11111111.md',
+                   _source_text('s-zz11111111', 'Graveyard book', claims))
+
+    def _start_key(self) -> tuple:
+        return (*super()._start_key(), self.HIERARCHY)
+
+    def _named(self) -> list[str]:
+        return [page for page in (self.GRAVEYARD, self.ARTHUR_PAGE)
+                if 'Hidden Lane' in (self.out / page).read_text(encoding='utf-8')]
+
+    def _the_address_goes(self, old: str, new: str) -> None:
+        self.assertEqual(self._named(), self.BEFORE)
+        self.edit('places/places.yaml', old, new)
+        self.assert_targeted(self.changed_build())
+        self.assertEqual(self._named(), [])
+        self.assert_matches_full()
+
+    def test_the_farm_gets_another_name(self) -> None:
+        self._the_address_goes(self.FARM, self.FARM + '  alt_names: [9 Hidden Lane]\n')
+
+    def test_the_farm_is_renamed(self) -> None:
+        self._the_address_goes(self.FARM, self.FARM.replace('Farm', '9 Hidden Lane'))
+
+
+class TestChangedBuildPrivateAddressOnceUsed(TestChangedBuildPrivateAddress):
+    """The same, where only the graveyard's old name passes through the farm."""
+
+    HIERARCHY = 'Oak Graveyard, Fairview, Breton County, Kansas, USA'
+    HISTORY = 'Oak Graveyard, 9 Hidden Lane, Fairview, Breton County, Kansas, USA'
+    BEFORE = [TestChangedBuildPrivateAddress.GRAVEYARD]
+
+
 class TestChangedBuildQuotes(_InterviewCase):
     """A speaker's quote is on their page; when it must go, it goes."""
 

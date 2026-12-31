@@ -10190,6 +10190,25 @@ def _index_plain(text) -> str:
 
 
 _PLAIN_WORDS_RE = re.compile(r'[a-z0-9]+')
+# "9 Hidden Lane", "12B Mill Road", "214 N. 5th St": a number, then words.
+# Not "Ward 5", "Section 12" or "2nd Ward", which many families share.
+_HOUSE_NUMBER_RE = re.compile(r'(\d+)(?:[a-z]|[-/]\d+[a-z]?|\s+\d/\d)?\s+(?=\S*[^\W\d_])(.+)', re.IGNORECASE)
+_STREET_END_RE = re.compile(
+    r'\b(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|place|pl|court|ct|way|highway|hwy|'
+    r'terrace|circle|alley|square|row|pike|broadway)\.?(?:\s+(?:[nsew]{1,2}|north|south|east|west)\.?)?$',
+    re.IGNORECASE)
+
+
+def _house_address(word: str) -> bool:
+    """Does a word of a hierarchy read like a house's address? A long number
+    in front of a town is its postcode ("10115 Berlin", "66101 Kansas City"),
+    unless a street follows it ("12045 Mill Road")."""
+    found = _HOUSE_NUMBER_RE.fullmatch(word.strip())
+    if not found:
+        return False
+    number, rest = found.groups()
+    return (len(number) < 4 or (len(number) == 4 and len(rest.split()) > 1)
+            or bool(_STREET_END_RE.search(rest)))
 
 
 @functools.lru_cache(maxsize=100_000)
@@ -10213,6 +10232,11 @@ def _place_above_key(word: str) -> str:
     too ("Ash", "Ash Co." and "Ash County" are one): the address under it
     says which place is meant."""
     return place_part_key(_index_plain(word)) or _place_word_key(word)
+
+
+# What `_SiteBuilder._held_words` says of a word that is a private address, or
+# is written below one.
+_PRIVATE_WORD = ('at', 'below')
 
 
 class _PlacePaths:
@@ -23186,7 +23210,8 @@ class _SiteBuilder:
             # Background about the place, not a record of the family:
             # no citation, no age, no confidence flag.
             name = _escape(r['name'])
-            sentence = _escape(place_history_phrase(r))
+            sentence = _escape(place_history_phrase(
+                {**r, 'hierarchy': self._shared_history_text(r['place_id'], r['hierarchy'])}))
             if name and r['place_id'] in self.place_pages:
                 href = html.escape(_rel_href(self.places_dir / _page_filename(r['place_id']), page_dir), quote=True)
                 sentence = sentence.replace(name, f'<a href="{href}">{name}</a>', 1)
@@ -24229,13 +24254,13 @@ class _SiteBuilder:
         def named_for_it() -> bool:
             nonlocal shown
             held = self._held_words(parts[::-1])[::-1]
-            shown = [w for w, h in zip(parts, held) if not h]
-            return _place_above_key(town.name) in {_place_above_key(w) for w, h in zip(parts, held) if h}
+            shown = [w for w, h in zip(parts, held) if h not in _PRIVATE_WORD]
+            return _place_above_key(town.name) in {
+                _place_above_key(w) for w, h in zip(parts, held) if h in _PRIVATE_WORD}
 
         if not self._withholds(named_for_it, 'private address'):
             return town
-        town = self._towns().town_of(None, ', '.join(shown))
-        return site_towns.coarser(town) if town.place_id in self.place_restrictions else town
+        return self._towns().town_of(None, ', '.join(shown))
 
     def _lone_town(self, place_text: str | None) -> site_towns.Town | None:
         """A lone name ("Madison") as the place boxes read it
@@ -30967,11 +30992,11 @@ class _SiteBuilder:
             return text
         return f'{name}, {text}'
 
-    def _place_where(self, lid: str) -> list[str]:
-        """The places above a place, nearest first, as its trail names them
-        (`_place_crumbs`): the registered places it sits `within:`, then the
-        parts of the outermost one's `hierarchy:` above it. A shared build
-        leaves out a place it holds back, as the trail does."""
+    def _place_above(self, lid: str) -> tuple[list[str], list[str]]:
+        """The places above a place, nearest first, as the registry has them:
+        the l-ids it sits `within:`, and the parts of the outermost one's
+        `hierarchy:` above it. Nothing is left out for a shared build, so
+        these are never printed: `_place_where` is what a page may say."""
         chain: list[str] = []
         seen = {lid}
         up = self.place_meta[lid]['within']
@@ -30985,10 +31010,26 @@ class _SiteBuilder:
         top = chain[-1] if chain else lid
         parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
                  if x.strip()]
+        return chain, parts[1:]
+
+    def _place_where(self, lid: str) -> list[str]:
+        """The places above a place, nearest first, as its trail names them
+        (`_place_crumbs`): the registered places it sits `within:`, then the
+        parts of the outermost one's `hierarchy:` above it. A shared build
+        leaves out a place it holds back, as the trail does."""
+        chain, parts = self._place_above(lid)
         names = [str(self.place_meta[u]['name'] or '') for u in chain
                  if not self._withholds(lambda: self._public_place(u) != u)]
-        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
+        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts)))))
         return [n for n in names if n] + above
+
+    def _words_to_take_out(self, lid: str) -> list[str]:
+        """Every word above a place, a private address too, for taking them
+        out of a record's sentence on the place's page. Never printed. With
+        only the words the page may say, the address a record writes after
+        the place's name would be the one part left standing."""
+        chain, parts = self._place_above(lid)
+        return [n for n in (str(self.place_meta[u]['name'] or '') for u in chain) if n] + parts
 
     def _place_kind_line(self, lid: str, crumbs: list[dict]) -> str:
         """What a place is, under its name on its page: its `kind:` word with
@@ -31426,7 +31467,7 @@ class _SiteBuilder:
         reads "died at her home"): " in Fairview", " at Fairview", and the
         larger places written after it. A place within the town stays, and
         so does a name inside a link."""
-        above = [re.escape(p) for p in self._place_where(lid)]
+        above = [re.escape(p) for p in self._words_to_take_out(lid)]
         above += [r'Kans?\.?', r'U\.?S\.?A?\.?', r'Co\.?', r'County']
         tail = rf'(?:,?\s*(?:{"|".join(above)}))*' if above else ''
         for name in self._place_words(lid):
@@ -31472,7 +31513,7 @@ class _SiteBuilder:
         plain = html.unescape(re.sub(r'<[^>]+>', ' ', str(self._value_html(raw, page_dir))))
         names = [n for p, _r in people for n in self._names_written(p)]
         places = ' '.join([str(c['place_text'] or ''), *self._place_words(lid),
-                           *self._place_where(lid),
+                           *self._words_to_take_out(lid),
                            str(self.place_names.get(shown_place) or '') if shown_place else ''])
         if not unworded:
             if ctype in ('birth', 'baptism', 'christening', 'death', 'burial', 'cremation'):
@@ -38311,17 +38352,24 @@ class _SiteBuilder:
 
     def _opens_with_itself(self, lid: str, parts: list[str]) -> bool:
         """Is the first of these hierarchy words the place itself, rather
-        than a place above it (or the address it is at)?"""
-        return bool(parts) and _place_word_key(parts[0]) in {
-            _place_word_key(n) for n in self._place_own_names(lid)}
+        than a place above it (or the address it is at)? A country
+        registered as "United States" with `hierarchy: USA` is itself, as
+        in the Places tree (`_place_tree_steps`)."""
+        if not parts:
+            return False
+        if _place_word_key(parts[0]) in {_place_word_key(n) for n in self._place_own_names(lid)}:
+            return True
+        country = (len(parts) == 1 and place_kind_key(self.place_meta[lid]['kind']) in (None, 'country')
+                   and _written_country(str(self.place_meta[lid]['name'] or '')))
+        return bool(country) and country == _written_country(parts[0])
 
     def _place_paths_of(self, lids, private: bool) -> _PlacePaths:
         """These places by every whole path that leads to them.
 
         A private place goes by all its names. When its hierarchy opens with
-        a word that is none of them but has a number in it ("Hartley Home",
-        `9 Hidden Lane, Millbrook, Kansas, USA`), that word is its address
-        and leads to it too. Any other first word is a place above it and
+        a word that is none of them but reads like a house's address
+        ("Hartley Home", `9 Hidden Lane, Millbrook, Kansas, USA`), that word
+        leads to it too (`_house_address`). Any other first word is a place above it and
         none of its business: a private house written `Riverton, Ash County,
         Kansas, USA` leaves Riverton its name. A place with a page goes by
         its own name alone, since it is asked only whether a word may stay."""
@@ -38334,7 +38382,7 @@ class _SiteBuilder:
             up = normalize_id(str(meta['within'] or ''))
             up = up if up in self.place_meta else None
             itself = self._opens_with_itself(lid, parts)
-            address = private and not itself and any(ch.isdigit() for ch in (parts or [''])[0])
+            address = private and not itself and _house_address((parts or [''])[0])
             above = parts[1:] if itself or address else parts
             trails = [above[::-1]] if parts or not up else []
             if address:
@@ -38347,11 +38395,21 @@ class _SiteBuilder:
             paths.add(lid, own, over, trails, up, place_kind_key(str(meta['kind'] or '').strip()) == 'country')
         return paths
 
+    def _marked_private(self, lid: str) -> bool:
+        """Did the owner mark this place private, or a place it is in? Not
+        one held back only because no record there is published."""
+        held = self.place_restrictions.get(lid)
+        return held is not None and getattr(held, 'reason', None) != PLACE_DERIVED
+
     def _held_words(self, largest_first: list[str]) -> tuple[str, ...]:
         """For each word of a trail, largest first, why a shared build leaves
         it out: 'at' (its whole path, it and every word above it, is a place
-        held back), 'below' (it is written below such a word, so it is inside
-        the private place), or '' (it may be printed). A path that is also a
+        marked private), 'below' (it is written below such a word, so it is
+        inside the private place), 'unused' (the path is, as the registry
+        writes it, a place held back only because no record there is
+        published: that one word goes and nothing below it, or a state
+        nobody has a record in would take its towns off the site), or ''
+        (it may be printed). A path that is also a
         place with a page may be printed, with what is below it. Matched by
         path, never by name alone, so a public town that shares a private
         farmhouse's name keeps its words (`_place_paths_of` says what leads
@@ -38362,7 +38420,8 @@ class _SiteBuilder:
         out: list[str] = []
         if self.place_restrictions and trail:
             if self._private_paths is None:
-                held_back = [lid for lid in self.place_restrictions if lid in self.place_meta]
+                held_back = [lid for lid in self.place_restrictions
+                             if lid in self.place_meta and self._marked_private(lid)]
                 # The places a private one is within lead to it, public or not.
                 lids = dict.fromkeys(held_back)
                 for lid in held_back:
@@ -38380,9 +38439,10 @@ class _SiteBuilder:
                 # The path exactly as the registry writes it always counts,
                 # whatever other name a public place goes by there.
                 exact = by_path.get(tuple(fold_accents(w).lower().strip() for w in trail[:i + 1]), set())
-                private = bool(exact and not exact & self.place_pages
-                               and any(lid in self.place_restrictions for lid in exact))
-                near = any(lid in self.place_restrictions for lid in at)
+                if exact & self.place_pages:
+                    exact = set()
+                private = any(self._marked_private(lid) for lid in exact)
+                near = any(self._marked_private(lid) for lid in at)
                 if (near or inside) and not private:
                     if public is None:
                         if self._public_paths is None:
@@ -38391,7 +38451,8 @@ class _SiteBuilder:
                     if public[i]:
                         near = inside = False
                 here = private or near
-                out.append('at' if here else 'below' if inside else '')
+                unused = any(lid in self.place_restrictions for lid in exact)
+                out.append('at' if here else 'below' if inside else 'unused' if unused else '')
                 inside = inside or here
         answer = tuple(out) or ('',) * len(trail)
         self._held_words_cache[trail] = answer
@@ -38414,15 +38475,14 @@ class _SiteBuilder:
             return list(largest_first)
         return [w for w, h in zip(largest_first, held) if not h]
 
-    def _shared_hierarchy_text(self, lid: str, hierarchy: object = None) -> str:
-        """A place's `hierarchy:` (or `hierarchy`, one from its `history:`) as
-        a shared build may print it: its first part as written, then the
-        parts above it that `_shared_hierarchy_parts` keeps. "Family
-        Cemetery, 214 N 5th St, Fairview, …" reads "Family Cemetery,
-        Fairview, …" when the house is held back, and so does the cemetery
-        written as at the house, with no name of its own in front."""
-        parts = (self._hierarchy_words(lid) if hierarchy is None
-                 else [x.strip() for x in str(hierarchy).split(',') if x.strip()])
+    def _shared_hierarchy_text(self, lid: str) -> str:
+        """A place's `hierarchy:` as a shared build may print it: its first
+        part as written, then the parts above it that
+        `_shared_hierarchy_parts` keeps. "Family Cemetery, 214 N 5th St,
+        Fairview, …" reads "Family Cemetery, Fairview, …" when the house is
+        held back, and so does the cemetery written as at the house, with no
+        name of its own in front."""
+        parts = self._hierarchy_words(lid)
         if not parts:
             return ''
         first = parts[0]
@@ -38431,12 +38491,44 @@ class _SiteBuilder:
             first = self._place_shown_name(lid)
         return ', '.join([first, *reversed(self._shared_hierarchy_parts(parts[:0:-1]))])
 
+    def _history_held(self, lid: str, parts: list[str]) -> tuple[str, ...]:
+        """For each word of an entry in a place's `history:`, nearest first,
+        'at' or 'below' when a shared build leaves it out (`_held_words`),
+        else ''. An older government makes another path of the same address
+        (`…, Ash County, Kansas Territory`), so a word that is the address in
+        the place's present `hierarchy:` is the address here too, with what
+        is written below it, less any word the present one may show."""
+        held = [h if h in _PRIVATE_WORD else '' for h in self._held_words(parts[::-1])[::-1]]
+        words = self._hierarchy_words(lid)
+        now = list(zip(map(_place_word_key, words), self._held_words(words[::-1])[::-1]))
+        address = {key for key, h in now if h == 'at'}
+        shown = {key for key, h in now if h not in _PRIVATE_WORD}
+        inside = False
+        for i in range(len(parts) - 1, -1, -1):
+            key = _place_word_key(parts[i])
+            if key in address:
+                held[i], inside = 'at', True
+            elif inside and not held[i] and key not in shown:
+                held[i] = 'below'
+        return tuple(held)
+
     def _shared_history_text(self, lid: str, hierarchy: object) -> str:
         """What a place was once called (`history:`), as written, less a
-        private address in it (`_shared_hierarchy_text`)."""
+        private address in it (`_history_held`)."""
         text = str(hierarchy or '')
-        shown = self._shared_hierarchy_text(lid, text)
-        return text if shown == ', '.join(x.strip() for x in text.split(',') if x.strip()) else shown
+        parts = [x.strip() for x in text.split(',') if x.strip()]
+        held: tuple[str, ...] = ()
+
+        def any_held() -> bool:
+            nonlocal held
+            held = self._history_held(lid, parts)
+            return any(held[1:]) or (held[0] == 'at' and not self._opens_with_itself(lid, parts))
+
+        if not parts or not self._withholds(any_held, 'private address'):
+            return text
+        first = (self._place_shown_name(lid) if held[0] == 'at' and not self._opens_with_itself(lid, parts)
+                 else parts[0])
+        return ', '.join([first, *(w for w, h in zip(parts[1:], held[1:]) if not h)])
 
     def _held_word_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:place_words': for each place with a page
@@ -38446,16 +38538,14 @@ class _SiteBuilder:
         preview, which leaves nothing out."""
         if self._for_preview() or not self.place_restrictions:
             return {}
-        texts: dict[str, list[list[str]]] = {
-            lid: [self._hierarchy_words(lid)] for lid in self.place_pages}
+        held = {lid: [self._own_answer(lambda: self._held_words(self._hierarchy_words(lid)[::-1]))]
+                for lid in self.place_pages}
         for lid, old in self.conn.execute('SELECT place_id, hierarchy FROM place_history ORDER BY 1, 2'):
-            if lid in texts:
-                texts[lid].append([x.strip() for x in str(old or '').split(',') if x.strip()])
-        out = {}
-        for lid, trails in texts.items():
-            held = [self._own_answer(lambda t=t: self._held_words(t[::-1])) for t in trails]
-            if any(any(h) for h in held):
-                out[lid] = hashlib.sha256(repr(held).encode('utf-8')).hexdigest()[:12]
+            parts = [x.strip() for x in str(old or '').split(',') if x.strip()]
+            if lid in held and parts:
+                held[lid].append(self._own_answer(lambda: self._history_held(lid, parts)))
+        out = {lid: hashlib.sha256(repr(each).encode('utf-8')).hexdigest()[:12]
+               for lid, each in held.items() if any(any(h) for h in each)}
         return out
 
     def _place_rows(self) -> list[dict]:
