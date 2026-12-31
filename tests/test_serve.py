@@ -3563,6 +3563,214 @@ class WhoIsWhoOnThePageTests(_ServeCase):
         self.assertNotEqual(self._ties(twin), before)
         self.assertEqual(self._ties(self.root), self._ties(twin))
 
+    # The kinds "Add a claim" offers: (subtype, the parts it is recorded with).
+    @staticmethod
+    def _kinds() -> list[tuple[str, tuple[str, ...]]]:
+        page = (ROOT / 'tools' / 'templates' / 'workbench' / '_modals.html').read_text(encoding='utf-8')
+        return [(word, tuple(needs.split(',')))
+                for word, needs in re.findall(r'<option value="([^"]*)" data-wb-needs="([^"]*)"', page)]
+
+    def test_every_kind_of_relationship_is_offered_with_its_parts(self):
+        kinds = self._kinds()
+        # An employee and an enslaved person are the same ties said from the other side.
+        self.assertEqual({w for w, _n in kinds} - {'sibling', 'spouse'},
+                         set(serve.claim.RELATIONSHIP_NATURES) - {'employee', 'enslaved-by'})
+        for word, needs in kinds:
+            if word not in ('sibling', 'spouse'):
+                self.assertEqual(set(needs), set(serve.claim.relationship_kind_parts(word)), word)
+        self.assertEqual([n for w, n in kinds if w in ('sibling', 'spouse')], [('sibling',), ('spouse',)])
+
+    def test_a_relationship_of_each_kind_is_what_the_command_records(self):
+        twin = self.root.parent / (self.root.name + '-typed')
+        shutil.copytree(self.root, twin)
+        self.addCleanup(shutil.rmtree, twin, True)
+
+        def files(root: Path) -> dict:
+            """Every record, with the minted ids (which differ) left out."""
+            return {f.relative_to(root).as_posix(): re.sub(r'c-[0-9a-z]{10}', 'c-', f.read_text(encoding='utf-8'))
+                    for top in ('people', 'sources') for f in (root / top).rglob('*.md')}
+
+        for word, needs in self._kinds():
+            with self.subTest(kind=word, needs=needs):
+                roles = ({needs[0]: [self.ALEX], needs[1]: [self.WARREN]} if len(needs) == 2 else
+                         {needs[0]: [self.ALEX] if needs == ('member',) else [self.ALEX, self.WARREN]})
+                args = self._new('relationship', sorted({p for ids in roles.values() for p in ids}), roles)
+                applied = self._done('claim.new', {**args, 'subtype': word})
+                # The archive has no word for the kind of a couple or of full sisters.
+                self.assertEqual(self._claim(applied['data']['claim_id']).get('subtype'),
+                                 None if word in ('sibling', 'spouse') else word)
+                self._typed(twin, applied['cli_echo'])
+                self.assertEqual(files(self.root), files(twin))
+
+    def test_a_relationship_naming_one_side_says_what_to_add(self):
+        for word, roles, said in (
+                ('step', {'parent': [self.CALVIN]}, 'names a parent and no child'),
+                ('biological', {'child': [self.ADA]}, 'names a child and no parent'),
+                ('half', {'sibling': [self.ADA]}, 'one person as brother or sister and nobody beside'),
+                ('spouse', {'spouse': [self.ADA]}, 'one person as husband or wife and nobody beside'),
+                ('friend', {'friend': [self.ADA]}, 'one person as friend and nobody beside'),
+                ('associate', {'associate': [self.ADA]}, 'one person as associate and nobody beside'),
+                ('neighbor', {'neighbor': [self.ADA]}, 'one person as neighbor and nobody beside')):
+            with self.subTest(word=word, roles=roles):
+                people = [p for ids in roles.values() for p in ids]
+                payload = self._refused('claim.new', {**self._new('relationship', people, roles), 'subtype': word})
+                self.assertIn(said, self._error(payload))
+                self.assertRegex(self._error(payload), '[Aa]dd (them|the other person) under People')
+
+    def test_one_side_that_means_something_is_taken_and_said_to_make_no_tie(self):
+        for word, part in (('enslaver', 'enslaver'), ('enslaver', 'enslaved'), ('employer', 'employee'),
+                           ('employer', 'employer'), ('member-of', 'member')):
+            with self.subTest(part):
+                args = {**self._new('relationship', [self.CALVIN], {part: [self.CALVIN]}), 'subtype': word}
+                ties = self._tie_list('claim.new', args)
+                self.assertEqual([(t['tie'], t['record']) for t in ties], [('none', 'unchanged')])
+                self.assertTrue(ties[0]['text'].startswith(
+                    'No tie is made, because the other side is not named: '), ties)
+                # Accepting it would make none either, so a suggested one does not say to wait.
+                self.assertEqual(self._tie_list('claim.new', {**args, 'status': 'suggested'}), ties)
+                self._done('claim.new', args)
+
+    def test_a_kind_and_parts_that_do_not_agree_are_never_saved(self):
+        pair = [self.ADA, self.CALVIN]
+        for word, roles in (
+                ('step', {'friend': pair}), ('step', {'sibling': [self.ADA, self.CALVIN], 'friend': pair}),
+                ('friend', {'child': [self.ADA], 'parent': [self.CALVIN]}),
+                ('half', {'child': [self.ADA], 'parent': [self.CALVIN]}),
+                ('sibling', {'child': [self.ADA], 'parent': [self.CALVIN]}),
+                ('spouse', {'friend': pair}), ('member-of', {'friend': pair}),
+                ('employer', {'child': [self.ADA], 'parent': [self.CALVIN]})):
+            with self.subTest(word=word, roles=roles):
+                payload = self._refused('claim.new', {**self._new('relationship', pair, roles), 'subtype': word})
+                self.assertIn('This kind of relationship goes with', self._error(payload))
+        payload = self._refused('claim.new', self._new(
+            'relationship', pair, {'child': [self.ADA], 'parent': [self.CALVIN]}))
+        self.assertIn('What kind of relationship is it?', self._error(payload))
+
+    def test_correcting_to_a_tie_that_needs_its_kind_says_what_to_do(self):
+        for part in ('friend', 'associate', 'neighbor', 'member'):
+            for status in ('accepted', None):
+                with self.subTest(part=part, status=status):
+                    cid = self._mint('note', persons=[self.ADA, self.WARREN])
+                    args = {'claim_id': cid, 'claim_type': 'relationship',
+                            'roles': self._lines({part: [self.ADA, self.WARREN]})}
+                    payload = self._refused('claim.review', {**args, **({'status': status} if status else {})})
+                    self.assertIn('this page cannot give a kind to a claim that is already here',
+                                  self._error(payload))
+                    self.assertIn('Add a claim', self._error(payload))
+
+    def test_a_suggested_tie_with_a_name_in_it_waits_to_be_accepted(self):
+        cid = self._mint('relationship', subtype='step', roles={'child': [self.ADA], 'parent': [self.WARREN]})
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        text = path.read_bytes().decode('utf-8')
+        at = text.lower().index(cid.lower())
+        said = re.sub(rf'(child: ).*?{self.ADA}[^\r\n]*', r'\1"[[Ada Jane Hartley]]"', text[at:], count=1)
+        self.assertNotEqual(said, text[at:])
+        path.write_bytes((text[:at] + said).encode('utf-8'))
+        self.assertEqual([t['text'] for t in self._tie_list('claim.review', {'claim_id': cid, 'date': '1901'})],
+                         ['No tie is made until this claim is accepted.'])
+
+    def test_accepting_a_friend_claim_with_a_parent_on_it(self):
+        cid = self._mint('relationship', subtype='friend',
+                         roles={'child': [self.ALEX], 'parent': [self.WARREN]})
+        for args in ({'claim_id': cid}, {'claim_ids': [cid]}):
+            payload = self._refused('claim.review', {**args, 'status': 'accepted'})
+            self.assertIn('This kind of relationship goes with', self._error(payload))
+
+    def test_a_relationship_left_suggested_says_it_makes_no_tie(self):
+        for verb, args in (
+                ('claim.new', {**self._new('relationship', [self.ADA, self.WARREN], {
+                    'child': [self.ADA], 'parent': [self.WARREN]}), 'subtype': 'step', 'status': 'suggested'}),
+                ('claim.review', {'claim_id': self._mint('note', persons=[self.ADA, self.WARREN]),
+                                  'claim_type': 'relationship', 'roles': self._lines(
+                                      {'child': [self.ADA], 'parent': [self.WARREN]})})):
+            with self.subTest(verb):
+                self.assertEqual([t['text'] for t in self._tie_list(verb, args)],
+                                 ['No tie is made until this claim is accepted.'])
+
+    def test_two_people_and_no_parts_are_offered_the_parts_of_the_kind(self):
+        for word, parts in (('friend', {'friend'}), ('half', {'sibling'}), ('step', {'child', 'parent'}),
+                            ('employer', {'employee', 'employer'})):
+            with self.subTest(word):
+                payload = self._refused('claim.new', {
+                    **self._new('relationship', [self.ADA, self.CALVIN]), 'subtype': word})
+                self.assertEqual(set(self._offered(payload)), parts)
+
+    def test_correcting_the_date_of_a_relationship_with_one_side(self):
+        cid = self._mint('birth', roles={'parent': [self.CALVIN]})
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        text = path.read_bytes().decode('utf-8')
+        at = text.lower().index(cid.lower())
+        path.write_bytes((text[:at] + text[at:].replace('type: birth', 'type: relationship', 1)).encode('utf-8'))
+        self._done('claim.review', {'claim_id': cid, 'claim_type': 'relationship', 'date': '1901'})
+        self.assertEqual(str(self._claim(cid)['date']), '1901')
+
+    CHARLEY = 'p-ajnng40q36'     # his record keeps no list of family ties
+
+    def _tie_list(self, verb: str, args: dict) -> list[dict]:
+        """The ties a preview says, with nothing written."""
+        before = _tree_hash(self.root)
+        payload = self._payload(verb, args, True)
+        self.assertTrue(payload['ok'], payload['messages'])
+        self.assertEqual(_tree_hash(self.root), before)
+        return payload['data']['ties']
+
+    def test_the_preview_says_whose_record_will_list_whom(self):
+        ties = self._tie_list('claim.new', self._new('birth', [self.ALEX, self.WARREN, self.LOUISA], {
+            'child': [self.ALEX], 'parent': [self.WARREN, self.LOUISA]}))
+        self.assertEqual([(t['people'][0].lower(), t['people'][1].lower(), t['tie']) for t in ties], [
+            (self.ALEX, self.WARREN, 'parent'), (self.ALEX, self.LOUISA, 'parent'),
+            (self.WARREN, self.ALEX, 'child'), (self.LOUISA, self.ALEX, 'child')])
+        for t in ties:
+            self.assertEqual(t['record'], 'will-list')
+            self.assertRegex(t['text'], r"^.+'s record will list .+ as (his|her|their) \w+\.$")
+
+        applied = self._done('claim.new', self._new('birth', [self.ALEX, self.WARREN, self.LOUISA], {
+            'child': [self.ALEX], 'parent': [self.WARREN, self.LOUISA]}))
+        self.assertEqual({p.lower() for p in applied['data']['relationships_updated']},
+                         {t['people'][0].lower() for t in ties})
+
+    def test_the_words_are_those_of_the_kind_and_the_person(self):
+        def said(word: str, roles: dict) -> list[str]:
+            return [t['text'] for t in self._tie_list('claim.new', {
+                **self._new('relationship', [p for ids in roles.values() for p in ids], roles),
+                'subtype': word})]
+        self.assertIn("Ada Jane Hartley's record will list Warren Calvin Hartley as her stepfather.",
+                      said('step', {'child': [self.ADA], 'parent': [self.WARREN]}))
+        self.assertTrue(any('(donor sperm)' in s
+                            for s in said('donor-sperm', {'child': [self.ADA], 'parent': [self.WARREN]})))
+        self.assertIn('By this claim, Ada Jane Hartley and Warren Calvin Hartley are friends.',
+                      said('friend', {'friend': [self.ADA, self.WARREN]})[0])
+        self.assertIn('are half-siblings.', said('half', {'sibling': [self.ADA, self.WARREN]})[0])
+        self.assertIn("Ada Jane Hartley's record will list Louisa",
+                      said('social', {'child': [self.ADA], 'parent': [self.LOUISA]})[0])
+        self.assertIn('as her mother by upbringing.',
+                      said('social', {'child': [self.ADA], 'parent': [self.LOUISA]})[0])
+        self.assertIn('By this claim, Ada Jane Hartley was enslaved by Warren Calvin Hartley.',
+                      said('enslaver', {'enslaved': [self.ADA], 'enslaver': [self.WARREN]})[0])
+        self.assertIn('By this claim, Ada Jane Hartley worked for Warren Calvin Hartley.',
+                      said('employer', {'employee': [self.ADA], 'employer': [self.WARREN]})[0])
+
+    def test_a_record_with_no_list_is_said_to_stay_unchanged(self):
+        ties = self._tie_list('claim.new', self._new('marriage', [self.LOUISA, self.CHARLEY]))
+        by = {t['people'][0].lower(): t for t in ties}
+        self.assertEqual({p: t['record'] for p, t in by.items()},
+                         {self.LOUISA: 'will-list', self.CHARLEY: 'unchanged'})
+        self.assertIn('keeps no list of family ties, so it stays unchanged', by[self.CHARLEY]['text'])
+
+    def test_correcting_an_accepted_birth_says_who_comes_off_and_who_goes_on(self):
+        cid = self._mint('birth', 'accepted', roles={'child': [self.ALEX], 'parent': [self.WARREN]})
+        ties = self._tie_list('claim.review', {
+            'claim_id': cid, 'persons': [self.ALEX, self.LOUISA],
+            'roles': self._lines({'child': [self.ALEX], 'parent': [self.LOUISA]})})
+        states = {(t['people'][0].lower(), t['people'][1].lower()): t['record'] for t in ties}
+        self.assertEqual(states, {(self.ALEX, self.WARREN): 'no-longer-lists', (self.WARREN, self.ALEX): 'no-longer-lists',
+                                  (self.ALEX, self.LOUISA): 'will-list', (self.LOUISA, self.ALEX): 'will-list'})
+
+    def test_accepting_a_claim_says_its_ties(self):
+        cid = self._mint('birth', roles={'child': [self.ALEX], 'parent': [self.WARREN]})
+        ties = self._tie_list('claim.review', {'claim_id': cid, 'status': 'accepted'})
+        self.assertEqual([t['record'] for t in ties], ['will-list'] * 2)
+
     def test_the_two_people_on_a_marriage_need_no_part(self):
         applied = self._done('claim.new', self._new('marriage', [self.CALVIN, self.LOUISA]))
         self.assertEqual(self._roles(applied['data']['claim_id']), {'spouse': [self.CALVIN, self.LOUISA]})
@@ -4018,6 +4226,136 @@ class ChoosingPartsInTheBrowserTests(_ServeCase):
         self.assertEqual(len(self._claims()), before)
         self._apply(c)
         self.assertEqual(self._roles(self._claims()[-1]), {**self.FAMILY, 'informant': [self.LOUISA]})
+
+    TIES = "document.querySelector('.wb-modal .wb-ties')"
+
+    def _shown_ties(self, c: Cdp) -> list[str]:
+        """The ties in the open part of the preview, not folded away."""
+        c.wait_for(f'!!{self.TIES}', 30, 'the ties')
+        self.assertFalse(c.value(f"!!{self.TIES}.closest('details')"))
+        self.assertGreater(c.value(f'{self.TIES}.offsetHeight'), 0)
+        return json.loads(c.value(f"JSON.stringify(Array.prototype.map.call({self.TIES}.querySelectorAll('li'),"
+                                  " function (l) { return l.textContent; }))"))
+
+    def _kind(self, c: Cdp, words: str) -> None:
+        c.value("(function () { var s = document.querySelector('.wb-modal select[name=\"subtype\"]');"
+                " s.selectedIndex = Array.prototype.findIndex.call(s.options, function (o) {"
+                f" return o.textContent.trim() === '{words}'; }});"
+                " s.dispatchEvent(new Event('change', {bubbles: true})); })(); true")
+
+    def test_adding_a_relationship_shows_its_ties_and_writes_it(self):
+        c = self._page(f'/sources/{self.CERTIFICATE}.html')
+        self._click(c, 'tpl-add-claim')
+        shown = "!document.querySelector('.wb-modal select[name=\"subtype\"]').closest('.wb-field').hidden"
+        self.assertFalse(c.value(shown))
+        self._set(c, 'claim_type', 'relationship')
+        self.assertTrue(c.value(shown))
+        self._set(c, 'value', 'Warren was her stepfather')
+        self._set(c, 'persons', f'{self.ADA},{self.WARREN}', 'input')
+        c.wait_for(f'!!{self._row(self.WARREN)}', 30, 'a list for each person')
+        # With no kind chosen, Preview asks for it and sends nothing.
+        c.value("window.sent = []; document.querySelector('.wb-modal [data-wb-preview]').click(); true")
+        self.assertIn('What kind of relationship', self._asked(c))
+        self.assertEqual(c.value('window.sent.length'), 0)
+        # Friends all have the one part, so it is filled in, and goes with the kind.
+        self._kind(c, 'friends')
+        self.assertEqual(self._chosen(c), {self.ADA: ['friend'], self.WARREN: ['friend']})
+        self._kind(c, 'step-parent and stepchild')
+        self.assertEqual(self._chosen(c), {self.ADA: [''], self.WARREN: ['']})
+        self._choose(c, self.ADA, 'child')
+        self._choose(c, self.WARREN, 'parent')
+        # A part he chose goes too when the new kind has no such part.
+        self._kind(c, 'friends')
+        self.assertEqual(self._chosen(c), {self.ADA: ['friend'], self.WARREN: ['friend']})
+        self._kind(c, 'adoptive parent and child')
+        self._choose(c, self.ADA, 'child')
+        self._choose(c, self.WARREN, 'parent')
+        self._kind(c, 'step-parent and stepchild')
+        self.assertEqual(self._chosen(c), {self.ADA: ['child'], self.WARREN: ['parent']})
+        before = len(self._claims())
+        args = self._preview(c)
+        self.assertEqual((args['subtype'], args['roles']), ('step', [f'child:{self.ADA}', f'parent:{self.WARREN}']))
+        self.assertIn("Ada Jane Hartley's record will list Warren Calvin Hartley as her stepfather.", self._shown_ties(c))
+        self.assertEqual(len(self._claims()), before)
+        self._apply(c)
+        claim = self._claims()[-1]
+        self.assertEqual((claim['type'], claim['subtype'], self._roles(claim)),
+                         ('relationship', 'step', {'child': [self.ADA], 'parent': [self.WARREN]}))
+
+    def test_the_kind_is_not_sent_with_another_type(self):
+        c = self._page(f'/sources/{self.CERTIFICATE}.html')
+        self._click(c, 'tpl-add-claim')
+        self._set(c, 'claim_type', 'relationship')
+        self._set(c, 'value', 'A wedding')
+        self._set(c, 'persons', f'{self.CALVIN},{self.LOUISA}', 'input')
+        c.wait_for(f'!!{self._row(self.LOUISA)}', 30, 'a list for each person')
+        self._kind(c, 'friends')
+        self._set(c, 'claim_type', 'marriage')
+        args = self._preview(c)
+        self.assertNotIn('subtype', args)
+        self.assertNotIn('friend', json.dumps(args.get('roles', [])))
+        self.assertEqual(len(self._shown_ties(c)), 2)
+
+    def test_the_ties_of_a_birth_with_two_parents_stand_open(self):
+        c = self._page(f'/sources/{self.CERTIFICATE}.html')
+        self._click(c, 'tpl-add-claim')
+        self._set(c, 'claim_type', 'birth')
+        self._set(c, 'value', 'A birth')
+        alex = WhoIsWhoOnThePageTests.ALEX
+        self._set(c, 'persons', f'{alex},{self.WARREN},{self.LOUISA}', 'input')
+        c.wait_for(f'!!{self._row(self.LOUISA)}', 30, 'a list for each person')
+        for pid, part in ((alex, 'child'), (self.WARREN, 'parent'), (self.LOUISA, 'parent')):
+            self._choose(c, pid, part)
+        self._preview(c)
+        ties = self._shown_ties(c)
+        self.assertEqual(len(ties), 4)
+        self.assertTrue(all('record will list' in said for said in ties), ties)
+
+    def test_a_marriage_added_as_a_timeline_event_shows_its_ties(self):
+        c = self._page(f'/persons/{self.LOUISA}.html')
+        self._click(c, 'tpl-add-event')
+        self._set(c, 'source_pick', '__other__')
+        self._set(c, 'source_manual', self.CERTIFICATE)
+        self._set(c, 'claim_type', 'marriage')
+        self._set(c, 'value', 'A wedding')
+        self._set(c, 'persons', f'{self.LOUISA},{WhoIsWhoOnThePageTests.CHARLEY}', 'input')
+        c.wait_for(f'!!{self._row(self.LOUISA)}', 30, 'a list for each person')
+        self._preview(c)
+        ties = self._shown_ties(c)
+        self.assertEqual(len(ties), 2)
+        self.assertTrue(any('stays unchanged' in said for said in ties), ties)
+
+    def test_correcting_a_claim_to_a_relationship(self):
+        cid = self._mint('note', persons=[self.ADA, self.WARREN])
+        c = self._page('/review')
+        self._click(c, 'tpl-claim-edit', cid)
+        self._set(c, 'claim_type', 'relationship')
+        self.assertIn('cannot change what kind', c.value(
+            "document.querySelector('.wb-modal [data-wb-showif=\"claim_type:relationship\"]:not([hidden])').textContent"))
+        # The parts that need a kind, which this form cannot save, are not in its lists.
+        listed = json.loads(c.value(f"JSON.stringify(Array.prototype.map.call({self._row(self.ADA)}"
+                                    ".querySelectorAll('option'), function (o) { return o.value; }))"))
+        self.assertIn('sibling', listed)
+        self.assertFalse({'friend', 'associate', 'neighbor', 'member'} & set(listed), listed)
+        self._choose(c, self.ADA, 'child')
+        self._choose(c, self.WARREN, 'parent')
+        self._set(c, 'status', 'accepted')
+        self._preview(c)
+        self.assertIn("Ada Jane Hartley's record will list Warren Calvin Hartley as her father.", self._shown_ties(c))
+        self._apply(c)
+        claim = next(x for x in self._claims() if str(x['id']).lower() == cid.lower())
+        self.assertEqual((claim['type'], claim['status']), ('relationship', 'accepted'))
+
+    def test_rejecting_a_claim_does_not_say_that_it_makes_ties(self):
+        cid = self._mint('birth', 'accepted', roles={'child': [WhoIsWhoOnThePageTests.ALEX],
+                                                     'parent': [self.WARREN]})
+        c = self._page(f'/sources/{self.CERTIFICATE}.html')
+        self._click(c, 'tpl-claim-edit', cid)
+        self._set(c, 'status', 'rejected')
+        self._preview(c)
+        self.assertTrue(all('will still list' in said for said in self._shown_ties(c)))
+        heading = c.value(f"{self.TIES}.querySelector('strong').textContent")
+        self.assertEqual(heading, 'What becomes of the ties this claim made:')
 
     def test_accept_as_is_opens_the_form_with_the_likeliest_parts(self):
         cid = self._mint('birth', persons=[self.ADA, self.CALVIN, self.LOUISA])

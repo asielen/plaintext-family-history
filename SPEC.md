@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.104, 2026-12-28**
+**Version 2.105, 2026-12-30**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -626,46 +626,15 @@ promotion:
 views:
   completeness_line: false    # true adds the Records line to each profile's summary lines (§16)
 site:                         # `fha site` presentation
-  archive_name: The Hartley Family Archive   # site title (default "Family History Archive")
-  hero: hartley-portrait-1895.jpg   # homepage banner: a photo reference, or a mapping
-                              #   {image:, title:, tagline:, focus:, portrait_size:}; focus is the
-                              #   part of the photo kept in view ("center 30%"), portrait_size how
-                              #   wide the featured ancestor's picture stands (small | medium |
-                              #   large, default medium); with no photo, or one that cannot be
-                              #   published, the homepage has no banner photo
-  home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
-  home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
-  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: none; nothing on the
-                              #   homepage is chosen by who the root or home person is)
-  featured_article_min_words: 150   # no longer used (the homepage features no article); still
-                              #   read so an older fha.yaml raises no warning
   ancestry_tree: "382013742308"   # the owner's Ancestry tree number: a person whose
                               #   external_ids ancestry: is a person number alone is linked
                               #   there (A.7); without it such a person gets no Ancestry link
-  base_path: /family/         # only for a site kept in a folder of its web address: the
-                              #   folder, so the 404.html page's links start there (TOOLING §12);
-                              #   without it that page still looks for its folder with a script
-  fan_degrees: 180            # how far the Charts page's fan opens: 180 (the default), 270 or 360
-  fan_generations: 5          # how many generations the Charts page opens on (1 to 6, default 5)
-  picture_workers: auto       # web pictures made at once while building (auto, or a whole number)
-  completeness_rings: false   # no effect on the shared site; the workbench shows the ring (TOOLING §12)
-  calendar: false             # "This month in the family" on the homepage (TOOLING §12; default off)
-  search: true                # a search box on every page (TOOLING §12; default on)
-  questions_page: false       # a "Questions for the family" page of the questions marked
-                              #   `share: family` (TOOLING §12; default off)
-  contact_email: name@example.com   # the address behind the "Tell me what you know" links on the
-                              #   Questions and Records differ pages; anyone with a copy of the site
-                              #   can read it (TOOLING §12; default: no links)
-  surname_pages: true         # a page for each family name (TOOLING §12; default on)
-  timeline_record_pictures: false   # a record's small scan, or its drawn tag, on the timeline line it
-                              #   supports (TOOLING §12; default off)
-  whats_new: false            # a "What's new" page for returning relatives (TOOLING §12; default off)
-  statistics: false           # a "Family statistics" page (TOOLING §12; default off)
   photos: marked              # which photos that are not sources a shared site shows (§21):
                               #   marked (the default) = only those marked `PUBLISH: Family Site`;
                               #   all = every photo with a place on the site
   albums: [Reunions, The Farm]   # the `ALBUM:` names the site's gallery shows as albums (§20 rule 9);
                               #   any other `ALBUM:` keyword means nothing to the site
+  # The site's look-and-feel settings are listed in docs/CUSTOMIZING_SITE.md and TOOLING §12.
 ```
 
 **How a path resolves.** Every record path keeps the alias form (`photos/1880/…`); tools resolve the first segment through the mapping (absolute → used as-is, relative → joined to the archive root, missing → an internal folder of that name). Moving a library is a one-line edit and **no record changes**. The spec's internal structure (`documents/{type}`, the photo library's `_from-archive/`) describes the tree *under each root*, wherever it lives; the rest of the photo library is the owner's own arrangement.
