@@ -156,8 +156,15 @@
     return ask({ action: 'batchListRewrite', name: spec.name, stamp: spec.stamp, text: spec.text });
   }
 
+  // Whether the archive already has a page saved from this address:
+  // { ok, known, source, date }. The host compares the site and the path only,
+  // so ask it nothing about an address whose `?...` part says which page it is.
+  function checkUrl(url) {
+    return ask({ action: 'checkUrl', url });
+  }
+
   FHA.nativeHost = {
-    HOST_NAME, isAvailable, sendBundle, batchLists, rewriteBatchList,
+    HOST_NAME, isAvailable, sendBundle, batchLists, rewriteBatchList, checkUrl,
     hasPermission, requestPermission, removePermission,
   };
 })();

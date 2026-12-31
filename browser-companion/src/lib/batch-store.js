@@ -18,10 +18,17 @@
 // panel that got no answer sends the same intent again. An id already
 // applied is answered from what was stored with the ledger, never applied
 // twice. The ids live in the ledger itself (`applied`), written in the same
-// storage write as the change they record.
+// storage write as the change they record. The answer also says `leads` when
+// the change touched a set-aside record that names a person: the list of links
+// no batch could save (lib/tree-leads.js) holds those, so its file is to be
+// written again. Said here, for every op at once, so no caller has to know.
 //
 // The run lease ({ type: 'fha-batch-lease', action, owner, site }) is kept
-// here too: one batch at a time across every panel window.
+// here too: one batch at a time across every panel window. So is the stored
+// half of the list of links no batch could save (lib/tree-leads.js), changed
+// by { type: 'fha-batch-leads', add, drop, remove, listed, start } (`start` gives
+// the list its file name) and answered { ok, links, listed, file }; the same
+// change sent twice changes nothing the second time.
 //
 // Classic script (self.FHA.batchStore in the service worker) and CommonJS
 // module (tests/test-capture-batch.js).
@@ -33,7 +40,7 @@
   // intent within seconds, so a few dozen is plenty.
   const APPLIED_MAX = 50;
 
-  // `deps`: { captureBatch, get(key) -> value, set({key: value}), remove(key),
+  // `deps`: { captureBatch, treeLeads, get(key) -> value, set({key: value}), remove(key),
   // now() }. get/set/remove answer promises and reject with the browser's
   // own reason when it refuses.
   function create(deps) {
@@ -243,7 +250,8 @@
         return storageError('read', e);
       }
       const prior = msg.id && (L.applied || []).find((a) => a.id === msg.id);
-      if (prior) return { ok: true, L: view(L), results: prior.results, again: true };
+      // The first answer was lost, and with it whether the list changed: say it did.
+      if (prior) return { ok: true, L: view(L), results: prior.results, again: true, leads: true };
       if (ops.every((o) => o[0] === 'get')) return { ok: true, L: view(L), results: ops.map(() => null) };
       // Clearing the queue while a batch runs (in any window, this one's
       // too) would pull records out from under it: refused. Checked here,
@@ -260,6 +268,8 @@
           return { ok: false, running: true, lease: cur, error: 'a batch is running' };
         }
       }
+      const inList = () => JSON.stringify(deps.treeLeads.setAsideLeads(CB, { [siteName]: L }, (s) => s));
+      const before = inList();
       currentSite = siteName;
       let results;
       try {
@@ -276,7 +286,7 @@
       } catch (e) {
         return storageError('save', e);
       }
-      return { ok: true, L: view(L), results };
+      return { ok: true, L: view(L), results, leads: inList() !== before };
     }
 
     // The ledger a panel is given: everything but the ids of applied intents.
@@ -317,10 +327,33 @@
       return { ok: false, error: 'the batch does not know the lease action "' + msg.action + '"' };
     }
 
+    async function leadsIntent(msg) {
+      const TL = deps.treeLeads;
+      let S;
+      try {
+        S = TL.repair(await deps.get(TL.STORAGE_KEY));
+      } catch (e) {
+        return storageError('read', e);
+      }
+      const was = JSON.stringify(S);
+      TL.drop(S, msg.drop);
+      TL.remove(S, msg.remove);
+      TL.add(S, msg.add, now());
+      if (msg.start && !S.file) S.file = TL.fileName(now());
+      if (typeof msg.listed === 'number') S.listed = msg.listed;
+      try {
+        if (JSON.stringify(S) !== was) await deps.set({ [TL.STORAGE_KEY]: S });
+      } catch (e) {
+        return storageError('save', e);
+      }
+      return Object.assign({ ok: true }, S);
+    }
+
     function handle(msg) {
       if (!msg || typeof msg !== 'object') return Promise.resolve({ ok: false, error: 'no intent' });
       if (msg.type === 'fha-batch') return serial(() => applyIntent(msg));
       if (msg.type === 'fha-batch-lease') return serial(() => leaseIntent(msg));
+      if (msg.type === 'fha-batch-leads') return serial(() => leadsIntent(msg));
       return Promise.resolve({ ok: false, error: 'not a batch intent' });
     }
 

@@ -2033,8 +2033,10 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 
 # Every kind of picture the archive shows, and PDF.
 _LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
-# The add-on's own record of a batch download, `_{site}-batch-ledger.json`.
-_BATCH_LEDGER_RE = re.compile(r'^_.+-batch-ledger.*\.json$', re.I)
+# The add-on's own files about batch downloads: the record of each site's queue
+# (`_{site}-batch-ledger.json`) and the list of links it could not save
+# (`_tree-leads-{day}.json`).
+_BATCH_OWN_RE = re.compile(r'^_(?:.+-batch-ledger|tree-leads).*\.json$', re.I)
 # A file changed this recently may still be being copied in: it is looked at
 # twice, this far apart, before it is read.
 _SETTLE_WINDOW_SECONDS = 10.0
@@ -2067,13 +2069,13 @@ def _where_in_archive(staging: Path, archive_root: Path, fha_config: dict) -> tu
 
 def _loose_files(staging: Path) -> list[Path]:
     """Files lying directly in the staging folder, leaving out what is not his:
-    the system's own files, the add-on's batch lists and ledgers, and a
-    download the browser has not finished (it comes in once it has). Shorter
+    the system's own files, the add-on's batch lists, ledgers and list of
+    links it could not save, and a download the browser has not finished (it comes in once it has). Shorter
     names first, so of `farm.jpg` and `farm (1).jpg` the plain name is kept."""
     return sorted(
         (p for p in staging.iterdir()
         if p.is_file() and not is_system_file(p.name)
-        and not _is_unfinished(p.name) and not _BATCH_LEDGER_RE.match(p.name)
+        and not _is_unfinished(p.name) and not _BATCH_OWN_RE.match(p.name)
         and not _BATCH_LIST_RE.match(p.name)),
         key=lambda p: (len(p.stem), p.name.lower()),
     )

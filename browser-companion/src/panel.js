@@ -4317,6 +4317,7 @@
       if (!opts.batch && state.batch && outcome && outcome.ok && outcome.site) {
         state.batch.recordManual(outcome).catch(() => {});
       }
+      if (!opts.batch && state.batch && outcome && outcome.ok) state.batch.leadSaved(recordUrl, form.title).catch(() => {});
       // A Capture by hand that met a "slow down", saved or not, holds back
       // the batch of the site whose host said it - and no other (PR #224
       // audit F3, second audit N4).

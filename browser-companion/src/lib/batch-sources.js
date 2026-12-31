@@ -116,9 +116,9 @@ function batchAddAncRecord(list, u, title) {
 // records its sources link to, as { dbId, recordId, title }; the
 // Newspapers.com clippings they link to, as { id, url, title }, for the
 // Newspapers.com batch; the Find a Grave memorials, as { memorialId, slug,
-// title }, for the Find a Grave batch; and a count of the sources that are
-// something else (a web link), so the panel can say what it left out rather
-// than "no sources". Read from the person's
+// title }, for the Find a Grave batch; and the web links no batch can save, as
+// { link, title } (`unsaved`) and counted, so the panel can keep them in the
+// list and say what it left out rather than "no sources". Read from the person's
 // own sources list (#sourcesSection) and nowhere else on the page: a record
 // page links its household's records, which are not this person's sources
 // (PR #224 Codex 4504294850). No such list: nothing (`sectionFound: false`).
@@ -148,6 +148,7 @@ function batchAncPersonSources(root, href) {
   const others = [];
   const clippings = [];
   const memorials = [];
+  const unsaved = [];
   for (const a of ancElements(box, (e) => ancTag(e) === 'A' && !!e.getAttribute('href'))) {
     let u;
     try {
@@ -159,6 +160,8 @@ function batchAncPersonSources(root, href) {
     if (batchAddClipping(clippings, u, batchFirstLine(a)) || batchAddMemorial(memorials, u.href, batchFirstLine(a))) continue;
     if (BATCH_NP_HOST_RE.test(u.hostname) && /\/(clip|article)\//.test(u.pathname)) others.push('Newspapers.com links');
     else if (!/(^|\.)(ancestry|ancestrycdn)\.[a-z.]+$/i.test(u.hostname)) others.push('links to ' + u.hostname.replace(/^www\./, ''));
+    else continue; // Ancestry's own buttons and menus in the section
+    unsaved.push({ link: u.href, title: batchFirstLine(a) });
   }
   return {
     ok: true,
@@ -166,6 +169,7 @@ function batchAncPersonSources(root, href) {
     sources,
     clippings,
     memorials,
+    unsaved,
     sectionFound: true,
     total: sources.length + clippings.length + memorials.length + others.length,
     other: others.length,
@@ -265,8 +269,9 @@ function batchFsItem(about) {
 // - as fsJson takes it): the FamilySearch records among them as { fsId,
 // title }; the film images with no index entry (`filmImages`, { imageId, title });
 // the links the other batches can save (`memorials`, `ancestry` records and
-// Newspapers.com `clippings`); and a count of the rest. Two requests, one
-// after the other, and no link is followed.
+// Newspapers.com `clippings`); the web links no batch can save (`unsaved`,
+// { link, title }); and a count of the rest. Two requests, one after the
+// other, and no link is followed.
 async function batchFsPersonSources(href, d) {
   const pid = batchFsPersonPid(href);
   if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
@@ -282,6 +287,7 @@ async function batchFsPersonSources(href, d) {
   const memorials = [];
   const ancestry = [];
   const clippings = [];
+  const unsaved = [];
   const seen = new Set();
   const all = Array.isArray(j && j.sourceDescriptions) ? j.sourceDescriptions : [];
   for (const s of all) {
@@ -298,6 +304,7 @@ async function batchFsPersonSources(href, d) {
           batchAddAncRecord(ancestry, u, title) || batchAddClipping(clippings, u, title))) continue;
       const host = u ? u.hostname.replace(/^www\./, '') : null;
       others.push(host ? 'links to ' + host : 'a note or citation with no link');
+      if (u && /^https?:$/.test(u.protocol)) unsaved.push({ link: u.href, title });
       continue;
     }
     const key = item.fsId || 'fsimg:' + item.imageId;
@@ -315,7 +322,7 @@ async function batchFsPersonSources(href, d) {
     // The name is a label only - but a "slow down" is still said.
     slowDown = !!e.slowDown;
   }
-  return { ok: true, person, pid, sources, filmImages, memorials, ancestry, clippings, total: all.length, other: others.length,
+  return { ok: true, person, pid, sources, filmImages, memorials, ancestry, clippings, unsaved, total: all.length, other: others.length,
     otherWhat: batchDescribeOthers(others), slowDown };
 }
 
