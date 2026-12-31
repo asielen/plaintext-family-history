@@ -427,7 +427,7 @@ class ImpossibleLifeTests(_Base):
 
     def test_every_impossible_life_lint_knows_has_its_sentence(self):
         """A new rule added to lint must not stop the comparison."""
-        self.assertEqual(set(compare._JOINED_LIFE) | {'own-ancestor'}, set(lint._PLAUSIBILITY_CODES))
+        self.assertEqual(set(compare.JOINED_LIFE_WORDS) | {'own-ancestor'}, set(lint._PLAUSIBILITY_CODES))
 
 
 class NamesAndRecordsTests(_Base):

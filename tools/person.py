@@ -6536,11 +6536,17 @@ one, and --sources takes every fact about the first person in those records.
 --as makes a new record for the second person (a name already in use is
 allowed), and --to gives the facts to somebody who has a record.
 
-It shows what would move: the facts, the names on each record and event, and
-the family ties those facts make. Then it lists what stays for you to look at,
-such as ties you typed yourself, your estimates, and the lines of the life
-story and notes that rest on what moves. With --to it also says which facts
-the second person has already from the same record.
+It says whether the dates fit: a person born after their own child, married
+before being born, living after they died, or born twice. It says so for each
+of the two as divided, and for the record as it is now, which can show you
+which facts to move. Then it sets the two lives side by side, each fact with
+its date, place and record.
+
+After that comes what would move: the facts, the names on each record and
+event, and the family ties those facts make. Then it lists what stays for you
+to look at, such as ties you typed yourself, your estimates, and the lines of
+the life story and notes that rest on what moves. With --to it also says which
+facts the second person has already from the same record.
 
 This is the plan only. Nothing is changed, and --apply is not there yet.
 

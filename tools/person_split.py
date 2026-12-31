@@ -24,6 +24,11 @@ relinked in memory by the code `fha confirm merge` writes with
 corrects them with (`_lib.plan_relationship_changes`), so a record that could
 not be changed is refused here.
 
+The two lives, set side by side as they would be, and the dates in them that no
+one person can have, come from the index alone (`_Lives`). The date rules are
+the ones `fha lint` and `fha compare` go by, asked three times: of the record as
+it is now, and of each life as divided.
+
 What decides who gets what: a fact he chose moves, whatever its status. A
 record's header and an event's lists follow when no fact about the first person
 is left there, else the second person joins and the rest is listed. What he
@@ -47,6 +52,9 @@ CODE MAP
     _typed_ties / _ties_elsewhere / _removable / _tie_commands / links / own_fields / notes / photos - what stays, for him to look at
     names                        - bare [[Name]] links, when both have the name
     look_first                   - what he should see before the rest
+  _Lives                         - both lives as divided, from the index
+    lives / fact                 - each one's facts in the order of their dates; one fact
+    dates / _clashes             - the facts no one life can hold, by the shared date rules
   _header_fields                 - where a source's header and household name a person
   _lines_with                    - the line numbers of a field that name a person
   _writing / _lines_of_other_facts - the parts of a file that are his own words
@@ -62,13 +70,17 @@ from __future__ import annotations
 import contextlib
 import re
 import sqlite3
+import textwrap
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from _lib import (
+    COLUMN_LABEL_WIDTH,
+    COLUMN_WIDTH,
     DEATH_CLAIM_TYPES,
     EXIT_ERRORS,
     EXIT_WARNINGS,
+    JOINED_LIFE_WORDS,
     KIN_CLAIM_TYPES,
     MERGE_NOTE_FIELD,
     SOURCE_PERSON_ENTRY_LISTS,
@@ -83,8 +95,13 @@ from _lib import (
     claim_death_reading,
     claim_is_own_vital,
     claim_owed_relationship_entries,
+    claim_place_shown,
+    claim_role_pairs,
     claims_in_text,
+    column_cell,
+    column_lines,
     extract_wikilinks,
+    family_problems,
     fmt_id_display,
     frontmatter_fence_span,
     generated_region_line_mask,
@@ -102,12 +119,14 @@ from _lib import (
     name_items,
     normalize_id,
     normalize_living,
+    one_person_problems,
     open_index_quietly,
     open_photo_catalog,
     parse_frontmatter_strict,
     person_name_key,
     person_other_name_entries,
     plan_relationship_changes,
+    plausibility_input_from_claims,
     read_event,
     read_household,
     read_text_exact,
@@ -123,6 +142,13 @@ from _lib import (
     resolve_typed_ref,
     result_fail,
     shell_quote,
+    vital_dates_apart,
+    vital_subjects,
+    # How `fha compare` and the possible-duplicate list read the index's facts
+    # for the date rules, so that a split and a comparison never disagree.
+    _claim_year,
+    _duplicate_claim_dicts,
+    _own_vital_claims,
 )
 
 # The second person has no id until their record is made. The links are worked
@@ -133,12 +159,22 @@ _NEW_WORDS = '<new id>'
 _INDEX_TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'claim_role_people', 'claim_links',
                  'source_files', 'source_people', 'events', 'event_people', 'event_sources',
                  'event_claims', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
-                 'person_files', 'relationships', 'hypotheses', 'notes_fts')
+                 'person_files', 'places', 'relationships', 'hypotheses', 'notes_fts')
 
 # Two facts of these kinds from one record are one fact when the date and the
 # place agree, however each is worded. Others have to be worded alike too. With
 # neither a date nor a place, nothing shows that two facts are one.
 _WORDING_FREE = frozenset(VITAL_SUBJECT_ROLES) | {'residence', 'census'}
+
+# The facts a life is read from, as `fha compare` counts them: a rejected or
+# superseded one says nothing about anybody.
+_LIFE_STATUSES = ('accepted', 'suggested', 'disputed')
+# What no one life can hold, in words. The rest of the kinds are in JOINED_LIFE_WORDS.
+_CLASH_WORDS = {kind: words for kind, (_topic, words) in JOINED_LIFE_WORDS.items()} | {
+    'own-ancestor': 'One person would be their own ancestor.',
+    'two-births': 'One person would have been born twice. The dates are too far apart to be one birth.',
+    'two-deaths': 'One person would have died twice. The dates are too far apart to be one death.'}
+_PART_WORDS = {'moves': 'moves', 'stays': 'stays', 'theirs': 'there already', None: "a relative's"}
 
 _RELATE_FLAGS = ('parent', 'child', 'sibling', 'spouse')
 _OTHER_SIDE = {'parent': 'child', 'child': 'parent'}      # the rest read the same both ways
@@ -283,8 +319,8 @@ def run_split(
 def _to_check(data: dict) -> bool:
     """Whether the plan has anything he should go through himself."""
     moves, stays, names = data['moves'], data['stays'], data['names'] or {}
-    return bool(data['look_first'] or any(stays[k] for k in ('ties', 'links', 'own_fields', 'notes', 'events',
-                                                             'photos'))
+    return bool(data['look_first'] or data['dates']['first'] or data['dates']['second']
+                or any(stays[k] for k in ('ties', 'links', 'own_fields', 'notes', 'events', 'photos'))
                 or any(r['stay_facts'] or r['stay_fields'] for r in moves['records'] + moves['events'])
                 or any(f.get('twin') for f in moves['facts']) or any(t['check'] for t in moves['ties'])
                 or names.get('prose') or names.get('unclear'))
@@ -1138,6 +1174,7 @@ class _Split:
             'person': self.person(self.first), 'second': {**self.person(self.second), 'new': self.new},
             'counts': {'facts': len(facts), 'records': len(self.records)},
             'look_first': self.look_first(),
+            **_Lives(self, twins).data(),
             'moves': {'facts': facts, 'records': list(self.records.values()), 'events': events, 'ties': ties,
                       'photos': moving_photos, 'living': self.living()},
             'stays': {'ties': typed, 'links': self.links(), 'own_fields': self.own_fields(), 'notes': self.notes(),
@@ -1146,6 +1183,143 @@ class _Split:
             'not_same_person': {'already': frozenset((self.first, self.second)) in {
                 frozenset(map(self._now, pair)) for pair in load_not_same_person(self.root)}},
         }
+
+
+class _Lives:
+    """Both lives as the split would leave them, side by side, and the facts
+    in them that no one person can have.
+
+    Everything comes from the index: the facts that name either of the two,
+    and the births and deaths of their parents, children and spouses, which
+    the date rules need. A fact that moves is read with the second person in
+    the place of the first. One the receiver has already is put aside by the
+    split (`twins`), so it counts for nobody."""
+
+    def __init__(self, split: _Split, twins: dict[str, dict]) -> None:
+        self.split, self.first, self.second = split, split.first, split.second
+        self.aside = {cid for cid, twin in twins.items() if twin['result'] == 'superseded'}
+        self.rows: dict[str, dict] = {}
+        self.people: dict[str, list[tuple[str, str | None]]] = {}     # fact -> who is on it, with their parts
+        two = [pid for pid in (self.first, self.second) if pid != NEW_PERSON]
+        # Whoever only `roles:` names is on the fact too, as `_Split._parts` reads it.
+        self._read('SELECT claim_id FROM claim_persons WHERE person_id IN ({0}) UNION '
+                   'SELECT claim_id FROM claim_role_people WHERE person_id IN ({0})', two, two)
+        self.own = list(self.rows)
+        kin = {pid for cid in self.own if self.rows[cid]['type'] in ('birth', 'relationship', 'marriage', 'divorce')
+               for pid, _role in self.people[cid]} - set(two)
+        self._read("SELECT p.claim_id FROM claim_persons p JOIN claims c ON c.id = p.claim_id WHERE p.person_id IN ({0}) "
+                   "AND c.type IN ('birth', 'baptism', 'death', 'burial')", sorted(kin))
+        self.persons = {row['id']: row for row in self._in(
+            'SELECT id, sex FROM persons WHERE id IN ({0})', sorted({p for on in self.people.values() for p, _r in on}))}
+
+    def _in(self, sql: str, *lists: list[str]) -> list[dict]:
+        """The rows of a question about a list of ids, which stands in `{0}`."""
+        return self.split._rows(sql.format(','.join('?' * len(lists[0]))), *(x for ids in lists for x in ids))
+
+    def _read(self, which: str, *lists: list[str]) -> None:
+        """Take in the facts `which` asks for, with the people on them."""
+        new = [cid for row in self._in(which, *lists) if (cid := row['claim_id']) not in self.rows]
+        self.rows |= {row['id']: row for row in self._in(
+            'SELECT c.*, s.title, l.name AS place_name, l.hierarchy AS place_hierarchy FROM claims c '
+            'LEFT JOIN sources s ON s.id = c.source_id LEFT JOIN places l ON l.id = c.place_id '
+            'WHERE c.id IN ({0}) ORDER BY c.rowid', new)}
+        on: dict[str, list] = {cid: [] for cid in new}
+        for row in self._in('SELECT claim_id, person_id, role FROM claim_persons WHERE claim_id IN ({0}) '
+                            'ORDER BY claim_id, position', new):
+            on[row['claim_id']].append((row['person_id'], row['role']))
+        self.people |= {cid: claim_role_pairs(rows) for cid, rows in on.items()}
+
+    # ── Each life ──
+
+    def _on(self, cid: str, divided: bool = True) -> list[tuple[str, str | None]]:
+        """Who is on a fact, once the split is made or as it is now."""
+        if not divided or cid not in self.split.facts:
+            return self.people[cid]
+        return [(self.second if pid == self.first else pid, role) for pid, role in self.people[cid]]
+
+    def fact(self, cid: str, whose: str | None = None) -> dict:
+        """One fact as it is shown: what it says, when, where, its record, whose
+        birth or wedding it is when it is not `whose`, and what becomes of it."""
+        row = self.rows[cid]
+        on = self._on(cid)
+        named = {pid for pid, _role in on}
+        of = vital_subjects(row['type'], on) or []
+        both = {self.first: 'stays', self.second: 'theirs'}
+        part = 'moves' if cid in self.split.facts else next(
+            (both[pid] for pid in (whose, self.first, self.second) if pid in named), None)
+        start, end = str(row['date_min'] or ''), str(row['date_max'] or '')
+        # The day it stands at in a life: "before 1880" is at the end of 1880.
+        day = (start if start > '0001-01-01' else end) if row['date_edtf'] else None
+        place = claim_place_shown(row['place_text'], row['place_name'] or '', row['place_hierarchy'] or '')
+        return {**_said(row), 'day': day, 'place': place or None,
+                'source': row['source_id'], 'source_title': row['title'], 'negated': bool(row['negated']),
+                'of': None if whose in of or not of else ' and '.join(map(self.split.who, of)), 'part': part}
+
+    def lives(self) -> dict:
+        """Each one's facts in the order of their dates, those with none last."""
+        out = {}
+        for side, pid in ('first', self.first), ('second', self.second):
+            theirs = [cid for cid in self.own if cid in self.split.facts] if pid == self.second else []
+            theirs += [cid for cid in self.own if cid not in self.split.facts and pid in self.split._parts(cid)]
+            left_out = [cid for cid in theirs if cid in self.aside or self.rows[cid]['status'] not in _LIFE_STATUSES]
+            out[side] = {'facts': sorted((self.fact(cid, pid) for cid in theirs if cid not in left_out), key=_when),
+                         'left_out': left_out}
+        return out
+
+    # ── What no one life can hold ──
+
+    def _facts_for_rules(self, divided: bool) -> dict:
+        """The facts in the form the shared rules read (`_lib.completeness_context`)."""
+        claims, people, of = {}, {}, {}
+        for cid, row in self.rows.items():
+            lo, hi = _claim_year(row['date_min'], row['date_max'], row['date_edtf'])
+            claims[cid] = {
+                'type': row['type'].strip().lower(), 'subtype': (row['subtype'] or '').strip().lower(),
+                'status': 'superseded' if divided and cid in self.aside else row['status'].strip().lower(),
+                'negated': bool(row['negated']), 'date': (row['date_edtf'] or '').strip(), 'y_lo': lo, 'y_hi': hi,
+                'd_lo': str(row['date_min'] or '')[:10], 'd_hi': str(row['date_max'] or '')[:10]}
+            people[cid] = self._on(cid, divided)
+            for pid in dict.fromkeys(p for p, _role in people[cid]):
+                of.setdefault(pid, []).append(cid)
+        return {'claims': claims, 'claim_people': people, 'person_claims': of}
+
+    def _clashes(self, pid: str, divided: bool) -> dict[str, list[str]]:
+        """{kind: the facts that cannot all be true of this person}, by the
+        rules `fha lint` goes by (W163 to W170) and, for two births or two
+        deaths, the one `fha compare` does. Those rules take every birth a
+        record gives as one span, so two births would hide what does not fit
+        with either: that they are two is said first."""
+        ctx = self._facts_for_rules(divided)
+        found: dict[str, list[str]] = {}
+        for kind in 'birth', 'death':
+            dated = [(cid, c) for cid, c in _own_vital_claims(ctx, pid, _LIFE_STATUSES, (kind,)) if c['date']]
+            apart = [cid for cid, c in dated if any(vital_dates_apart(c, other) for _cid, other in dated)]
+            if apart:
+                found[f'two-{kind}s'] = apart
+        known = plausibility_input_from_claims(_duplicate_claim_dicts(ctx, _LIFE_STATUSES).values(), self.persons, None,
+                                               statuses=_LIFE_STATUSES)
+        for problem in one_person_problems(known) + family_problems(known):
+            if pid in problem.pids and not (pid == self.second and self.first in problem.pids):
+                facts = [fact.claim_id for side in problem.claims for fact in side]
+                found.setdefault(problem.kind, []).extend([*facts, *problem.numbers.get('ties', ())])
+        return {kind: list(dict.fromkeys(facts)) for kind, facts in found.items()}
+
+    def dates(self) -> dict:
+        """What cannot be true of one person: of each of the two as divided, and
+        of the record as it is now, where it hints at what to move. `remains`
+        says that the split leaves some of it on one side."""
+        def told(clashes: dict[str, list[str]], pid: str) -> list[dict]:
+            return [{'kind': kind, 'text': _CLASH_WORDS[kind],
+                     'facts': sorted((self.fact(cid, pid) for cid in facts), key=_when)}
+                    for kind, facts in clashes.items()]
+        first, second, now = (self._clashes(self.first, True), self._clashes(self.second, True),
+                              self._clashes(self.first, False))
+        return {'first': told(first, self.first), 'second': told(second, self.second), 'now': [
+            {**item, 'remains': any(kind in side and set(side[kind]) <= set(now[kind]) for side in (first, second))}
+            for item, kind in zip(told(now, self.first), now)]}
+
+    def data(self) -> dict:
+        return {'lives': self.lives(), 'dates': self.dates()}
 
 
 # ── Reading a record's lines ──────────────────────────────────────────────────
@@ -1267,10 +1441,17 @@ def _count(n: int, one: str, many: str | None = None) -> str:
 def _fact_line(fact: dict) -> str:
     """One fact on one line: its kind, what it says, when, and its id."""
     when = humanize_edtf(fact['date']) if fact['date'] else ''
-    more = ', '.join(filter(None, [when, '' if fact['status'] == 'accepted' else fact['status']]))
+    more = ', '.join(filter(None, [when, '' if fact['status'] == 'accepted' else fact['status'],
+                                   'found not to be so' if fact.get('negated') else '']))
     org = str(fact.get('organization') or '').strip()
     said = fact['value'] if not org or org.lower() in str(fact['value']).lower() else f'{fact["value"]}, {org}'
-    return f'{fact["type"]}: {said}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
+    kind = f'{fact["type"]} of {fact["of"]}' if fact.get('of') else fact['type']
+    return f'{kind}: {said}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
+
+
+def _when(fact: dict) -> tuple[str, str]:
+    """Where a fact stands in a life; one with no date comes last."""
+    return fact['day'] or '9999-12-31', fact['date'] or ''
 
 
 def _in_line(value: object) -> str:
@@ -1328,6 +1509,73 @@ def _render_look_first(data: dict) -> list[str]:
         if item['command']:
             out.append(f'    {item["command"]}')
     return ['LOOK FIRST', *out] if out else []
+
+
+def _render_dates(data: dict) -> list[str]:
+    """The dates no one life can hold, what is left of them first."""
+    dates, first, second = data['dates'], data['person']['called'], data['second']['called']
+
+    def listed(items: list[dict]) -> list[str]:
+        return [line for item in items for line in (f'    {item["text"]}', *(
+            f'      {_short_fact(fact)}, {_PART_WORDS[fact["part"]]}' for fact in item['facts']))]
+
+    # What is wrong between the two of them, as when one would be the other's
+    # parent, stands with the first, so a fact that moves is looked for in both.
+    parts = {side: {fact['part'] for item in dates[side] for fact in item['facts']} for side in ('first', 'second')}
+    out = []
+    for side, who in ('first', first), ('second', second):
+        if dates[side]:
+            out += [f'  {who}, as divided:', *listed(dates[side])]
+    if 'stays' in parts['first']:
+        out.append(f'  If a fact that stays belongs to {second}, add its id to --claims.')
+    if 'moves' in parts['first'] | parts['second']:
+        out.append(f'  If a fact that moves belongs to {first}, leave it out: name the others with --claims.')
+    settled = [item for item in dates['now'] if not item['remains']]
+    if settled:
+        out += [f'  In the record of {first} as it is now. This split takes them apart:', *listed(settled)]
+    if not dates['first'] and not dates['second']:
+        out.append('  As divided, no dates in either life rule each other out.')
+    return ['DO THE DATES FIT?', *out]
+
+
+def _render_lives(data: dict) -> list[str]:
+    """The two lives in two columns, one row for each date, so that each can
+    be read down and the years compared across."""
+    sides = [data['lives'][side] for side in ('first', 'second')]
+
+    def head(who: dict, facts: list[dict]) -> list[str]:
+        return [*textwrap.wrap(who['name'], COLUMN_WIDTH),
+                '(a new record)' if who.get('new') else f'[{fmt_id_display(who["id"])}]', _count(len(facts), 'fact')]
+
+    def entry(fact: dict) -> dict:
+        # The date is the label of the row, and the status stands with the record.
+        return {'text': _short_fact({**fact, 'date': None, 'status': 'accepted'}),
+                'lines': [*([f'Place: {fact["place"]}'] if fact['place'] else []),
+                          *(['There already'] if fact['part'] == 'theirs' else [])],
+                'records': [{'source_title': fact['source_title'] or 'record', 'source_id': fact['source'],
+                             'status': fact['status']}]}
+    out = ['THE TWO LIVES, AS THEY WOULD BE', *column_lines([], *(
+        head(who, side['facts']) for who, side in zip((data['person'], data['second']), sides)))]
+    for date, cells in _by_date(*(side['facts'] for side in sides)):
+        label = textwrap.wrap(humanize_edtf(date) if date else 'No date', COLUMN_LABEL_WIDTH - 1)
+        out += column_lines(label, *(column_cell([entry(fact) for fact in cell]) for cell in cells))
+    left = sum(len(side['left_out']) for side in sides)
+    if left:
+        out.append(f'  Not shown: {_count(left, "fact")} that {"is" if left == 1 else "are"} rejected or superseded, '
+                   'or would be.')
+    return out
+
+
+def _by_date(first: list[dict], second: list[dict]) -> Iterator[tuple[str | None, tuple[list[dict], list[dict]]]]:
+    """(date, the facts of each with that date), in the order both lists have."""
+    first, second = list(first), list(second)
+    while first or second:
+        nearest = min((side[0] for side in (first, second) if side), key=_when)
+        cells: tuple[list[dict], list[dict]] = ([], [])
+        for side, cell in (first, cells[0]), (second, cells[1]):
+            while side and side[0]['date'] == nearest['date']:
+                cell.append(side.pop(0))
+        yield nearest['date'], cells
 
 
 def _render_moves(data: dict) -> list[str]:
@@ -1443,9 +1691,11 @@ def _render_stays(data: dict) -> list[str]:
 
 
 def render(data: dict) -> str:
-    """The plan as he reads it: what he should see first, what moves, what
-    stays. Each part is a list of lines, empty when it has nothing to say."""
-    parts = [part(data) for part in (_render_top, _render_look_first, _render_moves, _render_stays)]
+    """The plan as he reads it: what he should see first, whether the
+    dates fit, the two lives side by side, what moves, what stays. Each part is
+    a list of lines, empty when it has nothing to say."""
+    parts = [part(data) for part in (
+        _render_top, _render_look_first, _render_dates, _render_lives, _render_moves, _render_stays)]
     # "the new Thomas Hartley" is written small, as it stands in most sentences.
     return '\n\n'.join('\n'.join(re.sub(r'^( *)the new ', r'\1The new ', line) for line in lines)
                        for lines in parts if lines)

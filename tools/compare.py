@@ -54,16 +54,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     CLAIM_ROLE_SEP,
     EXIT_CLEAN,
+    COLUMN_LABEL_WIDTH,
+    COLUMN_WIDTH,
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
-    MARRIAGE_MIN_AGE,
+    JOINED_LIFE_WORDS,
     PLACES_AGREE,
     PLACES_DISAGREE,
-    PLAUSIBLE_MAX_FATHER_AGE,
-    PLAUSIBLE_MAX_LIFESPAN_YEARS,
-    PLAUSIBLE_MAX_MOTHER_AGE,
-    PLAUSIBLE_MIN_PARENT_AGE,
     FhaConfigError,
     Result,
     claim_about_fact,
@@ -71,9 +69,10 @@ from _lib import (
     claim_place_shown,
     claim_role_pairs,
     clean_role_word,
+    column_cell,
+    column_lines,
     completeness_context,
     configure_utf8_stdout,
-    dates_are_two_events,
     edtf_bounds,
     fha_launcher,
     fmt_id_display,
@@ -113,6 +112,8 @@ from _lib import (
     source_site_collection,
     spouse_parties,
     strip_generational_suffix,
+    vital_dates_apart,
+    vital_windows_apart,
     # The possible-duplicate list's own tests and the family tree's own words,
     # so two people are told apart the same way everywhere.
     _as_written_word,
@@ -121,14 +122,12 @@ from _lib import (
     _duplicate_claim_dicts,
     _duplicate_name_forms,
     _duplicate_name_match,
-    _EXACT_DATE_RE,
     _kin_lineal,
     _name_form,
     _own_vital_claims,
     _person_other_names,
     _POWER_TIE_OTHER_ROLE,
     _PROFILE_SITES,
-    _vital_relation,
 )
 
 configure_utf8_stdout()
@@ -536,8 +535,6 @@ def run_compare(archive_root: Path, fha_config: dict, *, person: str, fact: str 
 # scored, and when there is too little to go on it says that.
 #
 #   _VITALS          - the four vital facts, and which happen to a person once
-#   _JOINED_LIFE     - each impossible life in one plain sentence
-#   _two_dates       - can two dates of a birth or a death not be one event?
 #   _verdict         - can both sides' readings of one fact belong to one person?
 #   _Pair            - the two people's records, read once, and the rows they make
 #   _too_little      - what he is told when almost nothing ties the two together
@@ -567,32 +564,6 @@ _SITE_WORDS = {key: label for key, label, *_ in _PROFILE_SITES} | {'ancestry': '
 
 _LIFE_WORDS = {'birth': 'born', 'baptism': 'baptized', 'death': 'died', 'burial': 'buried',
                'marriage': 'married', 'divorce': 'divorced'}
-# One person made of both records, by the kind of problem the impossible-life
-# rules name (lint W163 to W169; W170, one's own ancestor, is a tie row).
-_JOINED_LIFE = {
-    'death-before-birth': ('Lifetime', 'One person would have died before being born.'),
-    'burial-before-death': ('Lifetime', 'One person would have been buried before dying.'),
-    'baptism-before-birth': ('Lifetime', 'One person would have been baptized before being born.'),
-    'burial-before-birth': ('Lifetime', 'One person would have been buried before being born.'),
-    'long-life': ('Lifetime', 'One person would have lived more than '
-                              f'{PLAUSIBLE_MAX_LIFESPAN_YEARS} years.'),
-    'life-after-death': ('Lifetime', 'One person would be recorded alive after dying.'),
-    'life-before-birth': ('Lifetime', 'One person would be recorded before being born.'),
-    'married-before-born': ('Marriage', 'One person would be on a marriage record before being born.'),
-    'married-after-death': ('Marriage', 'One person would be on a marriage record after dying.'),
-    'married-young': ('Marriage', f'One person would have married before the age of {MARRIAGE_MIN_AGE}.'),
-    'born-after-mother-died': ('Parent and child', 'A child would be born after the mother died.'),
-    'born-after-father-died': ('Parent and child', 'A child would be born more than a year after '
-                                                   'the father died.'),
-    'parent-born-after-child': ('Parent and child', 'A parent would be younger than the child.'),
-    'parent-too-young': ('Parent and child', f'A parent would be under {PLAUSIBLE_MIN_PARENT_AGE} '
-                                             'when the child was born.'),
-    'mother-too-old': ('Parent and child', f'A mother would be over {PLAUSIBLE_MAX_MOTHER_AGE} '
-                                           'when the child was born.'),
-    'father-too-old': ('Parent and child', f'A father would be over {PLAUSIBLE_MAX_FATHER_AGE} '
-                                           'when the child was born.'),
-    'siblings-too-close': ('Children', 'One mother would have two births a few months apart.'),
-}
 # The problems that set one person beside a relative; the rest are one person's own.
 _JOINED_FAMILY_CODES = ('W167', 'W168', 'W169')
 
@@ -638,31 +609,17 @@ def _middle_names_fit(a: list[str], b: list[str]) -> bool:
     return all(any(x.startswith(y) or y.startswith(x) for y in many) for x in few)
 
 
-def _two_dates(a: dict | None, b: dict | None) -> bool:
-    """Would one person have two births, or two deaths, with both of these
-    dates (windows of years, `person_vital_window`)? The possible-duplicate
-    list calls them different, and so does lint W174, which takes two exact
-    dates up to two weeks apart as one event."""
-    return _vital_relation(a, b) == 'different' and not (
-        a['exact'] and b['exact']
-        and not dates_are_two_events(*edtf_bounds(a['exact']), *edtf_bounds(b['exact'])))
-
-
 def _dates_relation(x: dict, y: dict) -> str:
     """'agree', 'apart' (one event cannot have both dates) or 'unsure'.
 
     Apart takes all of the tools' date rules: the ranges do not overlap, and
-    `_two_dates`, which lets "about 1849" and 1852 be one birth because a
+    `vital_windows_apart`, which lets "about 1849" and 1852 be one birth because a
     census age drifts. An open date ("before 1880") fits a great many people,
     so it can rule one out but never counts as agreeing."""
     if not claim_dates_rule_out(x['d_lo'], x['d_hi'], y['d_lo'], y['d_hi']):
         both_ends = _closed(x['d_lo'], x['d_hi']) and _closed(y['d_lo'], y['d_hi'])
         return 'agree' if both_ends else 'unsure'
-
-    def window(c):
-        return {'lo': c['y_lo'], 'hi': c['y_hi'],
-                'exact': c['date'] if _EXACT_DATE_RE.match(c['date']) else None}
-    return 'apart' if _two_dates(window(x), window(y)) else 'unsure'
+    return 'apart' if vital_dates_apart(x, y) else 'unsure'
 
 
 def _verdict(mine: list[dict], theirs: list[dict], relate) -> str:
@@ -932,7 +889,7 @@ class _Pair:
 
     def two_people(self, p: str, q: str) -> str | None:
         """Why two relatives cannot be one person, or None: the stops the
-        report's list of possible duplicates uses, dates by `_two_dates`."""
+        report's list of possible duplicates uses, dates by `vital_windows_apart`."""
         if frozenset((p, q)) in self.noted:
             return 'you noted that they are two people'
         if any(q in others for others in self.ties(p).values()):
@@ -942,7 +899,7 @@ class _Pair:
         if self.line_up(p, q) or self.line_up(q, p):
             return 'one descends from the other'
         for kind in ('birth', 'death'):
-            if _two_dates(*(person_vital_window(self.ctx, x, kind, self.statuses) for x in (p, q))):
+            if vital_windows_apart(*(person_vital_window(self.ctx, x, kind, self.statuses) for x in (p, q))):
                 return f'their {kind} dates cannot both be right'
         return None
 
@@ -1101,7 +1058,7 @@ class _Pair:
         found: dict[str, dict[str, dict]] = {}
         for pr in joined_life_problems(self.ctx, _duplicate_claim_dicts(self.ctx, self.statuses),
                                        self.a, self.b, kin, self.statuses, {}):
-            if pr.kind not in _JOINED_LIFE:
+            if pr.kind not in JOINED_LIFE_WORDS:
                 continue   # one's own ancestor, which `tie_rows` tells
             cells = found.setdefault(pr.kind, {self.a: {}, self.b: {}})
             about = pr.pids[:2] if pr.code in _JOINED_FAMILY_CODES else (pr.pids[0],) * 2
@@ -1118,8 +1075,8 @@ class _Pair:
                     for side in named & {self.a, self.b}:
                         cells[side][cid] = {'text': text, 'person': None if who == self.a else who,
                                             'records': self.records([cid])}
-        return [_row('joined-life', _JOINED_LIFE[kind][0], _CLASH, list(cells[self.a].values()),
-                     list(cells[self.b].values()), _JOINED_LIFE[kind][1]) for kind, cells in found.items()]
+        return [_row('joined-life', JOINED_LIFE_WORDS[kind][0], _CLASH, list(cells[self.a].values()),
+                     list(cells[self.b].values()), JOINED_LIFE_WORDS[kind][1]) for kind, cells in found.items()]
 
     # ── places lived, pages on other sites, shared records ──
 
@@ -1362,32 +1319,16 @@ _PAIR_SECTIONS = (
     ('differ', 'Different, but one person could have both:', True),
     ('only_one', 'Only one of them has:', False),
 )
-_LABEL_WIDTH, _COLUMN_WIDTH = 17, 29
 _CELL_SHOWN, _RECORDS_SHOWN = 6, 2   # the rest are counted here and listed by --json
 
 
 def _cell_lines(entries: list[dict], with_records: bool) -> list[str]:
-    lines: list[str] = []
-
-    def put(text: str, indent: str = '') -> None:
-        lines.extend(textwrap.wrap(text, _COLUMN_WIDTH, initial_indent=indent,
-                                   subsequent_indent=indent + '  ', break_on_hyphens=False))
-    for e in entries[:_CELL_SHOWN]:
-        put(e['text'])
-        records = e['records'] if with_records else []
-        for r in records[:_RECORDS_SHOWN]:
-            status = f", {r['status']}" if r['status'] not in (None, 'accepted') else ''
-            put(f"{r['source_title']} [{fmt_id_display(r['source_id'])}]{status}", '  ')
-        if len(records) > _RECORDS_SHOWN:
-            put(f'and {len(records) - _RECORDS_SHOWN} more', '  ')
-    if len(entries) > _CELL_SHOWN:
-        put(f'and {len(entries) - _CELL_SHOWN} more')
-    return lines
+    return column_cell(entries, shown=_CELL_SHOWN, records_shown=_RECORDS_SHOWN if with_records else 0)
 
 
 def _print_columns(label: list[str], a: list[str], b: list[str]) -> None:
-    for left, mine, theirs in itertools.zip_longest(label, a, b, fillvalue=''):
-        print(f'  {left:<{_LABEL_WIDTH}}{mine:<{_COLUMN_WIDTH + 2}}{theirs}'.rstrip())
+    for line in column_lines(label, a, b):
+        print(line)
 
 
 def _print_pair(d: dict) -> None:
@@ -1396,7 +1337,7 @@ def _print_pair(d: dict) -> None:
         if who['merged_note']:
             print(who['merged_note'])
     print(f"{a['name']} and {b['name']}, side by side")
-    _print_columns([], *([*textwrap.wrap(who['name'], _COLUMN_WIDTH), f"[{fmt_id_display(who['person'])}]",
+    _print_columns([], *([*textwrap.wrap(who['name'], COLUMN_WIDTH), f"[{fmt_id_display(who['person'])}]",
                           f"named in {who['records']} record{'s' if who['records'] != 1 else ''}"]
                          for who in (a, b)))
     if not d['clashes']:
@@ -1407,13 +1348,13 @@ def _print_pair(d: dict) -> None:
         print(f'\n{heading}')
         for row in d[key]:
             # A record's title is too long for the narrow column, so it gets a line.
-            label = textwrap.wrap(row['label'], _LABEL_WIDTH - 1)
+            label = textwrap.wrap(row['label'], COLUMN_LABEL_WIDTH - 1)
             if key == 'shared_records':
                 print(f"  {row['label']}")
                 label = []
             _print_columns(label, *(_cell_lines(row[side], with_records) for side in 'ab'))
             if row['note']:
-                print(f"  {'':<{_LABEL_WIDTH}}{row['note']}")
+                print(f"  {'':<{COLUMN_LABEL_WIDTH}}{row['note']}")
     print()
     if d['too_little']:
         print(d['too_little'])
