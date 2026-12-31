@@ -418,6 +418,16 @@ class RegisterCandidatesTests(_ArchiveCase):
         self.assertNotIn(b'\n', self.two.read_bytes().replace(b'\r\n', b''))
         self.assertIn('fha places geocode --all', '\n'.join(result['messages']))
 
+    def test_a_new_place_takes_the_archives_county_spelling(self):
+        self.registry('- id: l-9e3c1b6a44\n  name: Easton\n'
+                      '  hierarchy: Easton, Breton Co., Kansas, USA\n')
+        self.one = self.source('one', 's-aaaaaaaaa1', [
+            (f'c-aaaaaaaaa{n}', 'Fairview, Kansas') for n in range(1, 4)])
+        self.build()
+        self.run_register()
+        rows = {r['name']: r for r in self.registered()}
+        self.assertEqual(rows['Fairview, Kansas']['hierarchy'], 'Fairview, Breton Co., Kansas, USA')
+
     def test_cluster_that_fits_a_registered_place_joins_it(self):
         self.registry(_FAIRVIEW)
         self.build()

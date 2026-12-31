@@ -374,6 +374,8 @@ Other limits:
 
 **Rejected.**
 
+- **Filling the hierarchy of a place in with no question, since its coordinates are his.** The nearest town can lie across a county line, so he sees the town and the distance and says yes.
+- **Rewriting a second spelling of a county when lint finds one.** Which name to use is his choice (SPEC §2, principle 6). Lint counts the uses, and a new place is held until he picks.
 - **A live geocoding API.** It needs the network on every run, rate limits and accounts, and its answers change over time. A saved dump answers the same way every run, offline.
 - **The worldwide `allCountries` dump.** Hundreds of megabytes to download, and over a gigabyte unpacked, for an archive that names a handful of countries.
 - **Writing coordinates when `fha confirm place` mints a place.** Its yes is about the claims and the name, not coordinates the tool inferred. It names the geocode command to run next, so the coordinates get their own table and yes.
