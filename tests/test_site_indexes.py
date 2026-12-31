@@ -31,6 +31,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,43 +81,77 @@ def _text(markup: str) -> str:
     return ' '.join(re.sub(r'<[^>]+>', ' ', markup).split())
 
 
-def _place_list(page: str) -> str:
-    """The Places list's own <ul> (plan W1), or '' when there is none."""
+class _PlaceTree(HTMLParser):
+    """The Places list's tree read back: `items` holds, in the page's
+    order, a dict per level ({'names', 'links' (the names that are links),
+    'line', 'open', 'items'}) and one per place row ({'name', 'text',
+    'attrs'}). `places` gives every place's own attributes, by name,
+    whether it is a row or a level."""
+
+    def __init__(self, page: str):
+        super().__init__()
+        self.items: list[dict] = []
+        self.places: dict[str, dict] = {}
+        self._stack = [self.items]
+        self._level = self._row = self._link = None
+        self._in = ''
+        m = re.search(r'<div class="place-tree.*?</div>', page, re.S)
+        self.feed(m.group(0) if m else '')
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get('class') or ''
+        if tag == 'details':
+            self._level = {'names': [], 'links': [], 'line': '', 'open': 'open' in a, 'items': []}
+            self._stack[-1].append(self._level)
+            self._stack.append(self._level['items'])
+        elif tag == 'li' and cls == 'prow':
+            self._row = {'name': '', 'text': '', 'attrs': a}
+            self._stack[-1].append(self._row)
+        elif tag == 'span' and cls in ('plevel-name', 'plevel-n'):
+            self._in = cls
+        elif tag == 'a':
+            self._link = a
+
+    def handle_endtag(self, tag):
+        if tag == 'details':
+            self._stack.pop()
+        elif tag == 'li':
+            self._row = None
+        elif tag == 'summary':
+            self._in, self._level = '', None
+        elif tag == 'a':
+            self._link = None
+
+    def handle_data(self, data):
+        words = ' '.join(data.split())
+        if not words:
+            return
+        if self._row is not None:
+            if self._link:
+                self._row['name'] = words
+                self.places[words] = self._row['attrs']
+            self._row['text'] = f"{self._row['text']} {words}".strip()
+        elif self._level is not None and self._in == 'plevel-n':
+            self._level['line'] = words
+        elif self._level is not None and self._in == 'plevel-name' and words != '›':
+            self._level['names'].append(words)
+            if self._link:
+                self._level['links'].append(words)
+                self.places[words] = self._link
+
+
+def _outline(items: list[dict]) -> list:
+    """A tree's shape: a row is its name, a level [its names, its items]."""
+    return [i['name'] if 'name' in i else [' › '.join(i['names']), _outline(i['items'])]
+            for i in items]
+
+
+def _flat_names(page: str) -> list[str]:
+    """The places in the flat list a search or a sort draws, in its order."""
     m = re.search(r'<ul class="prows place-rows" data-index-list[^>]*>(.*?)</ul>', page, re.S)
-    return m.group(1) if m else ''
-
-
-def _place_groups(page: str) -> list[str]:
-    """The group headings of the Places list, without their counts."""
-    return [_text(h) for h in re.findall(
-        r'<li class="index-group"><span class="index-group-name">(.*?)</span>', _place_list(page))]
-
-
-def _place_rows_text(page: str) -> dict[str, str]:
-    """Each place row's words, by the place's name."""
-    out = {}
-    for row in re.findall(r'<li class="prow"[^>]*>(.*?)</li>', _place_list(page), re.S):
-        name = re.search(r'<a href="places/[^"]+">(.*?)</a>', row)
-        if name:
-            out[_text(name.group(1))] = _text(row)
-    return out
-
-
-def _place_row_names(page: str) -> list[str]:
-    """The places listed, in the list's order."""
-    return [_text(n) for n in re.findall(r'<li class="prow"[^>]*>.*?<a href="places/[^"]+">(.*?)</a>',
-                                         _place_list(page), re.S)]
-
-
-def _place_row_counts(page: str) -> dict[str, str]:
-    """Each place row's counts ("2 people · 1 record"), by name."""
-    out = {}
-    for row in re.findall(r'<li class="prow"[^>]*>(.*?)</li>', _place_list(page), re.S):
-        name = re.search(r'<a href="places/[^"]+">(.*?)</a>', row)
-        counts = re.search(r'<span class="prow-years">(.*?)</span>', row, re.S)
-        if name and counts:
-            out[_text(name.group(1))] = _text(counts.group(1))
-    return out
+    return [_text(n) for n in re.findall(
+        r'<li class="prow"[^>]*>.*?<a href="places/[^"]+">(.*?)</a>', m.group(1) if m else '', re.S)]
 
 
 class _Indexes(base._Base):
@@ -364,15 +399,16 @@ class PlacesIndexTests(_Indexes):
                           "VALUES ('l-ffffffffff', 'Sealed Farm', 'Sealed Farm, Ash County, Kansas, USA', NULL, 'true')")
         self.build()
         page = self.text('places.html')
-        # One list grouped by country and state (plan W1): every place with
-        # a page is a row under "USA › Kansas", whichever way it was hung
-        # (hierarchy or `within:`), so each heading is there once.
-        self.assertEqual(_place_groups(page), ['USA › Kansas'])
-        self.assertEqual(sorted(_place_row_names(page)), ['12 Elm Street', 'Fairview', 'Millbrook'])
-        self.assertIn(f'<a href="places/{FAIRVIEW}.html">Fairview</a>', page)
+        # Every place with a page is in one tree, whichever way it was hung
+        # (hierarchy or `within:`), so each level is there once.
+        tree = _PlaceTree(page)
+        self.assertEqual(_outline(tree.items), [['USA › Kansas', [
+            ['Ash County', ['Millbrook']],
+            ['Breton County › Fairview', ['12 Elm Street']]]]])
+        self.assertIn(f'<a href="places/{FAIRVIEW}.html"', page)
         # Fairview counts Thomas and Edith (the house is within it).
-        self.assertEqual(_place_row_counts(page)['Fairview'], '2 people · 1 record')
-        self.assertEqual(_place_row_counts(page)['12 Elm Street'], '1 person · 1 record')
+        self.assertEqual(tree.places['Fairview']['data-years'], '2 people · 1 record')
+        self.assertTrue(tree.items[0]['items'][1]['items'][0]['text'].endswith('1 person · 1 record'))
         # A private house is no node; nor is a restricted farm.
         self.assertNotIn('9 Hidden Lane', page)
         self.assertNotIn(PRIVATE_ST, page)
@@ -384,11 +420,11 @@ class PlacesIndexTests(_Indexes):
         self.build()
         page = self.text('places.html')
         self.assertNotIn('Livesey', page)
-        # Millbrook may have a page or not; it never counts the living man.
-        m = re.search(r'>Millbrook</a>( <span class="ct">[^<]*</span>)?', page)
-        if m and m.group(1):
-            self.assertNotIn('person', m.group(1))
-            self.assertNotIn('people', m.group(1))
+        # Millbrook's only resident is living: it and its county count nobody.
+        tree = _PlaceTree(page)
+        self.assertEqual(tree.places['Millbrook']['data-s-people'], '0')
+        ash = next(i for i in tree.items[0]['items'] if i['names'] == ['Ash County'])
+        self.assertEqual(ash['line'], '1 place')
 
 
 class ReviewFixTests(_Indexes):
@@ -433,18 +469,17 @@ class ReviewFixTests(_Indexes):
         self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-ssssssssss'", (FAIRVIEW,))
         self.build()
         page = self.text('places.html')
-        # Kansas (hung by `within:`) is one row under USA, and Fairview
-        # (hung by its hierarchy) is under that same one Kansas: no
-        # heading or row is there twice.
-        self.assertEqual(_place_groups(page), ['USA', 'USA › Kansas'])
-        self.assertEqual(_place_row_names(page), ['Kansas', 'USA', 'Fairview'])
-        self.assertIn('<a href="places/l-gggggggggg.html">Kansas</a>', page)
+        # Kansas (hung by `within:`) and Fairview's Kansas (written in its
+        # hierarchy) are one level, and so is the USA over both.
+        tree = _PlaceTree(page)
+        self.assertEqual(_outline(tree.items), [['USA › Kansas', ['Fairview']]])
+        self.assertEqual(tree.items[0]['links'], ['USA', 'Kansas'])
 
     def test_the_places_count_counts_places_not_headings(self):
         self.seed_family()
         self.build()
         page = self.text('places.html')
-        self.assertEqual(len(_place_row_names(page)), 3)    # Fairview, the house, Millbrook
+        self.assertEqual(len(_PlaceTree(page).places), 3)    # Fairview, the house, Millbrook
         self.assertRegex(page, r'<span class="fbar-count" data-index-count[^>]*>3 places</span>')
 
     def test_without_surname_pages_everyone_is_listed_even_with_the_box(self):
@@ -556,13 +591,14 @@ class CodexFixTests(_Indexes):
             self.claim(cid, 's-aaaaaaaaaa', 'residence', '1880', [pid])
             self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
         self.build()
-        # A to Z keeps the country headings (plan W1); "Most people" ranks
-        # every place as one list, so Fairview's two people come first.
-        self.assertEqual(_place_row_names(self.chrome_dom('places.html')), ['Ottawa', 'Fairview'])
-        self.assertEqual(_place_groups(self.chrome_dom('places.html')), ['Canada', 'USA'])
-        self.assertEqual(_place_row_names(self.chrome_dom('places.html#sort=people')),
-                         ['Fairview', 'Ottawa'])
-        self.assertEqual(_place_groups(self.chrome_dom('places.html#sort=people')), [])
+        # The busier country opens the tree too; the flat lists are A to Z,
+        # then by people, and stand in the tree's place.
+        self.assertEqual(_outline(_PlaceTree(self.text('places.html')).items),
+                         [['USA', ['Fairview']], ['Canada', ['Ottawa']]])
+        self.conn.execute("UPDATE claims SET place_id = 'l-ffffffffff' WHERE id = 'c-tttttttttt'")
+        self.build()
+        self.assertEqual(_flat_names(self.chrome_dom('places.html#sort=name')), ['Fairview', 'Ottawa'])
+        self.assertEqual(_flat_names(self.chrome_dom('places.html#sort=people')), ['Ottawa', 'Fairview'])
 
     def chrome_dom(self, rel: str) -> str:
         url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
@@ -592,9 +628,10 @@ class PathNotNameTests(_Indexes):
         page = self.text('places.html')
         # Oak Street's row says it is in Fairview, the public town, and
         # Fairview is listed once (the private farmhouse is no row).
-        rows = _place_rows_text(page)
-        self.assertIn('Fairview', rows['Oak Street'])
-        self.assertEqual(_place_row_names(page).count('Fairview'), 1)
+        tree = _PlaceTree(page)
+        self.assertIn('Fairview', tree.places['Oak Street']['data-line'])
+        self.assertEqual(len(re.findall(r'<a [^>]*>Fairview</a>', re.search(
+            r'<div class="place-tree.*?</div>', page, re.S).group(0))), 1)
         self.assertNotIn('l-hhhhhhhhhh', page)
 
     def test_a_birthplace_sharing_a_private_name_or_held_back_only_by_the_address_rule_shows(self):
@@ -748,9 +785,7 @@ class BrowserHalfTests(_Indexes):
         self.seed_family()
         self.build()
         page = self.text('places.html')
-        words = {_text(m.group(2)): m.group(1).lower() for m in re.finditer(
-            r'<li class="prow"[^>]*data-text="([^"]*)"[^>]*>.*?<a href="places/[^"]+">(.*?)</a>',
-            page, re.S)}
+        words = {n: a['data-text'].lower() for n, a in _PlaceTree(page).places.items()}
         self.assertEqual(sorted(n for n, w in words.items() if 'breton' in w),
                          ['12 Elm Street', 'Fairview'])
         self.assertNotIn('breton', words['Millbrook'])

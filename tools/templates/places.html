@@ -5,12 +5,30 @@
 {% block content %}
 {#- The Places list (TOOLING 12, "Indexes"; plan W1): a drawn map of the
     places across the top, the List / Map switch to the family map and the
-    graves button, then one list of every place with a page, grouped by
-    country and state, each a row with its picture, what it is, where, the
-    family's years there and its counts. The whole list is in the page, so
-    it reads with no script; vendor/fha-index.js runs the filter bar (search,
-    kind pills, sort, pages) over the rows' own data- attributes. -#}
-<article class="index-page places-index"{% if bar %} data-index="places" data-grouped data-noun-one="place" data-noun="places"
+    graves button, then every place with a page in a tree: country, state,
+    county, town, then the places in the town. Each level is the browser's
+    own open-and-close element, so it works with no script. A short list has
+    every level open and no filter bar; a longer one starts with the
+    countries, all closed. vendor/fha-index.js runs the bar: a search, a
+    kind or a sort shows the places as one flat list in place of the tree,
+    made from the rows' and the level links' own data- attributes. -#}
+{%- macro level_name(n) -%}
+{%- if n.row %}<a href="{{ n.row.href }}"{% if bar %}{{ dict(n.row.attrs, **{'data-years': n.row.years, 'data-pic': n.row.pic, 'data-charm': n.row.charm}) | xmlattr }}{% endif %}>{{ n.name }}</a>
+{%- else %}<span>{{ n.name }}</span>{% endif -%}
+{%- endmacro %}
+{%- macro place_items(items) %}
+{%- for it in items %}
+{%- if it.row %}
+{{ parts.person_row(it.row, it.row.attrs if bar else none) }}
+{%- else %}
+<li class="plevel"><details{% if not bar %} open{% endif %}>
+<summary><span class="sgroup-chev" aria-hidden="true"></span><span class="plevel-name">{% for n in it.names %}{% if not loop.first %} <span class="crumb-sep" aria-hidden="true">›</span> {% endif %}{{ level_name(n) }}{% endfor %}</span> <span class="plevel-n">{{ it.line }}</span></summary>
+<ul>{{ place_items(it['items']) }}
+</ul></details></li>
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+<article class="index-page places-index"{% if bar %} data-index="places" data-noun-one="place" data-noun="places"
          data-empty-text="No place matches. Try fewer letters, or another kind."{% endif %}>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Places</h1>
   <p class="index-lede">Every place on this site, from country down to street, with how many people and records are tied to each.</p>
@@ -25,31 +43,27 @@
   </div>
   {%- endif %}
   {%- if map %}{{ drawn_map(map, 'Where the places are: each pin opens its page', 'person', 'people') }}{% endif %}
-  {% if groups %}
+  {% if tree %}
   {%- if bar %}
   {%- set pills = {'key': 'kind', 'label': 'What kind of place', 'options': kinds, 'all_count': total, 'keep': 6} if kinds else none %}
   {% call parts.filter_bar('Find and sort the places',
                            search={'label': 'Find a place by name', 'placeholder': 'Find a place by name', 'short': 'Find a place'},
                            pills=pills, sizes=[50, 100, 200], size=100, count=count_text) %}
     {{ parts.dropdown('sort', 'Sort the places', [
+         {'value': 'area', 'label': 'By area', 'by': 'name'},
          {'value': 'name', 'label': 'A to Z', 'by': 'name'},
          {'value': 'people', 'label': 'Most people', 'by': 'people', 'desc': true},
          {'value': 'records', 'label': 'Most records', 'by': 'records', 'desc': true},
          {'value': 'year', 'label': 'Family there earliest', 'by': 'year'}], icon_name='sort') }}
   {% endcall %}
   {%- endif %}
-  <ul class="prows place-rows"{% if bar %} data-index-list{% endif %}>
-    {%- for g in groups %}
-    {{ parts.list_group(g.label, g.rows | length) }}
-    {%- for r in g.rows %}
-    {%- set attrs = {'data-f-kind': r.kind, 'data-group': r.group, 'data-group-order': r.group_order,
-                     'data-s-name': r.rank, 'data-s-people': r.people, 'data-s-records': r.records,
-                     'data-text': r.text} if bar else {} %}
-    {%- if bar and r.first is not none %}{% set _ = attrs.update({'data-s-year': r.first}) %}{% endif %}
-    {{ parts.person_row(r, attrs) }}
-    {%- endfor %}
-    {%- endfor %}
-  </ul>
+  <div class="place-tree place-rows"{% if bar %} data-place-tree{% endif %}>
+    <ul>{{ place_items(tree) }}
+    </ul>
+  </div>
+  {%- if bar %}
+  <ul class="prows place-rows" data-index-list hidden></ul>
+  {%- endif %}
   {%- if bar %}{{ parts.pager() }}{% endif %}
   {% else %}
   <p class="empty">No places are published yet.</p>
