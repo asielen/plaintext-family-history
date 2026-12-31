@@ -331,6 +331,8 @@ CODE MAP
       .build_index_page        - home page: the ways in (featured ancestor,
                                  family lines, by place, by time, by chart),
                                  notes/home.md and the optional panels
+      ._dated_newspapers / ._calendar_news: the newspaper articles printed on
+          a day, and those of each day of the calendar's month pages
       ._featured_person / ._week_news: the home page's featured ancestor
           (only site.featured_person) and the clippings dated to a day,
           shown by "This week in the family", from the newspaper records
@@ -36280,6 +36282,41 @@ class _SiteBuilder:
         self._newspapers_cache = out
         return out
 
+    def _dated_newspapers(self) -> list[tuple[datetime.date, str]]:
+        """The newspaper articles a day of the calendar may show, as (the day
+        it was printed, source id), oldest first: each of
+        `_public_newspapers` (private, living, unknown and restricted people
+        already left out on a shared build) that is not an index entry made
+        from another record (a derivative source) and is dated to the day. A
+        year or a month alone has no day to fall on."""
+        out = []
+        for sid in self._public_newspapers():
+            row = self.source_meta[sid]
+            if str(row['source_class'] or '').strip().lower() == 'derivative':
+                continue
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date := str(row['date_edtf'] or '').strip()):
+                continue
+            try:
+                out.append((datetime.date.fromisoformat(date), sid))
+            except ValueError:
+                continue
+        return sorted(out)
+
+    def _calendar_news(self, year: int, page_dir: Path) -> dict[int, dict[int, list[dict]]]:
+        """The newspaper articles on the month pages of `year`: {month: {day:
+        [article, ...]}}, a day's oldest first, in the form
+        `_lib.wall_month_days_html` reads. Every one links a page this build
+        has, since `_public_newspapers` lists only those. The articles of 29
+        February go on the 28th in a year without one, as events do."""
+        out: dict[int, dict[int, list[dict]]] = {}
+        for date, sid in self._dated_newspapers():
+            moved = (date.month, date.day) == (2, 29) and not calendar.isleap(year)
+            out.setdefault(date.month, {}).setdefault(28 if moved else date.day, []).append({
+                'title': self._plain_line(self.source_meta[sid]['title']) or fmt_id_display(sid),
+                'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
+                'paper': self._paper_or_holder(sid), 'year': date.year, 'leap_moved': moved})
+        return out
+
     def _week_news(self, page_dir: Path) -> list[list]:
         """The clippings "This week in the family" may show, as one short
         record each for `data/calendar-data.js` (`news`):
@@ -36288,29 +36325,16 @@ class _SiteBuilder:
 
         A relative opening the home page on 20 December sees the clippings
         printed on 20 December in any year, in the clipping's own words. A
-        record qualifies when it is one of `_public_newspapers` (private,
-        living, unknown and restricted people already left out on a shared
-        build), is not an index entry made from another record (a derivative
-        source), and is dated to the day: a year or a month alone has no
-        day to fall on. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
+        record qualifies when it is one of `_dated_newspapers`, the ones the
+        calendar's month pages list. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
         words of the article itself (`_article_words`, the transcriber's
         heading, notice and page labels left out, and the headline the paper
         printed when the title repeats it); a clipping with no transcription has an empty
         excerpt and is still a card. The paper is `_paper_or_holder`. Ordered by day of
         the year, then year, then id, so two builds write the same file."""
         out = []
-        for sid in self._public_newspapers():
+        for date, sid in self._dated_newspapers():
             row = self.source_meta[sid]
-            if str(row['source_class'] or '').strip().lower() == 'derivative':
-                continue
-            m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', str(row['date_edtf'] or '').strip())
-            if not m:
-                continue
-            year, month, day = (int(g) for g in m.groups())
-            try:
-                datetime.date(year, month, day)
-            except ValueError:
-                continue
             transcript, _translation = self._source_texts(sid)
             excerpt = ''
             if transcript:
@@ -36321,7 +36345,7 @@ class _SiteBuilder:
                 excerpt = site_punct.Typed(_opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
                     _WEEK_NEWS_OPENING_WORDS))
-            out.append(([f'{month:02d}-{day:02d}', year,
+            out.append(([f'{date.month:02d}-{date.day:02d}', date.year,
                          self._plain_line(row['title']) or fmt_id_display(sid),
                          self._paper_or_holder(sid),
                          _humanize_edtf(row['date_edtf']), excerpt,
@@ -37085,7 +37109,10 @@ class _SiteBuilder:
         "2 more on this day" never counts a withheld event.
         The year is the build's own (`_today`): the site is a snapshot, and a
         rebuild next January makes next year's. A 29 February moves to the
-        28th in a year without one, as on the printed calendar."""
+        28th in a year without one, as on the printed calendar.
+
+        A day's newspaper articles (`_calendar_news`) are a closed fold at the
+        end of the day. They are not events: no count of events has them."""
         try:
             year = int(_today()[:4])
         except ValueError:
@@ -37108,11 +37135,14 @@ class _SiteBuilder:
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
         dated = 0
+        news = self._calendar_news(year, page_dir)
+        news_tag = self._symbol_href(_RECORD_TAGS['newspaper'], page_dir) if news else None
         for entry in family_calendar_year(self.conn, year):
             days = {d: [ev for ev in evs if self._calendar_event_is_shown(ev)]
                     for d, evs in entry['days'].items()}
             month = {'month': entry['month'],
                      'days': {d: evs for d, evs in days.items() if evs},
+                     'news': news.get(entry['month'], {}),
                      'month_only': [ev for ev in entry['month_only']
                                     if self._calendar_event_is_shown(ev)]}
             at = entry['month'] - 1
@@ -37129,8 +37159,9 @@ class _SiteBuilder:
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
                 'squares': self._markup(wall_month_squares_html(
-                    year, month, person, mark, self.calendar_box_years)),
-                'days': self._markup(wall_month_days_html(month, person)), 'dated': bool(month['days']),
+                    year, month, person, mark, self.calendar_box_years, news_tag)),
+                'days': self._markup(wall_month_days_html(month, person, news_tag)),
+                'dated': bool(month['days'] or month['news']), 'only_news': not month['days'],
                 'count': len(events), 'bar': len(events) > _LIST_BAR_FROM,
                 # No square has a line: paper would have an empty grid, so the list prints too.
                 'bare': bool(events) and not any(
@@ -37145,7 +37176,7 @@ class _SiteBuilder:
                     self._calendar_day_links[2, 29] = at_day     # moved to the 28th this year
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
-                          'count': len(events)})
+                          'count': len(events), 'articles': sum(map(len, month['news'].values()))})
         self._page_label = 'calendar.html'
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
             'root_prefix': '.', 'year': year, 'months': cards,

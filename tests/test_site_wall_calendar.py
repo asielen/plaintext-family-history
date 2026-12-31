@@ -614,6 +614,130 @@ class DayBoxTests(_Base):
             self.assertNotIn(site_only, before)
 
 
+class DayNewsTests(_Base):
+    """The newspaper articles printed on a day of any year, in a closed fold
+    at the end of the day, and the small newspaper in its square."""
+
+    def setUp(self):
+        super().setUp()
+        self.person(ME, 'Ada Example')
+        self.config(ON)
+
+    def article(self, sid, title, date, *, paper='Fairview Champion', people=(), restricted=0,
+                source_class='original'):
+        self.source(sid, title, source_type='newspaper', restricted=restricted)
+        path = self.root / f'sources/newspaper/src_{sid}.md'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'citation:', f'newspaper: "{paper}"\ncitation:' if paper else 'citation:'), encoding='utf-8')
+        self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ?, source_class = ? WHERE id = ?',
+                          (date, date, source_class, sid))
+        for pid in people:
+            self.conn.execute('INSERT INTO source_people(source_id, person_id) VALUES (?,?)', (sid, pid))
+
+    def birth(self, date='1850-06-14', cid='c-1111111111'):
+        self.source(f's-{cid[2:]}', 'Birth register')
+        self.claim(cid, f's-{cid[2:]}', 'birth', date, [ME])
+
+    def day(self, day, rel=JUNE):
+        """One day of the list, or None when the list has no such day."""
+        found = re.search(rf'<section class="wall-day[^"]*" id="d-{day}">.*?</section>', self.page(rel), re.S)
+        return found and found.group(0)
+
+    def links_resolve(self, rel=JUNE):
+        WallCalendarTests.assert_links_resolve(self, rel)
+
+    def test_a_day_ends_with_its_articles_oldest_first(self):
+        self.birth()
+        self.article('s-aaaaaaaaaa', 'Hartley barn <raised>', '1903-06-14', paper='Easton Star & Sun')
+        self.article('s-bbbbbbbbbb', 'Hunters return', '1883-06-14')
+        self.article('s-cccccccccc', 'Picnic at the mill', '1890-06-14', paper=None)
+        self.build()
+        day = self.day(14)
+        self.assertRegex(day, r'(?s)Ada Example.*</ul>\s*<details class="wall-news" data-print-shut>')
+        self.assertIn('<span>3 newspaper articles printed on 14 June</span></summary>', day)
+        self.assertEqual(re.findall(r'<li><span class="page-kind">([^<]*)</span> <a href="([^"]*)">([^<]*)</a></li>', day), [
+            ('Fairview Champion \u00b7 1883', '../sources/s-bbbbbbbbbb.html', 'Hunters return'),
+            ('1890', '../sources/s-cccccccccc.html', 'Picnic at the mill'),
+            ('Easton Star &amp; Sun \u00b7 1903', '../sources/s-aaaaaaaaaa.html', 'Hartley barn &lt;raised&gt;')])
+        square = re.search(r'<span class="day-num">14</span>(.*?)</td>', self.page(JUNE)).group(1)
+        self.assertIn('<a class="wall-news-mark" href="#d-14" aria-label="3 newspaper articles printed on 14 June"', square)
+        self.links_resolve()
+
+    def test_a_day_with_one_article_and_no_event_is_in_the_list(self):
+        self.birth()
+        self.article('s-aaaaaaaaaa', 'Hunters return', '1883-06-20')
+        self.build()
+        self.assertIn('wall-only-news', self.day(20))
+        self.assertIn('>1 newspaper article printed on 20 June<', self.day(20))
+        self.assertNotIn('<ul></ul>', self.day(20))
+        self.assertNotIn('wall-news', self.day(14))
+        # The articles are not events: the year's card counts the birth alone.
+        self.assertIn('<b>June</b> <span>1 event</span>', self.page('calendar.html'))
+
+    def test_a_month_with_articles_alone_is_not_called_empty(self):
+        self.article('s-aaaaaaaaaa', 'Hunters return', '1883-06-20')
+        self.build()
+        june, july = self.page(JUNE), self.page('calendar/07.html')
+        self.assertNotIn('Nothing on file', june)
+        self.assertNotIn('wall-no-days', june)
+        self.assertNotIn('Also print the full list', june)      # there is nothing it would print
+        self.assertIn('<h2 class="wall-only-news">June, day by day</h2>', june)
+        self.assertIn('<b>June</b> <span>1 newspaper article</span>', self.page('calendar.html'))
+        self.assertIn('Nothing on file for July yet.', july)
+        self.assertNotIn('wall-news', july)
+        self.links_resolve()
+
+    def test_an_article_of_29_february_goes_on_the_28th_in_a_common_year(self):
+        self.article('s-aaaaaaaaaa', 'Leap day dance', '1884-02-29')
+        feb = 'calendar/02.html'
+        self.build(today='2027-03-01')
+        self.assertIn('>1 newspaper article printed on 29 February<', self.day(28, feb))
+        self.assertIn('Fairview Champion \u00b7 1884 (29 February)', self.day(28, feb))
+        self.assertIsNone(self.day(29, feb))
+        self.article('s-bbbbbbbbbb', 'Ice on the creek', '1885-02-28')
+        self.build(today='2027-03-01')
+        self.assertIn('>2 newspaper articles printed on 28 and 29 February<', self.day(28, feb))
+        self.links_resolve(feb)
+        self.build(today='2028-03-01')
+        self.assertIn('>1 newspaper article printed on 28 February<', self.day(28, feb))
+        self.assertIn('>1 newspaper article printed on 29 February<', self.day(29, feb))
+        self.assertNotIn('(29 February)', self.page(feb))
+
+    def test_only_an_article_dated_to_the_day_and_no_index_entry_is_listed(self):
+        self.article('s-aaaaaaaaaa', 'Year only', '1883')
+        self.article('s-bbbbbbbbbb', 'Month only', '1883-06')
+        self.article('s-cccccccccc', 'No such day', '1883-06-31')
+        self.article('s-dddddddddd', 'An index entry', '1883-06-20', source_class='derivative')
+        self.build()
+        self.assertIn('Nothing on file for June yet.', self.page(JUNE))
+        self.assertNotIn('wall-news', self.page(JUNE))
+
+    def test_the_shared_site_lists_nothing_private_or_naming_the_living(self):
+        self.person(LIVE, 'Cleo Example', living='true')
+        self.person(UNK, 'Dora Example', living='unknown')
+        self.person(QUIET, 'Edna Example', extra='restricted: by-request\n')
+        self.article('s-aaaaaaaaaa', 'Open notice', '1883-06-20', people=(ME,))
+        self.article('s-bbbbbbbbbb', 'Sealed notice', '1884-06-20', restricted=1)
+        for sid, title, who in (('s-cccccccccc', 'Cleo wins a prize', LIVE), ('s-dddddddddd', 'Dora visits', UNK),
+                                ('s-eeeeeeeeee', 'Edna sings', QUIET)):
+            self.article(sid, title, '1985-06-21', people=(ME, who))
+        self.article('s-ffffffffff', f'A visit from [[{LIVE}|Cleo]]', '1886-06-22')
+        self.build()
+        html = self.page(JUNE)
+        self.assertIn('>1 newspaper article printed on 20 June<', self.day(20))
+        self.assertIsNone(self.day(21))
+        self.assertNotIn('href="#d-21"', html)
+        for gone in ('Sealed', 'Cleo', 'Dora', 'Edna', '1884', '1985'):
+            self.assertNotIn(gone, html)
+        self.links_resolve()
+
+    def test_the_owners_printed_calendar_has_no_articles(self):
+        month = {'month': 6, 'month_only': [], 'days': {}, 'news': {20: [
+            {'title': 'Hunters return', 'href': 'x.html', 'paper': '', 'year': 1883}]}}
+        self.assertNotIn('Hunters', _lib.wall_month_html(2026, month))
+        self.assertNotIn('news', _lib.wall_month_html(2026, month))
+
+
 def pills(html):
     """{the kind's button: (its words, its count)} on a month's page."""
     return {value: (label, int(n)) for value, label, n in re.findall(
@@ -806,7 +930,7 @@ class InTheBrowserTests(_Busy):
 
     SEEN = ("(function () { function on(q) { return Array.prototype.filter.call(document.querySelectorAll(q),"
             " function (n) { return n.getClientRects().length > 0; }); }"
-            " return {lines: on('.wall-days li').length, days: on('.wall-day').map(function (n) { return n.id; }),"
+            " return {lines: on('.wall-days li[data-kind]').length, days: on('.wall-day').map(function (n) { return n.id; }),"
             " undated: on('.wall-undated').length, empty: on('[data-index-empty]').length,"
             " count: document.querySelector('[data-index-count]').textContent, clear: on('[data-index-clear]').length,"
             " focus: document.activeElement.id}; })()")
@@ -1075,6 +1199,86 @@ class InTheBrowserTests(_Busy):
                 sheets, sideways = self.printed(cdp)
                 self.assertGreater(sheets, 1)
                 self.assertTrue(sideways)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class NewsInTheBrowserTests(_Busy):
+    """The folds beside the choices, the squares and paper, from file://."""
+
+    article = DayNewsTests.article
+    SEEN = InTheBrowserTests.SEEN
+    open, type, press = InTheBrowserTests.open, InTheBrowserTests.type, InTheBrowserTests.press
+    sheets, cdp_plain = InTheBrowserTests.sheets, InTheBrowserTests.cdp_plain
+    ask_for_the_list = InTheBrowserTests.ask_for_the_list
+
+    def setUp(self):
+        super().setUp()
+        self.article('s-aaaaaaaaaa', 'Hartley wins at the fair', '1883-06-01')   # Ada O'Brien's day
+        self.article('s-bbbbbbbbbb', 'Hartley barn raised', '1884-06-20')        # Fern Hartley's day
+        self.article('s-cccccccccc', 'Hartley picnic', '1885-06-25')             # nobody's day
+
+    FOLDS = ("Array.prototype.filter.call(document.querySelectorAll('.wall-news'), function (d) {"
+             " return d.getClientRects().length > 0; }).map(function (d) { return [d.parentNode.id, d.open]; })")
+
+    def test_a_choice_never_looks_in_the_articles(self):
+        self.build()
+        cdp = self.open(JUNE)
+        everything = [['d-1', False], ['d-20', False], ['d-25', False]]
+        self.assertEqual(cdp.value(self.FOLDS), everything)
+        self.assertEqual(cdp.value(self.SEEN)['count'], '19 events')
+        cdp.value("document.querySelector('#d-20 summary').click()")
+        self.type(cdp, 'hartley')
+        cdp.wait_for("document.querySelector('[data-index-count]').textContent === '9 of 19 events'")
+        # The 1st and the 25th have the name in an article alone. The 20th has
+        # an event that matches, and keeps its fold as the reader left it.
+        self.assertEqual(cdp.value(self.FOLDS), [['d-20', True]])
+        self.assertEqual(cdp.value(self.SEEN)['days'], ['d-14', 'd-20', 'd-21', 'd-22'])
+        self.type(cdp, 'picnic')
+        cdp.wait_for("!document.querySelector('[data-index-empty]').hidden")
+        self.assertEqual(cdp.value(self.FOLDS), [])
+        self.press(cdp, '[data-index-clear]')
+        self.assertEqual(cdp.value(self.FOLDS), [['d-1', False], ['d-20', True], ['d-25', False]])
+
+    def test_the_mark_goes_to_its_day_even_when_the_day_was_left_out(self):
+        self.build()
+        cdp = self.open(JUNE)
+        self.press(cdp, '[data-value="marriage"]')
+        self.assertEqual(cdp.value(self.FOLDS), [])
+        cdp.value("document.querySelector('td[data-day=d-25] .wall-news-mark').click()")
+        cdp.frames()
+        self.assertEqual(cdp.value('location.hash'), '#d-25')
+        self.assertTrue(cdp.value("document.querySelector('#d-25').matches(':target')"
+                                  " && !document.querySelector('#d-25').hidden"))
+        self.assertEqual(cdp.value(self.SEEN)['lines'], 19)
+
+    def test_a_phone_has_the_folds_and_room_to_press_them(self):
+        self.build()
+        cdp = self.open(JUNE, phone=True)
+        self.assertEqual(len(cdp.value(self.FOLDS)), 3)
+        self.assertGreaterEqual(cdp.value("document.querySelector('.wall-news summary').offsetHeight"), 44)
+        cdp.value("document.querySelectorAll('.wall-news').forEach(function (d) { d.open = true; })")
+        self.assertTrue(cdp.value('document.documentElement.scrollWidth <= window.innerWidth'))
+
+    def test_paper_has_no_articles_and_no_day_with_only_them(self):
+        self.event('death', '1931-07')                       # July: a death with no day, and an article
+        self.article('s-dddddddddd', 'July parade', '1886-07-04')
+        self.article('s-eeeeeeeeee', 'August heat', '1887-08-05')      # August: an article alone
+        self.build(today='2026-06-15')
+        cdp = self.open(JUNE)
+        cdp.value("document.querySelector('#d-20 .wall-news').open = true")
+        for asked in (False, True):
+            if asked:
+                self.ask_for_the_list(cdp)
+            words = ' '.join(self.sheets(cdp))
+            self.assertNotRegex(words, r'(?i)newspaper|barn raised|picnic')
+            self.assertNotIn('25 June', words)
+            self.assertEqual('20 June' in words, asked)
+        for rel in ('calendar/07.html', 'calendar/08.html'):
+            sheets = self.sheets(self.cdp_plain(rel))
+            self.assertEqual(len(sheets), 1, sheets)
+            self.assertNotRegex(sheets[0], r'(?i)newspaper|parade|heat|day by day|4 July|5 August|Nothing on file')
+            self.assertIn('Printed from', sheets[0])
+        self.assertTrue(cdp.value("document.querySelector('#d-20 .wall-news').open"))     # as the reader left it
 
 
 class CalendarOnPaperTests(unittest.TestCase):

@@ -1263,7 +1263,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "d76cb92ccf8e6cef240a93ee6b34546565110ddf5356dac2ea1cbacebe5f9dc4",
+      "sha256": "a2daad9d36cb2e07a1b86fc86bbdc2b1b5cae41fb424c199a93e83bc07c075c3",
       "spec_version": "2.108",
       "src": "design/styles.css"
     },
@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "69cca149134c1d2bd78657502b22afdc3a892206c97a070b55a749c5519d79a7",
+      "sha256": "f941d79a1b19a503f706fa83f49c4cf5e66fd88560566392d0dd05a1f5e5eb32",
       "spec_version": "2.108",
       "src": "docs/DESIGN.md"
     },
@@ -1760,7 +1760,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "a3ea33d16bf0556fe8afa484f2895796d4e0c37dd424e5be2b773cc51bfd8079",
+      "sha256": "c7a06feb10dea1f04ef175e23423399bd7e88598129850737eb0bdc499faa922",
       "spec_version": "2.108",
       "src": "tools/_lib.py"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "3e98dd1bebe4a21b172568d7f9efa863aa6cb0557166d85a3ff6ba59e67d5036",
+      "sha256": "941b3b7b1510e41649ae388a90e74fe925c0d00df5f6da375cf09648cd60a1b8",
       "spec_version": "2.108",
       "src": "tools/index_code.json"
     },
@@ -2390,7 +2390,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "fbfd8e5637f0c37897541769fa8556fb19bbc55c8731d28176f70e95358c6ad6",
+      "sha256": "0a61fe8e07d155382e32483453353a3bfb24410687affa71af0152616269ebe3",
       "spec_version": "2.108",
       "src": "tools/site.py"
     },
@@ -2747,14 +2747,14 @@
     {
       "path": ".fha/tools/templates/calendar-month.html",
       "category": "operating",
-      "sha256": "50f95396086657a1fee0c4de1692caaf67706451ba6f87edd438e8d2c20977a0",
+      "sha256": "ce2315e9ff1a2a8695ae61afd3ed644be96e5e500945ce31cc682a12c18a384a",
       "spec_version": "2.108",
       "src": "tools/templates/calendar-month.html"
     },
     {
       "path": ".fha/tools/templates/calendar.html",
       "category": "operating",
-      "sha256": "b11a30891b80856a514af46d07055c1e7ff78efb43e263592db5ff2f1210571c",
+      "sha256": "54f40dde57a39c5cfffe997768327ab182d2fde0484fb590b91b153395fe9747",
       "spec_version": "2.108",
       "src": "tools/templates/calendar.html"
     },
@@ -3027,7 +3027,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-calendar.js",
       "category": "operating",
-      "sha256": "992e0e5e1349de24dc8eaf0c076d23f8a4f53472cc308c461c5191f9281cc606",
+      "sha256": "cba648e840dae7964873eeeeda80db0acf675aa3665b63e49b9f2a71a6ac310b",
       "spec_version": "2.108",
       "src": "tools/templates/vendor/fha-calendar.js"
     },
@@ -3400,7 +3400,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "eccdebaf1b022a505f5cc4cbf3ce01cc4f77fa106305f68c8c4c8e16979e4ee1",
+      "sha256": "aafd91e5f6c68af52e8cc3b7dd1c1ebaa4fe96792ca752a793e8fca174dee32c",
       "spec_version": "2.108"
     },
     {
@@ -3455,7 +3455,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3dd66335613e08172c7aa99b5f5dcaef62ca4305e07e2983b2d3edb7519fc8a4",
+      "sha256": "f4ed4286516d89eda314ba41478ecc94831eb8fa9c8201154d44a97c846f76c4",
       "spec_version": "2.108",
       "src": "TOOLING.md"
     },
