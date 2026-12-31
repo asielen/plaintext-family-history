@@ -655,8 +655,8 @@ class TrailFromCoordinatesTests(_Registry):
 
     def test_a_small_unit_geonames_has_elsewhere_is_not_one_it_lacks(self) -> None:
         self._geonames(
-            pl=[(485, 'Berga', 'Berga', '', 53.0, 23.1, 'A', 'ADM3', '81', '2002', '200298', 9),
-                (480, 'Gmina Inna', 'Gmina Inna', '', 53.0, 23.0, 'A', 'ADM3', '81', '2002', '200299', 9)],
+            pl=[(485, 'Berga', 'Berga', '', 53.0, 23.1, 'A', 'ADM3', '81', '2003', '200398', 9),
+                (480, 'Gmina Inna', 'Gmina Inna', '', 53.0, 23.0, 'A', 'ADM3', '81', '2003', '200399', 9)],
             us=[(481, 'Marsh Township', 'Marsh Township', '', 41.0, -74.0, 'A', 'ADM3', 'NY', '061', '1', 9),
                 (482, 'Township of Coles', 'Township of Coles', '', 42.9, -76.1, 'A', 'ADM3', 'NY', '017',
                  '2', 9)])
@@ -671,6 +671,27 @@ class TrailFromCoordinatesTests(_Registry):
                     'Farm, Township of Marsh, New York': ('no "Township of Marsh" there',),
                     'Farm, Coles Twp., New York': f'Farm, Coles Twp., {carrow}',
                     'Farm, Other Township, New York': f'Farm, Other Township, {carrow}'}, [42.98, -76.1])
+
+    def test_a_township_of_the_same_county_is_found(self) -> None:
+        carrow = 'Carrow County, New York, United States'
+        self._geonames(us=[
+            (486, 'Manheim Township', 'Manheim Township', '', 41.5, -76.1, 'A', 'ADM3', 'NY', '017', '3', 9),
+            (487, 'Warwick Township', 'Warwick Township', '', 41.6, -76.1, 'A', 'ADM3', 'NY', '017', '4', 9),
+            (488, 'Next Township', 'Next Township', '', 41.6, -76.2, 'A', 'ADM3', 'NY', '061', '5', 9),
+            (493, 'Both Township', 'Both Township', '', 41.5, -76.1, 'A', 'ADM3', 'NY', '017', '6', 9),
+            (494, 'Both Township', 'Both Township', '', 41.6, -76.2, 'A', 'ADM3', 'NY', '061', '7', 9),
+            (489, 'Lititz', 'Lititz', '', 41.5, -76.1, 'P', 'PPL', 'NY', '017', '2', 9),
+            (492, 'Eastend', 'Eastend', '', 41.6, -76.2, 'P', 'PPL', 'NY', '061', '5', 9)])
+        for words in ('Manheim Township, Carrow County, New York', 'Manheim Township',
+                      'Farm, Warwick Township, Carrow County, New York',
+                      'Lititz, Warwick Township, Carrow County, New York'):
+            with self.subTest(words):
+                (trail,) = self._trails({'hierarchy': words, 'coords': [41.5, -76.1]})
+                self.assertEqual(trail, f'{words.split(", Carrow")[0]}, {carrow}')
+                self.assertNotIn('does not list', self.out)
+        self._each({'Next Township': ('no "Next Township" there',),
+                    'Next Township, New York': ('no "Next Township" there',)}, [41.5, -76.1])
+        self._each({'Both Township, New York': ('near a county line',)}, [41.548, -76.148])
 
     def test_a_township_the_nearest_town_is_in_is_found_however_written(self) -> None:
         self._geonames(us=[

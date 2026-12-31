@@ -2110,7 +2110,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "4805fac94da7c466af7a7984bea54cd7418a5a48e9182448f72075566a204b4e",
+      "sha256": "2b6447b71ef4e8b0d683480d38886043650478ebc6e9edf9f550c7f0b22167b4",
       "spec_version": "2.107",
       "src": "tools/places.py"
     },
@@ -3448,7 +3448,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "84763f61ef3c9759be84f6fd2f639a389c9938e68e3f9ad24341749ca8502242",
+      "sha256": "8b5e6acc65b4e9b83ce8d30285d01a9cc2e603ad30710a672e245d290638128c",
       "spec_version": "2.107",
       "src": "TOOLING.md"
     },

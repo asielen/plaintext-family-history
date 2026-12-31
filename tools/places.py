@@ -1906,8 +1906,7 @@ def _levels_named(text: str, town: GeoRow, gaz: _Gazetteer) -> set[int]:
     for level in (_RANK_ADMIN1, _RANK_ADMIN2, _RANK_ADMIN3):
         code = '.'.join(codes[:level])
         if key in (names := gaz.admin_keys(town.country, level, code)) or (
-                level == _RANK_ADMIN1 and _written_state(text) in names) or (
-                level == says == _RANK_ADMIN3 and names & _small_unit_keys(text)):
+                level == _RANK_ADMIN1 and _written_state(text) in names):
             theirs = _own_unit(gaz.admin_label(town.country, level, code) or '')
             if unit in ('', theirs) or level == says or (says == 3 and not theirs):
                 out.add(level)
@@ -1974,16 +1973,19 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
         return [g for k in _small_unit_keys(text) for g in gaz.features_named(k, [town.country])
                 if g.fclass == 'A' and g.admin1 == town.admin1 and _feature_rank(g) >= _RANK_ADMIN3]
 
+    def named_at(text: str, at: GeoRow) -> set[int]:
+        """`_levels_named`, and a small unit GeoNames has in that town's
+        county: the levels above it are the same wherever in it the town is."""
+        return _levels_named(text, at, gaz) | {
+            _RANK_ADMIN3 for g in small_units(text) if county(g) == county(at)}
+
     def found_at(at: GeoRow) -> list[set]:
         """The levels each part names at a town, none for a part not there."""
         out = []
         for p in context:
-            r = _levels_named(p, at, gaz)
+            r = named_at(p, at)
             if not _unit_there(p, at.country, gaz) and any(county(g) == county(at) for _, g in called(p, near)):
                 r.add(_RANK_TOWN)     # "Oak Hill Cemetery, Fairview, Kansas"
-            # A town with no commune in GeoNames: a township of its county will do.
-            if not at.admin3 and any(county(g) == county(at) for g in small_units(p)):
-                r.add(_RANK_ADMIN3)
             out.append(r)
         return out
 
@@ -1998,7 +2000,10 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
     levels = {None: {1, 2, 3}, 'state': {1}, 'county': {2}, 'township': {3}, 'district': {3}}.get(kind, set())
     # Only a name that says what it is may be a county the nearest town is not in.
     for n in () if itself else towns if unit or kind else towns[:1]:
-        if mine := _levels_named(lookup, n[1], gaz) & levels:
+        mine = named_at(lookup, n[1]) & levels
+        if county(n[1]) != county(towns[0][1]):
+            mine.discard(_RANK_ADMIN3)     # a township of the next county is another one
+        if mine:
             (km, town), itself = n, replace(n[1], fclass='A', fcode=f'ADM{min(mine)}')
             break
     ranks = found_at(town)
@@ -2015,7 +2020,7 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
     if not itself and (kind in ('state', 'county') or unit):
         unlisted.insert(0, lookup)
     for p in unlisted:
-        # GeoNames may lack a township. Not one it has elsewhere in the state,
+        # GeoNames may lack a township. Not one it has in another county,
         # nor a parish where the parishes are the counties.
         if _own_unit(p) not in _SMALL_UNITS or not ranks or not ranks[-1] or small_units(p) or (
                 _own_unit(p) in gaz.county_units(town.country, town.admin1)):
@@ -2030,7 +2035,7 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
         if far > _RIVAL_DISTANCE * km or county(g)[:level] == county(town)[:level] or not all(
                 there for r, there in zip(ranks, found_at(g)) if r):
             continue
-        if itself and itself is not town and not _levels_named(lookup, g, gaz) & {_feature_rank(itself)}:
+        if itself and itself is not town and not named_at(lookup, g) & {_feature_rank(itself)}:
             continue     # "Breton Co." is not the county of that one
         line = 'county' if (g.country, g.admin1) == (town.country, town.admin1) else 'state or country'
         return unsure(f'That is near a {line} line, with {gaz.describe(g)} about as near ({far:.1f} km)')
