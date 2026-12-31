@@ -8,6 +8,7 @@ record, which he wrote, and the facts they have already.
 """
 
 import contextlib
+import datetime
 import io
 import json
 import re
@@ -147,6 +148,36 @@ class TestAFactTheyHaveAlready(ToCase):
                     self.give(MEMBER)
                     self.assertEqual(' '.join(self.fact(ROSTER_FILE, MEMBER)['notes'].split()), f'{old} {said}')
 
+    def test_it_is_set_aside_today_and_by_him(self):
+        """The shared site prints this day as the one it was set aside on."""
+        today = datetime.date.today().isoformat()
+        for line, now in (('  reviewed: 2026-06-12\n', f'  reviewed: {today}\n  reviewed_by: human\n'),
+                          ('  reviewed: 2026-06-12  # at the table\n  reviewed_by: Rose Tillman\n',
+                           f'  reviewed: {today}  # at the table\n  reviewed_by: human\n'), ('', f'  reviewed: {today}\n')):
+            with self.subTest(line):
+                self.setUp()
+                head = f'  persons: ["[[{THOMAS}]]"]\n  status: accepted\n'
+                text = self.text(ROSTER_FILE)
+                self.write(ROSTER_FILE, text.replace(f'{head}  reviewed: 2026-06-12\n', f'{head}{line}', 1))
+                self.index()
+                self.give(MEMBER)
+                self.assertIn(now, self.text(ROSTER_FILE))
+                fact = self.fact(ROSTER_FILE, MEMBER)
+                self.assertEqual((str(fact['reviewed']), fact['reviewed_by']), (today, 'human'))
+                self.assertEqual(str(self.fact(ROSTER_FILE, JR_MEMBER)['reviewed']), '2026-06-12')
+
+    def test_paragraphs_in_quotes_stay_apart(self):
+        """Also when the notes stand above the status."""
+        for before in '  status: accepted\n', '  date: 1882\n':
+            with self.subTest(before):
+                self.setUp()
+                self.write(ROSTER_FILE, self.text(ROSTER_FILE).replace(
+                    before, f'  notes: "He paid.\n\n    She signed: it"\n{before}', 1))
+                self.index()
+                self.give(MEMBER)
+                self.assertEqual(self.fact(ROSTER_FILE, MEMBER)['notes'].strip(), (
+                    f'He paid.\nShe signed: it\nSuperseded by {JR_MEMBER}, the same fact from this record.'))
+
     def test_a_comment_beside_the_status(self):
         self.change(ROSTER_FILE, f'  persons: ["[[{THOMAS}]]"]\n  status: accepted\n',
                     f'  persons: ["[[{THOMAS}]]"]\n  status: accepted  # read twice\n')
@@ -225,6 +256,31 @@ class TestLivingAndShared(ToCase):
     def test_no_death_leaves_the_mark_alone(self):
         self.give(BIRTH, confirm_deceased=True)
         self.assertEqual(self.meta(SON)['living'], 'unknown')
+
+    def test_a_death_that_leaves_the_mark_as_it_is_says_so(self):
+        """A widow and nobody named as the one who died; then nobody named at all."""
+        cert = 'sources/vital/1915-death_s-cccccccccc.md'
+        line = f'  type: death\n  persons: ["[[{THOMAS}]]"]\n'
+        self.assertIn(line, FILES[cert])
+
+        def doubt(roles, **asked):
+            self.write(cert, FILES[cert].replace(line, (
+                f'  type: death\n  persons: ["[[{THOMAS}]]", "[[{MARGARET}]]"]\n{roles}')))
+            self.index()
+            return [x for x in self.plan(claims=[DEATH], **asked)['look_first'] if x['about'] == 'death']
+        widow = f'  roles: {{spouse: {MARGARET}}}\n'
+        said, = doubt(widow, to=THOMAS_JR)
+        self.assertIn('Thomas Hartley Jr would still be marked `living: unknown`, because this fact does not say outright '
+                      'who died', said['text'])
+        self.assertEqual(said['command'], f'fha person set-living {THOMAS_JR} false')
+        self.assertEqual(doubt(widow, to=THOMAS_JR, confirm_deceased=True), [])
+        self.assertEqual(len(doubt('', to=THOMAS_JR, confirm_deceased=True)), 1)
+        self.assertEqual(doubt(f'  roles: {{spouse: {THOMAS}, deceased: {MARGARET}}}\n', to=THOMAS_JR), [])
+        self.assertEqual(len(doubt('', as_name='Tom Hartley')), 1)
+        self.assertNotIn('Nothing here says that', self.page(claims=[DEATH], as_name='Tom Hartley'))
+        done = self.give(DEATH)
+        self.assertEqual(self.meta(SON)['living'], 'unknown')
+        self.assertIn('Thomas Hartley Jr is still marked', person_split.render(done.data))
 
     def about(self, **asked):
         return [x['text'] for x in self.plan(to=THOMAS_JR, **asked)['look_first'] if x['about'] == 'shared']

@@ -1002,6 +1002,19 @@ class _Split:
         return [f'{self.who(self.second)} {"is" if self.done else "would be"} marked as no longer living, because of this fact: '
                 f'{_short_fact(self.fact(died[0]))}.']
 
+    def _death_in_doubt(self) -> str | None:
+        """An accepted death that moves and may be the second person's, when it
+        does not change their mark."""
+        if normalize_living(self.people[self.second][1].get('living')) == 'false' or self.living():
+            return None
+        for cid, fact in self.facts.items():
+            if fact['type'] in DEATH_CLAIM_TYPES and fact['status'] == 'accepted' and not fact['negated']:
+                reading = claim_death_reading(self.after[cid], self.names_mean)
+                if self.second in (*reading.by_elimination, *reading.unscoped) or (
+                        reading.unsure and not self._parts(cid)[self.first] - {'deceased'}):
+                    return cid
+        return None
+
     # ── What stays, for him to look at ────────────────────────────────────────
 
     def links(self) -> list[dict]:
@@ -1271,6 +1284,14 @@ class _Split:
                     f'{self.who(self.second)}. The mark stays as it is. If {self.who(self.first)} may still be '
                     'living, change it afterwards, so that nothing about them is shared.'),
                     'command': f'fha person set-living {fmt_id_display(self.first)} unknown'})
+        doubt = self._death_in_doubt()
+        if doubt:
+            living = normalize_living(self.people[self.second][1].get('living')) or 'unknown'
+            out.append({'about': 'death', 'text': (
+                f'{self.who(self.second)} {"is still" if self.done else "would still be"} marked `living: {living}`, because this '
+                f'fact does not say outright who died: {_short_fact(self.fact(doubt))}. If it was {self.who(self.second)}, '
+                f'run{"" if self.done else " afterwards"}:'),
+                'command': f'fha person set-living {fmt_id_display(self.second)} false'})
         mark = None if self.new else self._kept_out(self.first)
         if mark and not self._kept_out(self.second):
             living = normalize_living(self.people[self.second][1].get('living')) or 'unknown'
@@ -1744,7 +1765,8 @@ class _Writing:
         return text
 
     def _put_aside(self, path: Path, text: str, cid: str, theirs: str) -> str:
-        """A moved fact marked superseded, its notes naming the receiver's own."""
+        """A moved fact marked superseded today, as `fha claim --status
+        superseded` marks one, its notes naming the receiver's own."""
         lines = text.splitlines()
         block = _find_claims_block(lines)
         facts = claims_in_text(text) or []
@@ -1752,35 +1774,53 @@ class _Writing:
         n = next((n for n, c in enumerate(facts) if isinstance(c, dict) and normalize_id(str(c.get('id') or '')) == cid), None)
         if n is None or len(facts) != len(spans):
             raise self._cannot(path, 'status')
-        start, end = spans[n]
-        while end > start and not lines[end - 1].strip():
-            end -= 1
-        inner = re.match(r'\s*-\s+', lines[start])[0]
-        key = re.compile(rf'(?:{re.escape(inner)}|{" " * len(inner)})(["\']?)(\w+)\1\s*:(?=\s|$)')
-        at = {found[2]: i for i in range(start, end) if (i == start or not lines[i].startswith(inner))
-              and (found := key.match(lines[i]))}
-        if 'status' not in at:
+        item = lines[slice(*spans[n])]
+        blank = []
+        while not item[-1].strip():
+            blank.append(item.pop())
+        inner = re.match(r'\s*-\s+', item[0])[0]
+        margin = ' ' * len(inner)
+        key = re.compile(rf'(?:{re.escape(inner)}|{margin})(["\']?)(\w+)\1\s*:(?=\s|$)')
+
+        def places() -> dict[str, int]:
+            return {found[2]: i for i, line in enumerate(item) if (i == 0 or not line.startswith(inner))
+                    and (found := key.match(line))}
+
+        def put(field: str, value: str, after: str) -> None:
+            at = places()
+            if field in at:
+                line = item[at[field]]
+                kept, _comment = _split_inline_comment(line)
+                item[at[field]] = f'{key.match(line)[0]} {value}{line[len(kept.rstrip()):]}'
+            else:
+                item.insert(at[after] + 1, f'{margin}{field}: {value}')
+        if 'status' not in places():
             raise self._cannot(path, 'status')
-        said = self._aside_note(theirs)
+        put('status', 'superseded', '')
+        put('reviewed', self.today, 'status')
+        put('reviewed_by', 'human', 'reviewed')
+        said, at = self._aside_note(theirs), places()
         if 'notes' not in at:
-            lines.insert(end, f'{" " * len(inner)}notes: {yaml_inline(said)}')
+            item.append(f'{margin}notes: {yaml_inline(said)}')
         else:
             i = at['notes']
-            stop = next((j for j in sorted(at.values()) if j > i), end)
-            while stop > i + 1 and (not lines[stop - 1].strip() or lines[stop - 1].startswith('#')):
+            stop = next((j for j in sorted(at.values()) if j > i), len(item))
+            while stop > i + 1 and (not item[stop - 1].strip() or item[stop - 1].startswith('#')):
                 stop -= 1
-            head = key.match(lines[i])[0]
-            value, comment = _split_inline_comment(lines[i][len(head):])
+            head = key.match(item[i])[0]
+            value, comment = _split_inline_comment(item[i][len(head):])
+            old = [line.strip() for line in str(facts[n].get('notes') or '').strip().split('\n')]
             if re.fullmatch(r'\s*[|>][-+0-9]*\s*', value) and stop > i + 1:
                 # His paragraphs stay as they are laid out, and this is one more line.
-                deep = re.match(r'\s*', next(line for line in lines[i + 1:stop] if line.strip()))[0]
-                lines.insert(stop, f'{deep}{said}')
+                deep = re.match(r'\s*', next(line for line in item[i + 1:stop] if line.strip()))[0]
+                item.insert(stop, f'{deep}{said}')
+            elif len(old) > 1:
+                # Paragraphs between quotes: a block keeps them apart.
+                item[i:stop] = [f'{head} |', *(f'{margin}  {line}'.rstrip() for line in (*old, said))]
             else:
-                old = ' '.join(str(facts[n].get('notes') or '').split())
-                lines[i:stop] = [f'{head} {yaml_inline(f"{old} {said}".strip())}'
-                                 f'{"  " + comment if comment and stop == i + 1 else ""}']
-        value, _comment = _split_inline_comment(lines[at['status']])
-        lines[at['status']] = f'{key.match(value)[0]} superseded{lines[at["status"]][len(value.rstrip()):]}'
+                item[i:stop] = [f'{head} {yaml_inline(f"{old[0]} {said}".strip())}'
+                                f'{"  " + comment if comment and stop == i + 1 else ""}']
+        lines[slice(*spans[n])] = [*item, *blank]
         return '\n'.join(lines)
 
     @staticmethod
@@ -2008,8 +2048,10 @@ class _Writing:
             want, got = self._meant(fact, '', moves), self._meant(is_now)
             theirs = self.aside.get(normalize_id(str(fact.get('id') or ''))) if isinstance(fact, dict) else None
             if theirs and isinstance(got, dict):
-                want |= {'status': 'superseded', 'notes': f'{fact.get("notes") or ""} {self._aside_note(theirs)}'}
-                want, got = ({**c, 'notes': ' '.join(str(c.get('notes')).split())} for c in (want, got))
+                want |= {'status': 'superseded', 'reviewed': self.today, 'reviewed_by': 'human',
+                         'notes': f'{fact.get("notes") or ""} {self._aside_note(theirs)}'}
+                want, got = ({**c, 'reviewed': str(c.get('reviewed')), 'notes': ' '.join(str(c.get('notes')).split())}
+                             for c in (want, got))
             if want != got:
                 raise self._cannot(path, 'persons')
         if len(facts) != len(now):
@@ -2348,7 +2390,7 @@ def _render_top(data: dict) -> list[str]:
 def _render_look_first(data: dict) -> list[str]:
     out = []
     for item in data['look_first']:
-        if data['status'] == 'done' and item['about'] not in ('living', 'folder', 'shared'):
+        if data['status'] == 'done' and item['about'] not in ('living', 'folder', 'shared', 'death'):
             continue                             # that was for before he decided
         out.append(f'  {item["text"]}')
         if item['command']:
@@ -2463,7 +2505,7 @@ def _render_moves(data: dict) -> list[str]:
         out += [f'  The mark on {_count(len(moves["photos"]), "photo")} that only these records use:',
                 *_photo_lines(moves['photos'])]
     out += [f'  {line}' for line in moves['living']]
-    if data['second']['new'] and not moves['living']:
+    if data['second']['new'] and not moves['living'] and not any(x['about'] == 'death' for x in data['look_first']):
         # `fha lint` asks this about anyone born long ago (W173).
         out += [f'  Nothing here says that {second} has died, so the new record {"says" if done else "would say"} '
                 '`living: unknown`, and what you share treats them as living. If they have died, run'

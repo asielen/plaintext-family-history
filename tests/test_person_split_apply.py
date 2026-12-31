@@ -148,7 +148,7 @@ class ApplyCase(PlanCase):
                     r'\s+(- to:|type|claims|- "\[\[c-)|relationships:', line)
                     or rel == self.new_file and line.startswith('living:') and moves['living']
                     # A note of his on a fact put aside can run over two lines.
-                    or aside and re.match(r'\s+(status|notes):|    # in cash', line)
+                    or aside and re.match(r'\s+(status|notes|reviewed|reviewed_by):|    # in cash|    (He|She) ', line)
                     or 'Research Notes' not in was.decode() and not line.strip(), (rel, line))
 
     def page(self, **asked):
