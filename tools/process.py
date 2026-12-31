@@ -207,6 +207,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _pages_held / _pages_waiting / _same_page_target - the source that has this entry's page already
 #                                 (`same_image_as`), which an entry on a census page joins
 #    _refuse_entry_twice       - an entry that source has already, captured a second time
+#    _held_from_other_site     - the source he has of the same record, saved from another website
 #    _given_to_source          - what the notes of a bundle give the source it joins (attach_to:)
 #    attach_more               - relocate --more's file out of inbox/ if needed (#111),
 #                                 then hand off to the engine below
@@ -245,6 +246,7 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import datetime
+import difflib
 import errno
 import functools
 import glob
@@ -342,6 +344,11 @@ from _lib import (
     find_source_record_path,
     format_edtf_error,
     format_exiftool_error,
+    held_from_other_site,
+    one_record_two_sites,
+    RECORD_SITE_NAMES,
+    site_data_reader,
+    source_site_record,
     format_source_type_error,
     fha_launcher,
     fmt_id_display,
@@ -4751,6 +4758,61 @@ def _mark_shown(mark: str | None) -> str:
     return 'not restricted' if mark is None else f'marked `restricted: {"true" if mark == "plain" else mark}`'
 
 
+def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str, title: str, *,
+                          dry_run: bool, unread: list[str]) -> dict | None:
+    """The source that looks like this capture's record saved from another
+    website, with the line that says so, or None.
+
+    For him: he has a census entry from FamilySearch and files the same entry
+    from Ancestry. Kept as two sources the one record counts twice, and this
+    tells him while he has it in hand. It is filed all the same, since only he
+    can say that the two are one. The rule is that of lint W162
+    (`_lib.one_record_two_sites`) without the person in common, whom a new
+    capture often does not name yet. A source of the same batch counts too: the
+    index has not read it, and before it is filed it has no id he could type.
+    A `restricted:` source is passed over: `fha source merge` refuses two
+    records with different marks. When several match (two men of one name and
+    age) it names them and gives no command, since a guess could join him to
+    the wrong man. `unread` takes the records it could not read.
+    """
+    matches = {sid: (fmt_id_display(sid), '', str(meta.get('title') or ''), str(meta.get('source_date') or ''))
+               for sid, meta in held_from_other_site(archive_root, fha_config, record,
+                                                     None if _RUN is None else _RUN.site_subjects, unread)}
+    run = [] if _RUN is None else [*_RUN.planned.values()] if dry_run else _RUN.filed
+    for one in run:
+        if one.get('site_record') and one_record_two_sites(record, one['site_record']):
+            new = dry_run and (not one.get('joins') or one.get('joins_new'))
+            its_id, its_folder = (None, one['folder']) if new else (fmt_id_display(one['source_id']), '')
+            key = normalize_id(one['source_id'])
+            if new:         # an entry that joins a sheet of this batch is in the source the sheet's folder becomes
+                its_folder = next((r['folder'] for r in run if not r.get('joins') and r.get('folder')
+                                   and normalize_id(r['source_id']) == key), its_folder)
+            matches.setdefault(key,
+                               (its_id, its_folder, str(one['title']), one['site_record'].date))
+    if not matches:
+        return None
+    # The likeliest first: the same day, then the title most like this one.
+    likely = sorted(matches.values(), key=lambda one: (
+        one[3] != record.date, -difflib.SequenceMatcher(None, one[2].casefold(), title.casefold()).ratio()))
+    site = RECORD_SITE_NAMES[next(name for name in RECORD_SITE_NAMES if name != record.site)]
+    its_id = its_title = command = None
+    if len(likely) == 1:
+        its_id, its_folder, its_title, _date = likely[0]
+        command = _fha(f'source merge {its_id or "<its id>"} {"<the id of this one>" if dry_run else sid} --dry-run')
+        said = f'This looks like {its_id or its_folder}, saved from {site}: "{its_title}". ' + (
+            f'Once {"it is" if its_id else "both are"} filed, `{command}` shows what joining them would do.' if dry_run
+            else f'To see what joining them would do, run `{command}`.')
+    else:
+        named = [f'{one[0] or one[1]}, "{one[2]}"' for one in likely[:3]]
+        if len(likely) > 3:
+            named.append(f'and {len(likely) - 3} more')
+        said = (f'This looks like one of {len(likely)} records saved from {site}: {"; ".join(named)}. '
+                'Open them to see which one it is, if any.')
+    return {'source_id': None if dry_run else sid, 'held': its_id, 'title': its_title, 'site': site,
+            'command': command, 'said': said,
+            'matches': [{'held': one[0], 'folder': one[1] or None, 'title': one[2]} for one in likely]}
+
+
 def _bundle_attach_target(
     archive_root: Path, sidecar_meta: dict, folder: Path, *,
     source_type: str | None, source_date: str | None,
@@ -5464,8 +5526,31 @@ def process_bundle(
                 f'folder. Run `{_fha("lint")}` to find the spot, fix it by hand, then process the '
                 'bundle again. Nothing was changed.')
 
+    # The record as it will read once filed, so that this and lint W162 see the same.
+    # It only advises, so nothing that goes wrong in it may stop the filing.
+    looks_like = record = None
+    unread: list[str] = []
+    files_at = {item['entry']['file']: item['src'] for item in plan}
+    if (attach is None or _RUN is not None) and any(a.suffix.lower() == '.json' for a in assets):
+        before = {} if _RUN is None or not dry_run else {
+            alias: src for planned in _RUN.planned.values() for alias, src in planned.get('files_at', {}).items()}
+        with contextlib.suppress(Exception):
+            filed_as = parse_frontmatter_strict(text) or {}
+            if _restricted_type_of(filed_as.get('restricted')) is None:
+                record = source_site_record(filed_as, site_data_reader(
+                    archive_root, fha_config, files_at={**before, **files_at}))
+            if record is not None and attach is None and not _own_source_asked(sidecar_meta):
+                looks_like = _held_from_other_site(archive_root, fha_config, record, sid,
+                                                   str(filed_as.get('title') or ''), dry_run=dry_run, unread=unread)
+    not_compared = '' if not unread else (
+        f'Could not read {", ".join(unread)}, so this was not compared with {"it" if len(unread) == 1 else "them"}. '
+        f'Open {"it" if len(unread) == 1 else "each"} in a text editor and save it as UTF-8; if that does not help, '
+        f'`{_fha("lint")}` says what is wrong.')
+
     if report is not None:
-        report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None)
+        report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None,
+                      site_record=record, files_at=files_at, folder=_rel(folder, archive_root), looks_like=looks_like,
+                      not_compared=not_compared)
     into = ''
     if attach is not None:
         its_title = (parse_frontmatter_strict(attach['old_text']) or {}).get('title')
@@ -5524,6 +5609,10 @@ def process_bundle(
                 print(f'[dry-run] people: {", ".join(people)}'
                       + (' (keyword on every photo)' if photo_assets else ''))
         print(f'[dry-run] Would remove the emptied bundle folder {folder.name}')
+        if looks_like is not None:
+            print(f'[dry-run] {looks_like["said"]}')
+        if not_compared:
+            print(f'[dry-run] {not_compared}')
         return EXIT_CLEAN
 
     # Only when the bundle holds a file to keyword (a photo, or a document in
@@ -5623,6 +5712,8 @@ def process_bundle(
         return EXIT_FAILURE
 
     _discard_undo_copies(undo_copies)
+    if _RUN is not None and report is not None:
+        _RUN.filed.append(report)
     if _RUN is not None and _RUN.pages is not None:
         for key in _page_keys((item['dest'] for item in plan if item['dest'].suffix.lower() == '.json'),
                               has_picture=any(_is_picture(item['dest'].name) for item in plan))[0]:
@@ -5675,6 +5766,10 @@ def process_bundle(
             print(f'Listed people: {", ".join(people)}'
                   + (' (keyword on every photo)' if photo_assets else ''))
     print(f'Removed the emptied bundle folder {folder.name}')
+    if looks_like is not None:
+        print(looks_like['said'])
+    if not_compared:
+        print(not_compared)
     return EXIT_CLEAN
 
 
@@ -8573,6 +8668,8 @@ class _BatchRun:
         self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
         self.planned: dict[str, dict] = {}          # a folder in the preview -> what it becomes (`report`)
+        self.filed: list[dict] = []                 # the folders filed so far, the same way
+        self.site_subjects: dict = {}               # whose entries the held sources have (`held_from_other_site`)
 
     def read_names(self) -> None:
         """Those of `people`, and the file names that links are written with."""
@@ -9183,7 +9280,9 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
         print('       stays where it is')
-    for said in (*report.get('replaced', ()), *filter(None, [report.get('apart')])):
+    like = report.get('looks_like') or {}
+    for said in (*report.get('replaced', ()), *filter(None, [report.get('apart'), like.get('said'),
+                                                                report.get('not_compared')])):
         print(f'       {said}')
 
 
@@ -9314,6 +9413,11 @@ def process_batch(args: argparse.Namespace) -> int:
         return _file_batch(args, ready, skipped, told, archive_root, fha_config)
     finally:
         _RUN = None
+
+
+def _all_look_like(items: list[_BatchItem]) -> list[dict]:
+    """What `_held_from_other_site` found for these, for `run_process`'s data."""
+    return [like for item in items if (like := item.report.get('looks_like'))]
 
 
 def _files_in(items: list[_BatchItem]) -> int:
@@ -9516,6 +9620,7 @@ def _preview_and_ask(
             print(f'  {_to_paste(note)}')
     _flush_backup_messages(_RUN.backup, wait=False)
 
+    args.result_looks_like = _all_look_like(ready) if args.dry_run else []
     stop = None
     if not ready:
         print('\nNothing here can be filed.')
@@ -9686,10 +9791,15 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
                 filed.append(item)
                 where = ', '.join(_rel(dest, archive_root) for dest in item.moves_to)
                 print(f'{number:>3} of {len(ready)}  {item.name} -> {where or item.report["source_id"]}')
+                if like := item.report.get('looks_like'):
+                    print(f'       {like["said"]}')
+                if item.report.get('not_compared'):
+                    print(f'       {item.report["not_compared"]}')
                 continue
             worst = max(worst, rc)
             failed.append((item.name, item.why))
             print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {_to_paste(item.why)}')
+        args.result_looks_like = _all_look_like(filed)
         _flush_backup_messages(_RUN.backup, wait=False)
         let_others_in()
         if filed:
@@ -10214,7 +10324,9 @@ def run_process(args: argparse.Namespace) -> Result:
     a `fha serve`-only `args.source_id` override; see `_mint_one_source_id`)
     on the branch that actually ran, or None for a mode that mints nothing
     (--more, a folder/bundle, a real photo variation set - TOOLING §6's
-    interactive one/separate/skip prompt, which `fha serve` cannot drive).
+    interactive one/separate/skip prompt, which `fha serve` cannot drive), and
+    'looks_like': one entry for each capture that looks like a source held from
+    another website (`_held_from_other_site`), usually none.
     """
     archive_root = resolve_root_arg(args)
     if archive_root is not None and is_working_copy(archive_root):
@@ -10236,7 +10348,8 @@ def run_process(args: argparse.Namespace) -> Result:
     exit_code = process_batch(args) if _filing_many(args) else _run_process(args)
     return Result(
         ok=(exit_code not in (EXIT_ERRORS, EXIT_FAILURE)), exit_code=exit_code,
-        data={'source_id': getattr(args, 'result_source_id', None)},
+        data={'source_id': getattr(args, 'result_source_id', None),
+              'looks_like': getattr(args, 'result_looks_like', None) or []},
     )
 
 
@@ -10452,7 +10565,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
             return EXIT_ERRORS
         try:
             if (file_path / 'notes.md').is_file():
-                return process_bundle(
+                rc = process_bundle(
                     archive_root, fha_config, file_path,
                     source_date=source_date, dry_run=dry_run,
                     source_type=source_type, title=args.title, slug=args.slug,
@@ -10460,6 +10573,9 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                     source_id=source_id_override, report=mint_report, make_again=by_name,
                     shown_joins=getattr(args, 'shown_joins', None),
                 )
+                if rc == EXIT_CLEAN and mint_report.get('looks_like'):
+                    args.result_looks_like = [mint_report['looks_like']]
+                return rc
             if people:
                 raise ProcessError(
                     f'{file_path.name} is a folder of separate photos, and --people would name the '

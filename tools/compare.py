@@ -97,7 +97,6 @@ from _lib import (
     person_vital_window,
     persons_named,
     read_record,
-    record_collection_group,
     record_collection_index,
     relationship_claim_parties,
     resolve_root_arg,
@@ -105,12 +104,10 @@ from _lib import (
     fact_rules_out,
     PlaceReader,
     SURNAME_PARTICLES,
-    same_record_subject,
+    one_record_two_sites,
     source_copy_groups,
     site_data_reader,
-    source_record_subjects,
-    source_dates_agree,
-    source_site_collection,
+    source_site_record,
     spouse_parties,
     strip_generational_suffix,
     # The possible-duplicate list's own tests and the family tree's own words,
@@ -291,20 +288,15 @@ def _same_origin(rows: list[dict], sources: dict[str, dict], metas: dict[str, di
         for sid in by_source:
             meta = metas[sid]
             read = site_data_reader(archive_root, fha_config)
-            sc = source_site_collection(meta, read)
-            group = sc and record_collection_group(sc[0], sc[1], index)
-            subjects = source_record_subjects(meta, read) if group else set()
-            if subjects:
+            record = source_site_record(meta, read, index)
+            if record is not None:
                 people = {p[0] for p in conn.execute(
                     'SELECT person_id FROM source_people WHERE source_id=?', (sid,))}
-                info[sid] = (sc, group, subjects, people, str(sources[sid].get('date_edtf') or ''))
+                info[sid] = record, people
         sids = sorted(info)
         for i, a in enumerate(sids):
             for b in sids[i + 1:]:
-                ia, ib = info[a], info[b]
-                if (ia[0][0] != ib[0][0] and ia[1][0] == ib[1][0]
-                        and same_record_subject(ia[2], ib[2]) and (ia[3] & ib[3])
-                        and source_dates_agree(ia[4], ib[4], ia[1][2])):
+                if info[a][1] & info[b][1] and one_record_two_sites(info[a][0], info[b][0]):
                     groups.append(('one record saved from two sites',
                                    set(by_source[a]) | set(by_source[b])))
     for r in rows:
