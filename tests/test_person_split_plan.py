@@ -561,6 +561,50 @@ class TestWhatStays(PlanCase):
                      ('photos/a-back.jpg', NOTICE, (), {THOMAS: 'pid-keyword'}, 'a', None))
         self.assertEqual(self.photos(), ([], ['photos/a.jpg']))
 
+    def test_a_record_that_stays_keeps_it_however_it_writes_the_path(self):
+        self.catalog(self.marked('photos/a.jpg', CENSUS, THOMAS))
+        text = (self.root / 'sources/newspaper/1871-notice_s-bbbbbbbbbb.md').read_text(encoding='utf-8')
+        for written in 'photos/a.jpg', 'photos\\a.jpg', 'Photos\\A.JPG':
+            with self.subTest(written):
+                self.write('sources/newspaper/1871-notice_s-bbbbbbbbbb.md',
+                           text.replace('created:', f'files:\n  - file: {written}\n    role: front\ncreated:'))
+                self.index()
+                self.assertEqual(self.photos(), ([], ['photos/a.jpg']))
+
+    def scanned(self, *photos):
+        """The photo list as a scan makes it: who is in a photo, for each version."""
+        import photoindex
+        self.catalog(*((path, sid, words, {}, group, face) for path, sid, words, group, face in photos))
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn:
+            photoindex._rebuild_photo_people(conn, self.root)
+            conn.commit()
+
+    def test_a_name_on_the_front_and_the_mark_on_the_back_are_both_listed(self):
+        for sid in None, CENSUS:
+            with self.subTest(sid):
+                self.scanned(('photos/a.jpg', sid, (), 'a', 'Thomas Hartley'), ('photos/a-back.jpg', None, (THOMAS,), 'a', None))
+                stays = self.plan(sources=[CENSUS])['stays']
+                self.assertEqual((stays['photos'], stays['photos_by_face']), (['photos/a-back.jpg'], ['photos/a.jpg']))
+
+    def test_the_mark_is_found_when_the_record_names_him_on_another_version(self):
+        self.scanned(('photos/a.jpg', CENSUS, (), 'a', None), ('photos/a.tif', None, (THOMAS,), 'a', None))
+        self.assertEqual(self.photos(), (['photos/a.tif'], []))
+
+    def test_the_mark_of_the_second_person_is_found_on_another_version_too(self):
+        self.change('sources/census/1880-census_s-aaaaaaaaaa.md', 'people:\n', f'people:\n  - "[[{THOMAS_JR}]]"\n')
+        self.scanned(('photos/a.jpg', CENSUS, (THOMAS,), 'a', None), ('photos/a.tif', None, (THOMAS_JR,), 'a', None))
+        self.assertEqual(self.photos(to=THOMAS_JR), ([], ['photos/a.jpg']))
+
+    def test_a_name_on_a_face_that_is_somebody_elses_is_not_listed(self):
+        """He said whose face the name is, or two people have it."""
+        for extra in 'face_tags: [Thomas Hartley]\n', 'name_variants: [Thomas Hartley]\n':
+            with self.subTest(extra):
+                self.write('people/stubs/hartley__thomas_p-bbbbbbbbbb.md',
+                           person_file(THOMAS_JR, 'Thomas Hartley Jr', f'living: unknown\n{extra}'))
+                self.index()
+                self.scanned(('photos/a.jpg', None, (), 'a', 'Thomas Hartley'), ('photos/a-back.jpg', None, (THOMAS,), 'a', None))
+                self.assertEqual(self.plan(sources=[CENSUS])['stays']['photos_by_face'], [])
+
     def test_a_photo_marked_with_both_is_for_him_to_look_at(self):
         self.catalog(self.marked('photos/a.jpg', CENSUS, THOMAS, THOMAS_JR))
         self.assertEqual(self.photos(to=THOMAS_JR), ([], ['photos/a.jpg']))

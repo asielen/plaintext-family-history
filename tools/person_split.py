@@ -55,7 +55,8 @@ CODE MAP
     twins                        - facts the receiver has from the same record
     events / ties / living       - what else follows
     _typed_ties / _ties_elsewhere / _removable / _tie_commands / links / own_fields / notes / photos - what stays, for him to look at
-    _only_used_by                - whether a photo is likely the second person's
+    _face_names / _only_used_by - the names on faces that are taken to be him; whether a photo
+                                   is likely the second person's
     names                        - bare [[Name]] links, when both have the name
     restricted / _kept_out       - what keeps either out of what is shared
     summary_lines / _lines_that_miss - the lines at the top of a page the split makes wrong
@@ -142,6 +143,7 @@ from _lib import (
     extract_wikilinks,
     family_problems,
     fha_launcher,
+    file_path_key,
     fmt_id_display,
     frontmatter_fence_span,
     frontmatter_key_line_indexes,
@@ -223,7 +225,7 @@ _NEW_WORDS = '<new id>'
 _INDEX_TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'claim_role_people', 'claim_links',
                  'source_files', 'source_people', 'events', 'event_people', 'event_sources',
                  'event_claims', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
-                 'person_files', 'places', 'relationships', 'hypotheses', 'notes_fts')
+                 'person_files', 'person_face_tags', 'person_variants', 'places', 'relationships', 'hypotheses', 'notes_fts')
 
 # The kinds of fact that can stand behind each summary line (`fha lint`, W104).
 _SUMMARY_FACTS = {'Born': ('birth', 'baptism'), 'Died': ('death', 'burial'), 'Married': ('marriage',),
@@ -471,6 +473,7 @@ class _Split:
         self.ids = [first, *sorted(gone for gone, kept in self.names_mean.survivors.items() if kept == first)]
         self.token = _any_of(self.ids)
         self.answers: set[str] | None = None     # read when a guess names one
+        self.files_of: dict[str, set[str]] | None = None     # file -> the records that list it, read for `--photos`
         self.tie_edits: dict[Path, dict] = {}    # the records whose ties the moved facts change
         self.then: dict[str, list[dict]] = {}    # person -> the ties on their record once that is done
         self.facts: dict[str, dict] = {}         # the ones that move, by id
@@ -1165,9 +1168,10 @@ class _Split:
         such keyword, only a name on a face. A photo that carries his name
         only because its record lists him is not here: it goes with the record.
 
-        The photo list gives a keyword on one version of a photo (its back, a
-        copy) to them all, so the file's own keywords are asked. The records
-        count for the whole photo, whichever version they use."""
+        The photo list says who is in a photo once for all its versions (its
+        back, a copy), by the surest sign on any of them. So what is on each
+        file is asked of its own keywords and faces, never of `via`. The
+        records count for the whole photo, whichever version they use."""
         out: dict = {'photos': [], 'photos_likely_theirs': [], 'photos_by_face': [], 'photos_known': False}
         catalog = open_photo_catalog(self.root)
         if catalog is None:
@@ -1180,11 +1184,12 @@ class _Split:
             for path, group, word in catalog.execute(
                     'SELECT p.path, p.group_id, LOWER(TRIM(k.keyword)) FROM photo_people x JOIN photos p ON p.path = x.path '
                     'JOIN photo_keywords k ON k.path = x.path AND LOWER(TRIM(k.keyword)) = LOWER(x.person_ref) '
-                    f"WHERE x.person_ref IN ({marks}) AND x.via = 'pid-keyword' ORDER BY p.path", self.ids):
+                    f"WHERE x.person_ref IN ({marks}) ORDER BY p.path", self.ids):
                 marked.setdefault(path, (group, set()))[1].add(word)
+            faces = self._face_names()
             out['photos_by_face'] = [self._rel(path).removeprefix('MISSING:') for path, in catalog.execute(
                 'SELECT DISTINCT x.path FROM photo_people x JOIN photo_face_regions f ON f.path = x.path '
-                f"WHERE x.person_ref IN ({marks}) AND x.via IN ('face-tag', 'name-match') ORDER BY x.path", self.ids)
+                f"WHERE x.person_ref IN ({marks}) AND f.name IN ({','.join('?' * len(faces))}) ORDER BY x.path", [*self.ids, *faces])
                 if path not in marked]
             for path, (group, words) in marked.items():
                 shown = self._rel(path).removeprefix('MISSING:')
@@ -1198,17 +1203,41 @@ class _Split:
         out['photos'].sort()
         return out
 
+    def _face_names(self) -> list[str]:
+        """The names that, on a face in a photo, are taken to be the first
+        person, as `fha photoindex` takes them (SPEC §20 rule 8): a name in
+        `face_tags:` settles whose it is, and one that two people have is nobody's."""
+        def owners(sql: str, asked: Iterable[str]) -> dict[str, set[str]]:
+            out: dict[str, set[str]] = {}
+            asked = list(asked)
+            for row in self._rows(sql.format(','.join('?' * len(asked))), *asked):
+                if row['name']:
+                    out.setdefault(row['name'], set()).add(row['id'])
+            return out
+        tags = 'SELECT tag AS name, person_id AS id FROM person_face_tags WHERE '
+        names = ('SELECT name, id FROM (SELECT name, id FROM persons UNION ALL '
+                 'SELECT variant, person_id FROM person_variants) WHERE ')
+        his = {name for sql in (tags, names) for name in owners(
+            sql + ('person_id' if sql == tags else 'id') + ' IN ({0})', self.ids)}
+        tagged, named = owners(tags + 'tag IN ({0})', his), owners(names + 'name IN ({0})', his)
+        return sorted(name for name in his if len(who := tagged.get(name) or named[name]) == 1 and who <= set(self.ids))
+
     def _only_used_by(self, catalog: sqlite3.Connection, path: str, group: str | None, gone: set[str]) -> bool:
         """Whether every record that uses a photo, in any version of it, is one
         of these, and the second person's id is not on it too: then both may be
         in the picture, and only he can tell."""
         versions = catalog.execute('SELECT path, source_id FROM photos WHERE path = ? OR group_id = ?', (path, group)).fetchall()
         users = {normalize_id(str(sid)) for _path, sid in versions if sid}
+        if self.files_of is None:
+            # A record keeps a path as he typed it, with either slash.
+            self.files_of = {}
+            for row in self._rows('SELECT source_id, path FROM source_files WHERE path IS NOT NULL'):
+                self.files_of.setdefault(file_path_key(row['path']), set()).add(row['source_id'])
+        both = False
         for version, _sid in versions:
-            users |= {row['source_id'] for row in self._rows(
-                'SELECT source_id FROM source_files WHERE path = ?', self._rel(version).removeprefix('MISSING:'))}
-        both = any(self._now(normalize_id(pid)) == self.second for pid, in catalog.execute(
-            "SELECT person_ref FROM photo_people WHERE path = ? AND via = 'pid-keyword'", (path,)))
+            users |= self.files_of.get(file_path_key(version.removeprefix('MISSING:')), set())
+            both = both or any(self._now(normalize_id(word.strip())) == self.second for word, in catalog.execute(
+                'SELECT keyword FROM photo_keywords WHERE path = ?', (version,)))
         return bool(users) and users <= gone and not both
 
     # ── A name both of them have ──────────────────────────────────────────────
