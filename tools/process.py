@@ -4989,7 +4989,7 @@ def process_bundle(
     source_id: str | None = None,
     report: dict | None = None,
     make_again: bool = False,
-    shown_joins: str | None = None,
+    shown_joins: tuple | None = None,
 ) -> int:
     """Dissolve a `notes.md` bundle folder into one source (SPEC §12.1).
 
@@ -5041,8 +5041,9 @@ def process_bundle(
     An entry on a census page a source here has already (`same_image_as` in
     its site data) joins that source the same way without being told
     (`_same_page_target`), and `people` go into its `people:` list too.
-    `shown_joins` is what a batch's preview showed, the id it joins or '':
-    when it would be another now, nothing is filed.
+    `shown_joins` is what a batch's preview showed of the source it joins (its
+    id, `restricted:` mark and type), or () for none: when that is not so any
+    more, nothing is filed.
 
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the folder under the id its preview showed.
@@ -5102,8 +5103,9 @@ def process_bundle(
     if attach is not None and attach['mark'] != _restricted_type_of(sidecar_meta.get('restricted')):
         takes_mark = (f'What is added takes on the mark of {attach["sid"]}, {_mark_shown(attach["mark"])[7:]}, and is '
                       'kept out of what you share as the rest of that source is.')
-    if shown_joins is not None and shown_joins != (attach['sid'] if attach is not None else ''):
-        raise ProcessError(f'the source {folder.name} goes into is not the one the preview showed, because the '
+    joins = (attach['sid'], attach['mark'], attach['source_type']) if attach is not None else ()
+    if shown_joins is not None and shown_joins != joins:
+        raise ProcessError(f'the source {folder.name} goes into is not as the preview showed it, because the '
                            'archive changed since. Run the command again to see where it goes now. Nothing was changed.')
 
     if attach is not None and people and not same_page:
@@ -5436,7 +5438,7 @@ def process_bundle(
     if report is not None:
         joined = parse_frontmatter_strict(attach['old_text']) or {} if attach is not None else {}
         report.update(follow=[one.shown for one in follow], source_id=sid, title=joined.get('title') or final_title, type=source_type,
-                      record=record_path, joins=attach is not None, first_move=first_move,
+                      record=record_path, joins=joins, first_move=first_move,
                       same_page=same_page, joins_new=bool(attach and attach.get('planned')), apart=' '.join(filter(None, [apart, takes_mark, unlisted])),
                       files=[(item['src'], item['dest']) for item in plan])
 
@@ -8960,7 +8962,7 @@ def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool
     item.report, item.why = {}, ''
     one = argparse.Namespace(**{
         **vars(args), 'file': str(item.path), 'dry_run': dry_run, 'source_id': sid,
-        'shown_joins': None if dry_run or joins is None else sid if joins else '',
+        'shown_joins': None if dry_run else joins,
         'title': None, 'slug': None, 'more': None, 'batch_item': item})
     _RUN.kept = []
     out, err = io.StringIO(), io.StringIO()
@@ -9330,6 +9332,7 @@ def _what_he_saw(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
         if not report.get('joins') or report.get('joins_new'):
             goes, sid = [dest.replace(sid, '') for dest in goes], ''
         seen += [item.shown, sorted(item.seen.items()), report['title'], report['type'], sid, goes,
+                 (report.get('joins') or ())[1:],       # the mark and type of the source it joins
                  report.get('first_move')]
     return f'{_files_in(ready)}-{hashlib.sha256(repr(seen).encode("utf-8", "replace")).hexdigest()[:8]}'
 

@@ -454,6 +454,36 @@ class SamePage(BatchBase):
         self.file_it('inbox/*', '--yes', '--expect', expect)
         self.assertEqual(len(self.records()), 1)
 
+    def test_the_yes_holds_only_while_the_source_has_the_mark_and_type_he_was_shown(self):
+        changes = (('restricted: true', 'restricted: by-request'), ('source_type: census', 'source_type: vital-record'))
+        for number, (old, new) in enumerate(changes):
+            for when in ('after the preview', 'while it asks'):
+                with self.subTest(new, when=when):
+                    record, _sid = self.restricted_head()
+                    folder = self.daughter(f'e{number}{when[0]}')
+                    asked = []
+
+                    def change(*_):
+                        text = record.read_text(encoding='utf-8')
+                        self.assertIn(old, text)
+                        record.write_text(text.replace(old, new, 1), encoding='utf-8')
+                        asked.append(record.read_bytes())
+                        return 'y'
+                    if when == 'after the preview':
+                        out = self.file_it(f'{folder}*', '--dry-run')
+                        change()
+                        rc, out, err = self.run_cli(f'{folder}*', '--yes', '--expect',
+                                                    out.split('--expect ')[1].split()[0])
+                        self.assertIn('Something in it is not as it was in the preview', err)
+                    else:
+                        with mock.patch.object(process, '_prompt', change):
+                            rc, out, err = self.run_cli(f'{folder}*')
+                        self.assertIn('is not as the preview showed it', out + err)
+                    self.assertNotEqual(rc, EXIT_CLEAN)
+                    self.assertEqual((self.records(), record.read_bytes()), ([record], asked[0]))
+                    self.assertTrue((self.archive / folder / 'record-data.json').is_file())
+                    record.unlink()
+
     def test_an_entry_waits_for_its_page_while_that_is_in_the_inbox(self):
         folder, page = self.daughter(same={'where': 'inbox'}), self.head()
         out = self.file_it(folder, code=EXIT_ERRORS)
