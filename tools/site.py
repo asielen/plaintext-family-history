@@ -9499,6 +9499,26 @@ _STATS_PARENT_AGES = {'F': (12, 55), 'M': (12, 80)}
 # those who died young.
 _STATS_LIVED_OUT = 90
 
+# A wedding before either of the couple was this old, or after they were the
+# second, is a wrong date or a wrong link, and the couple is not counted.
+_STATS_WED_AGES = (12, 100)
+
+# A marriage that lasted longer than this has a wrong date in it.
+_STATS_MAX_MARRIAGE = 90
+
+# "How long marriages lasted" shows a half-century this many years after its
+# last wedding, when a bride of 15 would be 90 (`_STATS_LIVED_OUT`). Only
+# couples who have both died are counted, so an earlier look would find mostly
+# the marriages that death cut short.
+_STATS_MARRIED_OUT = _STATS_LIVED_OUT - 15
+
+# Fewer people than this and a share of them is not given: one of three is 33%.
+_STATS_MIN_SHARE = 5
+
+# How many names each half-century's row leads with, and the most names one
+# chart of names draws.
+_STATS_TOP_NAMES, _STATS_CHART_NAMES = 3, 10
+
 # Sunday first, as the calendar page's months start.
 _STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
 
@@ -9558,6 +9578,31 @@ def _stats_in_one_year(edtf) -> bool:
     except (ValueError, TypeError):
         return False
     return lo[:4] == hi[:4]
+
+
+def _stats_percent(n: int, of: int) -> int:
+    """`n` of `of` as a whole percentage, halves up."""
+    return (200 * n + of) // (2 * of)
+
+
+def _stats_unit(value: int | float, unit: str) -> str:
+    """The unit after a number: "2 years", but "1 year"."""
+    return unit.removesuffix('s') if value == 1 else unit
+
+
+def _stats_named_for_words(sex: str, start: int, n: int, of: int) -> str:
+    """The one figure "Named for a parent" gives in words: "1 in 6 sons born
+    1800 to 1849 was named for his father". "About" when the division is not
+    exact; plain numbers when more than half were, which "1 in 2" would
+    understate."""
+    child, whose, parent = (('sons', 'his', 'father') if sex == 'M' else
+                            ('daughters', 'her', 'mother'))
+    when = f'born {_stat_half_century_words(start)}'
+    if 2 * n > of:
+        return f'{n} of the {of} {child} {when} were named for their {parent}s.'
+    each = (2 * of + n) // (2 * n)
+    about = '' if each * n == of else 'About '
+    return f'{about}1 in {each} {child} {when} was named for {whose} {parent}.'
 
 
 def _stats_alive(lives: list[tuple[int, int]]) -> dict[int, int]:
@@ -9635,13 +9680,19 @@ def _heat_scale(top: int) -> list[tuple[int, int, int]]:
             for k in range(1, steps + 1)]
 
 
-def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
+def _birthday_heat_svg(counts: dict[tuple[int, int], int],
+                       links: dict[tuple[int, int], str] | None = None) -> str:
     """Every day of the year as a square, a row to a month, the deeper the
     more birthdays (`counts`: (month, day) -> people), with a key under it.
     Inline SVG, no script. The colour is the `--heat` token at five
     strengths (`.heat-1` to `.heat-5` in styles.css); a day with no birthday
     is an empty outline (`.heat-0`), so it is told from one birthday without
-    colour. Pointing at a square gives its day and number."""
+    colour. Pointing at a square gives its day and number.
+
+    `links` ((month, day) -> address) makes a square a link to that day on
+    the calendar. The drawing is then a group and not one image, because a
+    screen reader does not look for links inside an image."""
+    links = links or {}
     pitch, size, left, head = 20, 17, 38, 20
     scale = _heat_scale(max(counts.values(), default=0))
     width, height = left + 31 * pitch, head + 12 * pitch + 34
@@ -9655,7 +9706,8 @@ def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
         return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" fill="currentColor" '
                 f'font-size="12">{_escape(text)}</text>')
 
-    parts = [f'<svg class="stats-chart heat-chart" xmlns="http://www.w3.org/2000/svg" role="img" '
+    parts = [f'<svg class="stats-chart heat-chart" xmlns="http://www.w3.org/2000/svg" '
+             f'role="{"group" if links else "img"}" '
              f'aria-label="Birthdays on each day of the year" viewBox="0 0 {width} {height}" '
              f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
     for day in (1, 5, 10, 15, 20, 25, 30):
@@ -9668,8 +9720,11 @@ def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
             n = counts.get((month, day), 0)
             shade = next((s for lo, hi, s in scale if lo <= n <= hi), 0)
             said = f'{n} birthday{"" if n == 1 else "s"}' if n else 'no birthdays'
-            parts.append(square(left + (day - 1) * pitch, y, shade,
-                                f'{day} {_MONTH_NAMES[month - 1]}: {said}'))
+            title = f'{day} {_MONTH_NAMES[month - 1]}: {said}'
+            drawn = square(left + (day - 1) * pitch, y, shade, title)
+            href = links.get((month, day))
+            parts.append(f'<a href="{_escape(href)}" aria-label="{_escape(title)}">{drawn}</a>'
+                         if href else drawn)
     y = height - size - 2
     for i, (lo, hi, shade) in enumerate([(0, 0, 0), *scale]):
         x = left + i * 76
@@ -9707,7 +9762,7 @@ def _stats_bar_svg(rows: list[tuple[str, int | float]], max_value: int | float, 
             f'<rect class="stats-bar" x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
             f'fill="currentColor" fill-opacity="0.35"/>'
             f'<text x="{label_w + w + 6}" y="{y + 17}" fill="currentColor" '
-            f'font-size="13">{value}{_escape(unit)}</text>')
+            f'font-size="13">{value}{_escape(_stats_unit(value, unit))}</text>')
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -9778,6 +9833,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
     known = [v for _name, values in lines for v in values if v is not None]
     if not known:
         return ''
+    unit = unit if unit == '%' else f' {unit}'
     width, height, left, right, head, foot = 620, 250, 84, 84, 20, 26
     step = _stats_step(max(known) - min(known) + 5, 6)
     low, top = min(known) // step * step, -(-max(known) // step) * step
@@ -9791,7 +9847,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
         return head + (top - v) * (height - head - foot) / (top - low)
 
     parts = _stats_chart_frame(title, width, height, left, right, [
-        (y(v), f'{v} {unit}' if v == top else str(v)) for v in range(low, top + 1, step)])
+        (y(v), f'{v}{unit}' if v == top else str(v)) for v in range(low, top + 1, step)])
     every = -(-len(columns) // 5)       # as many words as fit side by side
     for i in range(0, len(columns), every):
         parts.append(f'<text x="{x(i):.1f}" y="{height - 6}" text-anchor="middle" fill="currentColor" '
@@ -9806,7 +9862,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
                 parts.append(f'<line class="stats-line{cls}" stroke="currentColor"{dash} x1="{x(i):.1f}" '
                              f'y1="{y(v):.1f}" x2="{x(j):.1f}" y2="{y(w):.1f}"/>')
         for i, v in points:
-            said = f'<title>{_escape(name)}, {_escape(columns[i])}: {v} {_escape(unit)}</title>'
+            said = f'<title>{_escape(name)}, {_escape(columns[i])}: {v}{_escape(unit)}</title>'
             if k == 0:
                 marks.append(f'<circle class="stats-dot" cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.5">{said}</circle>')
             else:
@@ -9826,6 +9882,82 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
     for nx, ny, name in names:
         parts.append(f'<text class="stats-label" x="{nx:.1f}" y="{ny:.1f}" fill="currentColor" '
                      f'font-size="13">{_escape(name)}</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_decades_svg(counts: dict[int, int], title: str) -> str:
+    """How many records in each decade (`counts`: 1850 -> 12) as upright bars
+    side by side, an empty decade keeping its place so a gap in the papers is
+    a gap in the row. Decades are named as far apart as the words need.
+    Inline SVG, no script; the bars are the `--heat` token (`.stats-col`).
+    Deterministic."""
+    if not counts:
+        return ''
+    width, height, left, right, head, foot = 620, 230, 100, 10, 14, 26
+    first, last = min(counts), max(counts)
+    pitch = (width - left - right) / ((last - first) // 10 + 1)
+    step = _stats_step(max(counts.values()), 5)
+    top = -(-max(counts.values()) // step) * step
+
+    def y(n: float) -> float:
+        return head + (top - n) * (height - head - foot) / top
+
+    parts = _stats_chart_frame(title, width, height, left, right, [
+        (y(n), f'{n} {_stats_unit(n, "records")}' if n == top else str(n)) for n in range(0, top + 1, step)])
+    # "1850s" is under 40 wide; the names fall on round decades.
+    every = next(k for k in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if k * pitch >= 50 or k == 1000)
+    bar = min(max(pitch * 0.8, 1), 44)
+    for i, decade in enumerate(range(first, last + 1, 10)):
+        mid = left + (i + 0.5) * pitch
+        n = counts.get(decade, 0)
+        if n:
+            parts.append(f'<rect class="stats-col" fill="currentColor" x="{mid - bar / 2:.1f}" y="{y(n):.1f}" '
+                         f'width="{bar:.1f}" height="{y(0) - y(n):.1f}">'
+                         f'<title>{decade}s: {n} {_stats_unit(n, "records")}</title></rect>')
+        if decade % (10 * every) == 0 and left + 10 <= mid <= width - 20:
+            parts.append(f'<text x="{mid:.1f}" y="{height - 8}" text-anchor="middle" fill="currentColor" '
+                         f'font-size="12">{decade}s</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_names_svg(starts: list[int], rows: list[tuple[str, list[tuple[int, int] | None]]],
+                     title: str) -> str:
+    """How names rise and fall: a row to a name and a column to each
+    half-century of `starts`, the bar the taller the larger the share of
+    people born then who had the name ((how many had it, of how many); None
+    where too few were born to say). One scale for the whole chart. Pointing
+    at a bar gives its numbers. Inline SVG, no script; the bars are the
+    `--heat` token (`.stats-col`). Deterministic."""
+    tallest = max((n / of for _name, cells in rows for n, of in filter(None, cells)), default=0)
+    if not tallest:
+        return ''
+    # A letter is at most 8 wide, a year 32 and "to 1849" under 48.
+    left = 20 + 8 * max(len(name) for name, _cells in rows)
+    pitch, row_h, head = 62, 34, 38
+    width, height = left + pitch * len(starts) + 4, head + row_h * len(rows) + 4
+    wide = ' stats-plot' if width >= 500 else ''
+    parts = [f'<svg class="stats-chart{wide}" xmlns="http://www.w3.org/2000/svg" role="img" '
+             f'aria-label="{_escape(title)}" viewBox="0 0 {width} {height}" '
+             f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
+    for i, start in enumerate(starts):
+        for y, words in ((13, str(start)), (28, f'to {start + 49}')):
+            parts.append(f'<text x="{left + (i + 0.5) * pitch:.1f}" y="{y}" text-anchor="middle" '
+                         f'fill="currentColor" font-size="12">{words}</text>')
+    for k, (name, cells) in enumerate(rows):
+        base = head + (k + 1) * row_h
+        parts.append(f'<text x="{left - 8}" y="{base - 5}" text-anchor="end" fill="currentColor" '
+                     f'font-size="13">{_escape(name)}</text>'
+                     f'<line class="stats-grid" x1="{left}" y1="{base}" x2="{width - 4}" y2="{base}"/>')
+        for i, cell in enumerate(cells):
+            if cell and cell[0]:
+                n, of = cell
+                tall = max(1.5, 27 * n / of / tallest)
+                parts.append(
+                    f'<rect class="stats-col" fill="currentColor" x="{left + i * pitch + 11}" y="{base - tall:.1f}" '
+                    f'width="40" height="{tall:.1f}"><title>{_escape(name)}, {_stat_half_century_words(starts[i])}: '
+                    f'{_stats_percent(n, of)}% ({n} of {of})</title></rect>')
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -12134,6 +12266,10 @@ class _SiteBuilder:
         self._organizations_cache: list[dict] | None = None
         self._record_tags: list[str] = []   # the record tags the lists' `g` points into
         self._index_entries: dict | None = None   # `_search_entries`, once per build
+        # (month, day) -> the address of that day on the calendar's month page,
+        # for each day that has one (`build_wall_calendar_pages`).
+        self._calendar_day_links: dict[tuple[int, int], str] = {}
+        self._marriage_shown_cache: dict[str, bool] = {}   # `_stats_marriage_shown`
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
         # p-id -> the occupations that person's page prints, for the search
         # file (`_printed_work`): claim id -> the words as printed (HTML).
@@ -36387,6 +36523,7 @@ class _SiteBuilder:
         except ValueError:
             year = datetime.date.today().year
         page_dir = self.calendar_dir
+        self._calendar_day_links = {}
 
         def person(p: dict) -> str:
             link = self._person_link(p['id'], page_dir)
@@ -36413,6 +36550,11 @@ class _SiteBuilder:
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
                 'body': self._markup(wall_month_page_html(year, month, person))})
+            for day, evs in month['days'].items():
+                at_day = f'calendar/{names[at]["href"]}#d-{day}'
+                self._calendar_day_links[entry['month'], day] = at_day
+                if day == 28 and any(str(ev['date']).endswith('-02-29') for ev in evs):
+                    self._calendar_day_links[2, 29] = at_day     # moved to the 28th this year
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
                           'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
@@ -38222,9 +38364,24 @@ class _SiteBuilder:
         archive ties the two as a couple (`_stats_join_couples`). With no such
         tie they stay two weddings: nothing says they are one."""
         by_claim = {cid: ev for ev in marriages for cid in ev['claims']}
+        out = []
+        for _who, found in self._stats_marriages({p['id'] for ev in marriages for p in ev['people']}):
+            if not any(cid in by_claim for cid in found):
+                continue
+            rows = self._stats_wedding_rows(found, lambda r: r['id'] in by_claim)
+            if rows:
+                ev = by_claim[rows[0]['id']]
+                out.append((ev['year'], ev['month'], ev['day']))
+        return out
+
+    def _stats_marriages(self, pids: set[str]) -> list[tuple[frozenset, dict]]:
+        """Every marriage of `pids` once, however many records and spouses
+        tell of it: (who married, the records by claim id). Who married is
+        the couple, or one person when no record or tie says to whom
+        (`_stats_weddings` gives the rules)."""
         couples: dict[frozenset, dict] = {}
         singles: list[tuple[str, dict]] = []      # (person, records by claim id)
-        for pid in sorted({p['id'] for ev in marriages for p in ev['people']}):
+        for pid in sorted(pids):
             for group in self._marriage_groups(pid):
                 couple = frozenset((pid,))
                 for r in group:
@@ -38240,29 +38397,214 @@ class _SiteBuilder:
                                 for one in _stats_one_wedding_each(group)]
                 elif len(couple) == 2:    # one claim of several marriages dates none of them
                     couples.setdefault(couple, {}).update({r['id']: r for r in group})
+        return [*((c, couples[c]) for c in sorted(couples, key=sorted)),
+                *self._stats_join_couples(singles, set(couples))]
 
-        def may_show(cid: str) -> bool:
-            if cid in by_claim:
-                return True
+    def _stats_marriage_shown(self, cid: str) -> bool:
+        """May this build's figures use this marriage record? The calendar
+        page's rule, whatever the record's date."""
+        if cid not in self._marriage_shown_cache:
             ev = self._stats_marriage_event(cid)
-            return ev is not None and self._calendar_event_is_shown(ev)
+            self._marriage_shown_cache[cid] = ev is not None and self._calendar_event_is_shown(ev)
+        return self._marriage_shown_cache[cid]
 
-        out = []
-        for found in [*(couples[c] for c in sorted(couples, key=sorted)),
-                      *self._stats_join_couples(singles, set(couples))]:
-            if not any(cid in by_claim for cid in found):
+    def _stats_wedding_rows(self, found: dict, usable) -> list:
+        """The records of one marriage that are `usable` for its date, the
+        best supported first, and only those that agree with the best
+        supported dated record this build may show."""
+        dated = [found[cid] for cid in sorted(found)
+                 if _fold_range(found[cid]) is not None and self._stats_marriage_shown(cid)]
+        best = min(dated, key=self._vital_order(dated), default=None)
+        rows = [r for r in dated if usable(r) and _marriage_dates_meet(r, best)]
+        return sorted(rows, key=self._vital_order(rows))
+
+    def _stats_couples(self, eligible: set[str], born: dict[str, int]) -> dict:
+        """What the "Couples" section and its two record cards count, a
+        couple once however many records tell of the marriage and whichever
+        of the two they name. Both must be counted people: a marriage to
+        anyone else is left out whole, remarriages included.
+
+        `gaps` and `lasted` are (year of the wedding, years) for the charts;
+        `sure_gaps` and `sure_lasted` are (surely, at most, couple) for the
+        cards, from dates known to the year or better; `spouses` is how many
+        counted people each person married.
+
+        A marriage lasts from the wedding to the first of the two deaths, so
+        both deaths are needed, and a couple with a divorce on record gives
+        no length. Dates that cannot be right (`_STATS_WED_AGES`, a wedding
+        after a death, `_STATS_MAX_MARRIAGE`) leave the couple out of all
+        but `spouses`."""
+        out: dict = {'gaps': [], 'lasted': [], 'sure_gaps': [], 'sure_lasted': [], 'spouses': {}}
+        wed = {normalize_id(str(r['person_id'])) for r in self.conn.execute(
+            "SELECT DISTINCT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id "
+            "WHERE LOWER(c.type) = 'marriage' AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0")}
+        couples: dict[tuple[str, str], dict] = {}
+        for who, found in self._stats_marriages(wed & eligible):
+            if len(who) == 2 and who <= eligible and any(map(self._stats_marriage_shown, found)):
+                couples.setdefault(tuple(sorted(who)), {}).update(found)
+        divorced = self._stats_divorces()
+        for pair, found in sorted(couples.items()):
+            for pid in pair:
+                out['spouses'][pid] = out['spouses'].get(pid, 0) + 1
+            near = self._stats_wedding_rows(found, lambda r: _stat_year(r['date_edtf']) is not None)
+            if not near:
                 continue
-            dated = [found[cid] for cid in sorted(found)
-                     if _fold_range(found[cid]) is not None and may_show(cid)]
-            best = min(dated, key=self._vital_order(dated), default=None)
-            rows = [r for r in dated if r['id'] in by_claim and _marriage_dates_meet(r, best)]
-            if rows:
-                ev = by_claim[min(rows, key=self._vital_order(rows))['id']]
-                out.append((ev['year'], ev['month'], ev['day']))
+            year = _stat_year(near[0]['date_edtf'])
+            births = [self._vitals_cached(p).get('birth') for p in pair]
+            deaths = [self._vitals_cached(p).get('death') for p in pair]
+            youngest, oldest = _STATS_WED_AGES
+            if (any(p in born and not youngest <= year - born[p] <= oldest for p in pair)
+                    or any(self._stats_over_by(d) < near[0]['date_min'] for d in deaths)):
+                continue
+            if all(p in born for p in pair):
+                out['gaps'].append((year, abs(born[pair[0]] - born[pair[1]])))
+                if all(map(_stats_in_one_year, births)):
+                    first, second = sorted(births, key=lambda b: edtf_bounds_strict(str(b)))
+                    span = _stats_age_span(first, second)
+                    if span is not None:
+                        out['sure_gaps'].append((*span, pair))
+            exact = self._stats_wedding_rows(found, lambda r: _stats_in_one_year(r['date_edtf']))
+            if not exact or not all(map(_stats_in_one_year, deaths)) or any(d <= set(pair) for d in divorced):
+                continue
+            year = _stat_year(exact[0]['date_edtf'])
+            lasted = min(map(_stat_year, deaths)) - year
+            if not 0 <= lasted <= _STATS_MAX_MARRIAGE:
+                continue
+            out['lasted'].append((year, lasted))
+            spans = [_stats_age_span(exact[0]['date_edtf'], d) for d in deaths]
+            if None not in spans:
+                out['sure_lasted'].append((min(s[0] for s in spans), min(s[1] for s in spans), pair))
         return out
 
+    @staticmethod
+    def _stats_over_by(death) -> str:
+        """The last day a death date can mean, or the end of time when there
+        is none to read."""
+        try:
+            return edtf_bounds_strict(str(death or ''))[1]
+        except ValueError:
+            return '9999-12-31'
+
+    def _stats_divorces(self) -> list[set[str]]:
+        """Who each accepted divorce record says parted: the couple, or the
+        one spouse it names, whose marriages then all give no length because
+        nothing says which of them ended."""
+        parties: dict[str, list] = {}
+        for r in self.conn.execute(
+                "SELECT cp.claim_id, cp.person_id, cp.role FROM claims c "
+                "JOIN claim_persons cp ON cp.claim_id = c.id "
+                "WHERE LOWER(c.type) = 'divorce' AND c.status = 'accepted' "
+                "AND COALESCE(c.negated, 0) = 0 ORDER BY cp.claim_id, cp.position"):
+            parties.setdefault(r['claim_id'], []).append((normalize_id(str(r['person_id'])), r['role']))
+        return [who for pairs in parties.values()
+                if (who := set(spouse_parties(pairs)) or {p for p, _role in pairs[:1]})]
+
+    def _stats_first_name(self, pid: str) -> str:
+        """A person's first given name as the page counts it, or '' when the
+        record gives none: the first word after any title, never "Mrs. Doe",
+        whose own name is not known."""
+        name = (self.person_meta[pid]['name'] or '').strip()
+        if not name or is_placeholder_name(name):
+            return ''
+        first = bracket_given_name(name)
+        return '' if ' ' in first else first
+
+    def _stats_named_for(self, pids: list[str], parents: dict[str, list[str]],
+                         born: dict[str, int]) -> dict[str, dict[int, list[int]]]:
+        """How many sons ('M') have their father's first name, and daughters
+        ('F') their mother's, by half-century of the child's birth: {sex:
+        {1800: [how many do, of how many]}}.
+
+        A child counts when both first names are known and exactly one
+        counted parent of that sex is on record. An initial is no name:
+        "J." and "J." may be James and John."""
+        out: dict[str, dict[int, list[int]]] = {'M': {}, 'F': {}}
+
+        def key(pid: str) -> str:
+            name = fold_accents(self._stats_first_name(pid)).lower()
+            return name if len(name.strip('.')) > 1 else ''
+
+        def sex_of(pid: str) -> str:
+            return (self.person_meta[pid]['sex'] or '').strip().upper()
+
+        for child in pids:
+            sex = sex_of(child)
+            same = [p for p in parents[child] if sex_of(p) == sex]
+            if child not in born or sex not in out or len(same) != 1:
+                continue
+            mine, theirs = key(child), key(same[0])
+            if mine and theirs:
+                cell = out[sex].setdefault(_stat_half_century(born[child]), [0, 0])
+                cell[0] += mine == theirs
+                cell[1] += 1
+        return out
+
+    def _stats_names_over_time(self, people: list[tuple[int, str]]) -> dict:
+        """The names of one sex by half-century of birth (`people`: (birth
+        year, first name)): `rows` for the table, each half-century's
+        commonest names first and then any other name the chart draws, and
+        `starts` and `names` for `_stats_names_svg`.
+
+        A half-century counts from `_STATS_MIN_SHARE` people, and a name
+        leads it only when two of them had it. The chart draws the names
+        that lead anywhere, the commonest `_STATS_CHART_NAMES` of them, in
+        the order in which each was at its height."""
+        spelled: dict[str, dict[str, int]] = {}
+        by_half: dict[int, dict[str, int]] = {}
+        for year, first in people:
+            key = fold_accents(first).lower()
+            spelled.setdefault(key, {})
+            spelled[key][first] = spelled[key].get(first, 0) + 1
+            counts = by_half.setdefault(_stat_half_century(year), {})
+            counts[key] = counts.get(key, 0) + 1
+        shown = {key: min(ways, key=lambda n: (-ways[n], n)) for key, ways in spelled.items()}
+
+        def ranked(counts: dict[str, int]) -> list[str]:
+            return sorted(counts, key=lambda k: (-counts[k], shown[k].lower(), k))
+
+        leads: dict[int, list[str]] = {}
+        for start, counts in sorted(by_half.items()):
+            top = [k for k in ranked(counts) if counts[k] > 1][:_STATS_TOP_NAMES]
+            if top and sum(counts.values()) >= _STATS_MIN_SHARE:
+                leads[start] = top
+        overall: dict[str, int] = {}
+        for start in leads:
+            for k in {k for top in leads.values() for k in top}:
+                overall[k] = overall.get(k, 0) + by_half[start].get(k, 0)
+        of = {start: sum(by_half[start].values()) for start in leads}
+
+        def height(k: str) -> tuple:
+            return (max(leads, key=lambda s: (by_half[s].get(k, 0) / of[s], -s)), -overall[k], shown[k].lower(), k)
+
+        drawn = sorted(ranked(overall)[:_STATS_CHART_NAMES], key=height)
+        starts = list(range(min(leads), max(leads) + 1, 50)) if leads else []
+        return {
+            'rows': [{'label': f'Born {_stat_half_century_words(s)}', 'count': of[s],
+                      'names': ', '.join(
+                          f'{shown[k]} ({by_half[s][k]})' for k in
+                          [*top, *(k for k in ranked(by_half[s]) if k in drawn and k not in top)])}
+                     for s, top in leads.items()],
+            'starts': starts,
+            'names': [(shown[k], [(by_half[s].get(k, 0), of[s]) if s in leads else None for s in starts])
+                      for k in drawn]}
+
+    def _stats_record_decades(self) -> tuple[dict[int, int], int]:
+        """({1850: 12}, how many have no date): the records the Records index
+        lists on this build, by the decade it files them under. Copies of one
+        record are one, in the decade of its earliest dated copy."""
+        decade_of: dict[str, int | None] = {}
+        for e in self._search_entries()['sources']:
+            key, decade = self._copy_key(_href_id(e['href'])), e.get('d')
+            was = decade_of.get(key)
+            decade_of[key] = min((d for d in (was, decade) if d is not None), default=None)
+        counts: dict[int, int] = {}
+        for decade in decade_of.values():
+            if decade is not None:
+                counts[decade] = counts.get(decade, 0) + 1
+        return counts, sum(d is None for d in decade_of.values())
+
     def _stats_join_couples(self, singles: list[tuple[str, dict]],
-                            couples: set[frozenset]) -> list[dict]:
+                            couples: set[frozenset]) -> list[tuple[frozenset, dict]]:
         """The one-name wedding records of `singles`, his and hers joined
         where a marriage record names both (`couples`, dated or not) or a
         spouse tie this build may show joins them, and the dates do not rule
@@ -38296,8 +38638,8 @@ class _SiteBuilder:
         for _loose, i, j in sorted(set(pairs)):
             if not joined & {i, j}:
                 joined |= {i, j}
-                out.append({**singles[i][1], **singles[j][1]})
-        return out + [rows for i, (_pid, rows) in enumerate(singles) if i not in joined]
+                out.append((frozenset((singles[i][0], singles[j][0])), {**singles[i][1], **singles[j][1]}))
+        return out + [(frozenset((pid,)), rows) for i, (pid, rows) in enumerate(singles) if i not in joined]
 
     def _stats_parent_ages(self, pids: list[str], parents: dict[str, list[str]],
                            born: dict[str, int]) -> tuple[dict, list[tuple[int, int, str]]]:
@@ -38343,7 +38685,7 @@ class _SiteBuilder:
         return ages, sure
 
     def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], list[str]],
-                     parent_ages: list[tuple[int, int, str]], alive: dict[int, int],
+                     parent_ages: list[tuple[int, int, str]], couples: dict, alive: dict[int, int],
                      birthdays: dict[tuple[int, int], int], weekdays: dict[int, int],
                      months: dict[int, int]) -> list[dict]:
         """The record holders at the top of the page: {'label', 'figure',
@@ -38353,7 +38695,9 @@ class _SiteBuilder:
         (`_stats_age_span`), so loose dates take part and nobody is named for
         years they may not have lived. Someone who was 90 and someone who was
         90 or 91 share it ("90 or 91 years"); dates looser than that read "at
-        least 103 years". The oldest parent is ranked the same way.
+        least 103 years". The oldest parent, the longest marriage and the
+        widest age gap between spouses (`_stats_couples`) are ranked the same
+        way.
 
         The most alive are counted by the year, so the card says "in one
         year": someone who died that January and someone born that December
@@ -38377,24 +38721,32 @@ class _SiteBuilder:
             span = _stats_age_span(vitals.get('birth'), vitals.get('death'))
             if span is not None:
                 lives.append((*span, pid))
-        for label, spans in (('Longest life', lives),
-                             ("Oldest parent at a child's birth", parent_ages)):
+        def link_couple(c: tuple[str, str]) -> str:
+            return f'{link(c[0])} and {link(c[1])}'
+
+        def by_names(c: tuple[str, str]) -> tuple:
+            return by_name(c[0]), by_name(c[1])
+
+        for label, spans, whose, order in (
+                ('Longest life', lives, link, by_name),
+                ("Oldest parent at a child's birth", parent_ages, link, by_name),
+                ('Longest marriage', couples['sure_lasted'], link_couple, by_names),
+                ('Widest age gap between spouses', couples['sure_gaps'], link_couple, by_names)):
             reached = max((lo for lo, _hi, _p in spans), default=0)
             if len(spans) >= _STATS_MIN_PEOPLE and reached > 0:
                 most_years = max(hi for lo, hi, _p in spans if lo == reached)
                 age = (age_phrase((reached, most_years)) if most_years - reached <= 1
                        else f'at least {reached}')
-                cards.append({'label': label, 'figure': f'{age} years',
-                              'lines': holders([link(p) for p in sorted(
-                                  {p for lo, _hi, p in spans if lo == reached}, key=by_name)])})
+                cards.append({'label': label, 'figure': f'{age} {"year" if age == "1" else "years"}',
+                              'lines': holders([whose(p) for p in sorted(
+                                  {p for lo, _hi, p in spans if lo == reached}, key=order)])})
 
         most = max((len(kids) for kids in families.values()), default=0)
         if len(families) >= _STATS_MIN_PEOPLE and most > 1:
             cards.append({'label': 'Largest family', 'figure': f'{most} children',
                           'lines': holders([
-                              f'{link(a)} and {link(b)}' for a, b in sorted(
-                                  (c for c, kids in families.items() if len(kids) == most),
-                                  key=lambda c: (by_name(c[0]), by_name(c[1])))])})
+                              link_couple(c) for c in sorted(
+                                  (c for c, kids in families.items() if len(kids) == most), key=by_names)])})
 
         runs, top = _stats_peak(alive)
         if top >= _STATS_MIN_PEOPLE and len(runs) <= _STATS_CARD_NAMES:
@@ -38484,7 +38836,16 @@ class _SiteBuilder:
                 k = _stats_weekday(year, month, day)
                 weekdays[k] = weekdays.get(k, 0) + 1
 
-        # Common names.
+        couples = self._stats_couples(eligible, born)
+        married: dict[str, list[int]] = {'F': [0, 0], 'M': [0, 0]}    # [more than once, at all]
+        for pid, spouses in couples['spouses'].items():
+            sex = (self.person_meta[pid]['sex'] or '').strip().upper()
+            if sex in married:
+                married[sex][0] += spouses > 1
+                married[sex][1] += 1
+
+        # Common names, and the same names by half-century of birth.
+        named: dict[str, list[tuple[int, str]]] = {'F': [], 'M': []}
         given: dict[str, dict[str, dict[str, int]]] = {'F': {}, 'M': {}}
         surnames: dict[str, dict[str, int]] = {}
         for pid in pids:
@@ -38493,10 +38854,12 @@ class _SiteBuilder:
             if not name or is_placeholder_name(name):
                 continue
             sex = (meta['sex'] or '').strip().upper()
-            first = bracket_given_name(name)
-            if first and ' ' not in first and sex in given:
+            first = self._stats_first_name(pid)
+            if first and sex in given:
                 spell = given[sex].setdefault(fold_accents(first).lower(), {})
                 spell[first] = spell.get(first, 0) + 1
+                if pid in born:
+                    named[sex].append((born[pid], first))
             surname = person_surname(name, meta['surname']) or ''
             if surname:
                 spell = surnames.setdefault(fold_accents(surname).lower(), {})
@@ -38514,8 +38877,17 @@ class _SiteBuilder:
             'mothers': by_half_century(parent_ages['F'], 'Born'),
             'fathers': by_half_century(parent_ages['M'], 'Born'),
             'alive': alive,
-            'cards': self._stats_cards(pids, families, sure_parent_ages, alive,
+            'cards': self._stats_cards(pids, families, sure_parent_ages, couples, alive,
                                        birthdays, weekdays, months),
+            'gap': _stat_median([v for _y, v in couples['gaps']]),
+            'gap_couples': len(couples['gaps']),
+            'gaps': by_half_century(couples['gaps'], 'Married'),
+            'lasted': [r for r in by_half_century(couples['lasted'], 'Married')
+                       if r['start'] + 49 + _STATS_MARRIED_OUT <= int(_today()[:4])],
+            'married': married,
+            'names_over_time': {sex: self._stats_names_over_time(people) for sex, people in named.items()},
+            'named_for': self._stats_named_for(pids, parents, born),
+            'record_decades': self._stats_record_decades(),
             'birthdays': birthdays,
             'weekdays': weekdays,
             'months': months,
@@ -38529,16 +38901,23 @@ class _SiteBuilder:
         """`statistics.html`: who holds the family's records, the birthdays on
         each day of the year, when they married, how many were alive in each
         year, how long they lived, how old they were at their first marriage
-        and when their children were born, how many children they had, and the
-        commonest names. Written only when fha.yaml says
-        `site: statistics: true`."""
+        and when their children were born, how far apart in age couples were
+        and how long they were married, how many children they had, the
+        commonest names and how they changed, who was named for a parent, and
+        the records of each decade. A section with nothing to show is left
+        off. Written only when fha.yaml says `site: statistics: true`."""
         self._page_label = 'statistics.html'
         ctx = self._statistics_context()
 
         def table(rows: list[dict], unit: str = 'years') -> list[dict]:
             return [{'label': r['label'], 'count': r['count'],
-                     'text': None if r['value'] is None else f"{r['value']} {unit}"}
+                     'text': None if r['value'] is None else f"{r['value']} {_stats_unit(r['value'], unit)}"}
                     for r in rows]
+
+        def told_only(rows: list[dict]) -> list[dict]:
+            """The rows with a figure: the newer sections leave a
+            half-century with too few couples out."""
+            return [r for r in rows if r['value'] is not None]
 
         def chart(rows: list[dict], title: str, unit: str = ' years') -> str:
             shown = [(r['short'], r['value']) for r in rows if r['value'] is not None]
@@ -38551,7 +38930,7 @@ class _SiteBuilder:
         end_rows = []
         for r in ctx['lived']:
             counted = r['count'] >= _STATS_MIN_PEOPLE
-            shares = [(200 * n + r['count']) // (2 * r['count']) for n in ctx['life_ends'][r['start']]]
+            shares = [_stats_percent(n, r['count']) for n in ctx['life_ends'][r['start']]]
             end_rows.append({
                 'label': r['label'], 'short': r['short'], 'count': r['count'],
                 'shares': shares if counted else None,
@@ -38611,10 +38990,59 @@ class _SiteBuilder:
                 [(r['label'], r['count']) for r in rows], max(counts.values()), title,
                 label_w=90, bar_w=200))}
 
+        # Couples.
+        gaps, lasted = told_only(ctx['gaps']), told_only(ctx['lasted'])
+        remarried = [{'label': label, 'share': _stats_percent(*ctx['married'][sex]),
+                      'n': ctx['married'][sex][0], 'of': ctx['married'][sex][1]}
+                     for sex, label in (('F', 'Women'), ('M', 'Men'))
+                     if ctx['married'][sex][1] >= _STATS_MIN_SHARE]
+        if not any(r['n'] for r in remarried):
+            remarried = []      # no second marriage on record says nothing
+        gap_words = ''
+        if ctx['gap'] is not None:
+            apart = ('in the same year' if ctx['gap'] == 0 else
+                     f"no more than {ctx['gap']} {_stats_unit(ctx['gap'], 'years')} apart")
+            gap_words = f"Of {ctx['gap_couples']} couples, half were born {apart}."
+
+        # Names by half-century, women then men.
+        name_charts = []
+        for sex, heading in (('F', "Women's first names"), ('M', "Men's first names")):
+            found = ctx['names_over_time'][sex]
+            if found['rows']:
+                name_charts.append({'heading': heading, 'rows': found['rows'], 'svg': self._markup(
+                    _stats_names_svg(found['starts'], found['names'], f'{heading}, by half-century of birth'))
+                    if len(found['rows']) > 1 else ''})
+
+        # Named for a parent: sons first, as the lines are drawn.
+        cells = {sex: {start: cell for start, cell in ctx['named_for'][sex].items()
+                       if cell[1] >= _STATS_MIN_SHARE} for sex in ('M', 'F')}
+        named_rows, named_svg, named_words = [], '', ''
+        if any(n for by in cells.values() for n, _of in by.values()):
+            starts = sorted({*cells['M'], *cells['F']})
+            named_rows = [{'label': f'Born {_stat_half_century_words(s)}', 'cells': [
+                f'{_stats_percent(*by[s])}% ({by[s][0]} of {by[s][1]})' if s in by else ''
+                for by in cells.values()]} for s in starts]
+            axis = list(range(starts[0], starts[-1] + 1, 50))
+            named_svg = self._markup(_stats_lines_svg(
+                [_stat_half_century_words(k) for k in axis],
+                [(name, [_stats_percent(*by[k]) if k in by else None for k in axis])
+                 for name, by in zip(('Sons', 'Daughters'), cells.values())],
+                "Share of sons with their father's first name, and of daughters with their mother's, "
+                'by half-century of birth', '%'))
+            # The largest group of children any of whom shares the name: a
+            # high share of five would be chance. Then the earliest, sons first.
+            sex, start = max(((sex, s) for sex, by in cells.items() for s in by if by[s][0]),
+                             key=lambda at: (cells[at[0]][at[1]][1], -at[1]))
+            named_words = _stats_named_for_words(sex, start, *cells[sex][start])
+
+        decades, undated = ctx['record_decades']
+        if sum(decades.values()) < _STATS_MIN_PEOPLE or len(decades) < 2:
+            decades = {}        # one decade is no comparison
+
         self._write_page(self.out_dir / 'statistics.html', 'statistics.html', {
             'cards': ctx['cards'],
             'birthdays': birthday_rows,
-            'birthdays_svg': (self._markup(_birthday_heat_svg(births))
+            'birthdays_svg': (self._markup(_birthday_heat_svg(births, self._calendar_day_links))
                               if sum(births.values()) >= _STATS_MIN_PEOPLE else ''),
             'wed_days': wedding_chart(ctx['weekdays'], dict(enumerate(_STATS_WEEKDAYS)),
                                       'Weddings by day of the week'),
@@ -38638,6 +39066,19 @@ class _SiteBuilder:
                                   "half-century of the first child's birth", ''),
             'women_names': ctx['women'], 'men_names': ctx['men'],
             'surnames': ctx['surnames'],
+            'gap_words': gap_words, 'gaps': table(gaps),
+            'gaps_svg': chart(gaps, 'Median age gap between spouses, by half-century of marriage'),
+            'lasted_marriages': table(lasted),
+            'lasted_marriages_svg': chart(lasted, 'Median length of a marriage, by half-century of marriage'),
+            'remarried': remarried,
+            'remarried_svg': self._markup(_stats_bar_svg(
+                [(r['label'], r['share']) for r in remarried], max(r['share'] for r in remarried),
+                'Share who married more than once', '%', label_w=90, bar_w=200)) if remarried else '',
+            'name_charts': name_charts,
+            'named_for': named_rows, 'named_for_svg': named_svg, 'named_for_words': named_words,
+            'decades': [{'label': f'{d}s', 'count': decades[d]} for d in sorted(decades)],
+            'decades_svg': self._markup(_stats_decades_svg(decades, 'Records from each decade')),
+            'undated_records': undated,
             'root_prefix': '.',
         })
 

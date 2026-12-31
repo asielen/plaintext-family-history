@@ -327,7 +327,7 @@ class QuietStatisticsTests(unittest.TestCase):
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
         self.assertNotIn('<table class="claims">', tpl)
-        self.assertEqual(tpl.count('<table class="claims stats-table">'), 7)
+        self.assertEqual(tpl.count('<table class="claims stats-table">'), 11)
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 

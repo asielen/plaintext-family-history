@@ -361,7 +361,11 @@ TRACE: dict[str, dict[str, Trace]] = {
         name: _t(TOOLS_EDIT, Feed(TOOLS, 'counted', 'counted from the accepted claims'))
         for name in ('record-holders', 'birthdays', 'when-they-married',
                      'through-time', 'how-long-they-lived', 'age-at-marriage',
-                     'parents-ages', 'children-per-family', 'common-names')
+                     'couples', 'parents-ages', 'children-per-family', 'common-names',
+                     'names-over-time', 'named-for-a-parent')
+    } | {
+        'records-by-decade': _t('fha source set s-... --date DATE', Feed(
+            TOOLS, 'counted', 'counted from the dates of the records on the Records page')),
     },
     'questions': {
         'question': _t(
