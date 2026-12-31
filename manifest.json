@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "937f2d3f64ebf9177589d7d9bbcd270e7db4722ad1a3d114918cae4450508e3a",
+      "sha256": "70b9d23b6bd72ee284d0ad8016f16c00c79b08a3cba460206b3087794d2d1dea",
       "spec_version": "2.105",
       "src": "browser-companion/src/content.js"
     },
@@ -857,7 +857,7 @@
     {
       "path": ".fha/browser-companion/src/lib/login-values.js",
       "category": "operating",
-      "sha256": "616b7aa4e88d6ac35183f25760088df87bde93cb7cc34b79be53763b8abee809",
+      "sha256": "5084c1c10067480ac7d68415c1cc0bba17ea8f88a602899dfa3d5b821c5740d3",
       "spec_version": "2.105",
       "src": "browser-companion/src/lib/login-values.js"
     },

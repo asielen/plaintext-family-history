@@ -21,19 +21,33 @@
 // Names that are always a login, or the secret half of a signed address.
 const LOGIN_PARAM_RE = new RegExp('^(?:' + [
   // The site's own login or session.
-  'session_?id', 'fssessionid', 'jsessionid', 'phpsessid', 'access_?token', 'id_?token', 'refresh_?token', 'auth_?token', 'security_?token',
+  'session_?(?:id|token)', 'fssessionid', 'jsessionid', 'phpsessid', 'sessid', 'cftoken', 'access[_-]?token', 'id_?token', 'refresh_?token', 'auth_?token', 'security_?token',
   // Signed addresses: Amazon's two forms, and Google's.
   'x-(?:amz|goog)-(?:credential|security-token|signature)', 'awsaccesskeyid',
 ].join('|') + ')$', 'i');
 // Names that are a login unless the value is an ordinary short setting.
 const LOGIN_PARAM_MAYBE_RE = /^(?:session|token|auth)$/i;
 const LOGIN_ORDINARY_VALUE_RE = /^(?:[\d-]{0,9}|true|false|yes|no)$/i;
+const SIGNATURE_PARAM_RE = /^(?:sig|signature)$/i;
+// A signed pass (a JSON web token), wherever it is written.
+const SIGNED_PASS_RE = /eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g;
+
+// A signature a computer worked out, not a shelf mark. It is long, and all
+// hex, or ends in `=`, or a jumble: capitals, small letters and digits change
+// places every letter or two. A shelf mark is whole words and numbers (`HO_107_1234_folio_12`).
+function isComputedSignature(value) {
+  const v = value.replace(/%(?:25)*(?:2B|2F|3D)|\\{1,7}(?:u002[bf]|u003d|\/)/gi, (m) => (/3d$/i.test(m) ? '=' : '/'));
+  if (!/^[\w+/=~-]{20,}$/.test(v)) return false;
+  if (/^[\da-f]+$/i.test(v)) return /[a-f]/i.test(v);
+  if (/=$/.test(v)) return true;
+  const changes = v.match(/[a-z](?=[A-Z\d])|[A-Z](?=[a-z\d])|\d(?=[A-Za-z])/g) || [];
+  return changes.length * 3 >= v.replace(/[^A-Za-z\d]/g, '').length;
+}
 
 function isLoginParam(name, value) {
   if (LOGIN_PARAM_RE.test(name)) return true;
   if (LOGIN_PARAM_MAYBE_RE.test(name)) return !LOGIN_ORDINARY_VALUE_RE.test(value);
-  // A computed signature: long, and nothing but the letters of one.
-  if (/^(?:sig|signature)$/i.test(name)) return /^(?:[\w+/=~-]|%2B|%2F|%3D|\\\/){20,}$/i.test(value);
+  if (SIGNATURE_PARAM_RE.test(name)) return isComputedSignature(value);
   // A signed pass (a JSON web token), whatever its name.
   return /^eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(value);
 }
@@ -62,22 +76,25 @@ function stripLoginValues(text, known) {
   const GONE = '\u0001';
   const drop = (keepsStart) => (whole, sep, name, value) => {
     if (!isLoginParam(name, value)) return whole;
-    note(value);
+    // A signature is never looked for outside its address: it may be a shelf mark.
+    if (!SIGNATURE_PARAM_RE.test(name)) note(value);
     return keepsStart.test(sep) ? sep + GONE : '';
   };
   // An `&` or `=` as written, escaped any number of times.
   const and = '(?:&|\\\\{1,7}u0026)(?:amp;|#38;|#x26;)*';
   const eq = '(?:=|\\\\{1,7}u003d|&(?:amp;)*#(?:61|x3d);)';
-  s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)' + eq + '((?:\\\\{1,7}/|\\\\{1,7}u002[bf]|\\\\{1,7}u003d|[^&"\'`\\s<>()#\\\\,;])*)', 'gi'),
+  s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)' + eq + '((?:\\\\{1,7}/|\\\\{1,7}u002[bf]|\\\\{1,7}u003d|[^&?"\'`\\s<>()#\\\\,;])*)', 'gi'),
     drop(/^[?#]$/));
   s = s.replace(new RegExp('[?#]' + GONE + '(?:(?:' + and + ')|)', 'gi'), (m) => (m.length > 2 ? m[0] : ''));
   // An address inside another address, up to three deep: `%26`, `%2526`, `%252526`.
+  // Its `=` may be left plain.
   for (const p of ['%', '%25', '%2525']) {
-    s = s.replace(new RegExp('(' + p + '(?:3F|23|26))([A-Za-z][\\w.-]*)' + p + '3D((?:' + p + '(?:25|2B|2F)|[^%&"\'`\\s<>()#\\\\,;])*)', 'gi'),
+    s = s.replace(new RegExp('(' + p + '(?:3F|23|26))([A-Za-z][\\w.-]*)(?:' + p + '3D|=)((?:' + p + '(?:25|2B|2F)|[^%&?"\'`\\s<>()#\\\\,;])*)', 'gi'),
       drop(/(?:3F|23)$/i));
     s = s.replace(new RegExp('(' + p + '(?:3F|23))' + GONE + '(' + p + '26)?', 'gi'), (m, start, next) => (next ? start : ''));
   }
   s = s.replace(/;jsessionid=[\w.!-]+/gi, '');
+  s = s.replace(SIGNED_PASS_RE, '');
   for (const v of found) s = s.split(v).join('');
   return s;
 }
