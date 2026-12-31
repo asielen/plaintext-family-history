@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "ea852e6c8eab71895693421ea922a2de66f0ca1688a3b676c1f911cd04838c27",
+      "sha256": "7826a026feb07c351bb468a5691de943e61c1c0f4527cb8506b0eb886654b48a",
       "spec_version": "2.104",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "ea852e6c8eab71895693421ea922a2de66f0ca1688a3b676c1f911cd04838c27",
+      "sha256": "7826a026feb07c351bb468a5691de943e61c1c0f4527cb8506b0eb886654b48a",
       "spec_version": "2.104"
     },
     {
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "24ded447e6f237223c10b39961b02508a429591771b595482d1b2aa19d76b8fe",
+      "sha256": "47751759c85a95d3dab4abb9bd6c1e64a2619f0c9bb104e45fd724809e82b3d5",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "9bee82b93864a92c182d1e522c109f4ec1458002ac6d867a209f1882dff20c77",
+      "sha256": "c1232a3775231c26ee06296e4656e88fd8e989f897ad2cfbb5122a4d09f614c5",
       "spec_version": "2.104",
       "src": "tools/confirm.py"
     },
@@ -3346,7 +3346,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "daa0aa059e87737e180f5959a51419b97447134f734e46003338366a8739cb6d",
+      "sha256": "04802c8c010d55b151483afbe6273664bc0e4169dedc833408e0888db8bdaf8d",
       "spec_version": "2.104"
     },
     {
@@ -3364,7 +3364,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "a83eeb1714efae33c5974d9b15cbdf2567c90aba4bcdeaef1c962ff5fd8d7a15",
+      "sha256": "c1eca5dcebceeb2496ad33b80ba6c8faac1d8dd3b546f8cddaeb61e2d29ed187",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e69dbdb46760b52937f8f3885e60fd011f28de30456287e1212d250bafe6c207",
+      "sha256": "592804fc0d8eea06b90b08afa59213b11e5d2584a483f6254e7993f8d4758852",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

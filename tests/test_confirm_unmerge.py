@@ -335,6 +335,21 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                  tie.format(to, kind, 'biological') + 'created: 2026-01-01\n')
         self.assert_refused(root, 'cannot-tell', JOHN_RECORD, 'child')
 
+    def test_a_guess_proves_only_a_guess(self) -> None:
+        tie = '  - to: {}\n    type: {}\n{}'
+        guess, firm = '    status: hypothesis\n', '    source: s-gggggggggg\n'
+        for name, before, since in (('guess', guess, firm), ('firm', firm, guess)):
+            with self.subTest(before=name):
+                root = build(self.tmp / name)
+                edit(root, f'people/stubs/{STEMS[THOS]}.md', 'created: 2026-01-02\n',
+                     tie.format(JOHN, 'parent', before) + 'created: 2026-01-02\n')
+                self.assertEqual(merge(root).data['status'], 'ok')
+                for rel, to, kind in ((JOHN_RECORD, THOMAS, 'child'),
+                                      (THOMAS_RECORD, JOHN, 'parent')):
+                    edit(root, rel, 'created: 2026-01-01\n',
+                         tie.format(to, kind, since) + 'created: 2026-01-01\n')
+                self.assert_refused(root, 'cannot-tell', JOHN_RECORD, 'child')
+
     def tie(self, name: str, words: str, *, to_john: str = '') -> Path:
         root, _before = self.merged(name)
         edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
@@ -430,10 +445,13 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                     self.assert_refused(root, 'cannot-tell', rel, 'c-ff0000000d', 'subject')
                     continue
                 for dry_run in (True, False):
-                    result = unmerge(root, dry_run=dry_run)
+                    # Most merges have such parts, so they are counted, not a warning each.
+                    result = unmerge(root, dry_run=dry_run, list_parts=dry_run)
                     self.assert_apart(result)
-                    self.assertRegex('\n'.join(result.data['check']),
-                                     f'subject.*c-ff0000000d in {rel}')
+                    self.assertIn(('c-ff0000000d', 'subject', rel), result.data['parts'])
+                    self.assertNotIn('c-ff0000000d', '\n'.join(result.data['check']))
+                    self.assertRegex(said(result), r'\d+ parts on the claims')
+                    self.assertEqual(f'subject of c-ff0000000d in {rel}' in said(result), dry_run)
 
     def test_a_part_that_shows_his_own_name_is_not_named(self) -> None:
         root = build(self.tmp / 'arc')
@@ -444,7 +462,7 @@ class ItRefusesRatherThanGuesses(_TempArchive):
         result = unmerge(root)
         self.assert_apart(result)
         self.assertEqual(tree(root), before)
-        self.assertNotIn('c-ff00000003', '\n'.join(result.data['check']))
+        self.assertNotIn('c-ff00000003', [cid for cid, _part, _rel in result.data['parts']])
 
     def shared_name(self, name: str) -> Path:
         """Both men are Thomas Edward Hartley in their own records."""
@@ -499,6 +517,52 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                 self.assert_refused(root, 'changed-since', rel, field.partition(':')[0], 'Tommy')
                 edit(root, rel, 'Tommy', THOMAS)
                 self.assert_apart(unmerge(root))
+
+    def test_a_name_beside_the_kept_mans_id(self) -> None:
+        # Both mean Thomas now, so only entry by entry does the second one show.
+        for number, (field, name) in enumerate((
+                (f'named_as: [{{person: {THOMAS}, as_written: T. Hartley}}, '
+                 '{person: Tommy, as_written: Tommy}]', 'named_as'),
+                (f'quotes: [{{speaker: {THOMAS}, text: Good corn}}, '
+                 '{speaker: "[[Tommy]]", text: Bad corn}]', 'quotes'),
+                (f'people: [{THOMAS}, Tommy]', 'people'))):
+            with self.subTest(field=name):
+                root, _before = self.merged(f'arc-{number}')
+                rel = self.ledger(root, f'[[{THOMAS}]]')
+                edit(root, rel, 'source_type: other\n', f'source_type: other\n{field}\n')
+                self.assert_refused(root, 'changed-since', rel, name, 'Tommy')
+        root, _before = self.merged('claim')
+        rel = self.ledger(root, f'[[{THOMAS}]]", "Tommy')
+        self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d')
+        # A second mention that comes to mean nobody takes nothing from the fact,
+        # but a printed name with nobody behind it is lost.
+        root = self.shared_name('nobody')
+        rel = self.ledger(root, f'[[{THOMAS}]]", "Thomas Edward Hartley')
+        self.assert_apart(unmerge(root, dry_run=True))
+        edit(root, rel, 'source_type: other\n', 'source_type: other\nnamed_as: [{person: '
+             f'{THOMAS}, as_written: T. H.}}, {{person: Thomas Edward Hartley, as_written: T.}}]\n')
+        self.assert_refused(root, 'changed-since', rel, 'named_as')
+        root, _before = self.merged('event')
+        rel = 'events/a-fair_e-jjjjjjjjjj.md'
+        (root / rel).write_text(
+            f'---\nid: e-jjjjjjjjjj\ntitle: A fair\nkind: reunion\n'
+            f'subjects: ["[[{THOMAS}]]", "[[Tommy]]"]\ncreated: 2026-01-02\n---\n',
+            encoding='utf-8')
+        self.assert_refused(root, 'changed-since', rel, 'subjects')
+
+    def test_an_untouched_merge_does_not_look_like_trouble(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, 'sources/other/family-notes_s-gggggggggg.md',
+             'people: ["[[p-bbbbbbbbbb|Thos. Hartley]]"]',
+             f'people: ["[[{THOS}|Thos. Hartley]]", "[[{THOMAS}|Thomas Edward Hartley]]"]')
+        self.assertEqual(merge(root).data['status'], 'ok')
+        for dry_run in (True, False):
+            result = unmerge(root, dry_run=dry_run)
+            self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN),
+                             said(result))
+            self.assertNotIn('Please check', said(result))
+            self.assertIn('2 parts on the claims', said(result))
+            self.assertIn('--list-parts', said(result))
 
     def test_a_link_by_name_anywhere_the_index_reads(self) -> None:
         root, _before = self.merged()
