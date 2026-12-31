@@ -2204,6 +2204,8 @@ class UpdateToolsNewPagesTest(unittest.TestCase):
             'New optional page: Family statistics. It is off in this archive. Turn it on '
             'with `fha site set statistics true`, then run `fha index` and `fha site`.'])
         self.assertLess(out.index('Done: '), out.index('New optional page'))
+        # The helper only reads: not even bytecode lands beside the tools.
+        self.assertEqual(list((self.archive / '.fha').rglob('*.pyc')), [])
         # The next update brings nothing new, so it says nothing.
         self.assertEqual(self._named(self._update()), [])
 
