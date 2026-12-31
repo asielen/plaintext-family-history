@@ -1877,7 +1877,7 @@ article.source .source-reads h2 { margin-top: 0; }
   :root:not([data-fha-light]) .page-symbol, :root:not([data-fha-light]) .rrow-tag,
   :root:not([data-fha-light]) .home-graves img, :root:not([data-fha-light]) .disc-pic.is-tag img,
   :root:not([data-fha-light]) .rrow-badge, :root:not([data-fha-light]) .pcard-charm,
-  :root:not([data-fha-light]) .prow-face.is-charm img, :root:not([data-fha-light]) .wall-news-tag {
+  :root:not([data-fha-light]) .wall-news-tag, :root:not([data-fha-light]) .prow-face.is-charm img {
     filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }
 @media print {

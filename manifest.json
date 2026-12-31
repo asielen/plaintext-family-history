@@ -1263,7 +1263,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a2daad9d36cb2e07a1b86fc86bbdc2b1b5cae41fb424c199a93e83bc07c075c3",
+      "sha256": "288c201e1e2471cf74ab07e69f74f9e18e519a8db42e564ab760925058d65554",
       "spec_version": "2.108",
       "src": "design/styles.css"
     },
