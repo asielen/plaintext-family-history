@@ -18284,16 +18284,108 @@ def source_site_collection(meta: dict, read_site_data) -> tuple[str, str] | None
     return next(iter(found)) if len(found) == 1 else None
 
 
+# The two websites whose captures say which collection they are from.
+RECORD_SITE_NAMES = {'ancestry': 'Ancestry', 'fs': 'FamilySearch'}
+
+
+class SiteRecord(NamedTuple):
+    """What a captured source says of the website record it was saved from."""
+    site: str                                   # 'ancestry' or 'fs'
+    collection: str                             # that site's number for the record set
+    group: tuple                                # the set on every site (`record_collection_group`)
+    subjects: set[tuple[str, int | None]]       # whose entries it holds (`source_record_subjects`)
+    date: str                                   # its `source_date:`
+
+
+def source_site_record(meta: dict, read_site_data, index: dict | None = None) -> SiteRecord | None:
+    """The website record a source was saved from, or None when its collection
+    is not in the map or its site data names nobody."""
+    found = source_site_collection(meta, read_site_data)
+    group = found and record_collection_group(*found, index)
+    subjects = source_record_subjects(meta, read_site_data) if group else set()
+    return SiteRecord(*found, group, subjects, str(meta.get('source_date') or '')) if subjects else None
+
+
+def one_record_two_sites(a: SiteRecord, b: SiteRecord) -> bool:
+    """Whether two sources look like one record saved from two websites: the
+    rule of lint W162, `fha compare` and `fha process`. The first two also ask
+    for a person in common, which a new capture has often not been given yet."""
+    return (a.site != b.site and a.group[0] == b.group[0]
+            and same_record_subject(a.subjects, b.subjects)
+            and source_dates_agree(a.date, b.date, a.group[2]))
+
+
+def held_from_other_site(archive_root: Path, fha_config: dict, record: SiteRecord,
+                         subjects_read: dict | None = None,
+                         unread: list[str] | None = None) -> list[tuple[str, dict]]:
+    """(s-id, frontmatter) of each source he holds that looks like `record`
+    saved from the other website, by id.
+
+    The index narrows it to the sources of that year with site data; their
+    site data is read, and only the record of one that names the same entry is
+    opened and put to the rule. `subjects_read` keeps the names between the
+    items of one batch. With no index that can be read there is no answer, and
+    W162 finds the pair later. A source with a `restricted:` mark is passed over.
+
+    A source that cannot be read is passed over too, whatever is wrong with it:
+    this only advises, and must not stop a filing. The path of a record that
+    names the same entry and cannot be read goes into `unread`."""
+    own_year = str(record.group[2] or '')
+    year = record.date[:4] if record.date[:4].isdigit() else own_year
+    if not year:
+        return []                           # `source_dates_agree` never matches it
+    conn = _open_index_for_lookup(archive_root, ('sources',))
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT id, path, files FROM sources WHERE restricted = 0 AND files LIKE '%site-data%' AND "
+            "(substr(date_edtf, 1, 4) = ? OR ? AND COALESCE(date_edtf, '') NOT GLOB '[0-9][0-9][0-9][0-9]*') "
+            'ORDER BY id', (year, year == own_year)).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    subjects_read = {} if subjects_read is None else subjects_read
+    found = []
+    for sid, path, files in rows:
+        read = site_data_reader(archive_root, fha_config)
+        try:
+            if (sid, files) not in subjects_read:
+                subjects_read[sid, files] = set()       # what it stays when its site data is damaged
+                subjects_read[sid, files] = source_record_subjects({'files': json.loads(files)}, read)
+            if not same_record_subject(record.subjects, subjects_read[sid, files]):
+                continue
+            at = Path(archive_root) / path.replace('\\', '/')
+            rec = read_record(at, on_decode_error=lambda _path: None)
+            meta = rec['meta']
+            if rec['undecodable'] or rec['parse_errors'] and not meta:
+                if unread is not None and at.exists():      # else gone since the index was made
+                    unread.append(path.replace('\\', '/'))
+                continue
+            held = source_site_record(meta, read)
+            if (held is not None and one_record_two_sites(record, held)
+                    and normalize_id(str(meta.get('id') or '')) == sid
+                    and meta.get('restricted') in (None, False, '', 'false')):
+                found.append((sid, meta))
+        except Exception:   # noqa: BLE001 - see the docstring
+            continue
+    return found
+
+
 def site_data_reader(archive_root: Path, fha_config: dict,
-                     image_unsaved: dict[str, bool] | None = None):
+                     image_unsaved: dict[str, bool] | None = None,
+                     files_at: dict[str, Path] | None = None):
     """A `read_site_data(path)` for source_site_collection: a `.json` entry,
     resolved through the archive's roots, read once; None when unreadable.
 
     It keeps the data of every file it read, about 50 KB each, so make a new
     one for each source: kept for a whole archive they fill the memory.
     `image_unsaved` collects, for each file read, what
-    `site_data_says_image_unsaved` answers for it."""
+    `site_data_says_image_unsaved` answers for it. `files_at` says where a
+    file is that is not yet where the record lists it (one being filed)."""
     seen: dict[str, dict | None] = {}
+    files_at = files_at or {}
 
     def read(path: str):
         if _entry_suffix(path) != '.json':
@@ -18301,7 +18393,7 @@ def site_data_reader(archive_root: Path, fha_config: dict,
         if path not in seen:
             seen[path] = None
             try:
-                raw = resolve_path(path, fha_config, archive_root).read_bytes()
+                raw = (files_at.get(path) or resolve_path(path, fha_config, archive_root)).read_bytes()
             except (OSError, ValueError):   # ValueError: a mistyped path no system can open
                 return None
             loose = None
