@@ -29,10 +29,10 @@ def _make_index(archive_root: Path) -> sqlite3.Connection:
     return conn
 
 
-def _add_place(conn, pid, name, within=None, lat=None, lon=None):
+def _add_place(conn, pid, name, within=None, lat=None, lon=None, hierarchy=None, kind=None):
     conn.execute(
-        'INSERT INTO places(id, name, hierarchy, within, lat, lon) VALUES (?,?,?,?,?,?)',
-        (pid, name, None, within, lat, lon),
+        'INSERT INTO places(id, name, hierarchy, within, lat, lon, kind) VALUES (?,?,?,?,?,?,?)',
+        (pid, name, hierarchy, within, lat, lon, kind),
     )
 
 
@@ -245,7 +245,7 @@ class PlacesLintTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_clean_registry_has_no_findings(self) -> None:
-        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview')
+        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview', hierarchy='Fairview, Kansas, USA')
         self.conn.commit()
         result = places.run_lint(self.archive_root)
         self.assertEqual(result['status'], 'ok')
@@ -277,7 +277,7 @@ class PlacesLintTests(unittest.TestCase):
         self.assertIn('PL002', codes)
 
     def test_same_place_name_and_alt_name_not_flagged(self) -> None:
-        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview')
+        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview', hierarchy='Fairview, Kansas, USA')
         _add_alt_name(self.conn, 'l-aaaaaaaaaa', 'Fairview City')
         self.conn.commit()
         result = places.run_lint(self.archive_root)
@@ -370,7 +370,7 @@ class PlacesLintTests(unittest.TestCase):
         self.assertEqual(places._cmd_places_lint(args), places.EXIT_WARNINGS)
 
     def test_clean_registry_exit_code_clean_in_result_and_cli(self) -> None:
-        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview')
+        _add_place(self.conn, 'l-aaaaaaaaaa', 'Fairview', hierarchy='Fairview, Kansas, USA')
         self.conn.commit()
         result = places.run_lint(self.archive_root)
         self.assertEqual(result.exit_code, places.EXIT_CLEAN)
@@ -1194,7 +1194,8 @@ class GeocodeRunTests(unittest.TestCase):
         self.assertIn('--offline', '\n'.join(result['messages']))
 
     def test_all_have_coords_is_clean(self):
-        _add_place(self.conn, 'l-7c1a9f4e22', 'Fairview', lat=39.8, lon=-95.6)
+        _add_place(self.conn, 'l-7c1a9f4e22', 'Fairview', lat=39.8, lon=-95.6,
+                   hierarchy='Fairview, Kansas, USA')
         self.conn.commit()
         result = places.run_geocode(self.root, {}, offline=True)
         self.assertEqual(result['status'], 'ok')

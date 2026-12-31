@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.105, companion to SPEC.md v2.105 and TOOLING.md v2.105 (versions track the SPEC).**
+**Version 2.107, companion to SPEC.md v2.107 and TOOLING.md v2.107 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -318,7 +318,7 @@ The Python recipe still runs on the saved `page.html` at ingest, and the human's
 | (a) file by URL | `fetch` in the page's own session | a cross-origin or protected image may refuse; the panel says so and offers a dropped file |
 | (a) dropped file | the human's own download, *Save as PDF*, or screenshot dropped on the panel | a screenshot is marked provisional |
 | (a) site reader | the record image, photos or page tiles fetched by the site's reader (§5.5) | per site; see the companion's README |
-| (b) single-file snapshot | the page cloned after load, images and stylesheets inlined as `data:` URIs, executable scripts dropped, JSON-LD kept | bounded in size; fonts and nested CSS resources are not inlined |
+| (b) single-file snapshot | the page cloned after load, images and stylesheets inlined as `data:` URIs, executable scripts dropped, JSON-LD kept, and any value tied to the reader's sign-in taken out of every address, as in every file the add-on writes itself (a fetched or dropped original is saved byte for byte) | bounded in size; fonts and nested CSS resources are not inlined |
 | (c) none | citation + `external_links` only | ingest writes `asset_elsewhere: true` |
 
 The companion labels every asset for what it is: a screenshot is labelled provisional, a pointer-only capture is labelled asset-elsewhere, and a snapshot is a copy of the page, not the record.

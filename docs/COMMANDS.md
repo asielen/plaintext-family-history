@@ -1198,6 +1198,7 @@ Check places/places.yaml + claims.place_id for registry hygiene
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--all` | List every place that does not say its country and every name written two ways, not only the first 10 of each. |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha places candidates`
@@ -1232,14 +1233,15 @@ Link claims written before their place was registered. A claim is linked when it
 Fill in coordinates, missing county/state/country and spellings from GeoNames
 
 ```text
-Match places without coordinates against GeoNames, the free world gazetteer: towns, villages, counties, states and countries. The data is downloaded once into .cache/geonames/ (only the countries your places name). Every match is shown in one table and nothing is written until you answer yes. Places that could be more than one GeoNames entry are listed with the command that settles each.
+Match places without coordinates against GeoNames, the free world gazetteer: towns, villages, counties, states and countries. The data is downloaded once into .cache/geonames/ (only the countries your places name). Every match is shown in one table and nothing is written until you answer yes. A place that has coordinates and whose hierarchy stops before a country keeps them and gets the county, state and country of the nearest town. Places that could be more than one GeoNames entry are listed with the command that settles each.
 ```
 
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--place` `l-id` | Geocode only this place. |
-| `--all` | Geocode every registry place lacking coordinates. |
+| `--all` | Every place with no coordinates, or with a hierarchy that stops before a country. |
+| `--country` `NAME` | Fetch this country's GeoNames data too, once. Needed for a place that has only coordinates when no other place names its country; with --place, only that country's towns are looked at. |
 | `--offline` | Never download; match only against GeoNames data already saved. |
 | `--dry-run` | Show the same table without asking or writing. |
 
@@ -1681,7 +1683,7 @@ Write down a suggestion you've decided to accept.
   fha confirm cooccur <p-a> <p-b> --source <s-id> --subtype friend|associate|neighbor
   fha confirm dismiss <p-a> <p-b> [--not-same-person]
   fha confirm undismiss <p-a> <p-b> [--not-same-person]   (or: --list)
-  fha confirm place <c-id...> (--name NAME | --into <l-id>)
+  fha confirm place <c-id...> (--name NAME [--hierarchy H] | --into <l-id>)
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
@@ -1758,8 +1760,9 @@ Add a place that claims name to the list of places, and link those claims to it
 |---|---|
 | `c-id [c-id ...]` | Claim(s) to relink to the place. |
 | `--name` `NAME` | Name for a new place (required unless --into). |
-| `--hierarchy` `TEXT` | Optional hierarchy, e.g. "Topeka, Kansas, USA". |
+| `--hierarchy` `TEXT` | The full place up to its country, e.g. "Topeka, Shawnee County, Kansas, USA". |
 | `--into` `l-id` | Merge into this existing place instead of minting. |
+| `--keep-spelling` | Write the hierarchy as you typed it, though other places write one of its names another way. |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
@@ -1843,7 +1846,7 @@ Take a wrong merge apart: both people get their own facts and records back
 |---|---|
 | `p-merged` | The old record, the one whose file name starts with MERGED-INTO-. |
 | `--dry-run` | Preview every line that would go back, without writing. |
-| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file. Without it the preview only counts them. |
+| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file, instead of only counting them. For an older merge, whose note does not list the lines it changed. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha person`
@@ -2248,11 +2251,17 @@ one, and --sources takes every fact about the first person in those records.
 --as makes a new record for the second person (a name already in use is
 allowed), and --to gives the facts to somebody who has a record.
 
-It shows what would move: the facts, the names on each record and event, and
-the family ties those facts make. Then it lists what stays for you to look at,
-such as ties you typed yourself, your estimates, and the lines of the life
-story and notes that rest on what moves. With --to it also says which facts
-the second person has already from the same record.
+It says whether the dates fit: a person born after their own child, married
+before being born, living after they died, or with two births that do not
+agree. It says so for each of the two as divided, and for the record as it is
+now, which can show you which facts to move. Then it sets the two lives side
+by side, each fact with its date, place and record.
+
+After that comes what would move: the facts, the names on each record and
+event, and the family ties those facts make. Then it lists what stays for you
+to look at, such as ties you typed yourself, your estimates, and the lines of
+the life story and notes that rest on what moves. With --to it also says which
+facts the second person has already from the same record.
 
 This is the plan only. Nothing is changed, and --apply is not there yet.
 

@@ -75,6 +75,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unicodedata
@@ -683,6 +684,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    DUPLICATE_*_POINTS, DUPLICATE_DATE_SLACK_YEARS, DUPLICATE_DAY_SLACK_DAYS,
 #    DUPLICATE_NAME_RATIO: thresholds
 #    person_vital_window       : a birth or death as a year window (baptism stands in)
+#    vital_windows_apart, vital_dates_apart: two dates that cannot be one birth, or one death
 #    joined_life_problems      : what two records read as one person could not both have
 #    possible_duplicate_people : ranked pairs with plain reasons; hard stops drop a pair
 #
@@ -701,6 +703,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    one_person_problems       - W163 out of order, W164 over 120 years, W165 a record of
 #                                 their life after their death or before their birth
 #    plausibility_message      - the plain sentence, with caller-supplied name and claim refs
+#    JOINED_LIFE_WORDS         - one short sentence for each kind, naming nobody
+#
+#  Two people in two columns (fha compare, fha person split)
+#    column_cell, column_lines - a wrapped cell, and a label with two cells beside it
 #
 #  Family rows and ages (fha site timeline; TOOLING §12): "her father died when
 #  she was 5 or 6", worked out from accepted claims, never stored
@@ -725,6 +731,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    MERGE_NOTE_FIELD, merge_note_span, without_merge_note - the merged record's note of
 #                                 what the merge changed (merge_moved:), which quotes
 #                                 other records, so scans for links and IDs pass over it
+#    merge_note_has_lines      - whether that note lists each line and link (an older one does not)
 #    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
@@ -25860,28 +25867,53 @@ def without_merge_note(lines: list[str]) -> list[str]:
     return lines[:span[0]] + [''] * (span[1] - span[0]) + lines[span[1]:]
 
 
+def merge_note_has_lines(note: list) -> bool:
+    """Whether a note has the lines and links the merge changed (`lines:`, and
+    `links:` with their words, SPEC §9), or is an older one without them."""
+    return any('lines' in entry or any(isinstance(link, dict) for link in links)
+               for entry in note if isinstance(entry, dict)
+               for links in [entry['links'] if isinstance(entry.get('links'), list) else []])
+
+
 def merge_note_problem(note: object) -> str | None:
     """What is wrong with a merge note's shape, in a few plain words, or None.
 
     The shape is SPEC §9's: one entry per file, each naming its `file:`, with
-    the `claims:`, `fields:` and `named_both:` lists, the `links:` line
-    numbers, and under `changed:` each line that changed with its number and
-    the words it `was` or is `now`. Lint asks, so a note damaged by a hand
+    the `claims:`, `fields:` and `named_both:` lists; under `lines:` each line
+    that took the survivor's ID, with the claim or field it is `in`, its
+    number and its words `now`; under `links:` each link with its line, as it
+    `was` and is `now`; and under `changed:` each line that changed with its
+    number and the words it `was` or is `now`. An older note has no `lines:`,
+    and only line numbers under `links:`. Lint asks, so a note damaged by a hand
     edit is found while git still has the lines, not on the day the merge has
     to be taken apart."""
     def is_list_of(value: object, kind: type) -> bool:
         return isinstance(value, list) and all(isinstance(v, kind) for v in value)
 
+    def has(item: dict, *words: str) -> bool:
+        return type(item.get('line')) is int and all(isinstance(item.get(w), str) for w in words)
+
     if not isinstance(note, list) or not note:
         return 'it lists no files'
+    by_line = merge_note_has_lines(note)
     for number, entry in enumerate(note, start=1):
         if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
             return f'entry {number} does not say which file it is about'
         about = f'the entry for {entry["file"]}'
         for key, kind in (('claims', str), ('fields', str), ('named_both', str),
-                          ('links', int), ('changed', dict)):
+                          ('lines', dict), ('links', dict if by_line else int),
+                          ('changed', dict)):
             if not is_list_of(entry.get(key, []), kind):
                 return f'{about} has a {key}: that does not read as a list'
+        if not all(has(item, 'in', 'now') for item in entry.get('lines', [])):
+            return f'{about} has a line under lines: without its claim, its number or its words'
+        strays = {item['in'] for item in entry.get('lines', [])} \
+            - {*entry.get('claims', []), *entry.get('fields', [])}
+        if strays:
+            return (f'{about} has a line under lines: for {", ".join(sorted(strays))}, which is not '
+                    'in its claims: or fields:')
+        if by_line and not all(has(item, 'was', 'now') for item in entry.get('links', [])):
+            return f'{about} has a link without its line or its words'
         for change in entry.get('changed', []):
             words = [change[k] for k in ('was', 'now') if k in change]
             if not isinstance(change.get('line'), int) or not words \
@@ -37528,14 +37560,28 @@ chile | argentina | uruguay | paraguay | guyana | suriname | egypt | libya | tun
 algeria | morocco | sudan | ethiopia | eritrea | somalia | kenya | uganda | tanzania
 rwanda | congo | nigeria | ghana | liberia | sierra leone | senegal | cameroon | angola
 zambia | zimbabwe | mozambique | malawi | botswana | namibia | south africa | madagascar
-greenland | faroe islands
+greenland | faroe islands | gibraltar | aruba | curacao | martinique | guadeloupe
+french guiana | cayman islands | british virgin islands | us virgin islands | virgin islands
+turks and caicos islands | anguilla | antigua | antigua and barbuda | dominica | grenada
+saint kitts and nevis | saint lucia | saint vincent and the grenadines | falkland islands
+guam | american samoa | northern mariana islands | marshall islands | micronesia | palau
+nauru | kiribati | tuvalu | vanuatu | solomon islands | cook islands | french polynesia
+new caledonia | brunei | maldives | east timor | timor-leste | benin | burkina faso | burundi
+cape verde | central african republic | chad | comoros | djibouti | equatorial guinea
+eswatini | swaziland | gabon | gambia | guinea | guinea-bissau | ivory coast | cote d'ivoire
+lesotho | mali | mauritania | mauritius | niger | sao tome and principe | seychelles
+south sudan | togo | democratic republic of the congo | republic of the congo | western sahara
 prussia | bohemia | moravia | silesia | austria-hungary | austro-hungarian empire
 austrian empire | russian empire | ottoman empire | german empire | holy roman empire
 czechoslovakia | yugoslavia | soviet union | ussr | persia | siam | ceylon | burma
 east germany | west germany | east prussia | west prussia | kingdom of prussia
+kingdom of hungary | kingdom of bohemia | irish free state
 """
-PLACE_COUNTRIES = frozenset(''.join(fold_place_words(n))
-                            for n in re.split(r'[|\n]', _WRITTEN_COUNTRIES) if n.strip())
+# Each country with its spaces gone -> its folded name as GeoNames keys it
+# ("newzealand" -> "new zealand").
+_COUNTRY_NAMES = {''.join(fold_place_words(n)): ' '.join(fold_place_words(n))
+                  for n in re.split(r'[|\n]', _WRITTEN_COUNTRIES) if n.strip()}
+PLACE_COUNTRIES = frozenset(_COUNTRY_NAMES)
 # Other names records use for a country or a part of the United Kingdom,
 # keyed with spaces gone. Only names a record's place commonly ends in.
 _PLACE_ALIASES = {
@@ -37544,6 +37590,25 @@ _PLACE_ALIASES = {
     'holland': 'netherlands', 'thenetherlands': 'netherlands', 'eire': 'ireland',
     'deutschland': 'germany', 'newfoundlandandlabrador': 'newfoundland',
 }
+# Long forms, and names in the country's own words or letters.
+_PLACE_ALIASES.update({''.join(fold_place_words(name)): country for name, country in {
+    'Czechia': 'czech republic', 'Česko': 'czech republic', 'Česká republika': 'czech republic',
+    'N. Ireland': 'northern ireland',
+    'Republic of Ireland': 'ireland', 'Irish Republic': 'ireland',
+    'Republic of Poland': 'poland', 'Federal Republic of Germany': 'germany',
+    'Bundesrepublik Deutschland': 'germany', 'Rzeczpospolita Polska': 'poland',
+    'Republik Österreich': 'austria', 'Belgique': 'belgium', 'België': 'belgium',
+    'République française': 'france', 'Nederland': 'netherlands', 'Ísland': 'iceland',
+    'French Republic': 'france', 'Kingdom of the Netherlands': 'netherlands',
+    'Kingdom of Sweden': 'sweden', 'Kingdom of Norway': 'norway',
+    'Kingdom of Denmark': 'denmark', 'Kingdom of Belgium': 'belgium',
+    'Slovensko': 'slovakia', 'Hrvatska': 'croatia', 'Slovenija': 'slovenia',
+    'Lietuva': 'lithuania', 'Latvija': 'latvia', 'Eesti': 'estonia',
+    'Россия': 'russia', 'Российская Федерация': 'russia', 'Russian Federation': 'russia',
+    'Україна': 'ukraine', 'Украина': 'ukraine', 'Беларусь': 'belarus', 'България': 'bulgaria',
+    'Србија': 'serbia', 'Ελλάδα': 'greece', 'Ελλάς': 'greece', 'Hellas': 'greece',
+    'Austro-Hungary': 'austria hungary', 'Austro-Hungarian Monarchy': 'austria hungary',
+}.items()})
 # The two countries whose states and provinces are known by name, by every way
 # of writing them.
 PLACE_STATE_COUNTRY_KEYS = {
@@ -37578,15 +37643,314 @@ def _written_state(part: str) -> str:
     return ''
 
 
+def _without_the(part: str) -> str:
+    """A country's name without a leading "the" ("The Philippines")."""
+    return re.sub(r'^\s*the\s+(?=\S)', '', str(part or ''), flags=re.IGNORECASE)
+
+
 def _written_country(part: str) -> str:
     """The country a folded part names, one spelling for each ("usa", "u s a",
     "united states of america"; "uk", "great britain"), else ''. England is
     not one: it is a part of the United Kingdom (`_written_state`)."""
-    words = fold_place_words(part)
+    words = fold_place_words(_without_the(part))
     key = ''.join(words)
     name = PLACE_STATE_COUNTRY_KEYS.get(key) or _PLACE_ALIASES.get(key) or (
-        key if key in PLACE_COUNTRIES else '')
+        _COUNTRY_NAMES.get(key, ''))
     return '' if name in _PLACE_STATES or ' '.join(words) in _PLACE_STATES else name
+
+
+# ── The levels in the registered places' hierarchies ──────────────────────────
+
+def _ends_in_country(part: str, known: Collection[str]) -> bool:
+    """Whether the last part of a hierarchy is a country: one the Places tree
+    knows (`_written_country`), a part of the United Kingdom, or a name in
+    `known` (folded names) that is no state's. "Georgia" is therefore the
+    state, as everywhere else here."""
+    state = _written_state(part)
+    return bool(_written_country(part) or _PLACE_STATES.get(state) == 'united kingdom'
+                or (not state and place_part_key(_without_the(part)) in known))
+
+
+def place_trail_reaches_country(name: str | None, hierarchy: str | None, kind: object = None,
+                                known: Collection[str] = ()) -> bool:
+    """Whether a place says which country it is in: its own `hierarchy:`
+    goes up to one, or, with no hierarchy, its name does ("Paris, France"),
+    as `fha places geocode` reads it. A country needs no hierarchy to be one."""
+    if place_kind_key(kind) == 'country':
+        return True
+    parts = [p.strip() for p in str(hierarchy or name or '').split(',') if p.strip()]
+    return bool(parts) and _ends_in_country(parts[-1], known)
+
+
+# A place that is no place on land ("At sea", "Lost at sea", "On board ship",
+# "En route"). The town boxes (`site_towns`) read the same words.
+PLACE_AT_SEA_RE = re.compile(r"\b(?:at|on the)\s+(?:sea|the sea|the ocean)\b|\bon\s+board\b"
+                             r"|\ben\s+route\b|\bin\s+transit\b", re.IGNORECASE)
+# The seas and oceans a hierarchy may end in. Named one by one: "Southend on
+# Sea" and "Ocean" are towns.
+_WATERS_RE = re.compile(
+    r'(?:the )?(?:(?:(?:mid|north|south) )?(?:atlantic|pacific)(?: ocean)?'
+    r'|(?:indian|arctic|southern|antarctic) ocean'
+    r'|(?:north|baltic|irish|celtic|norwegian|barents|mediterranean|adriatic|aegean|black|red|'
+    r'caribbean|labrador|bering|tasman|coral|yellow|caspian|south china|east china) sea'
+    r'|mediterranean|high seas|english channel|gulf of mexico|bay of biscay)')
+
+
+def place_is_at_sea(name: str | None, hierarchy: str | None) -> bool:
+    """Whether a place is on the water, in no country: its words say "at
+    sea" or "on board", or its last level is an ocean or a sea."""
+    text = str(hierarchy or name or '')
+    return bool(PLACE_AT_SEA_RE.search(text) or PLACE_AT_SEA_RE.search(str(name or ''))
+                or _WATERS_RE.fullmatch(' '.join(fold_place_words(text.split(',')[-1]))))
+
+
+# Words that say what unit a level is. Two names with different ones are two
+# places though the rest is the same: the gmina, the parafia and the powiat of
+# Tykwin. Only `_UNIT_SHORT` writes one unit two ways.
+_UNIT_WORDS = PLACE_DIVISION_WORDS | frozenset("""
+    township district borough municipality commune comune kommune kommun canton hundred riding
+    barony region territory gemeinde kreis landkreis stadtkreis bezirk regierungsbezirk amt
+    sogn socken herred harad lan fylke okres kraj obec megye jaras judet oblast raion rayon uezd
+    guberniya volost parroquia provincia freguesia concelho paroisse arrondissement
+""".split())
+_UNIT_SHORT = {'co': 'county', 'twp': 'township'}
+# Those that say no more than that a name just under a country is its state,
+# so "Jihomoravský kraj" and "South Moravia" can be one.
+PLACE_STATE_UNITS = frozenset(('state', 'province', 'provincia', 'region', 'territory', 'canton',
+                               'kraj', 'oblast', 'wojewodztwo', 'voivodeship', 'lan', 'fylke'))
+
+
+def _level_words(text: str) -> tuple[str, str]:
+    """(one level's name folded, the unit word in it or ''). "Marsh Co." and
+    "Co. Marsh" are both ("marsh county", "county"), and "Twp." is
+    "Township"; "Marsh Parish" keeps its own word, and so its own name."""
+    words = fold_place_words(text)
+    if len(words) > 1:
+        words[0] = _UNIT_SHORT.get(words[0], words[0])
+        words[-1] = _UNIT_SHORT.get(words[-1], words[-1])
+        if words[0] in PLACE_DIVISION_WORDS:
+            words.append(words.pop(0))
+    words = [PLACE_SPELLED_OUT.get(w, w) for w in words]
+    unit = ''
+    if len(words) > 1:
+        unit = next((w for w in (words[-1], words[0]) if w in _UNIT_WORDS), '') or next(
+            (w for w, after in zip(words, words[1:]) if after == 'of' and w in _UNIT_WORDS), '')
+    return ' '.join(words), unit
+
+
+class _GazetteerSpot(NamedTuple):
+    """Where in GeoNames a trail has got to: a country, then the codes of the
+    state and the county in it."""
+    cc: str
+    codes: tuple[str, ...] = ()
+
+
+class PlaceLevels:
+    """Every level the registered places' hierarchies name (country, state,
+    county, town), with each way it is spelled and the places that spell it
+    so. It finds one county written two ways (`fha places lint` PL008) and
+    the spelling the archive already has for a level about to be written.
+
+    Two names are one level when they stand under the same parent and fold
+    alike ("Marsh Co." and "Marsh County", "O'Brien" and "OBrien", "USA" and
+    "United States"), or, when the GeoNames data `fha places geocode` saved
+    is there, when each names the same single GeoNames entry. A bare name
+    that could be a town or its county names no single entry, so it is never
+    joined to either. Two names with different unit words ("gmina", "parafia")
+    are never one level (`_level_words`).
+
+    Only the present `hierarchy:` is read: names kept in `history:` and
+    `alt_names:` are records of other names and never a second spelling. A
+    place `within:` another is read through that one, as the site does."""
+
+    def __init__(self, rows: Iterable[dict], gazetteer: Path | None = None) -> None:
+        self._conn: sqlite3.Connection | None = None
+        self._found: dict[tuple, tuple[object, _GazetteerSpot | None] | None] = {}
+        self._towns: dict[tuple[str, str], bool] = {}
+        # The names down to a level, spaces gone -> its GeoNames entry, so
+        # "OBrien" is the county GeoNames knows only as "O'Brien".
+        self._resolved: dict[tuple[str, ...], tuple[object, _GazetteerSpot | None]] = {}
+        # path -> {'above': {spelling: [place ids]}, 'own': the same for the
+        # places' own names, 'folds': the folded names, 'spot'}
+        self.levels: dict[tuple, dict] = {}
+        try:
+            if gazetteer is not None and gazetteer.is_file():
+                self._conn = sqlite3.connect(sqlite_readonly_uri(gazetteer), uri=True)
+                self._conn.execute('SELECT 1 FROM admin_keys, names, features LIMIT 1')
+        except sqlite3.Error:
+            self._close()
+        self.has_gazetteer = self._conn is not None
+        todo = [(row, [row.get('name'), *(row.get('alt_names') or [])]) for row in rows
+                if not row.get('within') and isinstance(row.get('hierarchy'), str)]
+        if self.has_gazetteer:
+            # Once through first, so what one spelling finds serves them all.
+            for row, names in todo:
+                for _level in self._walk(row['hierarchy'], names):
+                    pass
+        for row, names in todo:
+            for path, text, fold, own, spot in self._walk(row['hierarchy'], names):
+                level = self.levels.setdefault(
+                    path, {'above': {}, 'own': {}, 'folds': set(), 'spot': spot})
+                level['folds'].add(fold)
+                level['own' if own else 'above'].setdefault(text, []).append(
+                    normalize_id(str(row.get('id') or '')))
+
+    def __enter__(self) -> 'PlaceLevels':
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._close()
+
+    def _close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def _walk(self, hierarchy: str, names: list) -> Iterator[tuple]:
+        """Each level of one hierarchy, the country first: (path, words as
+        written, folded name, is it the place itself, GeoNames spot)."""
+        parts = [' '.join(p.split()) for p in hierarchy.split(',') if p.strip()]
+        own = {place_first_key(n.split(',')[0]) for n in names if isinstance(n, str)}
+        path: tuple = ()
+        plain: tuple[str, ...] = ()
+        spot: _GazetteerSpot | None = None
+        country = ''
+        for depth, text in enumerate(reversed(parts)):
+            itself = depth == len(parts) - 1 and place_first_key(text) in own
+            fold, unit = _level_words(text)
+            if depth == 0:
+                fold, unit = _written_country(text) or _written_state(text) or fold, ''
+                country = fold
+            elif depth == 1 and _PLACE_STATES.get(_written_state(text)) == country:
+                fold, unit = _written_state(text), ''
+            elif depth == 1 and unit in PLACE_STATE_UNITS:
+                unit = ''   # "New York State": the level itself says that much
+            if not fold:
+                return
+            squeezed = fold.replace(' ', '')
+            plain += (squeezed,)
+            key: object = squeezed
+            # A town's own bare name may be its county's or region's too, so
+            # it is not looked up: Breton is no second spelling of Breton
+            # County, nor Nelson of Nelson Region. "Kansas" is the state.
+            bare = not _level_words(text)[1] and fold not in _PLACE_STATES and (
+                itself or (depth == 1 and spot is not None and self._is_town(fold, spot.cc)))
+            if self._conn is not None and (depth == 0 or not bare):
+                key, spot = self._look_up(fold, unit, spot, depth, plain)
+            else:
+                spot = None
+            path += (key,)
+            yield path, text, squeezed, itself, spot
+
+    def _is_town(self, fold: str, cc: str) -> bool:
+        """Whether a country has a town of this name: "Nelson" just under New
+        Zealand may be the town, so it is not read as Nelson Region."""
+        if (fold, cc) not in self._towns:
+            try:
+                self._towns[fold, cc] = self._conn.execute(
+                    'SELECT 1 FROM names n JOIN features f ON f.gid = n.gid WHERE n.key = ? '
+                    "AND n.cc = ? AND f.fclass = 'P' LIMIT 1", (place_part_key(fold), cc)).fetchone() is not None
+            except sqlite3.Error:
+                self._towns[fold, cc] = False
+        return self._towns[fold, cc]
+
+    def _look_up(self, fold: str, unit: str, spot: _GazetteerSpot | None, depth: int,
+                 plain: tuple[str, ...]) -> tuple[object, _GazetteerSpot | None]:
+        """(what the level is known by, its GeoNames spot): the one GeoNames
+        entry a folded name fits there, else the name and None."""
+        if plain not in self._resolved:
+            ask = (fold, unit, spot, depth)
+            if ask not in self._found:
+                try:
+                    self._found[ask] = self._one_entry(fold, unit, spot, depth)
+                except sqlite3.Error:
+                    self._found[ask] = None
+            if self._found[ask] is None:
+                return plain[-1], None
+            self._resolved[plain] = self._found[ask]
+        return self._resolved[plain]
+
+    def _one_entry(self, fold: str, unit: str, spot: _GazetteerSpot | None, depth: int,
+                   ) -> tuple[object, _GazetteerSpot | None] | None:
+        key = place_part_key(fold)
+        short = {long: s for s, long in PLACE_SPELLED_OUT.items()}
+        keys = sorted({key, ' '.join(short.get(w, w) for w in key.split())})
+        marks = ','.join('?' * len(keys))
+        if depth == 0:
+            found = [] if fold in _PLACE_STATES else self._conn.execute(
+                'SELECT DISTINCT f.cc FROM names n JOIN features f ON f.gid = n.gid '
+                f"WHERE n.key IN ({marks}) AND f.fcode LIKE 'PCL%'", keys).fetchall()
+            return (('geonames', found[0][0]), _GazetteerSpot(found[0][0])) if len(found) == 1 else None
+        if spot is None:
+            return None
+        cc, codes = spot
+        inside = '.'.join(codes) + '.' if codes else ''
+        divisions = [(level, code) for level, code in self._conn.execute(
+            f'SELECT DISTINCT level, code FROM admin_keys WHERE key IN ({marks}) AND cc = ? '
+            'AND substr(code, 1, ?) = ?', [*keys, cc, len(inside), inside])
+            if (level > len(codes) if codes else level == 1)]
+        towns: list = []
+        if codes and not unit:
+            sql = ('SELECT DISTINCT f.gid FROM names n JOIN features f ON f.gid = n.gid '
+                   f"WHERE n.key IN ({marks}) AND n.cc = ? AND f.fclass = 'P' AND f.a1 = ?")
+            sql += ' AND f.a2 = ?' if len(codes) > 1 else ''
+            towns = self._conn.execute(sql, [*keys, cc, *codes[:2]]).fetchall()
+        if len(divisions) + len(towns) != 1:
+            return None
+        if towns:
+            return ('geonames', towns[0][0]), None
+        level, code = divisions[0]
+        if unit:
+            # The entry must be the unit he wrote: GeoNames' gmina Tykwin is
+            # not his parafia Tykwin.
+            label = self._conn.execute('SELECT label FROM admin_labels WHERE cc = ? AND level = ? '
+                                       'AND code = ?', (cc, level, code)).fetchone()
+            if label is None or _level_words(label[0])[1] != unit:
+                return None
+        return ('geonames', cc, level, code), _GazetteerSpot(cc, tuple(code.split('.')))
+
+    def spellings(self, path: tuple) -> list[tuple[str, list[str]]]:
+        """The ways a level is written, the most used first, each with the
+        places whose hierarchy writes it so."""
+        level = self.levels.get(path) or {'above': {}, 'own': {}}
+        out: dict[str, list[str]] = {}
+        for uses in (level['above'], level['own']):
+            for text, ids in uses.items():
+                out.setdefault(text, []).extend(ids)
+        return sorted(out.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+
+    def spelled_twice(self) -> list[dict]:
+        """The levels that hold other places and are written more than one
+        way: {'spellings', 'under' (the levels above, as most places write
+        them), 'by_geonames' (only GeoNames says they are one)}."""
+        out = []
+        for path, level in self.levels.items():
+            spellings = self.spellings(path)
+            if len(spellings) > 1 and level['above']:
+                out.append({
+                    'spellings': spellings, 'by_geonames': len(level['folds']) > 1,
+                    'under': [self.spellings(path[:n])[0][0] for n in range(len(path) - 1, 0, -1)]})
+        return sorted(out, key=lambda g: (len(g['under']), g['spellings']))
+
+    def offers(self, name: str, hierarchy: str) -> list[tuple[int, str, str, int]]:
+        """For a hierarchy about to be written: (which level from the end, 0
+        the country; the word as typed; the spelling more places use for that
+        level; how many), for each level written otherwise. Never the place's
+        own name, which is his to give."""
+        out = []
+        for path, text, _fold, itself, _spot in self._walk(hierarchy, [name]):
+            spellings = self.spellings(path)
+            uses = dict(spellings)
+            if not itself and spellings and len(uses.get(text, ())) < len(spellings[0][1]):
+                out.append((len(path) - 1, text, spellings[0][0], len(spellings[0][1])))
+        return out
+
+    def division_spellings(self) -> dict[tuple[str, int, str], str]:
+        """{(country code, 1 state or 2 county, GeoNames code): the spelling
+        most places use}, for a level a command fills in from GeoNames."""
+        return {(s.cc, len(s.codes), '.'.join(s.codes)): self.spellings(path)[0][0]
+                for path, level in self.levels.items()
+                if (s := level['spot']) is not None and s.codes}
 
 
 def _claim_year(date_min: Any, date_max: Any, date_edtf: Any) -> tuple[int | None, int | None]:
@@ -39396,6 +39760,8 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
 #
 #   DUPLICATE_*                : the thresholds (points, date slack, spelling)
 #   person_vital_window        : one person's birth or death as a year window
+#   vital_windows_apart, vital_dates_apart : two dates that cannot be one birth, or one
+#                                death (`fha compare`, `fha person split`)
 #   joined_life_problems       : what two records read as one person would give him that
 #                                cannot all be true (`fha compare` shows each one)
 #   possible_duplicate_people  : the scored, ranked pairs for the report
@@ -39511,6 +39877,27 @@ def _vital_relation(a: dict | None, b: dict | None) -> str:
     if b['hi'] is not None and a['lo'] is not None and b['hi'] + slack < a['lo']:
         return 'different'
     return 'compatible'
+
+
+def vital_windows_apart(a: dict | None, b: dict | None) -> bool:
+    """Would one person have two births, or two deaths, with both of these
+    dates (windows of years, `person_vital_window`)? The possible-duplicate
+    list calls them different, and so does lint W174, which takes two exact
+    dates up to two weeks apart as one event."""
+    return _vital_relation(a, b) == 'different' and not (
+        a['exact'] and b['exact']
+        and not dates_are_two_events(*edtf_bounds(a['exact']), *edtf_bounds(b['exact'])))
+
+
+def vital_dates_apart(x: dict, y: dict) -> bool:
+    """Can two dated birth (or death) claims of one person not be one event?
+    Claims as `completeness_context` holds them. Takes all of the date rules:
+    the ranges do not overlap, and `vital_windows_apart`."""
+    def window(c: dict) -> dict:
+        return {'lo': c['y_lo'], 'hi': c['y_hi'],
+                'exact': c['date'] if _EXACT_DATE_RE.match(c['date']) else None}
+    return (claim_dates_rule_out(x['d_lo'], x['d_hi'], y['d_lo'], y['d_hi'])
+            and vital_windows_apart(window(x), window(y)))
 
 
 def _duplicate_shared_text(a: dict, b: dict) -> str:
@@ -40992,6 +41379,83 @@ def plausibility_message(problem: PlausibilityProblem, who, ref) -> str:
                 'Open those records and fix the one that is wrong; until then the family '
                 'tree cannot show this line correctly.')
     raise ValueError(f'unknown plausibility problem kind {kind!r}')
+
+
+# Each impossible life in one plain sentence, by `PlausibilityProblem.kind`: the
+# part of life it is about, and what one person would have to have done. For
+# `fha compare` with two people and the plan of `fha person split`. W170 (one's
+# own ancestor) has no line here: `fha compare` tells it from the ties.
+JOINED_LIFE_WORDS: dict[str, tuple[str, str]] = {
+    'death-before-birth': ('Lifetime', 'One person would have died before being born.'),
+    'burial-before-death': ('Lifetime', 'One person would have been buried before dying.'),
+    'baptism-before-birth': ('Lifetime', 'One person would have been baptized before being born.'),
+    'burial-before-birth': ('Lifetime', 'One person would have been buried before being born.'),
+    'long-life': ('Lifetime', 'One person would have lived more than '
+                              f'{PLAUSIBLE_MAX_LIFESPAN_YEARS} years.'),
+    'life-after-death': ('Lifetime', 'One person would be recorded alive after dying.'),
+    'life-before-birth': ('Lifetime', 'One person would be recorded before being born.'),
+    'married-before-born': ('Marriage', 'One person would be on a marriage record before being born.'),
+    'married-after-death': ('Marriage', 'One person would be on a marriage record after dying.'),
+    'married-young': ('Marriage', f'One person would have married before the age of {MARRIAGE_MIN_AGE}.'),
+    'born-after-mother-died': ('Parent and child', 'A child would be born after the mother died.'),
+    'born-after-father-died': ('Parent and child', 'A child would be born more than a year after '
+                                                   'the father died.'),
+    'parent-born-after-child': ('Parent and child', 'A parent would be younger than the child.'),
+    'parent-too-young': ('Parent and child', f'A parent would be under {PLAUSIBLE_MIN_PARENT_AGE} '
+                                             'when the child was born.'),
+    'mother-too-old': ('Parent and child', f'A mother would be over {PLAUSIBLE_MAX_MOTHER_AGE} '
+                                           'when the child was born.'),
+    'father-too-old': ('Parent and child', f'A father would be over {PLAUSIBLE_MAX_FATHER_AGE} '
+                                           'when the child was born.'),
+    'siblings-too-close': ('Children', 'One mother would have two births a few months apart.'),
+}
+
+
+# ── Two people in two columns (fha compare, fha person split) ─────────────────
+#
+# Both pages set two people side by side in a plain terminal: a narrow label,
+# then one column each. The caller prints the lines.
+#
+#   COLUMN_LABEL_WIDTH, COLUMN_WIDTH - the label, and each of the two columns
+#   column_cell   - what one person has in a row -> the lines of that cell
+#   column_lines  - label and two cells -> the lines of the row
+
+COLUMN_LABEL_WIDTH = 17
+COLUMN_WIDTH = 29
+
+
+def column_cell(entries: list[dict], *, shown: int | None = None,
+                records_shown: int | None = None) -> list[str]:
+    """The lines of one cell: each entry's `text`, wrapped, and under it its
+    further `lines`, when it has any, and the `records` it rests on
+    (`source_title`, `source_id`, `status`; a status is printed unless it is
+    accepted). At most `shown` entries with `records_shown` records each, the
+    rest counted; None shows all, and `records_shown=0` leaves the records out
+    without a count."""
+    lines: list[str] = []
+
+    def put(text: str, indent: str = '') -> None:
+        lines.extend(textwrap.wrap(text, COLUMN_WIDTH, initial_indent=indent,
+                                   subsequent_indent=indent + '  ', break_on_hyphens=False))
+    for e in entries[:shown]:
+        put(e['text'])
+        for line in e.get('lines', ()):
+            put(line, '  ')
+        records = [] if records_shown == 0 else e['records']
+        for r in records[:records_shown]:
+            status = f", {r['status']}" if r['status'] not in (None, 'accepted') else ''
+            put(f"{r['source_title']} [{fmt_id_display(r['source_id'])}]{status}", '  ')
+        if records_shown and len(records) > records_shown:
+            put(f'and {len(records) - records_shown} more', '  ')
+    if shown is not None and len(entries) > shown:
+        put(f'and {len(entries) - shown} more')
+    return lines
+
+
+def column_lines(label: list[str], a: list[str], b: list[str]) -> list[str]:
+    """One row, as printed: the label's lines beside those of the two cells."""
+    return [f'  {left:<{COLUMN_LABEL_WIDTH}}{mine:<{COLUMN_WIDTH + 2}}{theirs}'.rstrip()
+            for left, mine, theirs in itertools.zip_longest(label, a, b, fillvalue='')]
 
 
 # ── Family rows and ages (fha site timeline; TOOLING §12) ────────────────────

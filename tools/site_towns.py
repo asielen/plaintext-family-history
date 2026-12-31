@@ -110,7 +110,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
-from _lib import (PLACE_COUNTRIES as _COUNTRIES, PLACE_KINDS, PLACE_SPELLED_OUT as _SPELLED_OUT,
+from _lib import (PLACE_AT_SEA_RE as _AT_SEA_RE, PLACE_COUNTRIES as _COUNTRIES, PLACE_KINDS,
+                  PLACE_SPELLED_OUT as _SPELLED_OUT,
                   PLACE_STATE_COUNTRY_KEYS as _STATE_COUNTRIES,
                   STATE_ABBREVIATIONS as _OLD_ABBREVIATIONS, STATE_POSTAL_CODES as _POSTAL,
                   _CENSUS_STATE_NAMES, _names_a_county, fold_place_words,
@@ -219,11 +220,6 @@ _HEDGE_START_RE = re.compile(
     re.IGNORECASE)
 _RURAL_RE = re.compile(r"^\s*rural\s+(?!route\b)")
 _HEDGE_END_RE = re.compile(r"\s+(?:vicinity|area|environs)\.?\s*$", re.IGNORECASE)
-# A place that is no place on land ("At sea", "Lost at sea", "On board
-# ship", "En route"): read before any word is cleaned, so "at" is not
-# dropped as a hedge and "sea" left as a town.
-_AT_SEA_RE = re.compile(r"\b(?:at|on the)\s+(?:sea|the sea|the ocean)\b|\bon\s+board\b"
-                        r"|\ben\s+route\b|\bin\s+transit\b", re.IGNORECASE)
 # Words that join two places: the text names more than one, so no town.
 _MULTI_RE = re.compile(r"[;/]|\b(?:to|and|or|then|between)\b", re.IGNORECASE)
 # A county word written as an aside ("Riverton [County]", "Riverton (Co.)"):
@@ -339,6 +335,8 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
     Rural Hall is not dropped as a building."""
     raw = str(text or '')
     out = _Reading([], lead_weak=bool(skip_first and lead_weak))
+    # Before any word is cleaned, so "at sea" does not lose its "at" and
+    # leave a town called Sea.
     if ';' in raw or _AT_SEA_RE.search(raw):
         out.several = True     # more than one place, or none on land
         return out
