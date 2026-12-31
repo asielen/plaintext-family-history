@@ -174,6 +174,7 @@ TWIN_CHECKS = {
     '_surname_cache': '_surname_groups',
     '_related_index': '_related_photo_keys',
     '_place_nesting_cache': '_place_nesting',
+    '_places_within_cache': '_places_directly_within',
 }
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -115,7 +116,7 @@ def lines(html: str) -> list[str]:
     a link written as `[words](page)`."""
     out = []
     for body in re.findall(r'<(?:h3|li|p)[^>]*>(.*?)</(?:h3|li|p)>', html, re.S):
-        body = re.sub(r'<a href="(?:\.\./)?(?:places/)?([^"]+)\.html">(.*?)</a>', r'[\2](\1)', body)
+        body = re.sub(r'<a href="(?:\.\./)?(?:places/)?([^"#]+)\.html(?:#[^"]*)?"[^>]*>(.*?)</a>', r'[\2](\1)', body)
         out.append(' '.join(re.sub(r'<[^>]+>', ' ', body).split()))
     return out
 
@@ -328,16 +329,180 @@ class SameAsThePlacesListTests(unittest.TestCase):
         self.assertIn('2 people', row)
         self.assertIn('family here 1901 to 1921 · 2 people', text)
 
-    def test_a_place_in_key_facts_and_in_the_list_has_one_name(self) -> None:
-        page = built(PLACES, linked=True)[f'places/{FAIRVIEW}.html']
-        row = re.search(r'Places within</dt>\s*<dd[^>]*>(.*?)</dd>', page, re.S).group(1)
-        facts = dict(re.findall(r'<a href="(l-\w+)\.html">(.*?)</a>', row))
-        listed = dict(re.findall(r'<a href="(l-\w+)\.html">(.*?)</a>', section(page)))
-        self.assertEqual(facts, {ELM: '88 Elm St', HOUSE: f'9 {PRIVATE}'})
-        self.assertEqual({lid: listed.get(lid) for lid in facts}, facts)
+
+class SharedPathTests(unittest.TestCase):
+    """Two places with one path: the words cannot say which of them holds a
+    house, but the house's own `within:` can."""
+    TOWN, TOWNSHIP, BARN = 'l-pppppppppp', 'l-qqqqqqqqqq', 'l-rrrrrrrrrr'
+    PLACES = (
+        _place(TOWN, 'Millbrook', 'kind: town', 'hierarchy: Millbrook, Ash County, Kansas, USA')
+        + _place(TOWNSHIP, 'Millbrook', 'kind: township', 'hierarchy: Millbrook, Ash County, Kansas, USA')
+        + _place(ELM, '88 Elm St', 'kind: address', f'within: {TOWN}')
+        + _place(BARN, 'Barn', f'within: {ELM}')
+        + _place(HOUSE, f'9 {PRIVATE}', 'kind: address', f'within: {TOWN}', 'restricted: true'))
+    CLAIMS = (_claim(1, 'residence', THOMAS, '1872', ELM) + _claim(2, 'residence', THOMAS, '1874', BARN)
+              + _claim(3, 'residence', THOMAS, '1875', HOUSE) + _claim(4, 'residence', THOMAS, '1880', TOWN)
+              + _claim(5, 'residence', THOMAS, '1881', TOWNSHIP))
+
+    def test_a_place_written_within_one_of_them_is_on_its_page(self) -> None:
+        pages = built(self.PLACES, self.CLAIMS)
+        got = lines(section(pages[f'places/{self.TOWN}.html']))
+        self.assertEqual([re.match(r'\[.*?\]\(.*?\)', line).group(0) for line in got],
+                         [f'[88 Elm St]({ELM})', f'[Barn]({self.BARN})'])
+        self.assertEqual(section(pages[f'places/{self.TOWNSHIP}.html']), '')
+        for rel, text in pages.items():
+            self.assertNotIn(PRIVATE, text, rel)
+        for text in pages.values():
+            self.assertNotIn('Places within', text)
+        preview = built(self.PLACES, self.CLAIMS, linked=True)
+        self.assertIn(f'9 {PRIVATE}', section(preview[f'places/{self.TOWN}.html']))
+
+    def test_a_quick_build_follows_a_place_moved_out_of_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_archive(root, self.PLACES, self.CLAIMS)
+            out = root / '.cache' / 'site'
+            build_site(root, out)
+            moved = self.PLACES.replace(f'within: {self.TOWN}', f'within: {self.TOWNSHIP}', 1)
+            build_archive(root, moved, self.CLAIMS)
+            quick = build_site(root, out, changed=True)
+            full = build_site(root, root / '.cache' / 'full')
+            self.assertIn('88 Elm St', section(full[f'places/{self.TOWNSHIP}.html'].decode('utf-8')))
+            for rel in sorted(r for r in full if r.startswith('places')):
+                self.assertEqual(quick[rel], full[rel], rel)
+
+
+def figures_the_slow_way(builder, lid: str) -> tuple[int, str]:
+    """A place's people and years worked out from its claims alone."""
+    scope = [r[0] for r in builder.conn.execute(
+        'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
+        'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
+        'WHERE scope.depth < 8) SELECT DISTINCT id FROM scope ORDER BY id', (lid,))]
+    assert builder._place_scope(lid) == scope
+    found, here = builder._place_found(builder._place_scope_claims(lid)[1])
+    spans = [s for one in builder._place_spans_here(lid, scope, here).values() for s in one]
+    return (len([p for p in found if p in builder.person_pages]),
+            site_mod._first_to_last(min((s['lo'] for s in spans), default=None),
+                                    max((s['hi'] for s in spans), default=None)))
+
+
+class FiguresTests(unittest.TestCase):
+    """The figures are the same however they are come by, and a quick build
+    works out only those of the places that changed."""
+
+    def test_they_are_what_the_records_say_and_unchanged_ones_are_read_back(self) -> None:
+        asked: list[tuple[str, tuple[int, str]]] = []
+        worked: list[str] = []
+        figures, claims_of = site_mod._SiteBuilder._place_figures, site_mod._SiteBuilder._place_scope_claims
+
+        def checked(builder, lid):
+            answer = figures(builder, lid)
+            asked.append((lid, answer))
+            before = list(worked)
+            self.assertEqual(answer, figures_the_slow_way(builder, lid), lid)
+            worked[:] = before
+            return answer
+
+        def noted(builder, lid):
+            worked.append(lid)
+            return claims_of(builder, lid)
+        farms = [f'l-{i:010d}' for i in range(1, 41)]
+        places = PLACES + ''.join(
+            _place(lid, f'Farm {i:02d}', f'within: {farms[i - 3]}' if i % 4 == 0 else
+                   f'hierarchy: Farm {i:02d}, County {i % 2}, Kansas, USA')
+            for i, lid in enumerate(farms, 1))
+
+        # The first twenty farms are Thomas's and Margaret's, on their Bible;
+        # the rest Caleb's, on a census of his own.
+        caleb, census = 'p-cccccccccc', 's-cccccccccc'
+
+        def claims(year: str) -> str:
+            return CLAIMS + ''.join(
+                _claim(100 + i, 'residence', (THOMAS, MARGARET)[i % 3 == 0], year if i == 7 else f'{1850 + i}', lid)
+                for i, lid in enumerate(farms[:20], 1))
+        his = ''.join(_claim(200 + i, 'residence', caleb, f'{1850 + i}', lid)
+                      for i, lid in enumerate(farms[20:], 21))
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(site_mod._SiteBuilder, '_place_figures', checked), \
+                unittest.mock.patch.object(site_mod._SiteBuilder, '_place_scope_claims', noted):
+            root = Path(tmp)
+            out = root / '.cache' / 'site'
+            build_archive(root, places, claims('1857'))
+            (root / 'people' / f'pryor__caleb_{caleb}.md').write_text(
+                f'---\nid: {caleb}\nname: Caleb Pryor\nsex: M\nliving: false\ntier: curated\n---\n\n'
+                '# Caleb Pryor\n', encoding='utf-8')
+            (root / 'sources' / 'vital-record' / f'pryor-census_{census}.md').write_text(
+                f'---\nid: {census}\ntitle: Pryor census\nsource_type: census\ndate: 1900\n---\n\n'
+                f'# Pryor census\n\n## Claims\n```yaml\n{his}```\n', encoding='utf-8')
+            build_site(root, out)
+            self.assertGreater(len(asked), 40)
+            asked.clear()
+            worked.clear()
+            build_archive(root, places, claims('1799'))
+            quick = build_site(root, out, changed=True)
+            self.assertIn((farms[6], (1, '1799')), asked)
+            # Caleb's farms are on the same lists, and none is worked out.
+            self.assertLessEqual(set(farms[20:]), {lid for lid, _figures in asked})
+            self.assertEqual(set(farms[20:]) & set(worked), set())
+            full = build_site(root, root / '.cache' / 'full')
+            for rel in sorted(r for r in full if r.startswith('places/')):
+                self.assertEqual(quick[rel], full[rel], rel)
+
+
+class PageCommandTests(unittest.TestCase):
+
+    def test_updating_a_cemetery_updates_every_page_that_lists_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / '.cache' / 'site'
+            build_archive(root)
+            build_site(root, out)
+            build_archive(root, claims=CLAIMS.replace('1901-05-09', '1950-05-09'))
+            index_mod.build_index(root, load_fha_yaml(root))
+            result = site_mod.run_site(root, out, changed=True, only=site_mod.site_page.Asked([CEMETERY]))
+            self.assertEqual(result['status'], 'ok', result['messages'])
+            for lid in (USA, KANSAS, FAIRVIEW):
+                text = section((out / 'places' / f'{lid}.html').read_text(encoding='utf-8'))
+                self.assertIn('family here 1921 to 1950', text, lid)
+
+    def test_the_index_alone_names_every_page_that_lists_a_place(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_archive(root)
+            index_mod.build_index(root, load_fha_yaml(root))
+            conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+            try:
+                files = site_mod.site_changes.pages_naming(conn, [CEMETERY])
+            finally:
+                conn.close()
+            for lid in (USA, KANSAS, FAIRVIEW, CEMETERY):
+                self.assertIn(f'places/{lid}.html', files)
 
 
 class ManyPlacesTests(unittest.TestCase):
+
+    def assert_leads_into(self, places_page: str, link: str, name: str) -> None:
+        """`link` (a page's href to the Places list) is a spot inside the
+        level called `name`."""
+        spot = re.fullmatch(r'\.\./places\.html#(in-[0-9a-f]+)', link).group(1)
+        self.assertEqual(places_page.count(f'id="{spot}"'), 1)
+        before = places_page[:places_page.index(f'id="{spot}"')]
+        names = re.sub(r'<[^>]+>', '', before[before.rindex('class="plevel-name">') + 20:])
+        self.assertIn(name, names)
+
+    def test_a_state_of_many_counties_gives_each_a_line_and_a_count(self) -> None:
+        places = _place(KANSAS, 'Kansas', 'hierarchy: Kansas, USA') + ''.join(
+            _place(f'l-{c:05d}{i:05d}', f'Farm {c:02d}-{i}', f'hierarchy: Farm {c:02d}-{i}, County {c:02d}, Kansas, USA')
+            for c in range(1, 21) for i in range(1, 4 if c > 18 else 3))
+        pages = built(places, _claim(1, 'residence', THOMAS, '1880', KANSAS), linked=True)
+        text = section(pages[f'places/{KANSAS}.html'])
+        self.assertNotIn('<h3', text)
+        # The two with three places, then the first ten A to Z.
+        self.assertEqual(lines(text), [f'County {c:02d} [2 places](places)' for c in range(1, 11)]
+                         + [f'County {c} [3 places](places)' for c in (19, 20)] + ['[and 8 more](places)'])
+        links = re.findall(r'href="(\.\./places\.html[^"]*)"', text)
+        for link, name in zip(links, [f'County {c:02d}' for c in (*range(1, 11), 19, 20)] + ['Kansas']):
+            self.assert_leads_into(pages['places.html'], link, name)
 
     def test_a_long_list_shows_the_dozen_with_most_people_then_the_rest_as_a_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,7 +518,10 @@ class ManyPlacesTests(unittest.TestCase):
             claims += _claim(100, 'residence', MARGARET, '1881', farms[-1])
             build_archive(root, places, claims)
             files = build_site(root, root / '.cache' / 'site')
-            got = lines(section(files[f'places/{KANSAS}.html'].decode('utf-8')))
+            text = section(files[f'places/{KANSAS}.html'].decode('utf-8'))
+            got = lines(text)
+            self.assert_leads_into(files['places.html'].decode('utf-8'), re.search(
+                r'<p class="inside-more"><a href="([^"]+)"', text).group(1), 'Breton County')
         self.assertEqual(got[0], 'Breton County')
         names = [re.match(r'\[(.*?)\]', line).group(1) for line in got[1:-1]]
         # Farm 15 has two people, the rest one each: the dozen are Farm 15

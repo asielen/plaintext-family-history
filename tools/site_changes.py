@@ -202,13 +202,13 @@ from pathlib import Path
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
     _PRIVATE_MARK_RE, RECORDING_SUFFIXES, TEXT_READ, alias_key_text, ancestry_id_parts, citation_rows, claim_status,
-    db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id, NotingNames,
+    db_mtime, fmt_id_display, fold_accents, merge_pointer, narrative_is_restricted, normalize_id, NotingNames,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
     person_file_kind, person_other_name_entries, person_restricted_names, place_marker_withholds,
     place_page_search_text, private_fence_spans, public_events, read_event, read_narrative,
     read_places_registry, read_record, read_restriction_marker, read_text_exact,
     record_freshness_snapshot, record_manifest_is_stale, open_name_people, publication_marker, recording_ok_marked, same_name_key,
-    shell_quote,
+    shell_quote, _written_country,
 )
 import site_css
 import site_journal
@@ -1189,6 +1189,9 @@ class Plan:
     # `fha site page` (`site_page.Asked`): build only `rebuild` and the new
     # pages it links, and none of the shared pages.
     only: object = None
+    # Every page out of date before `fha site page` cut `rebuild` down; None
+    # when `rebuild` is all of them.
+    waiting: frozenset[str] | None = None
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -2031,7 +2034,8 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
     """The record pages that show any of the records whose pages are `keys`:
     their relatives' and the like (`_expand`), a page whose words link one,
-    a record's Earlier and Later neighbours, a page that names one in a photo
+    a record's Earlier and Later neighbours, the pages of the places around
+    a place (`places_around`), a page that names one in a photo
     or says a record is about them, last build or now."""
     of = {kind: {key[2:] for key in keys if key[0] == kind} for kind in 'spel'}
     now = record_reach(builder)
@@ -2053,6 +2057,9 @@ def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
                 found.update(f's:{other}' for other in around if other)
             elif of['s'].intersection(around):
                 found.add(f's:{sid}')
+    # A place's page lists the places inside it with their figures.
+    found |= {f'l:{up}' for key in found | keys if key.startswith('l:')
+              for up in builder.places_around(key[2:])}
     photos = _photo_groups_naming(builder, named) if named else set()
     return found | {key for key, rec in (manifest.get('units') or {}).items()
                     if of['p'].intersection(rec.get('about') or ())
@@ -2490,14 +2497,46 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     return lines
 
 
+def _places_that_may_hold(conn) -> dict[str, set[str]]:
+    """{place: every place whose page may list it}, read from the index alone:
+    the places it sits `within:`, and every place whose name, other name or
+    first `hierarchy:` part is a word of its trail, wherever that place is.
+    Never fewer than the site builder's `places_around`, which goes by the
+    whole path."""
+    def fold(word: object) -> str:
+        plain = ' '.join(fold_accents(str(word or '')).lower().split())
+        return _written_country(plain) or plain
+
+    def parts(hierarchy: object) -> list[str]:
+        return [fold(x) for x in str(hierarchy or '').split(',') if x.strip()]
+    rows = {normalize_id(str(lid)): (name, hierarchy, normalize_id(str(up)) if up else None)
+            for lid, name, hierarchy, up in conn.execute('SELECT id, name, hierarchy, within FROM places')}
+    called: dict[str, set[str]] = {}
+    for lid, (name, hierarchy, _up) in rows.items():
+        for word in (fold(name), fold(str(name or '').split(',')[0]), *parts(hierarchy)[:1]):
+            called.setdefault(word, set()).add(lid)
+    for lid, name in conn.execute('SELECT place_id, alt_name FROM place_names'):
+        called.setdefault(fold(name), set()).add(normalize_id(str(lid)))
+    out: dict[str, set[str]] = {}
+    for lid in rows:
+        chain: list[str] = []
+        up = lid
+        while up in rows and up not in chain:
+            chain.append(up)
+            up = rows[up][2]
+        words = {word for one in chain for word in parts(rows[one][1])}
+        out[lid] = (set(chain) | {x for word in words for x in called.get(word, ())}) - {lid}
+    return out
+
+
 def pages_naming(conn, ids) -> set[str]:
     """The record pages (site-relative files) that can show any of `ids`:
     for a person, their own page, the pages of their family within
     `_KIN_REACH` steps and of all their ancestors (trees and relationship
     lines), the sources whose claims or `people:` name them, and the places
-    of those claims with every place above; for a claim, its source and the
+    of those claims with every place that may list them; for a claim, its source and the
     people on it; for a source, its own page and its people's and places';
-    for a place, its own page, the places above and inside it, and the
+    for a place, its own page, the places around and inside it, and the
     people and sources of the claims there; for an event, its own page and
     its people and sources. Read from the index alone, for checking a
     `--changed` folder against a full build (`pending_pages`)."""
@@ -2583,14 +2622,9 @@ def pages_naming(conn, ids) -> set[str]:
             sources.add(normalize_id(str(sid)))
             if lid:
                 places.add(lid)
+    around = _places_that_may_hold(conn) if places else {}
     for lid in list(places):
-        up = within.get(lid)
-        seen = set()
-        while up and up not in seen:
-            seen.add(up)
-            up = normalize_id(str(up))
-            places.add(up)
-            up = within.get(up)
+        places |= around.get(lid, set())
     files |= {f'persons/{p}.html' for p in shown}
     files |= {f'sources/{s}.html' for s in sources}
     files |= {f'places/{lid}.html' for lid in places}
