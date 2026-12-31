@@ -162,7 +162,8 @@
         if (moved) L.listCursor = page.nextCursor;
         return { added, complete: L.listComplete };
       },
-      // Clippings found on Ancestry, queued in the Newspapers.com batch.
+      // Clippings found on Ancestry, or among a FamilySearch person's sources,
+      // queued in the Newspapers.com batch.
       addFound(L, clippings, from, what) {
         const list = Array.isArray(clippings) ? clippings : [];
         const n = CB.addFoundClippings(L, list, from);

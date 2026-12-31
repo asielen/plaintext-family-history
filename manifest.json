@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "239789fd8721adaec8151630841fe15eddbc93369be45a4acbba7dc9bb54231e",
+      "sha256": "218f274438d4fc73feb385930f3496a7d08ed672bc1656ae63148a7e81c42217",
       "spec_version": "2.104",
       "src": "browser-companion/manifest.json"
     },
@@ -745,14 +745,14 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "539cac1f9aca1960f495f708444261d6449509d8f682785d4829f4b749193fee",
+      "sha256": "3f3bf822dee7029c8bc587b263c3fd87fc73b75e129a1418382bae0b6fc39eb1",
       "spec_version": "2.104",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "9d4b036b4225b13a948478b8c521bf479d856a94aa73bbff20455f9068a67e91",
+      "sha256": "dc86d0d889c881d3d8899b9d5c21bf92c6c0621e026eb09f339317f27278cf5b",
       "spec_version": "2.104",
       "src": "browser-companion/src/content.js"
     },
@@ -780,14 +780,14 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
-      "sha256": "bcb097ea577a23744c47292acdc8dab3cc92bd386f9f1652d1ad544398e1390d",
+      "sha256": "37c022c934cf1a865a7a0436ffeea527117a862f13a828804d60e9b30560fab1",
       "spec_version": "2.104",
       "src": "browser-companion/src/lib/batch-sources.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-store.js",
       "category": "operating",
-      "sha256": "1cace445d7edc021ed48398813be56db809ddf51e0af4125033b59e192567bbe",
+      "sha256": "15fb8df304b1d31685644c6990fdf2de6db7c934f3234b937a6df9e361d3e331",
       "spec_version": "2.104",
       "src": "browser-companion/src/lib/batch-store.js"
     },
@@ -801,7 +801,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "51b6960bc2d202542eaf2da178f3002a4ebea2ceedd2e5f7d611c1ff616d8b4a",
+      "sha256": "9c8fef34f0659a85c90ca02ab194ce97bf40ec30f5297474265a053888a41689",
       "spec_version": "2.104",
       "src": "browser-companion/src/lib/capture-batch.js"
     },

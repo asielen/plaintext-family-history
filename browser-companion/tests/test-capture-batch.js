@@ -306,11 +306,14 @@ test('batchAncPersonSources: the Ancestry records a tree person cites, the rest 
     ['90002', '2000001', 'California, U.S., Death Index'],
     ['90003', '3000001', 'Kansas State Census'],
   ]);
-  // The clipping is for the Newspapers.com batch; the rest are counted.
+  // The clipping is for the Newspapers.com batch, the gravestones for the
+  // Find a Grave batch.
   assert.deepStrictEqual(r.clippings, [{ id: '101', url: 'https://www.newspapers.com/article/x/101/', title: 'clipping' }]);
-  assert.strictEqual(r.other, 2);
-  assert.strictEqual(r.otherWhat, 'links to findagrave.com (2)');
-  assert.strictEqual(r.total, 6);
+  assert.deepStrictEqual(r.memorials, [
+    { memorialId: '900000001', slug: 'calvin-george-hartley', title: 'grave' },
+    { memorialId: '900000002', slug: null, title: 'grave 2' },
+  ]);
+  assert.deepStrictEqual([r.other, r.otherWhat, r.total], [0, '', 6]);
 });
 
 function fsService(answers) {
@@ -347,7 +350,7 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
     { fsId: 'HRT1-CEN1', title: 'Calvin Hartley, 1880 census' },
     { fsId: 'HRT1-DTH1', title: '' },
   ]);
-  assert.strictEqual(r.other, 3);
+  assert.strictEqual(r.other, 2);
   assert.strictEqual(svc.calls.length, 2);
   for (const c of svc.calls) {
     assert.match(c.url, /^https:\/\/www\.familysearch\.org\/platform\/tree\/persons\/KWHR-T01/);
@@ -362,6 +365,69 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
   assert.strictEqual(none.calls.length, 0);
   // A page that only looks like FamilySearch is not one.
   assert.strictEqual(BS.batchFsPersonPid('https://familysearch.org.evil.example/tree/person/details/KWHR-T01'), null);
+});
+
+test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {
+  const html = '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
+    '<a href="https://www.findagrave.com/memorial/900000001/calvin-george-hartley">grave</a>' +
+    '<a href="https://www.findagrave.com/memorial/900000001">the same grave</a>' +
+    '<a href="https://www.findagrave.com/cemetery/55/hartley-cemetery">cemetery</a>' +
+    '<a href="https://findagrave.com.evil.example/memorial/900000009">not the site</a>' +
+    '<a href="https://www.findagrave.com/memorial/0">no memorial</a>' +
+    '</section></body></html>';
+  const r = BS.batchAncPersonSources(parse(html), 'https://www.ancestry.com/family-tree/person/tree/1/person/2/facts');
+  assert.deepStrictEqual(r.memorials.map((m) => m.memorialId), ['900000001']);
+  assert.deepStrictEqual([r.other, r.otherWhat],
+    [3, 'links to findagrave.com (2), links to findagrave.com.evil.example']);
+});
+
+test('memorial number 0 is no memorial: no reader lists it for the Find a Grave batch', async () => {
+  const url = 'https://www.findagrave.com/memorial/0';
+  const f = await BS.batchFagLinks(parse('<html><a href="' + url + '">x</a></html>'),
+    'https://www.findagrave.com/memorial/search', null);
+  assert.deepStrictEqual(f.sources, []);
+  const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [{ about: url }] },
+    '/platform/tree/persons/KWHR-T01': {} });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  assert.deepStrictEqual([r.memorials, r.other], [[], 1]);
+});
+
+test('batchFsPersonSources: the gravestones, Ancestry records and clippings among a tree person\'s sources are listed for their queues', async () => {
+  const about = (url, title) => (title ? { about: url, titles: [{ value: title }] } : { about: url });
+  const svc = fsService({
+    '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [
+      about('https://www.findagrave.com/memorial/900000001/calvin-george-hartley', 'Grave'),
+      about('https://www.findagrave.com/memorial/900000001'),
+      about('https://www.ancestry.com/search/collections/90001/records/1000001', '1880 census'),
+      about('https://www.ancestry.com/discoveryui-content/view/2000001:90002', 'Death index'),
+      about('https://www.ancestry.com/interactive/90003/img_0042/3000001'),
+      about('https://search.ancestry.com/cgi-bin/sse.dll?dbid=90004&h=4000001&indiv=try'),
+      about('https://www.ancestry.com/search/collections/90001/records/1000001'),
+      about('https://www.newspapers.com/article/x/101/', 'Barn raising'),
+      about('https://www.newspapers.com/clip/101/x/'),
+      // None of these is one a queue can open.
+      about('https://www.ancestry.co.uk/search/collections/90001/records/1000009'),
+      about('https://www.ancestry.com/family-tree/person/tree/1/person/2/facts'),
+      about('https://www.newspapers.com/image/555/'),
+      about('https://www.findagrave.com/cemetery/55/hartley-cemetery'),
+      about('https://www.familysearch.org/ark:/61903/3:1:3QS7-L9ZZ-ZZZZ'),
+    ] },
+    '/platform/tree/persons/KWHR-T01': FS_SOURCES['/platform/tree/persons/KWHR-T01'],
+  });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  assert.deepStrictEqual(r.sources, []);
+  assert.deepStrictEqual(r.memorials, [{ memorialId: '900000001', slug: 'calvin-george-hartley', title: 'Grave' }]);
+  assert.deepStrictEqual(r.ancestry, [
+    { dbId: '90001', recordId: '1000001', title: '1880 census' },
+    { dbId: '90002', recordId: '2000001', title: 'Death index' },
+    { dbId: '90003', recordId: '3000001', title: '' },
+    { dbId: '90004', recordId: '4000001', title: '' },
+  ]);
+  assert.deepStrictEqual(r.clippings, [{ id: '101', url: 'https://www.newspapers.com/article/x/101/', title: 'Barn raising' }]);
+  assert.deepStrictEqual([r.other, r.otherWhat], [5,
+    'links to ancestry.co.uk, links to ancestry.com, links to newspapers.com, links to findagrave.com, ' +
+    'links to familysearch.org']);
+  assert.strictEqual(svc.calls.length, 2, 'no link is followed');
 });
 
 test('batchFagLinks: the memorial first, then the ones it links to; on FamilySearch the login stays with FamilySearch', async () => {
