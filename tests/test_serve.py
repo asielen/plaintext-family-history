@@ -45,6 +45,8 @@ THOMAS_PROFILE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
 import serve  # noqa: E402
 import index as index_mod  # noqa: E402
 import process  # noqa: E402
+import test_site_indexes as site_indexes  # noqa: E402  (where Chrome is)
+from _cdp import Cdp  # noqa: E402
 from _lib import load_fha_yaml, read_record  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild, index_is_fresh  # noqa: E402
 
@@ -3457,10 +3459,10 @@ class PickFileTests(_ServeCase):
 
 
 class WhoIsWhoOnThePageTests(_ServeCase):
-    """The page has no field for the part somebody had on a record, or for the
-    death of someone marked as living. A claim that needs one is refused with
-    the whole command to run in the archive folder, never with a flag the page
-    does not have."""
+    """The page has no field for the part somebody had on a record. A claim
+    that needs one is refused with the whole command to run in the archive
+    folder, never with a flag the page does not have. The death of someone
+    marked as living is confirmed on the page, with a tick box."""
 
     CERTIFICATE = 's-ha06hegpmx'
     CALVIN, LOUISA, ADA = 'p-fa7541e871', 'p-nf819w33dy', 'p-htyn3mpg9g'    # Ada's parents: accepted
@@ -3532,13 +3534,160 @@ class WhoIsWhoOnThePageTests(_ServeCase):
             self._typed(argv)
             self.assertEqual(self._roles(), roles)
 
+    def _payload(self, verb: str, args: dict, dry_run: bool) -> dict:
+        _s, d, _h = self.post_run(verb, args, dry_run)
+        return json.loads(d)
+
+    def _living(self, pid: str) -> str:
+        path = next((self.root / 'people').rglob(f'*{pid}.md'))
+        return str(read_record(path)['meta']['living']).lower()
+
+    def _asks_for_the_tick(self, verb: str, args: dict) -> None:
+        """Refused without the tick, preview and apply alike, with nothing
+        written and no command to go and type."""
+        before = _tree_hash(self.root)
+        for dry_run in (True, False):
+            payload = self._payload(verb, args, dry_run)
+            self.assertFalse(payload['ok'], payload['messages'])
+            self.assertTrue(payload['data'].get('confirm_deceased_offer'), payload['data'])
+            text = next(m['text'] for m in payload['messages'] if m['level'] == 'error')
+            self.assertIn('marked as living', text)
+            self.assertIn('tick "Yes, this is their death"', text)
+            self.assertNotIn('fha claim', text)
+            self.assertNotIn('--', text)
+            self.assertNotIn('--confirm-deceased', payload['cli_echo'])
+        self.assertEqual(_tree_hash(self.root), before)
+
+    def _ticked(self, verb: str, args: dict) -> dict:
+        """The tick previews without writing, then writes and marks them."""
+        args = {**args, 'confirm_deceased': True}
+        before = _tree_hash(self.root)
+        preview = self._payload(verb, args, True)
+        self.assertTrue(preview['ok'], preview['messages'])
+        self.assertIn('--confirm-deceased', preview['cli_echo'])
+        self.assertEqual(_tree_hash(self.root), before)
+        if preview['data'].get('claim_id'):
+            args['claim_id'] = preview['data']['claim_id']
+        applied = self._payload(verb, args, False)
+        self.assertTrue(applied['ok'], applied['messages'])
+        self.assertIn('--confirm-deceased', applied['cli_echo'])
+        self.assertEqual(self._living(self.ALEX), 'false')
+        return applied
+
+    def _claim(self, cid: str) -> dict:
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        return next(c for c in read_record(path)['claims'] if str(c['id']).lower() == cid.lower())
+
     def test_the_death_of_someone_marked_as_living(self):
         serve.person.run_set_living(self.root, self.ALEX, 'true')
         cid = self._mint('death', persons=[self.ALEX])
-        shown = self._refused('claim.review', {'claim_id': cid, 'status': 'accepted'},
-                              'record the death of someone marked as living')
-        self.assertEqual(shown[0], [cid, '--status', 'accepted', '--confirm-deceased'])
-        self._typed(shown[0])
+        args = {'claim_id': cid, 'status': 'accepted'}
+        self._asks_for_the_tick('claim.review', args)
+        self._ticked('claim.review', args)
+        self.assertEqual(self._claim(cid)['status'], 'accepted')
+
+    def test_adding_the_death_of_someone_marked_as_living(self):
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        args = {'source_id': self.CERTIFICATE, 'claim_type': 'death', 'value': 'Alex died',
+                'persons': [self.ALEX]}
+        self._asks_for_the_tick('claim.new', args)
+        applied = self._ticked('claim.new', args)
+        self.assertEqual(self._claim(applied['data']['claim_id'])['status'], 'accepted')
+
+    def test_correcting_an_accepted_death_onto_someone_living_offers_the_tick(self):
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        cid = self._mint('death', 'accepted', persons=[self.CALVIN])
+        args = {'claim_id': cid, 'persons': [self.ALEX]}
+        self._asks_for_the_tick('claim.review', args)
+        self._ticked('claim.review', args)
+
+    def test_no_tick_box_when_the_tick_alone_would_not_mark_them(self):
+        # The claim does not name him `deceased:`, so saying yes is not enough:
+        # the command that also says who died is still shown.
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        cid = self._mint('death', roles={'subject': [self.ALEX]})
+        payload = self._payload('claim.review', {'claim_id': cid, 'status': 'accepted'}, True)
+        self.assertFalse(payload['ok'])
+        self.assertFalse(payload['data'].get('confirm_deceased_offer'))
+        text = next(m['text'] for m in payload['messages'] if m['level'] == 'error')
+        self.assertIn('This page cannot record the death of someone marked as living yet', text)
+        self.assertIn('--confirm-deceased', text)
+
+
+@unittest.skipUnless(site_indexes.CHROME, 'Chrome is not installed')
+class DeathTickBoxInTheBrowserTests(_ServeCase):
+    """Accept as-is on the Review page, for the death of someone marked as
+    living: a tick box appears, and ticking it is what lets Apply write."""
+
+    CERTIFICATE, ALEX = WhoIsWhoOnThePageTests.CERTIFICATE, WhoIsWhoOnThePageTests.ALEX
+    BOX = "document.querySelector('.wb-modal [data-wb-confirm-death]')"
+    APPLY = "document.querySelector('.wb-modal [data-wb-apply-run]')"
+
+    def _open(self, button: str, **wanted) -> tuple[Cdp, str]:
+        """A suggested death of a living person, and the Review page's button
+        for it, clicked. The browser, and the records as they were."""
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        cid = serve.claim.run_claim_new(
+            self.root, source_id=self.CERTIFICATE, claim_type='death', value='Alex died',
+            status='suggested', confidence='high', persons=[self.ALEX])['claim_id']
+        index_mod.build_index(self.root, self.config)
+        before = _tree_hash(self.root / 'sources')
+        c = Cdp(site_indexes.CHROME, 1280, 900, shared=True)
+        self.addCleanup(c.close)
+        c.open(f'http://127.0.0.1:{self.port}/review')
+        found = (f"Array.prototype.find.call(document.querySelectorAll('{button}'),"
+                 " function (b) { var a = JSON.parse(b.getAttribute('data-wb-args'));"
+                 f" return a.claim_id.toLowerCase() === '{cid.lower()}'"
+                 + ''.join(f" && a.{k} === '{v}'" for k, v in wanted.items()) + '; })')
+        c.wait_for(f'!!({found})', 30, 'the button')
+        c.value(f'({found}).click(); true')
+        return c, before
+
+    def test_back_and_a_new_preview_starts_unticked(self):
+        c, before = self._open('[data-wb-open="tpl-claim-edit"]')
+        preview = "document.querySelector('.wb-modal [data-wb-preview]').click(); true"
+        c.value(preview)
+        c.wait_for(f'!!{self.BOX}', 30, 'the tick box')
+        c.value(f'{self.BOX}.click(); true')
+        c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
+        c.value("document.querySelector('.wb-modal [data-wb-back]').click(); true")
+        c.value(preview)
+        c.wait_for(f'!{self.APPLY} && !!{self.BOX} && !{self.BOX}.checked', 30, 'the refusal again')
+        self.assertEqual(_tree_hash(self.root / 'sources'), before)
+
+    def test_tick_then_apply(self):
+        c, before = self._open('[data-wb-direct][data-wb-args]', status='accepted')
+
+        c.wait_for(f'!!{self.BOX}', 30, 'the tick box')
+        self.assertFalse(c.value(f'{self.BOX}.checked'))
+        self.assertFalse(c.value(f'!!{self.APPLY}'))
+        self.assertIn('Yes, this is their death', c.value(f'{self.BOX}.closest("label").textContent'))
+
+        c.value(f'{self.BOX}.click(); true')
+        c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
+        self.assertTrue(c.value(f'{self.BOX}.checked'))
+
+        c.value(f'{self.BOX}.click(); true')     # taken back: nothing to apply again
+        c.wait_for(f'!{self.APPLY} && !!{self.BOX} && !{self.BOX}.checked', 30, 'the refusal')
+        self.assertEqual(_tree_hash(self.root / 'sources'), before)
+
+        c.value(f'{self.BOX}.click(); true')
+        c.wait_for(f'!!{self.APPLY} && !{self.APPLY}.disabled', 30, 'a preview that can be applied')
+        # While Apply is saving the box is grey, and a change of it asks
+        # nothing: it could no longer take the yes back.
+        held = c.value(f'{self.APPLY}.click(); var box = {self.BOX}, grey = box.disabled; '
+                       'box.checked = false; box.dispatchEvent(new Event("change", {bubbles: true})); grey')
+        self.assertTrue(held)
+        c.wait_for("/Applied/.test((document.querySelector('.wb-modal .wb-step-dynamic .wb-kicker')"
+                   " || {}).textContent)", 60, 'the answer to Apply')
+        deadline = time.monotonic() + 60
+        while _tree_hash(self.root / 'sources') == before and time.monotonic() < deadline:
+            time.sleep(0.1)
+        path = next((self.root / 'people').rglob(f'*{self.ALEX}.md'))
+        while str(read_record(path)['meta']['living']).lower() != 'false' and time.monotonic() < deadline:
+            time.sleep(0.1)
+            path = next((self.root / 'people').rglob(f'*{self.ALEX}.md'))
+        self.assertEqual(str(read_record(path)['meta']['living']).lower(), 'false')
 
 
 class DeathAcceptMarksNotLivingTests(_ServeCase):
