@@ -41,6 +41,17 @@ test('a login value is taken out of an address, and the rest of the address stay
     ['p.jpg?X-Amz-Algorithm=A&X-Amz-Credential=k%2F1&X-Amz-Date=1&X-Amz-Security-Token=t%2Fa%3D&X-Amz-Signature=0f', 'p.jpg?X-Amz-Algorithm=A&X-Amz-Date=1'],
     ['p.jpg?X-Goog-Credential=k&X-Goog-Signature=0f&w=1', 'p.jpg?w=1'],
     ['p.jpg?sig=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA%3D%3D&w=1', 'p.jpg?w=1'],
+    // An address inside another, not encoded or only partly.
+    ['signin?returnUrl=https://x.org/a?session=' + X + '&amp;b=1', 'signin?returnUrl=https://x.org/a?b=1'],
+    ['i?url=https://s3/x.jpg?X-Amz-Signature=0123456789abcdef0123&amp;w=1', 'i?url=https://s3/x.jpg?w=1'],
+    ['a?to=b%3Fsession=' + X, 'a?to=b'],
+    ['a?to=b%3Fid=7%26session=' + X + '&c=1', 'a?to=b%3Fid=7&c=1'],
+    ['a?session_token=x&sessiontoken=x&access-token=x&sessid=x&CFTOKEN=x&w=1', 'a?w=1'],
+    // Computed signatures: hex, Amazon's, CloudFront's (which uses - _ ~).
+    ['p?signature=' + '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b' + '&w=1', 'p?w=1'],
+    ['p?Signature=abcdefghijklmnopqrstuvwxyzab%3D&w=1', 'p?w=1'],
+    ['p?Signature=vjbyPxybdZaNmGa%2ByT272YEAiv4%3D&w=1', 'p?w=1'],
+    ['p?Signature=nitfHRCrtziwO2HwPfWw~yYDhUF5EwRunQA-j19DzZrvDh6hQ73lDx~-ar3UocvvRQVw6EkC~GdpGQyyOSKQim-TxAnW7d8F5Kkai9HVx0FIu-5jcQb0UEmatEXAMPLE3ReXySpLSMj0yCd3ZAB4UcBCAqEijkytL6f3fVYNGQI6&w=1', 'p?w=1'],
     // Escaped twice (a page inside a page), or more.
     ['a?session=' + X + '&amp;amp;page=2', 'a?page=2'],
     ['a?page=2&amp;amp;session=' + X, 'a?page=2'],
@@ -62,6 +73,9 @@ test('an address a citation needs is left exactly as it is', () => {
     'https://example.org/laws?session=1881&page=3', 'https://example.org/laws?session=1881-1882', 'https://example.org/a?auth=1&token=12',
     'https://example.org/find?signature=HO%20107%2F1234&sig=B-12', 'https://example.org/r?key=HRT1-REC1&sid=44&page_token=2&policy=open',
     'https://example.org/q?q=session&obsession=yes&mysession=abc', 'A letter: the session = long; token=none was said', '', 'a?b&c',
+    // Shelf marks, however long: archive sites search by `signature=`.
+    'a?signature=Landesarchiv+Berlin+Rep+100-12', 'a?signature=HO_107_1234_folio_12_page_4 cite HO_107_1234_folio_12_page_4',
+    'a?signature=HStA_Marburg_Best_340_Nr_12a&sig=GLAK-229-Nr-104512-Bl-7', 'a?signature=12345678901234567890123', 'eyJust.a.word and eyJ.test.pass',
     'a?page=2&amp;amp;session=1881&amp;amp;id=7', 'go?to=a%253Fw%253D1%2526p%253D2', 'R&amp;amp;D a?x=1&amp;amp;y=2',
   ]) assert.strictEqual(stripLoginValues(s), s);
   assert.strictEqual(stripLoginValues(null), '');
@@ -72,6 +86,35 @@ test('the same login written elsewhere on the page goes too, but never a common 
   assert.strictEqual(stripLoginValues('{"login":"' + X + '"}', X), '{"login":""}');
   assert.strictEqual(stripLoginValues('a?token=undefined undefined'), 'a undefined');
   assert.strictEqual(stripLoginValues('the TOKEN', 'TOKEN'), 'the TOKEN');
+  const sig = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b';
+  assert.strictEqual(stripLoginValues('a?sig=' + sig + ' cite ' + sig), 'a cite ' + sig, 'a signature is taken only from an address');
+});
+
+// A made-up signed pass of the shape Newspapers.com puts in its page data.
+const PASS = 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from('{"p":987654,"u":7}').toString('base64url') + '.c2lnbmF0dXJl';
+
+test('a signed pass goes wherever it is written, in an address or not', () => {
+  for (const [from, to] of [
+    ['<script>{"page_token":"' + PASS + '"}</script>', '<script>{"page_token":""}</script>'],
+    ['<script>push([1,"{\\"iat\\":\\"' + PASS + '\\"}"])</script>', '<script>push([1,"{\\"iat\\":\\"\\"}"])</script>'],
+    ['https://img.example.org/t/' + PASS + '/12.jpg', 'https://img.example.org/t//12.jpg'],
+  ]) assert.strictEqual(stripLoginValues(from), to);
+});
+
+test('a saved Newspapers.com page keeps no page pass, and the capture can still read it from the open page', async () => {
+  const flight = '1:{"user":{"id":7,"username":"MeMember"}}\n2:' + JSON.stringify({ clipping: { clipping_id: 123456, page_id: 987654,
+    title: 'Obituary for Calvin Hartley', user_id: 7, rectangle: { x: 1, y: 2, width: 3, height: 4 }, page_width: 40, page_height: 50,
+    page_token: PASS } });
+  const html = '<html><head><title>x</title></head><body><script>self.__next_f.push([1,' + JSON.stringify(flight) + '])</script></body></html>';
+  const ask = contentScript('https://www.newspapers.com/article/the-gazette-x/123456/', html);
+  for (const action of ['pagehtml', 'singlefile']) {
+    const r = await ask({ action });
+    assert.ok(r.ok && r.html.includes('Obituary for Calvin Hartley'), action);
+    assert.ok(!r.html.includes(PASS) && !r.html.includes('c2lnbmF0dXJl'), action);
+  }
+  const info = await ask({ action: 'newspapersInfo' });
+  assert.ok(info.ok, info.error);
+  assert.strictEqual(info.token, PASS);
 });
 
 const FIX = JSON.parse(sample('familysearch-gedcomx.json'));
@@ -99,7 +142,7 @@ function contentScript(url, html) {
   const tree = parse(html);
   const document = { title: tree.title, cookie: 'fssessionid=' + X, doctype: null, body: { innerText: '', textContent: '' }, baseURI: url,
     documentElement: { cloneNode: () => ({ querySelector: () => null, querySelectorAll: () => [], getAttributeNames: () => [], outerHTML: html }) },
-    scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, childNodes: tree.childNodes };
+    scripts: [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => ({ textContent: m[1] })), images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, childNodes: tree.childNodes };
   const fetch = async (u) => {
     const m = /\/ark:\/61903\/(1:1|3:1):([A-Z0-9-]+)$/.exec(String(u));
     const j = m && (m[1] === '1:1' ? FIX.records : FIX.images)[m[2]];
