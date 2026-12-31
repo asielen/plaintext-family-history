@@ -29,7 +29,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import index  # noqa: E402
 import person  # noqa: E402
 import person_split  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml, parse_frontmatter_strict  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, claims_in_text  # noqa: E402
+from _lib import load_fha_yaml, parse_frontmatter_strict  # noqa: E402
 
 THOMAS, THOMAS_JR = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'
 CALEB, MARGARET, ETHEL, SUSAN = 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'
@@ -164,6 +165,15 @@ class PlanCase(unittest.TestCase):
         if code is not None:
             self.assertEqual(result.exit_code, code, [m.text for m in result.messages])
         return result
+
+    def run_commands(self, commands):
+        """Type each printed command, as he would."""
+        for command in commands:
+            words = shlex.split(command)
+            self.assertEqual(words[:2], ['fha', 'person'])
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(person._standalone_main([*words[2:], '--root', str(self.root)]), 0,
+                                 f'{command}: {err.getvalue()}')
 
     def said(self, result):
         return ' '.join(m.text for m in result.messages)
@@ -301,17 +311,11 @@ class TestWhatStays(PlanCase):
                     f'living: false\nrelationships:\n  - to: "[[{THOMAS}]]"\n    type: parent\n    status: hypothesis\n')
         ties = [t for t in self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties'] if t['person'] == SUSAN]
         self.assertEqual([t['type'] for t in ties], ['sibling', 'parent'])
-        self.assertEqual(ties[1]['commands'], [f'fha person relate {SUSAN} --parent {THOMAS_JR}',
-                                               f'fha person relate {SUSAN} --remove {THOMAS}'])
-
-    def run_commands(self, commands):
-        """Type each printed command, as he would."""
-        for command in commands:
-            words = shlex.split(command)
-            self.assertEqual(words[:2], ['fha', 'person'])
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(person._standalone_main([*words[2:], '--root', str(self.root)]), 0,
-                                 f'{command}: {err.getvalue()}')
+        # `--remove` would take his guess that she is his sister along with it.
+        self.assertEqual([t['commands'] for t in ties], [[f'fha person relate {THOMAS_JR} --sibling {SUSAN}'],
+                                                         [f'fha person relate {SUSAN} --parent {THOMAS_JR}']])
+        for tie in ties:
+            self.assertIn('take it out of the record of', tie['by_hand'][-1])
 
     def entries(self, rel, other):
         meta = parse_frontmatter_strict((self.root / rel).read_text('utf-8'))
@@ -348,24 +352,12 @@ class TestWhatStays(PlanCase):
                                             'if you are sure of it.'])
         # No question has that id, so the command would be refused with it.
         self.assertNotIn('--working-answer', susan['commands'][0])
-        self.assertEqual(susan['by_hand'], [f'Before the second command, copy these lines over by hand: hypothesis: h-bbbbbbbbbb; '
+        self.assertEqual(susan['by_hand'], ['Before you take it from Thomas Hartley, copy these lines over by hand: '
+                                            'hypothesis: h-bbbbbbbbbb; '
                                             f'source: [[{NOTICE}]]; note: Aunt Rose said so'])
         out, _err = self.shown('--claims', BIRTH, '--to', THOMAS_JR, '--reason', 'x')
         self.assertIn('note: Aunt Rose said so', out)
         self.run_commands(caleb['commands'] + susan['commands'])
-
-    def test_the_other_commands_run_as_printed(self):
-        import claim as claim_tool
-        self.change('sources/other/roster_s-eeeeeeeeee.md',
-                    f'persons: ["[[{THOMAS_JR}]]"]\n  status: accepted', f'persons: ["[[{THOMAS_JR}]]"]\n  status: suggested')
-        plan = self.plan(claims=[MEMBER, DEATH], to=THOMAS_JR)
-        twin = next(f['twin'] for f in plan['moves']['facts'] if f['id'] == MEMBER)
-        living = next(x['command'] for x in plan['look_first'] if x['about'] == 'living')
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertIn(claim_tool._standalone_main([*shlex.split(twin['command'])[2:], '--root', str(self.root)]), (0, 1))
-        self.assertIn('status: superseded', (self.root / 'sources/other/roster_s-eeeeeeeeee.md').read_text('utf-8'))
-        self.run_commands([living])
-        self.assertIn('living: unknown', (self.root / 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md').read_text('utf-8'))
 
     def test_a_birth_does_not_prove_a_guess_of_adoption(self):
         """Caleb is his father by birth, and was he adopted by him too? The guess stays a question."""
@@ -558,6 +550,160 @@ class TestOneNameForBoth(PlanCase):
         out, _err = self.shown('--claims', WED, '--as', 'Thomas Hartley', '--reason', 'x')
         self.assertIn('the new Thomas Hartley', out)
         self.assertIn('Both have the same name', out)
+
+
+class TestNoPrintedCommandDestroysAnything(PlanCase):
+    """Every command the plan prints is run on an archive where the split has
+    been made. `--remove` takes every tie between two people that no fact makes,
+    so where there is more than one it must not be what he is told to run."""
+
+    TOM, JR = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md', 'people/stubs/hartley__thomas_p-bbbbbbbbbb.md'
+    ETH, SUE = 'people/stubs/hartley__ethel_p-eeeeeeeeee.md', 'people/stubs/cole__susan_p-ffffffffff.md'
+
+    @staticmethod
+    def tie(to, kind, *more, guess=True):
+        return (f'  - to: "[[{to}]]"\n    type: {kind}\n' + ''.join(f'    {line}\n' for line in more)
+                + ('    status: hypothesis\n' if guess else ''))
+
+    def carry_out(self, **asked):
+        """The plan, and the archive as it is once the split has been made."""
+        plan = self.plan(to=THOMAS_JR, **asked)
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn:
+            split = person_split._Split(self.root, conn, THOMAS, THOMAS_JR, None, False, False)
+            split.plan(asked.get('claims', []), asked.get('sources', []))
+        for sid, text in split.texts.items():
+            self.write(split.records[sid]['path'], text)
+        for path, edit in split.tie_edits.items():
+            self.write(path.relative_to(self.root).as_posix(), edit['after'])
+        self.index()
+        return plan
+
+    def ties(self):
+        """{(whose record, whom, kind, nature, note, guess)} over the four of them."""
+        out = set()
+        for pid, rel in (THOMAS, self.TOM), (THOMAS_JR, self.JR), (ETHEL, self.ETH), (SUSAN, self.SUE):
+            for e in parse_frontmatter_strict((self.root / rel).read_text('utf-8')).get('relationships') or []:
+                whom = next(p for p in (THOMAS, THOMAS_JR, ETHEL, SUSAN, CALEB, MARGARET) if p in e['to'])
+                out.add((pid, whom, e['type'], e.get('subtype'), e.get('note'), e.get('status')))
+        return out
+
+    def printed(self, plan):
+        """Every `fha person relate` the page shows, and the ones under each tie."""
+        page = person_split.render(plan)
+        return [' '.join(c.split()) for c in re.findall(r'(fha person relate p-[^`\n]+)', page)]
+
+    def test_a_guess_of_adoption_when_the_birth_moves(self):
+        """The reviewer's case: the fact makes Ethel the son's child by birth.
+        It says nothing of the adoption, which both of them must not lose."""
+        for both in False, True:
+            with self.subTest(on_both_records=both):
+                self.setUp()
+                self.change(self.TOM, 'external_ids:', self.tie(ETHEL, 'child', 'subtype: adoptive') + 'external_ids:')
+                self.write(self.ETH, person_file(ETHEL, 'Ethel Hartley', 'living: false\nrelationships:\n' + (
+                    self.tie(THOMAS, 'parent', 'subtype: adoptive') if both else
+                    self.tie(SUSAN, 'sibling'))))
+                self.index()
+                plan = self.carry_out(claims=[CHILD])
+                tie, = [t for t in plan['stays']['ties'] if t['person'] == ETHEL]
+                self.assertEqual(tie['commands'], [])
+                self.assertIn('by hand', ' '.join(tie['by_hand']))
+                self.assertIn('subtype: adoptive', ' '.join(tie['by_hand']))
+                before = self.ties()
+                self.run_commands([c for c in self.printed(plan) if ETHEL in c])
+                self.assertEqual(self.ties(), before)
+                self.assertIn((THOMAS, ETHEL, 'child', 'adoptive', None, 'hypothesis'), before)
+
+    def test_the_commands_of_one_tie_leave_every_other_tie(self):
+        """Tie by tie: what he does not hand over is still where it was, and
+        what he does hand over is on the other record, or is still on the first."""
+        cases = {
+            'two kinds': [self.tie(SUSAN, 'sibling'), self.tie(SUSAN, 'spouse')],
+            'two natures': [self.tie(ETHEL, 'child', 'subtype: adoptive'), self.tie(ETHEL, 'child', 'subtype: step')],
+            'one he is sure of': [self.tie(SUSAN, 'sibling', guess=False), self.tie(SUSAN, 'spouse')],
+            'one kind': [self.tie(SUSAN, 'spouse')],
+        }
+        elsewhere = {'nothing on hers': [], 'another kind on hers': [self.tie(THOMAS, 'parent')],
+                     'the same on hers': [self.tie(THOMAS, 'spouse')]}
+        theirs = {'none on the second': '', 'one of another nature on the second': self.tie(SUSAN, 'spouse', 'subtype: civil')
+                  + self.tie(ETHEL, 'child', 'subtype: foster'),
+                  'the same on the second': self.tie(SUSAN, 'spouse')}
+        for case, mine in cases.items():
+            for hers, on_hers in elsewhere.items():
+                for his, on_his in theirs.items():
+                    self.one_by_one(f'{case}, {hers}, {his}', mine, on_hers, on_his)
+
+    def one_by_one(self, case, mine, on_hers, on_his):
+        notice = 'sources/newspaper/1871-notice_s-bbbbbbbbbb.md'
+
+        def lay():
+            self.write(notice, FILES[notice])
+            self.write(self.TOM, person_file(THOMAS, 'Thomas Hartley', 'living: false\nrelationships:\n' + ''.join(mine)))
+            self.write(self.SUE, person_file(SUSAN, 'Susan Cole', 'living: false\n' + (
+                'relationships:\n' + ''.join(on_hers) if on_hers else '')))
+            self.write(self.JR, person_file(THOMAS_JR, 'Thomas Hartley Jr', 'living: false\n' + (
+                'relationships:\n' + on_his if on_his else 'relationships: []\n')))
+            self.index()
+        lay()
+        count = len(self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties'])
+        self.assertGreaterEqual(count, len(mine), case)
+        for n in range(count):
+            with self.subTest(case, tie=n):
+                lay()
+                plan = self.carry_out(claims=[WORK])
+                tie, before = plan['stays']['ties'][n], self.ties()
+                self.run_commands(tie['commands'])
+                after = self.ties()
+                handed = (tie['type'] if tie['on'] == THOMAS else
+                          {'parent': 'child', 'child': 'parent'}.get(tie['type'], tie['type']))
+                for gone in before - after:
+                    # Only this tie, off the first person's side and its mirror, and the second has it.
+                    self.assertIn(THOMAS, gone[:2])
+                    self.assertIn(tie['person'], gone[:2])
+                    kind = gone[2] if gone[0] == THOMAS else {'parent': 'child', 'child': 'parent'}.get(gone[2], gone[2])
+                    self.assertEqual(kind, handed)
+                    swapped = tuple(THOMAS_JR if x == THOMAS else x for x in gone[:4])
+                    self.assertIn(swapped, {x[:4] for x in after})
+
+    def test_the_line_about_a_tie_left_with_no_fact(self):
+        """It has a `--remove` of its own, which would take the guess beside it too."""
+        self.change(self.TOM, f'    type: child\n    claims: ["[[{CHILD}]]"]\n',
+                    f'    type: child\n    claims: ["[[{CHILD}]]"]\n    note: She said so\n' + self.tie(ETHEL, 'sibling'))
+        plan = self.carry_out(claims=[CHILD])
+        self.assertIn('would still list', str(plan['moves']['ties']))
+        before = self.ties()
+        self.run_commands([c for c in self.printed(plan) if ETHEL in c and '--remove' in c])
+        self.assertEqual(self.ties(), before)
+        self.assertIn('by hand', ' '.join(t['text'] for t in plan['moves']['ties']))
+
+    def test_a_command_for_the_whole_archive_is_called_that(self):
+        self.change(self.JR, 'relationships: []\n', '')
+        said = [t['text'] for t in self.plan(claims=[WED], to=THOMAS_JR)['moves']['ties'] if '--fix-' in t['text']]
+        self.assertEqual(len(said), 1)
+        self.assertIn('in the whole archive', said[0])
+
+    def test_the_other_commands_change_the_one_thing_they_say(self):
+        import claim as claim_tool
+        roster = 'sources/other/roster_s-eeeeeeeeee.md'
+        self.change(roster, f'persons: ["[[{THOMAS_JR}]]"]\n  status: accepted',
+                    f'persons: ["[[{THOMAS_JR}]]"]\n  status: suggested')
+        plan = self.plan(claims=[MEMBER, DEATH], to=THOMAS_JR)
+        twin = next(f['twin'] for f in plan['moves']['facts'] if f['id'] == MEMBER)
+        living = next(x['command'] for x in plan['look_first'] if x['about'] == 'living')
+
+        def changed(run):
+            before = tree(self.root)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                run()
+            after = tree(self.root)
+            return {rel for rel in before | after if before.get(rel) != after.get(rel) and not rel.startswith('.cache')}
+        self.assertEqual(changed(lambda: claim_tool._standalone_main(
+            [*shlex.split(twin['command'])[2:], '--root', str(self.root)])), {roster})
+        facts = {c['id']: c for c in claims_in_text((self.root / roster).read_text('utf-8'))}
+        self.assertEqual([facts[c]['status'] for c in (MEMBER, JR_MEMBER, REJECTED)],
+                         ['accepted', 'superseded', 'rejected'])
+        old = (self.root / self.TOM).read_text('utf-8')
+        self.assertEqual(changed(lambda: self.run_commands([living])), {self.TOM})
+        self.assertEqual((self.root / self.TOM).read_text('utf-8'), old.replace('living: false', 'living: unknown'))
 
 
 class TestOneNameForTwoRecords(PlanCase):

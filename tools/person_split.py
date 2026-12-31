@@ -44,7 +44,7 @@ CODE MAP
     read_records                 - relink each record in memory; follow or join
     twins                        - facts the receiver has from the same record
     events / ties / living       - what else follows
-    _typed_ties / _ties_elsewhere / _tie_commands / links / own_fields / notes / photos - what stays, for him to look at
+    _typed_ties / _ties_elsewhere / _removable / _tie_commands / links / own_fields / notes / photos - what stays, for him to look at
     names                        - bare [[Name]] links, when both have the name
     look_first                   - what he should see before the rest
   _header_fields                 - where a source's header and household name a person
@@ -115,6 +115,7 @@ from _lib import (
     relationship_entry_claim_ids,
     relationship_entry_hypothesis,
     relationship_entry_is_guess,
+    relationship_entry_nature,
     relationship_entry_proofs,
     relationship_entry_target,
     relationship_plan_lines,
@@ -174,6 +175,7 @@ _ENTRY_STARTS = {'notes/questions.md': re.compile(r'^##\s'), 'notes/research-log
 _SHOWN_PHOTOS = 10
 _HEADING_RE = re.compile(r'^#{1,6}\s+(.*?)\s*$')
 _KEY_RE = re.compile(r'^\s*(?:-\s+)?["\']?([A-Za-z_][\w-]*)["\']?\s*:(?:\s|$)')
+_REMOVE_RE = re.compile(r'person relate (p-[0-9a-z]{10}) --remove (p-[0-9a-z]{10})', re.I)
 _CLAIM_WORDS_RE = re.compile(r'\bclaim (c-[0-9a-z]{10})\b', re.I)
 # The fields whose text is words, so a name there names nobody in particular.
 _WORD_KEYS = frozenset({'title', 'display_title', 'display_note', 'value', 'as_written', 'notes', 'citation',
@@ -342,6 +344,8 @@ class _Split:
         self.ids = [first, *sorted(gone for gone, kept in self.names_mean.survivors.items() if kept == first)]
         self.token = _any_of(self.ids)
         self.answers: set[str] | None = None     # read when a guess names one
+        self.tie_edits: dict[Path, dict] = {}    # the records whose ties the moved facts change
+        self.then: dict[str, list[dict]] = {}    # person -> the ties on their record once that is done
         self.facts: dict[str, dict] = {}         # the ones that move, by id
         self.asked_for: set[str] = set()         # records given with --sources
         self.records: dict[str, dict] = {}
@@ -640,6 +644,7 @@ class _Split:
                 if rows:
                     path = self.root / self._rel(rows[0]['path'])
                     self.people[pid] = (path, self._meta(path))
+        self._read_relatives()
         people = dict(self.people)
         path, meta = people[self.second]
         # Only their own entries are matched word for word, and nobody has one
@@ -653,16 +658,24 @@ class _Split:
             read_text=lambda p: ('---\nid: x\nrelationships: []\n---\n' if p == people[NEW_PERSON][0]
                                  else read_text_exact(p)) if self.new else read_text_exact(p))
         shown = {pid: (p, {**m, 'name': self.label.get(pid) or m.get('name')}) for pid, (p, m) in people.items()}
+        self.tie_edits = plan['edits']
+        self.then = {pid: self._entries((parse_frontmatter_strict(plan['edits'][p]['after']) or {})
+                                        if p in plan['edits'] else m) for pid, (p, m) in self.people.items()}
         moves = []
         for level, text, p in relationship_plan_lines(plan, shown, dry_run=True):
+            pair = [normalize_id(x) for x in _REMOVE_RE.findall(text) for x in x]
+            if pair and len({key for _on, _entry, key in self._removable(*pair)}) > 1:
+                text = (f'If that would be wrong, take it out by hand. There are other ties between {self.who(pair[0])} '
+                        f'and {self.who(pair[1])}, and the command that removes a tie would take them all.')
+            if '--fix-reciprocal' in text:
+                text += ' It does so in the whole archive, for every tie that is on one record only.'
             by = {normalize_id(c) for c in _CLAIM_WORDS_RE.findall(text)}
             moves.append({'text': text, 'path': self._under_root(p) if p else None,
                           # One left with nothing behind it is his to take off or to keep.
                           'check': level == 'warning' or 'would still list' in text,
                           'fact': self.fact(by.pop()) if len(by) == 1 else None})
-        self._read_relatives()
         own = self._typed_ties()
-        return moves, own + self._ties_elsewhere({(t['person'], t['type']) for t in own})
+        return moves, own + self._ties_elsewhere()
 
     def _typed_ties(self) -> list[dict]:
         """The ties no fact makes: a guess, or an entry with nothing behind it."""
@@ -686,15 +699,18 @@ class _Split:
                 path = self.root / self._rel(row['path'])
                 self.people[row['id']] = (path, self._meta(path))
 
-    def _ties_elsewhere(self, listed: set[tuple]) -> list[dict]:
+    def _ties_elsewhere(self) -> list[dict]:
         """The same on everybody else's record, where a tie to the first person
         may be written that is not on his own. Left there after the fact behind
-        it has moved, it would give a child two fathers. `listed` has the ties
-        on his own record: their command takes both sides away."""
+        it has moved, it would give a child two fathers. One that is on his own
+        record as well is listed there, and dealt with on both."""
+        listed = {(other, _OTHER_SIDE.get(kind, kind), relationship_entry_nature(entry))
+                  for entry, other, kind in self._unproven(self.first)
+                  if other and not self._proven(entry, self.first, kind, other)}
         out = []
         for owner in sorted(set(self.people) - {self.first, self.second}):
             for entry, other, kind in self._unproven(owner):
-                if (other != self.first or (owner, _OTHER_SIDE.get(kind, kind)) in listed
+                if (other != self.first or (owner, kind, relationship_entry_nature(entry)) in listed
                         or self._proven(entry, owner, kind, self.first)):
                     continue
                 out.append({'person': owner, 'name': self.who(owner), 'type': kind, 'on': owner,
@@ -702,12 +718,15 @@ class _Split:
                                 entry, (owner, kind, self.second), (owner, self.first))})
         return out
 
+    @staticmethod
+    def _entries(meta: dict) -> list[dict]:
+        block = meta.get('relationships')
+        return [e for e in block if isinstance(e, dict)] if isinstance(block, list) else []
+
     def _unproven(self, pid: str) -> Iterator[tuple[dict, str | None, str]]:
         """(entry, who it names, kind) for each tie on a record that is a guess or cites no fact."""
-        block = self.people[pid][1].get('relationships')
-        for entry in block if isinstance(block, list) else ():
-            if isinstance(entry, dict) and (relationship_entry_is_guess(entry)
-                                            or not relationship_entry_claim_ids(entry)):
+        for entry in self._entries(self.people[pid][1]):
+            if relationship_entry_is_guess(entry) or not relationship_entry_claim_ids(entry):
                 yield (entry, relationship_entry_target(entry, self.names_mean),
                        str(entry.get('type') or '').strip().lower())
 
@@ -719,37 +738,81 @@ class _Split:
         return bool(near - {None, *self.facts}) and any(cid not in self.facts for cid in relationship_entry_proofs(
             entry, pid, accepted_claims_naming(self.root, [(pid, other)], self.names_mean), self.names_mean))
 
+    def _removable(self, one: str, other: str) -> list[tuple[str, dict, tuple[str, str]]]:
+        """What `fha person relate ONE --remove OTHER` would take once the split
+        is made: (whose record, entry, (kind as `one` says it, nature)). That is
+        every tie between the two no fact makes, whichever he had in mind."""
+        out = []
+        for me, them in (one, other), (other, one):
+            for entry in self.then.get(me, ()):
+                kind = str(entry.get('type') or '').strip().lower()
+                if relationship_entry_target(entry, self.names_mean) == them and (
+                        relationship_entry_is_guess(entry) or not self._proven(entry, me, kind, them)):
+                    out.append((me, entry, (kind if me == one else _OTHER_SIDE.get(kind, kind),
+                                            relationship_entry_nature(entry))))
+        return out
+
     def _tie_commands(self, entry: dict, gives: tuple[str, str, str], takes: tuple[str, str]) -> dict:
-        """The command that gives the second person a tie, unless a fact that
-        moves does it, and the one that takes it from the first, which takes it
-        off both records. `by_hand` says what the first command cannot write."""
+        """The command that gives the second person a tie, unless they have it
+        by then, and the one that takes it from the first, off both records.
+
+        Neither may lose anything. `relate` writes one tie of a kind between two
+        people, so it cannot add a guess of adoption beside a birth; and
+        `--remove` takes every tie between them, so it is printed only where
+        this is the one there is. `by_hand` says what is left for him to do."""
         owner, kind, other = gives
         if kind not in _RELATE_FLAGS:
             return {'commands': [], 'by_hand': []}
-        remove = f'fha person relate {fmt_id_display(takes[0])} --remove {fmt_id_display(takes[1])}'
-        if any((pid, k, o) == gives for cid in self.facts
-               for pid, k, o, _nature in claim_owed_relationship_entries(self.after[cid], self.names_mean)):
-            return {'commands': [remove], 'by_hand': []}
-        give = f'fha person relate {fmt_id_display(owner)} --{kind} {fmt_id_display(other)}'
-        nature = ' '.join(str(entry.get('subtype') or '').split())
-        if nature:
-            give += f' --subtype {shell_quote(nature)}'
+        nature = relationship_entry_nature(entry)
+        between = self._removable(*takes)
+        same = [(on, e) for on, e, key in between if key == (kind, nature) and e != entry]
+        others = {key for _on, _e, key in between} - {(kind, nature)}
+        mirrored = any(on == takes[1] for on, _e in same)
+
+        def natures(pid: str, kind: str, whom: str) -> set[str]:
+            return {relationship_entry_nature(e) for e in self.then.get(pid, ())
+                    if str(e.get('type') or '').strip().lower() == kind
+                    and relationship_entry_target(e, self.names_mean) == whom}
+        has = natures(owner, kind, other)
+        across = natures(other, _OTHER_SIDE.get(kind, kind), owner) if mirrored else set()
+        by_fact = any((pid, k, o) == gives and (not n or n == nature) for cid in self.facts
+                      for pid, k, o, n in claim_owed_relationship_entries(self.after[cid], self.names_mean))
         answer = relationship_entry_hypothesis(entry)
         known = answer is not None and answer in self._answers()
-        if known:
-            give += f' --working-answer {fmt_id_display(answer)}'
-        mirror = [e for e, whom, k in self._unproven(takes[1])
-                  if whom == takes[0] and k == _OTHER_SIDE.get(kind, kind)] if takes[1] in self.people else []
-        if mirror:
-            give += ' --reciprocal'
-        left = [f'{key}: {_in_line(value)}' for e in (entry, *mirror) for key, value in e.items()
-                if value not in (None, '', []) and key not in ('to', 'type', 'subtype', 'status')
-                and not (key == 'hypothesis' and known and relationship_entry_hypothesis(e) == answer)]
-        by_hand = ['Before the second command, copy these lines over by hand: '
-                   f'{"; ".join(dict.fromkeys(left))}'] if left else []
-        if not relationship_entry_is_guess(entry):
+        said = [(key, value) for e in (entry, *(e for _on, e in same)) for key, value in e.items()
+                if value not in (None, '', []) and key not in ('to', 'type', 'subtype', 'status')]
+        records = f'the record of {self.who(takes[0])}' + (f' and of {self.who(takes[1])}' if mirrored else '')
+
+        def in_lines(pairs: Iterable[tuple[str, object]]) -> str:
+            return '; '.join(dict.fromkeys(f'{key}: {_in_line(value)}' for key, value in pairs))
+        if (has | across) - {nature}:
+            whole = [(key, entry[key]) for key in ('type', 'subtype', 'status') if entry.get(key)]
+            return {'commands': [], 'by_hand': [
+                f'{self.who(owner)} would have a {kind} tie to {self.who(other)} of another nature, and the command '
+                f'writes only one. If this one belongs to {self.who(self.second)}, copy it over by hand '
+                f'({in_lines([*whole, *said])}), then take it out of {records} by hand.']}
+        commands, by_hand, left = [], [], said
+        if not by_fact and not (has and (across or not mirrored)):
+            give = f'fha person relate {fmt_id_display(owner)} --{kind} {fmt_id_display(other)}'
+            words = ' '.join(str(entry.get('subtype') or '').split())
+            if words:
+                give += f' --subtype {shell_quote(words)}'
+            if known:
+                give += f' --working-answer {fmt_id_display(answer)}'
+                left = [(k, v) for k, v in said if not (
+                    k == 'hypothesis' and relationship_entry_hypothesis({k: v}) == answer)]
+            commands.append(give + (' --reciprocal' if mirrored else ''))
+        if left:
+            by_hand.append(f'Before you take it from {self.who(self.first)}, copy these lines over by hand: '
+                           f'{in_lines(left)}')
+        if commands and not relationship_entry_is_guess(entry):
             by_hand.append('It is written as a guess (`status: hypothesis`). Take that line out if you are sure of it.')
-        return {'commands': [give, remove], 'by_hand': by_hand}
+        if others:
+            by_hand.append(f'Then take it out of {records} by hand. There are other ties between the two, and the '
+                           'command that removes a tie would take them all.')
+        else:
+            commands.append(f'fha person relate {fmt_id_display(takes[0])} --remove {fmt_id_display(takes[1])}')
+        return {'commands': commands, 'by_hand': by_hand}
 
     def _answers(self) -> set[str]:
         """The ids of the working answers there are: a command naming another is refused."""
