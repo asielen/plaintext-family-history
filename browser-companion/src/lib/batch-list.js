@@ -4,9 +4,9 @@
 // What it is for: the owner queues hundreds of records for a batch download
 // and wants to see, in one place, which ones it has not saved yet and which
 // it gave up on, each with a link that opens the record's own page so she can
-// look at it or save it by hand. This page only reads: it changes no ledger,
-// downloads nothing and asks no site anything. The links open only when she
-// clicks one.
+// look at it or save it by hand. This page changes no ledger, downloads nothing
+// and asks no site anything. The links open only when she clicks one. The one
+// change she can make here is to take a kept link off its list.
 //
 // Batch downloads are switched off unless this browser has been told
 // otherwise (src/batch.js says how). With the switch off the page reads no
@@ -185,10 +185,10 @@
   }
 
   // Build the page into `rootEl` from `lists` (siteList answers). `showDone`
-  // adds the records already saved. Text only: nothing from a ledger is ever
-  // read as markup.
+  // adds the records already saved. `onRemove(entry, failed)` takes a kept link
+  // off its list. Text only: nothing from a ledger is ever read as markup.
   const LEADS_KEY = 'treeLeads';
-  function renderLeads(doc, rootEl, stored) {
+  function renderLeads(doc, rootEl, stored, onRemove) {
     const links = ((stored && Array.isArray(stored.links) && stored.links) || []).filter(
       (x) => x && /^https?:\/\//i.test(text(x.link)));
     if (!links.length) return;
@@ -203,10 +203,16 @@
         el(doc, 'div', { className: 'title' }, li));
       if (text(x.person)) el(doc, 'div', { className: 'detail', textContent: 'On: ' + x.person }, li);
       el(doc, 'div', { className: 'detail', textContent: 'Why: ' + text(x.why) + ' (' + text(x.day) + ')' }, li);
+      const btn = el(doc, 'button', { type: 'button', textContent: 'Remove',
+        ariaLabel: 'Remove ' + (text(x.title) || x.link) + ' from this list' }, li);
+      btn.addEventListener('click', () => onRemove(x, () => {
+        el(doc, 'div', { className: 'detail why', textContent: 'Could not remove it. Close this tab, open the list again and ' +
+          'press Remove again.' }, li);
+      }));
     }
   }
 
-  function render(doc, rootEl, lists, showDone, leads) {
+  function render(doc, rootEl, lists, showDone, leads, onRemove) {
     clear(rootEl);
     const all = totals(lists);
     const outstanding = all.waiting + all.setAside + all.partial;
@@ -228,7 +234,7 @@
         for (const row of rows) renderRow(doc, row, ul);
       }
     }
-    renderLeads(doc, rootEl, leads);
+    renderLeads(doc, rootEl, leads, onRemove);
   }
 
   const api = { GROUPS, groupOf, linkOf, rowOf, siteList, totals, countsLine, render, LEADS_KEY };

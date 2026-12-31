@@ -368,6 +368,28 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
   assert.strictEqual(BS.batchFsPersonPid('https://familysearch.org.evil.example/tree/person/details/KWHR-T01'), null);
 });
 
+test('the kept links: a page saved by hand is known under any spelling of its address, and only its own title goes', () => {
+  const TL = require('../src/lib/tree-leads.js');
+  const list = (...links) => {
+    const S = TL.repair(null);
+    TL.add(S, links.map(([link, title]) => ({ person: 'Calvin Hartley', personPage: '', link, title })), Date.now());
+    return S;
+  };
+  const left = (S, link, title) => {
+    TL.drop(S, [{ link, title }]);
+    return S.links.map((x) => x.title);
+  };
+  for (const a of ['https://www.example.org/hartleys/', 'http://example.org/hartleys', 'https://example.org/hartleys']) {
+    assert.deepStrictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'The Hartleys'), [], a);
+  }
+  for (const a of ['https://example.org/hartleys?page=2', 'https://example.org/hartleys#page/2', 'https://example.net/hartleys']) {
+    assert.strictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'county history').length, 1, a);
+  }
+  const register = [['https://example.org/register', 'page 4'], ['https://example.org/register', 'page 9']];
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Page  4'), ['page 9']);
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Fairview register'), ['page 4', 'page 9']);
+});
+
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {
   const html = '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
     '<a href="https://www.findagrave.com/memorial/900000001/calvin-george-hartley">grave</a>' +

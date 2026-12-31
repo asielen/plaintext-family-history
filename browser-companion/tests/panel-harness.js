@@ -571,7 +571,9 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   const stampOf = (t) => 'h' + String(t).length + ':' + String(t);
   window.FHA.nativeHost = {
     hasPermission: async () => !!host,
-    isAvailable: async () => !!host,
+    // `host.silent` plays a helper that never answers: 'ping' (not even whether
+    // it is there) or 'checkUrl' (no question about an address).
+    isAvailable: () => (host && host.silent === 'ping' ? new Promise(() => {}) : Promise.resolve(!!host)),
     // `host.maxFiles` plays the helper's per-check cap on lists read.
     async batchLists(known) {
       listCalls.push({ action: 'batchLists', known });
@@ -587,6 +589,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     // `host.held` lists the addresses the archive already has a page from.
     async checkUrl(url) {
       listCalls.push({ action: 'checkUrl', url });
+      if (host.silent === 'checkUrl') return new Promise(() => {});
       return { ok: true, known: !!(host.held && host.held.includes(url)) };
     },
     async rewriteBatchList(spec) {
@@ -638,7 +641,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   let nextTabId = 8;
   return {
     doc, $, tab, sent, sentTo, written, filed, decoded, writeFails, sendFails, external, fetched, ready,
-    storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
+    host, storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },

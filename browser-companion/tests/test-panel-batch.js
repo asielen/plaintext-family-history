@@ -2603,6 +2603,13 @@ test('"Add the sources of the person in front of you" queues the clippings they 
   assert.match(p.batchEl('anc-status').textContent, /1 Newspapers\.com clipping found, 1 new to the Newspapers\.com queue/);
 });
 
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+const LEADS = 'fha-inbox/_tree-leads-' + today() + '.json';
+const ONE_KEPT = '1 link the batch cannot save is kept in ' + LEADS + '.';
+
 // ── a tree person's gravestones and records, queued from either tree ────────
 
 const MEM_PAGE = 'https://www.findagrave.com/memorial/900000001/calvin-george-hartley';
@@ -2708,16 +2715,10 @@ test('an Ancestry person with a gravestone and a web link but no records: the gr
 
 // ── the links no batch can save are kept in one list ────────────────────────
 
-const LEADS = 'fha-inbox/_tree-leads.json';
-const ONE_KEPT = '1 link the batch cannot save is kept in ' + LEADS + '.';
 async function leadsFile(p) {
   const d = p.downloads.filter((x) => x.filename === LEADS).pop();
   return d ? JSON.parse(await (await fetch(d.url)).text()) : null;
 }
-const today = () => {
-  const d = new Date();
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-};
 const linkPage = (links) => '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
   links.map(([href, title]) => '<a href="' + href + '">' + title + '</a>').join('') + '</section></body></html>';
 
@@ -2768,7 +2769,7 @@ test('a record that failed joins the list when the run ends, the end line says s
   quick(p);
   await start(p, 'fs');
   assert.match(p.batchEl('fs-status').textContent,
-    /^Finished\. .* 1 link on your tree’s people that could not be saved is listed in fha-inbox\/_tree-leads\.json\.$/);
+    /^Finished\. .* 1 record this run could not save is listed in fha-inbox\/_tree-leads-[\d-]{10}\.json\.$/);
   assert.deepStrictEqual((await leadsFile(p)).links, [{ person: 'Calvin Hartley', personPage: '', link: filmArk(DEED), title: '',
     why: 'FamilySearch has no image at this address (HTTP 404)', day: today() }]);
   await p.batchEl('fs-retry').fire('click');
@@ -2795,8 +2796,72 @@ test('a kept link saved by hand with Capture leaves the list', async () => {
   p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
   await p.capture();
   assert.strictEqual(p.written.length, 1, p.result());
-  assert.deepStrictEqual(p.storage.treeLeads, { links: [], listed: 0 });
+  assert.deepStrictEqual([p.storage.treeLeads.links, p.storage.treeLeads.listed], [[], 0]);
   assert.deepStrictEqual((await leadsFile(p)).links, []);
+});
+
+test('the end line counts only what this run could not save, and an old list is not mentioned again', async () => {
+  const L = filmLedger([DEED, TAX]);
+  Object.assign(L.items['fsimg:' + TAX], { state: 'failed', lastError: 'gone' });
+  const old = { person: 'Calvin Hartley', personPage: TREE_FACTS, link: 'https://example.org/hartleys', title: 'county history',
+    why: 'x', day: '2026-11-01' };
+  const p = await openFilm(L, [], {}, { storage: Object.assign({}, ON, { fsBatchLedger: L, treeLeads: { links: [old], listed: 1 } }) });
+  quick(p);
+  await start(p, 'fs');
+  assert.match(p.batchEl('fs-status').textContent, /^Finished\. 1 done/);
+  assert.doesNotMatch(p.batchEl('fs-status').textContent, /tree-leads/);
+  assert.strictEqual((await leadsFile(p)).count, 2, 'the file itself is still kept up to date');
+});
+
+test('an archive helper that never answers holds up neither the queue nor the list', async () => {
+  for (const silent of ['ping', 'checkUrl']) {
+    const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(TREE_HTML), host: {} });
+    p.window.FHA.captureBatch.PACING.archiveLookMs = 600;
+    p.host.silent = silent;
+    const pressed = p.batchEl('anc-page').fire('click');
+    await until(() => p.storage.ancBatchLedger, 'the queue');
+    await until(() => /1 new to the queue/.test(p.batchEl('anc-status').textContent), 'the queue line');
+    assert.doesNotMatch(p.batchEl('anc-status').textContent, /tree-leads/, 'said before the archive was asked');
+    await pressed;
+    await settle();
+    assert.ok(p.batchEl('anc-status').textContent.endsWith(' ' + ONE_KEPT), p.batchEl('anc-status').textContent);
+    assert.strictEqual((await leadsFile(p)).count, 1);
+  }
+});
+
+test('the archive is not asked about an address whose end says which page it is', async () => {
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, host: { held: ['https://example.org/book#page/44'] },
+    respond: ancestryTree(linkPage([['https://example.org/book#page/44', 'deed book, p. 44']])) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.listCalls.filter((c) => c.action === 'checkUrl'), []);
+  assert.strictEqual((await leadsFile(p)).count, 1);
+});
+
+test('a picture link and a text link to one page are one entry, with the text as its title', async () => {
+  const p = await openPanel({ url: TREE_FACTS, storage: ON,
+    respond: ancestryTree(linkPage([['https://example.org/hartleys', ''], ['https://example.org/hartleys', 'county history']])) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual((await leadsFile(p)).links.map((x) => x.title), ['county history']);
+});
+
+test('the list keeps the name it was started under, and an entry taken off does not come back', async () => {
+  const lead = { person: 'Calvin Hartley', personPage: TREE_FACTS, link: 'https://example.org/hartleys', title: 'county history' };
+  const p = await openPanel({ url: TREE_FACTS, respond: ancestryTree(TREE_HTML), storage: Object.assign({}, ON,
+    { treeLeads: { links: [Object.assign({ why: 'x', day: '2026-11-01' }, lead)], listed: 1, file: '_tree-leads-2026-11-01.json' } }) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.match(p.batchEl('anc-status').textContent, /kept in fha-inbox\/_tree-leads-2026-11-01\.json\.$/);
+  await p.worker.deliver({ type: 'fha-batch-leads', remove: lead });
+  assert.deepStrictEqual(p.storage.treeLeads.links, []);
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.storage.treeLeads.links, []);
+  assert.doesNotMatch(p.batchEl('anc-status').textContent, /tree-leads/);
+  const file = p.downloads.filter((x) => /_tree-leads/.test(x.filename)).pop();
+  assert.strictEqual(file.filename, 'fha-inbox/_tree-leads-2026-11-01.json');
+  assert.deepStrictEqual(JSON.parse(await (await fetch(file.url)).text()).links, []);
 });
 
 test('the FamilySearch button queues the gravestone, Ancestry record and clipping too, each with the person', async () => {

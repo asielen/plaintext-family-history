@@ -9,28 +9,35 @@
 //
 // The list is two things put together each time it is written:
 //   - the links a page read could not queue, kept in the add-on's storage under
-//     STORAGE_KEY and changed only by the service worker (lib/batch-store.js);
+//     STORAGE_KEY and changed only by the service worker (lib/batch-store.js),
+//     with the entries taken off it, so reading the person again does not bring
+//     one back;
 //   - the set-aside records in the batch ledgers that name a person, read as they
 //     stand, so one saved later leaves the list by itself.
-// It is written as FILE in the download folder, beside the captures.
-// `fha capture --ingest` leaves that file alone.
+// It is written in the download folder, beside the captures, under a name with
+// the day the list was started (fileName). The name is kept with the list, so an
+// add-on loaded afresh starts a file of its own and leaves the older one whole.
+// `fha capture --ingest` leaves these files alone.
 //
 // No sign-in may reach the list: every address and text goes through
 // lib/login-values.js, given here as `strip`.
 //
 // Classic script (FHA.treeLeads, in the panel, the list page and the service
-// worker) and CommonJS module (tests/test-tree-leads.js).
+// worker) and CommonJS module (tests/test-capture-batch.js, tests/test-panel-batch.js).
 //
 // Code map:
 //   personPage      the tree person's own page an address belongs to
 //   leadsFromPage   what a page read could not queue, as entries for the list
-//   repair / add / drop   the stored half of the list
+//   pageKey         one page, however its address is spelled
+//   repair / add / drop / remove   the stored half of the list
 //   setAsideLeads   the ledgers' half
 //   whole / fileBody      both halves, and the file
 
 (function (root) {
   const STORAGE_KEY = 'treeLeads';
-  const FILE = '_tree-leads.json';
+  const FILE_RE = /^_tree-leads-\d{4}-\d{2}-\d{2}\.json$/;
+  // What tells one entry from another.
+  const FIELDS = ['person', 'personPage', 'link', 'title'];
   const SITE_NAMES = [
     [/(^|\.)ancestry\.[a-z.]+$/i, 'Ancestry'],
     [/(^|\.)familysearch\.org$/i, 'FamilySearch'],
@@ -58,6 +65,16 @@
     return strip(u.href);
   }
 
+  // The page an address opens, whichever way it is spelled: http or https, with
+  // or without www. and a last slash. What follows `?` or `#` can say which page
+  // of a book it is, so it counts.
+  function pageKey(link) {
+    const u = parse(link);
+    return u ? u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + u.search + u.hash : '';
+  }
+
+  const plain = (v) => text(v).replace(/\s+/g, ' ').toLowerCase();
+
   function personPage(href) {
     const u = parse(href);
     if (!u) return '';
@@ -84,6 +101,8 @@
     return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
   }
 
+  const fileName = (now) => '_tree-leads-' + dayOf(now) + '.json';
+
   // `r` is a page reader's answer (its `unsaved`: [{ link, title }]), read on
   // `href`.
   function leadsFromPage(r, href, strip) {
@@ -92,17 +111,25 @@
       const link = cleanLink(x.link, strip);
       if (!link) continue;
       const lead = { person: strip(text(r.person)), personPage: personPage(href), link, title: strip(text(x.title)), why: whyNot(link) };
-      if (!out.some((y) => same(lead, y))) out.push(lead);
+      // A picture and a line of text often link the same page: the text is the title.
+      const had = out.find((y) => same(lead, y));
+      if (!had) out.push(lead);
+      else if (!had.title) had.title = lead.title;
     }
     return out;
   }
 
-  // { links, listed }: `listed` is how many entries the file held when it was
-  // last written, so a list that empties is written once more, empty.
+  // { links, gone, listed, file }: `gone` is what was taken off the list;
+  // `listed` how many entries the file held when it was last written, so a list
+  // that empties is written once more, empty; `file` its name, '' until the
+  // first write.
   function repair(S) {
+    const entries = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
     return {
-      links: S && Array.isArray(S.links) ? S.links.filter((x) => x && typeof x === 'object') : [],
+      links: entries(S && S.links),
+      gone: entries(S && S.gone),
       listed: (S && Number(S.listed)) || 0,
+      file: S && FILE_RE.test(S.file) ? S.file : '',
     };
   }
 
@@ -110,12 +137,13 @@
   // address and differ in title (two pages of one register), so the title
   // counts too, unless one of them has none.
   function same(a, b) {
-    return a.link === b.link && (a.personPage || a.person) === (b.personPage || b.person) &&
+    return pageKey(a.link) === pageKey(b.link) && (a.personPage || a.person) === (b.personPage || b.person) &&
       (a.title === b.title || !a.title || !b.title);
   }
 
   function add(S, leads, now) {
     for (const x of Array.isArray(leads) ? leads : []) {
+      if (S.gone.some((y) => same(x, y))) continue;
       const had = S.links.find((y) => same(x, y));
       if (!had) {
         S.links.push(Object.assign({}, x, { day: dayOf(now) }));
@@ -126,10 +154,27 @@
     }
   }
 
-  // Links dealt with (saved by hand, or found in the archive) leave the list.
-  function drop(S, links) {
-    const gone = new Set(Array.isArray(links) ? links : []);
-    S.links = S.links.filter((x) => !gone.has(x.link));
+  function takeOff(S, entries) {
+    S.links = S.links.filter((x) => entries.indexOf(x) < 0);
+    S.gone.push(...entries.map((x) => Object.fromEntries(FIELDS.map((k) => [k, text(x[k])]))));
+  }
+
+  // Pages dealt with (saved by hand, or found in the archive), as { link, title },
+  // leave the list. When entries with different titles share the address, only the
+  // one with that title does: the others are still to be looked at.
+  function drop(S, pages) {
+    for (const d of Array.isArray(pages) ? pages : []) {
+      const key = pageKey(d && d.link);
+      if (!key) continue;
+      const here = S.links.filter((x) => pageKey(x.link) === key);
+      const titles = new Set(here.map((x) => plain(x.title)).filter(Boolean));
+      takeOff(S, titles.size > 1 ? here.filter((x) => plain(x.title) === plain(d.title)) : here);
+    }
+  }
+
+  // One entry he took off himself, on the page of records still to save.
+  function remove(S, entry) {
+    if (entry) takeOff(S, S.links.filter((x) => FIELDS.every((k) => text(x[k]) === text(entry[k]))));
   }
 
   function setAsideLeads(CB, ledgers, strip) {
@@ -162,7 +207,7 @@
     };
   }
 
-  const api = { STORAGE_KEY, FILE, cleanLink, personPage, leadsFromPage, repair, add, drop, setAsideLeads, whole, fileBody };
+  const api = { STORAGE_KEY, fileName, cleanLink, pageKey, personPage, leadsFromPage, same, repair, add, drop, remove, setAsideLeads, whole, fileBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {
     root.FHA = root.FHA || {};
