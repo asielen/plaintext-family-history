@@ -365,6 +365,16 @@ CHANGES = {
             put('inbox/scans/porch.jpg', fixture_bytes('.jpg')), put('inbox/scans/porch-back.png', fixture_bytes('.png')),
             put('inbox/scans/deed/notes.md', '---\ntitle: The farm deed\nsource_type: land-record\n---\n'),
             put('inbox/scans/deed/deed.pdf', _minimal_pdf(['The farm deed']))), exiftool=True),
+        Row(f'process inbox/ethel --people {THOMAS}', each(     # her entry joins the source that has the page
+            *(put(f'inbox/{name}/{file}', text) for name, record in (
+                ('thomas', '{"dbId": "6742", "recordId": "1001", "imageId": "45", "imageSaved": true}'),
+                ('ethel', '{"dbId": "6742", "recordId": "1002", "imageId": "45", "imageSaved": false, '
+                          '"same_image_as": {"where": "archive"}}'))
+              for file, text in (
+                  ('notes.md', f'---\ntitle: 1880 census, {name}\nsource_type: census\nexternal_links:\n'
+                               f'  - url: https://www.ancestry.com/{name}\n---\nOf {name}.\n'),
+                  ('record-data.json', f'{{"record": {record}}}'), ('page.html', f'<html>{name}</html>'))),
+            put('inbox/thomas/record.gif', b'the page'), first('process inbox/thomas'))),
         Row(f'process {POEM} --more inbox/page-two.txt transcript', put('inbox/page-two.txt', LETTER)),
         Row(f'process refile {POEM} --to photos --yes',
             stays_home(f'documents/creative-work/the-evening-freight_{POEM}.txt')),
