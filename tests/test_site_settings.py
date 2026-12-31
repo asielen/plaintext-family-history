@@ -408,6 +408,22 @@ class WarningTests(_Base):
     def tearDown(self) -> None:
         (self.root / 'fha.yaml').write_bytes(self.original)
 
+    def test_the_last_line_names_commands_that_work_in_that_order(self) -> None:
+        # fha.yaml counts as a record, so the shareable site is refused until
+        # the index has read it: "run `fha site`" alone led to an error.
+        import index as index_mod
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(self.root, {})
+            for words in (('set', 'statistics', 'true'), ('unset', 'statistics')):
+                _code, out, _err = run(self.root, *words)
+                self.assertEqual(out.splitlines()[-1],
+                                 'Run `fha index`, then `fha site`, to rebuild the pages this changes.')
+                self.assertEqual(site.run_site(self.root, self.root / 'generated' / 'site')['status'],
+                                 'no-index')
+                index_mod.update_index(self.root, {}, changed=True)
+                self.assertEqual(site.run_site(self.root, self.root / 'generated' / 'site',
+                                               dry_run=True)['status'], 'dry-run')
+
     def test_setting_what_is_already_there_changes_nothing(self) -> None:
         code, out, _err = run(self.root, 'set', 'home_person', HARTLEY.upper())
         self.assertEqual(code, 0)
