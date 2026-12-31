@@ -974,8 +974,8 @@ class IngestTestCase(unittest.TestCase):
         for stub in self._stubs():
             meta = read_record(stub)['meta']
             url = meta['external_links'][0]['url']
-            self.assertEqual(' '.join(meta['citation'].split()),
-                             f"{meta['title']}. {capture.domain_of(url)}. {url}")
+            site = {'findagrave.com': 'Find a Grave'}.get(capture.domain_of(url), capture.domain_of(url))
+            self.assertEqual(' '.join(meta['citation'].split()), f"{meta['title']}. {site}. {url}")
             self.assertEqual(meta['source_type'], 'photo')
             self.assertNotIn('source_date', meta)
             self.assertNotIn('people', meta)

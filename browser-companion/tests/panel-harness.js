@@ -534,6 +534,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
     },
   };
   new Function('window', read('lib/capture-json.js'))(window);
+  new Function('window', 'module', read('lib/login-values.js'))(window, undefined);
   new Function('window', read('lib/findagrave.js'))(window);
   window.FHA.findagrave.pauseMs = () => 0;
   new Function('window', read('lib/wvculture.js'))(window);

@@ -58,6 +58,75 @@
     for (const el of root.querySelectorAll(seenItSelector())) el.remove();
   }
 
+  // A saved page never keeps a sign-in (lib/login-values.js is canonical: what is
+  // taken out of an address, and what a citation needs and keeps).
+  // FHA-SYNC-BEGIN login-values
+  // Names that are always a login, or the secret half of a signed address.
+  const LOGIN_PARAM_RE = new RegExp('^(?:' + [
+    // The site's own login or session.
+    'session_?id', 'fssessionid', 'jsessionid', 'phpsessid', 'access_?token', 'id_?token', 'refresh_?token', 'auth_?token', 'security_?token',
+    // Signed addresses: Amazon's two forms, and Google's.
+    'x-(?:amz|goog)-(?:credential|security-token|signature)', 'awsaccesskeyid',
+  ].join('|') + ')$', 'i');
+  // Names that are a login unless the value is an ordinary short setting.
+  const LOGIN_PARAM_MAYBE_RE = /^(?:session|token|auth)$/i;
+  const LOGIN_ORDINARY_VALUE_RE = /^(?:[\d-]{0,9}|true|false|yes|no)$/i;
+
+  function isLoginParam(name, value) {
+    if (LOGIN_PARAM_RE.test(name)) return true;
+    if (LOGIN_PARAM_MAYBE_RE.test(name)) return !LOGIN_ORDINARY_VALUE_RE.test(value);
+    // A computed signature: long, and nothing but the letters of one.
+    if (/^(?:sig|signature)$/i.test(name)) return /^(?:[\w+/=~-]|%2B|%2F|%3D|\\\/){20,}$/i.test(value);
+    // A signed pass (a JSON web token), whatever its name.
+    return /^eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(value);
+  }
+
+  /**
+   * `text` with no login value in any address in it.
+   *
+   * `text` is an address, or any text holding some: HTML (attributes, srcset,
+   * styles), JSON, Markdown, plain notes. An address may be plain, written with
+   * `&amp;`, escaped for JSON, or percent-encoded inside another. Only the login's
+   * own `name=value` goes; everything else stays as written. The same value
+   * anywhere else in the text goes too, as does `known`, the page's own login.
+   */
+  function stripLoginValues(text, known) {
+    let s = String(text == null ? '' : text);
+    // Taken out wherever it is only when long and with a digit in it, so no
+    // ordinary word is ever cut from a page.
+    const found = new Set();
+    const note = (v) => {
+      if (v && v.length >= 16 && /\d/.test(v)) found.add(v);
+    };
+    if (known) {
+      note(known);
+      note(encodeURIComponent(known));
+    }
+    const GONE = '\u0001';
+    const drop = (keepsStart) => (whole, sep, name, value) => {
+      if (!isLoginParam(name, value)) return whole;
+      note(value);
+      return keepsStart.test(sep) ? sep + GONE : '';
+    };
+    const and = '&amp;|&#38;|&#x26;|\\\\u0026|&';
+    s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)(?:=|\\\\u003d)((?:\\\\/|\\\\u002[bf]|\\\\u003d|[^&"\'`\\s<>()#\\\\,;])*)', 'gi'),
+      drop(/^[?#]$/));
+    s = s.replace(new RegExp('[?#]' + GONE + '(?:(?:' + and + ')|)', 'gi'), (m) => (m.length > 2 ? m[0] : ''));
+    // An address inside another address.
+    s = s.replace(/(%3F|%23|%26)([A-Za-z][\w.-]*)%3D((?:%25|%2B|%2F|[^%&"'`\s<>()#\\,;])*)/gi, drop(/^%(?:3F|23)$/i));
+    s = s.replace(new RegExp('%(?:3F|23)' + GONE + '(?:%26)?', 'gi'), (m) => (m.length > 4 ? m.slice(0, 3) : ''));
+    s = s.replace(/;jsessionid=[\w.!-]+/gi, '');
+    for (const v of found) s = s.split(v).join('');
+    return s;
+  }
+  // FHA-SYNC-END login-values
+
+  // A copy of this page ready to save: no login in its addresses, nor, on
+  // FamilySearch, the page's own login anywhere in it.
+  function withoutLogin(html) {
+    return stripLoginValues(html, FS_HOST_RE.test(location.hostname) ? fsToken() : null);
+  }
+
   function absUrl(href) {
     if (!href) return null;
     try {
@@ -2744,31 +2813,6 @@
     return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
   }
 
-  // Text without the login FamilySearch's pages put in some addresses (the
-  // `session` of a picture's address, the keys of a signed one), however the
-  // address is written: plain, in HTML, in JSON or percent-encoded. The same login
-  // anywhere else in the text goes too, and so does `token`, the page's own.
-  function fsWithoutLogin(text, token) {
-    let s = String(text == null ? '' : text);
-    const name = '(?:session|sessionid|fssessionid|access_token|X-Amz-(?:Credential|Security-Token|Signature))';
-    const found = new Set(token ? [token, encodeURIComponent(token)] : []);
-    const re = (t) => new RegExp(t, 'gi');
-    for (const [and, ask, is, value] of [
-      ['(?:&amp;|&#38;|&|\\\\u0026)', '\\?', '=', '([^&"\'`\\s<>()#\\\\]*)'],
-      ['%26', '%3F', '%3D', '((?:%25|[^%&"\'`\\s<>()#\\\\])*)'],
-    ]) {
-      const note = (whole, v) => {
-        if (v.length >= 8) found.add(v);
-        return '';
-      };
-      s = s.replace(re(and + name + is + value), note);
-      s = s.replace(re('(' + ask + ')' + name + is + value + and), (whole, q, v) => q + note(whole, v));
-      s = s.replace(re(ask + name + is + value), note);
-    }
-    for (const v of found) s = s.split(v).join('');
-    return s;
-  }
-
   // At most this many tagged people are looked up (20 to a question, as the page asks).
   const FS_MEMORY_TAGS = 100;
 
@@ -2838,7 +2882,7 @@
       const pid = pidOf(byPersona.get(t.personaId));
       return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
     }).filter((t) => t.name);
-    const words = (v) => fsWithoutLogin(v, d.token).trim() || null;
+    const words = (v) => String(v || '').trim() || null;
     const memory = {
       memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
       title: a ? words(a.title) : words(use.title),
@@ -3017,13 +3061,9 @@
     return typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
   }
 
-  // A FamilySearch Memories page to be saved, without the login its picture
-  // addresses carry. Every other page is returned as it is.
+  // A FamilySearch Memories page: a person's list, or one item's own address.
   function onMemoriesPage() {
     return !!fsParseMemoryPage(location.href) || fsIsMemoriesList(location.href);
-  }
-  function withoutMemoriesLogin(html) {
-    return onMemoriesPage() ? fsWithoutLogin(html, fsToken()) : html;
   }
 
   // The FamilySearch Memories item open on the page. Its file's address is
@@ -5842,7 +5882,7 @@
       : '<!DOCTYPE html>\n';
     const page = document.documentElement.cloneNode(true);
     stripSeenIt(page);
-    return withoutMemoriesLogin(doctype + page.outerHTML);
+    return withoutLogin(doctype + page.outerHTML);
   }
 
   // ── asset fetch, case (a) ────────────────────────────────────────────────────
@@ -6770,7 +6810,8 @@
       }
     }
 
-    return withoutMemoriesLogin('<!DOCTYPE html>\n' + clone.outerHTML);
+    // Last, so a picture whose address needs the login is still fetched and kept.
+    return withoutLogin('<!DOCTYPE html>\n' + clone.outerHTML);
   }
 
   // A question whose request threw - the connection dropped, an answer that

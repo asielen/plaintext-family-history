@@ -896,31 +896,6 @@ function fsMemoryStill(doc, entries, memoryId, was) {
   return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
 }
 
-// Text without the login FamilySearch's pages put in some addresses (the
-// `session` of a picture's address, the keys of a signed one), however the
-// address is written: plain, in HTML, in JSON or percent-encoded. The same login
-// anywhere else in the text goes too, and so does `token`, the page's own.
-function fsWithoutLogin(text, token) {
-  let s = String(text == null ? '' : text);
-  const name = '(?:session|sessionid|fssessionid|access_token|X-Amz-(?:Credential|Security-Token|Signature))';
-  const found = new Set(token ? [token, encodeURIComponent(token)] : []);
-  const re = (t) => new RegExp(t, 'gi');
-  for (const [and, ask, is, value] of [
-    ['(?:&amp;|&#38;|&|\\\\u0026)', '\\?', '=', '([^&"\'`\\s<>()#\\\\]*)'],
-    ['%26', '%3F', '%3D', '((?:%25|[^%&"\'`\\s<>()#\\\\])*)'],
-  ]) {
-    const note = (whole, v) => {
-      if (v.length >= 8) found.add(v);
-      return '';
-    };
-    s = s.replace(re(and + name + is + value), note);
-    s = s.replace(re('(' + ask + ')' + name + is + value + and), (whole, q, v) => q + note(whole, v));
-    s = s.replace(re(ask + name + is + value), note);
-  }
-  for (const v of found) s = s.split(v).join('');
-  return s;
-}
-
 // At most this many tagged people are looked up (20 to a question, as the page asks).
 const FS_MEMORY_TAGS = 100;
 
@@ -990,7 +965,7 @@ async function fsMemoryInfo(doc, href, entries, d) {
     const pid = pidOf(byPersona.get(t.personaId));
     return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
   }).filter((t) => t.name);
-  const words = (v) => fsWithoutLogin(v, d.token).trim() || null;
+  const words = (v) => String(v || '').trim() || null;
   const memory = {
     memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
     title: a ? words(a.title) : words(use.title),
@@ -1065,7 +1040,6 @@ module.exports = {
   fsMemoryInfo,
   fsMemoryCitation,
   fsMemoryFile,
-  fsWithoutLogin,
   fsParseCollaboratePage,
   fsCollaborateFrom,
   fsCollaborateCitation,

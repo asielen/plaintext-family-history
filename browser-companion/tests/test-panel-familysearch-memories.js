@@ -22,6 +22,7 @@ const vm = require('node:vm');
 const { openPanel, settle } = require('./panel-harness.js');
 const { parse } = require('./mini-dom.js');
 const fsr = require('../src/lib/familysearch-record.js');
+const { stripLoginValues } = require('../src/lib/login-values.js');
 
 const HTML = fs.readFileSync(path.join(__dirname, '..', '..', 'tests', 'fixtures', 'capture-samples',
   'familysearch-memory-open.html'), 'utf8');
@@ -163,8 +164,8 @@ test('a login in an address is taken out, whatever way the address is written', 
     // The same login written elsewhere on the page goes too.
     ['<a href="a?session=' + X + '">x</a>{"login":"' + X + '"}', '<a href="a">x</a>{"login":""}'],
     ['a session = of words, ?q=session&obsession=1', 'a session = of words, ?q=session&obsession=1']];
-  for (const [from, to] of cases) assert.strictEqual(fsr.fsWithoutLogin(from), to);
-  assert.strictEqual(fsr.fsWithoutLogin('{"t":"TOKEN-1234"}', 'TOKEN-1234'), '{"t":""}');
+  for (const [from, to] of cases) assert.strictEqual(stripLoginValues(from), to);
+  assert.strictEqual(stripLoginValues('{"t":"HARTLEY-TOKEN-1234"}', 'HARTLEY-TOKEN-1234'), '{"t":""}');
 });
 
 test('a "slow down" stops the capture, and the login goes to FamilySearch only', async () => {

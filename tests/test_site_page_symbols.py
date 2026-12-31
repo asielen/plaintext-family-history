@@ -463,7 +463,7 @@ class SitePageTests(_Base):
         self.assertNotIn('icon-born', facts)
 
     def test_a_places_key_facts_keep_line_icons_throughout(self):
-        # A place's rows (who was here, places within, its events) are not
+        # A place's rows (who was here, its events) are not
         # life events: no drawn mark among the line icons, whatever row a
         # later build adds.
         text = (TEMPLATES / 'place.html').read_text(encoding='utf-8')

@@ -1,0 +1,153 @@
+// A saved page never keeps your sign-in. Some sites put a value tied to the
+// login in the addresses of their pictures (`&session=…`, a signed address);
+// this checks it is in no file of a bundle, and that ordinary addresses, which a
+// citation needs, come through untouched.
+//
+//   node --test browser-companion/tests/test-login-values.js
+
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { openPanel } = require('./panel-harness.js');
+const { parse } = require('./mini-dom.js');
+const { stripLoginValues } = require('../src/lib/login-values.js');
+
+const X = 'HARTLEY-LOGIN-0001';
+const SAMPLES = path.join(__dirname, '..', '..', 'tests', 'fixtures', 'capture-samples');
+const sample = (n) => fs.readFileSync(path.join(SAMPLES, n), 'utf8');
+
+test('a login value is taken out of an address, and the rest of the address stays', () => {
+  for (const [from, to] of [
+    ['a?ctx=1&session=' + X + '&_v=1', 'a?ctx=1&_v=1'],
+    ['a?session=' + X + '&_v=1', 'a?_v=1'],
+    ['a?session=' + X, 'a'],
+    ['a?session=X&token=Y&id=7#p', 'a?id=7#p'],
+    ['src="a?session=' + X + '&amp;_v=1"', 'src="a?_v=1"'],
+    ['src="a?ctx=1&amp;session=' + X + '"', 'src="a?ctx=1"'],
+    ['srcset="a?session=' + X + ' 1x, b?w=2&amp;session=' + X + ', c 3x"', 'srcset="a 1x, b?w=2, c 3x"'],
+    ['style="background:url(&quot;a?w=1&amp;session=' + X + '&quot;)"', 'style="background:url(&quot;a?w=1&quot;)"'],
+    ['url(a?session=' + X + ')', 'url(a)'],
+    ['{"u":"https:\\/\\/s\\/a?w=1\\u0026session=' + X + '"}', '{"u":"https:\\/\\/s\\/a?w=1"}'],
+    ['{"u":"a?access_token=ab\\/cd\\/ef&w=1"}', '{"u":"a?w=1"}'],
+    ['go?to=https%3A%2F%2Fs%2Fa%3Fw%3D1%26session%3D' + X + '%26p%3D2&b=1', 'go?to=https%3A%2F%2Fs%2Fa%3Fw%3D1%26p%3D2&b=1'],
+    ['a;jsessionid=' + X + '?id=1', 'a?id=1'],
+    ['a#access_token=' + X + '&state=1', 'a#state=1'],
+    ['a?SessionId=' + X + '&id_token=x&refresh_token=x&auth=abc&securityToken=x&AWSAccessKeyId=x', 'a'],
+    ['p.jpg?X-Amz-Algorithm=A&X-Amz-Credential=k%2F1&X-Amz-Date=1&X-Amz-Security-Token=t%2Fa%3D&X-Amz-Signature=0f', 'p.jpg?X-Amz-Algorithm=A&X-Amz-Date=1'],
+    ['p.jpg?X-Goog-Credential=k&X-Goog-Signature=0f&w=1', 'p.jpg?w=1'],
+    ['p.jpg?sig=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA%3D%3D&w=1', 'p.jpg?w=1'],
+    ['tile?id=5&iat=eyJhbGci.eyJzdWIi.c2ln&w=1', 'tile?id=5&w=1'],
+  ]) assert.strictEqual(stripLoginValues(from), to, from);
+});
+
+test('an address a citation needs is left exactly as it is', () => {
+  for (const s of [
+    'https://www.ancestry.com/search/collections/7602/records/3303?tid=1&pid=2&ssrc=pt',
+    'https://archive.wvculture.org/vrr/va_view2.aspx?FilmNumber=1&ImageNumber=2',
+    'https://example.org/laws?session=1881&page=3', 'https://example.org/laws?session=1881-1882', 'https://example.org/a?auth=1&token=12',
+    'https://example.org/find?signature=HO%20107%2F1234&sig=B-12', 'https://example.org/r?key=HRT1-REC1&sid=44&page_token=2&policy=open',
+    'https://example.org/q?q=session&obsession=yes&mysession=abc', 'A letter: the session = long; token=none was said', '', 'a?b&c',
+  ]) assert.strictEqual(stripLoginValues(s), s);
+  assert.strictEqual(stripLoginValues(null), '');
+});
+
+test('the same login written elsewhere on the page goes too, but never a common word', () => {
+  assert.strictEqual(stripLoginValues('<img src="a?session=' + X + '">{"login":"' + X + '"}'), '<img src="a">{"login":""}');
+  assert.strictEqual(stripLoginValues('{"login":"' + X + '"}', X), '{"login":""}');
+  assert.strictEqual(stripLoginValues('a?token=undefined undefined'), 'a undefined');
+  assert.strictEqual(stripLoginValues('the TOKEN', 'TOKEN'), 'the TOKEN');
+});
+
+const FIX = JSON.parse(sample('familysearch-gedcomx.json'));
+const PAGES = {
+  'a tree person': ['https://www.familysearch.org/en/tree/person/details/KWCB-X7M', 'familysearch-tree-person.html'],
+  'a record': ['https://www.familysearch.org/ark:/61903/1:1:HRT1-CEN1', 'familysearch.html'],
+  'a film image': ['https://www.familysearch.org/ark:/61903/3:1:HRT1-IMG1', 'familysearch-film-image.html'],
+  'a person\'s Collaborate page': ['https://www.familysearch.org/en/tree/person/collaborate/KWCB-X7M', 'familysearch-collaborate.html'],
+  'a person\'s Memories list': ['https://www.familysearch.org/en/tree/person/memories/KWCB-X7M', 'familysearch-memory-open.html'],
+  'any other page': ['https://luna.example.org/detail/1', 'open-archive-luna.html'],
+};
+
+// The sample page with one picture's address in each of the ways a page writes it.
+function withLogin(html) {
+  const a = 'https://sg30p0.familysearch.org/service/records/storage/deepzoomcloud/dz/v1/3:1:HRT1-IMG1/image_files/12/0_0.jpg?ctx=A';
+  const extra = '<img src="' + a + '&amp;session=' + X + '" srcset="' + a + '&amp;session=' + X + ' 2x"><div style="background:url(' + a +
+    '&amp;session=' + X + ')"></div><script type="application/json">{"u":"' + a + '\\u0026session=' + X + '"}</script>';
+  return html.includes('</body>') ? html.replace('</body>', () => extra + '</body>') : html + extra;
+}
+
+// The whole content.js on the page, as Chrome runs it.
+function contentScript(url, html) {
+  const listeners = [];
+  const tree = parse(html);
+  const document = { title: tree.title, cookie: 'fssessionid=' + X, doctype: null, body: { innerText: '', textContent: '' }, baseURI: url,
+    documentElement: { cloneNode: () => ({ querySelector: () => null, querySelectorAll: () => [], getAttributeNames: () => [], outerHTML: html }) },
+    scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, childNodes: tree.childNodes };
+  const fetch = async (u) => {
+    const m = /\/ark:\/61903\/(1:1|3:1):([A-Z0-9-]+)$/.exec(String(u));
+    const j = m && (m[1] === '1:1' ? FIX.records : FIX.images)[m[2]];
+    if (j) return { ok: true, status: 200, text: async () => JSON.stringify(j) };
+    if (/dist\.jpg$/.test(u)) return { ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(40960)], { type: 'image/jpeg' }) };
+    return { ok: false, status: 404, text: async () => '' };
+  };
+  const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout, clearTimeout,
+    console, fetch, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    FileReader: class { readAsDataURL() { this.result = 'data:image/jpeg;base64,QUJD'; setTimeout(() => this.onload(), 0); } },
+    chrome: { runtime: { getManifest: () => ({ version: '9.9.9' }), onMessage: { addListener: (f) => listeners.push(f) } } } };
+  box.window = box;
+  box.self = box;
+  vm.createContext(box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8'), box);
+  return (msg) => new Promise((resolve) => {
+    let said = false;
+    const later = listeners[0](msg, {}, (r) => { said = true; resolve(JSON.parse(JSON.stringify(r))); });
+    if (later !== true && !said) resolve(undefined);
+  });
+}
+
+async function filesOf(b) {
+  const files = { 'the folder name': b.bundleName, 'page.html': b.pageHtml, 'capture.json': JSON.stringify(b.captureJson) };
+  for (const a of b.assets) files[a.filename] = await a.blob.text();
+  return files;
+}
+
+for (const [what, [url, file]] of Object.entries(PAGES)) {
+  test('no file saved from ' + what + ' holds the login in the page\'s picture addresses', async () => {
+    const html = withLogin(sample(file));
+    const ask = contentScript(url, html);
+    for (const action of ['pagehtml', 'singlefile']) {
+      const r = await ask({ action });
+      assert.ok(r.ok && !r.html.includes(X), action);
+      assert.strictEqual(r.html.split('0_0.jpg?ctx=A').length, html.split('0_0.jpg?ctx=A').length, 'the pictures keep the rest of their addresses');
+    }
+    const p = await openPanel({ url, respond: (msg) => ask(msg) });
+    if (/any other|tree person|Memories/.test(what)) p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
+    await p.capture();
+    assert.strictEqual(p.written.length, 1, p.result());
+    const files = await filesOf(p.written[0]);
+    assert.ok(files['page-snapshot.html'], 'the page copy is saved');
+    for (const [name, text] of Object.entries(files)) assert.ok(!text.includes(X), name);
+  });
+}
+
+test('a login in the page\'s own address, or in anything a reader hands over, is in no file', async () => {
+  const url = 'https://records.example.org/view?id=7&session=' + X;
+  const html = '<html><head><title>x</title></head><body>' + X + '<a href="' + url + '">x</a></body></html>';
+  const p = await openPanel({ url, respond: async (msg) => {
+    if (msg.action === 'prefill') return { ok: true, prefill: { url, title: '', people: [], repository: 'records.example.org' } };
+    if (msg.action === 'pagehtml' || msg.action === 'singlefile') return { ok: true, html };
+    return undefined;
+  } });
+  p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
+  p.$('f-notes').value = 'Seen at ' + url;
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  const files = await filesOf(p.written[0]);
+  for (const [name, text] of Object.entries(files)) assert.ok(!text.toLowerCase().includes(X.toLowerCase()), name + ': ' + text);
+  assert.strictEqual(JSON.parse(files['capture.json']).url, 'https://records.example.org/view?id=7');
+});
