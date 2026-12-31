@@ -1091,3 +1091,17 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 - **Copying the files beside a page.** The tools would have to guess what a page needs, and could put a private picture on the shared site.
 
 ---
+
+## 57. A day square on the family calendar shows whom to remember, and the list has the rest
+
+**The rule.** On the family site a day's square shows births and marriages of the last 150 years, newest first, at most four. The list under the grid has every event of the day, and the square says how many more there are and links them. The private printed calendar shows the first three events of the day, whatever they are.
+
+**Why.** A relative opens the month to see whose birthday or anniversary is coming. In a tree of eleven thousand events the oldest came first, so a square held three people of the 1600s and his grandmother was behind a link. The owner can move the limit (`calendar_box_years`), since a young tree and a deep one need different years.
+
+**Rejected.**
+
+- **Every kind of event in the square, newest first.** A day's deaths and burials would still push a birthday behind the link.
+- **Leaving old events off the page.** They are part of the family's record. The list has room for them.
+- **Changing the printed calendar too.** Paper has no link to follow, and the owner prints his own with living relatives on it.
+
+---
