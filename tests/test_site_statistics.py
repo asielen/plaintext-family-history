@@ -312,7 +312,7 @@ class PrivacyTests(_Base):
         mum = self.person('Anna Hale', 'F', born='1802', died='1880')
         self.parent_of(self.person('Kid Hale', 'F', born='1830', died='1890'), dad, mum)
         self.build()
-        self.assertRegex(self.page(), r'Children per family Too few to say\.')
+        self.assertNotIn('Children per family', self.page())
 
     def test_statistics_never_name_a_withheld_person(self):
         self.lives(1800, [50, 64, 90])
@@ -703,7 +703,7 @@ class BirthdayChartTests(_Records):
         for d in ('1801-06-14', '1802-06-14'):
             self.person('Mary Hale', born=d, died='1870')
         self.build()
-        self.assertEqual(self.words('birthdays'), 'Birthdays Too few to say.')
+        self.assertEqual(self.section('birthdays'), '')
 
     def test_the_drawings_are_well_formed_and_carry_no_colour_of_their_own(self):
         for d in ('1865-04-14', '1865-04-21', '1900-01-01'):
@@ -923,7 +923,7 @@ class WeddingChartTests(_Records):
                     self.assertEqual(self.card('Most common wedding month'),
                                      f'Most common wedding month {name} 3 of 3 weddings')
                     # The private day is in neither chart.
-                    self.assertIn('By day of the week Too few to say.', self.words('when-they-married'))
+                    self.assertNotIn('By day of the week', self.words('when-they-married'))
 
     def test_a_private_tie_joins_nobody_on_the_shared_site(self):
         for n in ('One', 'Two', 'Three'):
@@ -974,13 +974,13 @@ class WeddingChartTests(_Records):
             self.couple(n, '1865-04')
         self.build()
         self.assertEqual(self._row('April'), '3')
-        self.assertIn('By day of the week Too few to say.', self.words('when-they-married'))
+        self.assertNotIn('By day of the week', self.words('when-they-married'))
 
     def test_too_few_weddings(self):
         self.couple('One', '1865-04-14')
         self.couple('Two', '1865-04-21')
         self.build()
-        self.assertEqual(self.words('when-they-married'), 'When they married Too few to say.')
+        self.assertEqual(self.section('when-they-married'), '')
 
 
 class RecordPrivacyTests(_Records):
@@ -1093,8 +1093,7 @@ class RecordPrivacyTests(_Records):
         self.assertEqual(first, (self.out / 'statistics.html').read_bytes())
         names = re.findall(r'<section id="([\w-]+)"', self.html())
         self.assertEqual(names, ['record-holders', 'birthdays', 'when-they-married', 'through-time',
-                                 'how-long-they-lived', 'age-at-marriage', 'parents-ages',
-                                 'children-per-family', 'common-names'])
+                                 'how-long-they-lived', 'age-at-marriage', 'common-names'])
 
 
 class _HalfCentury(_Records):
@@ -1171,7 +1170,7 @@ class HalfCenturyTests(_HalfCentury):
         for born in ('1955', '1960', '1965'):
             self.person('Mary Hale', born=born, died='1990')
         self.build()
-        self.assertEqual(self.words('how-long-they-lived'), 'How long they lived Too few to say.')
+        self.assertEqual(self.section('how-long-they-lived'), '')
         self.assertEqual(self.alive(1965), '3')
         self.assertIn('Counts people who have died and whose birth and death years are both known.',
                       self.words('through-time'))
@@ -1219,7 +1218,7 @@ class HalfCenturyTests(_HalfCentury):
     def test_too_few_lives_to_draw(self):
         self.lives(1800, [50, 60])
         self.build()
-        self.assertEqual(self.words('through-time'), 'The family through time Too few to say.')
+        self.assertEqual(self.section('through-time'), '')
         self.assertEqual(self.card('Most alive in one year'), '')
 
     def test_never_three_alive_together_is_no_record(self):
@@ -1330,7 +1329,7 @@ class HalfCenturyTests(_HalfCentury):
         self.conn.execute("UPDATE claims SET type = 'relationship', subtype = 'adoptive' WHERE id IN "
                           '(SELECT claim_id FROM relationships)')
         self.build()
-        self.assertEqual(self.words('parents-ages'), "Parents' ages Too few to say.")
+        self.assertEqual(self.section('parents-ages'), '')
 
     # - family size -
 
@@ -1524,6 +1523,590 @@ class HalfCenturyPrivacyTests(_HalfCentury):
         first = (self.out / 'statistics.html').read_bytes()
         self.build()
         self.assertEqual(first, (self.out / 'statistics.html').read_bytes())
+
+
+class CouplesTests(_HalfCentury):
+    """The "Couples" section: a couple counts once, on dates that can be right."""
+
+    def pair(self, n: str, wed: str | None, his: tuple = ('1800', '1860'),
+             hers: tuple = ('1804', '1870'), **kw) -> tuple[str, str]:
+        a = self.person(f'Paul{n} Hale', 'M', born=his[0], died=his[1])
+        b = self.person(f'Anna{n} Hale', 'F', born=hers[0], died=hers[1])
+        if wed:
+            self.wed(a, b, wed, **kw)
+        return a, b
+
+    def rows(self, label: str) -> list[str]:
+        found = re.findall(rf'<tr><th scope="row">{label}</th>(.*?)</tr>', self.section('couples'), re.S)
+        return [re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', f)).strip() for f in found]
+
+    def test_the_median_gap_and_length_by_half_century_of_marriage(self):
+        for n, gap, first_death in (('One', 2, 1850), ('Two', 5, 1860), ('Three', 9, 1880)):
+            self.pair(n, '1830', ('1800', str(first_death)), (str(1800 + gap), '1885'))
+        self.pair('Four', '1851')                    # alone in its half-century: no row
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['5 years 3 couples', '30 years 3 marriages'])
+        self.assertEqual(self.rows('Married 1850 to 1899'), [])
+        self.assertNotIn('Too few to say', self.words('couples'))
+        self.assertIn('Of 4 couples, half were born no more than 5 years apart.', self.words('couples'))
+        for chart in re.findall(r'<svg.*?</svg>', self.section('couples'), re.S):
+            self.assertNotIn('1850', chart)
+
+    def test_the_two_cards_name_the_couple(self):
+        self.pair('One', '1830-05-01', ('1800-01-01', '1860-05-02'), ('1804-01-01', '1870'))
+        self.pair('Two', '1830-05-01', ('1790-01-01', '1835-01-01'), ('1812-06-01', '1870'))
+        a, b = self.pair('Three', '1830-05-01', ('1800-01-01', '1890-05-02'), ('1801-01-01', '1891-01-01'))
+        self.build()
+        self.assertEqual(self.card('Longest marriage'),
+                         'Longest marriage 60 years AnnaThree Hale and PaulThree Hale'
+                         if b < a else 'Longest marriage 60 years PaulThree Hale and AnnaThree Hale')
+        self.assertEqual(self.card('Widest age gap between spouses'),
+                         'Widest age gap between spouses 22 years PaulTwo Hale and AnnaTwo Hale')
+        for pid in (a, b):
+            self.assertIn(f'href="persons/{pid}.html"', self.section('record-holders'))
+
+    def test_a_couple_with_many_records_counts_once(self):
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.pair(n, '1830-05-01')
+            self.wed(b, a, '1830-05-01', sid=self.ensure_source('s-' + _letters(self._next())))
+            self.wed(a, b, '1830')
+            for who in (a, b):
+                self.claim('marriage', '1830-05-01', [who], roles={who: 'spouse'})
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['4 years 3 couples', '30 years 3 marriages'])
+        self.assertNotIn('Married more than once', self.words('couples'))
+
+    def test_a_record_for_each_and_a_tie_is_one_couple(self):
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.pair(n, None)
+            for who, date in ((a, '1830-05-01'), (b, '1830-05')):
+                self.claim('marriage', date, [who], roles={who: 'spouse'})
+            for x, y in ((a, b), (b, a)):
+                self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                                  "VALUES (?, 'spouse', ?, NULL)", (x, y))
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['4 years 3 couples', '30 years 3 marriages'])
+
+    def test_what_gives_no_length_or_no_couple(self):
+        for n in ('One', 'Two', 'Three'):
+            self.pair(n, '1830')
+        self.pair('Loose', '183X')                                      # no wedding year
+        self.pair('Late', '1865')                                       # wed after he died
+        self.pair('Child', '1812')                                      # she was 8
+        self.pair('About', '1830~')                                     # a gap, no length
+        self.pair('Open', '1830', ('1800', None))                       # his death not known
+        a, b = self.pair('Parted', '1830')
+        self.claim('divorce', '1840', [a, b], roles={a: 'spouse', b: 'spouse'})
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['4 years 6 couples', '30 years 3 marriages'])
+
+    def test_a_half_century_of_marriages_waits_75_years(self):
+        for n in ('One', 'Two', 'Three'):
+            self.pair(n, '1955', ('1930', '1960'), ('1932', '1990'))
+        for today, shown in (('2026-06-15', 0), ('2073-12-31', 0), ('2074-01-01', 1)):
+            with self.subTest(today):
+                self.build(today=today)
+                self.assertEqual(self.words('couples').count('marriages'), 2 * shown)
+                self.assertEqual(self.rows('Married 1950 to 1999')[0], '2 years 3 couples')
+
+    def test_married_more_than_once_by_sex(self):
+        for n in ('One', 'Two', 'Three', 'Four', 'Five'):
+            a, _b = self.pair(n, '1830')
+            if n in ('One', 'Two'):
+                self.wed(a, self.person('Clara Hale', born='1810', died='1890'), '1850')
+        self.build()
+        self.assertEqual(self.rows('Men'), ['40% (2 of 5)'])
+        self.assertEqual(self.rows('Women'), ['0% (0 of 7)'])
+
+    def test_four_men_are_too_few_for_a_share(self):
+        for n in ('One', 'Two', 'Three', 'Four'):
+            a, _b = self.pair(n, '1830')
+            self.wed(a, self.person('Clara Hale', born='1810', died='1890'), '1850')
+        self.build()
+        self.assertEqual(self.rows('Men'), [])
+
+    def test_a_spouse_who_is_withheld_leaves_the_couple_out(self):
+        for living, extra in (('true', ''), ('unknown', ''), ('false', 'restricted: true\n'),
+                              ('false', 'restricted: by-request\n')):
+            for linked in (False, True):
+                with self.subTest(living=living, extra=extra, linked=linked):
+                    self.tearDown()
+                    self.setUp()
+                    men = [self.pair(n, '1830')[0] for n in ('One', 'Two', 'Three', 'Four', 'Five')]
+                    self.build(linked=linked)
+                    before = self.section('couples'), self.section('record-holders')
+                    self.assertIn('5 couples', before[0])
+                    for man in men:         # a second, much younger wife
+                        own = self.ensure_source('s-' + _letters(self._next()))
+                        with unittest.mock.patch.object(self, 'ensure_source', return_value=own):
+                            wife = self.person('Ruth Livesey', living=living, extra=extra, born='1838',
+                                               died=None if living == 'true' else '1920')
+                            self.wed(man, wife, '1855')
+                    self.build(linked=linked)
+                    self.assertEqual((self.section('couples'), self.section('record-holders')), before)
+                    self.assertNotIn('Livesey', self.html())
+
+    def test_a_private_marriage_record_is_not_counted_on_the_shared_site(self):
+        for kind in ('true', 'by-request', 'claim'):
+            with self.subTest(kind):
+                self.tearDown()
+                self.setUp()
+                for n in ('One', 'Two', 'Three'):
+                    self.pair(n, '1830')
+                a, b = self.pair('Four', None, ('1770', '1860'), ('1812', '1899'))
+                self.build()
+                before = self.section('couples'), self.card('Widest age gap between spouses')
+                own = self.ensure_source('s-' + _letters(self._next()))
+                self.wed(a, b, '1831', sid=own)
+                self.build()
+                self.assertNotEqual((self.section('couples'), self.card('Widest age gap between spouses')), before)
+                self.seal(own, kind)
+                self.build()
+                self.assertEqual((self.section('couples'), self.card('Widest age gap between spouses')), before)
+
+    def part(self, *who: str, sid=None) -> str:
+        return self.claim('divorce', '1840', list(who), roles={p: 'spouse' for p in who}, sid=sid)
+
+    def figures(self) -> tuple[str, str]:
+        return self.section('couples'), self.section('record-holders')
+
+    def test_a_private_divorce_changes_nothing_on_the_shared_site(self):
+        # A figure that moves would tell a visitor there is a sealed divorce.
+        for names_both in (True, False):
+            for kind in ('true', 'by-request', 'claim'):
+                with self.subTest(kind=kind, names_both=names_both):
+                    self.tearDown()
+                    self.setUp()
+                    for n in ('One', 'Two', 'Three'):
+                        a, b = self.pair(n, '1830')
+                    self.build()
+                    page = (self.out / 'statistics.html').read_bytes()
+                    self.assertIn('30 years 3 marriages', self.rows('Married 1800 to 1849'))
+                    self.assertTrue(self.card('Longest marriage'))
+                    own = self.ensure_source('s-' + _letters(self._next()))
+                    self.part(*((a, b) if names_both else (a,)), sid=own)
+                    self.build()
+                    self.assertEqual(len(self.rows('Married 1800 to 1849')), 1)     # an open one counts
+                    self.assertEqual(self.card('Longest marriage'), '')
+                    self.seal(own, kind)
+                    self.build()
+                    self.assertEqual((self.out / 'statistics.html').read_bytes(), page)
+
+    def test_a_divorce_that_names_one_of_them_ends_all_that_persons_lengths(self):
+        men = [self.pair(n, '1830')[0] for n in ('One', 'Two', 'Three', 'Four')]
+        self.wed(men[3], self.person('Clara Hale', born='1804', died='1890'), '1840')
+        self.part(men[3])
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['4 years 5 couples', '30 years 3 marriages'])
+
+    def test_a_couples_divorce_is_looked_up_by_person(self):
+        # Every couple against every divorce took 12 seconds in a large archive.
+        class ByPerson(dict):
+            def _all(self, *_a):
+                raise AssertionError('read every divorce for one couple')
+            __iter__ = keys = values = items = _all
+
+        for n in ('One', 'Two', 'Three'):
+            self.pair(n, '1830')
+        self.part(*self.pair('Parted', '1830'))
+        real = site._SiteBuilder._stats_divorces
+        with unittest.mock.patch.object(site._SiteBuilder, '_stats_divorces', lambda b: ByPerson(real(b))):
+            self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849')[1], '30 years 3 marriages')
+
+    def test_the_preview_does_not_open_a_private_marriage_by_an_open_record_of_one(self):
+        for open_tie in (False, True):
+            with self.subTest(open_tie=open_tie):
+                self.tearDown()
+                self.setUp()
+                for n in ('One', 'Two', 'Three'):
+                    self.pair(n, '1830')
+                a, b = self.pair('Four', None, ('1770', '1860'), ('1812', '1899'))
+                self.build(linked=True)
+                before = self.figures()
+                own = self.ensure_source('s-' + _letters(self._next()))
+                cid = self.wed(a, b, '1831', sid=own)
+                self.seal(own, 'true')
+                if open_tie:
+                    cid = self.claim('relationship', None, [a, b], roles={a: 'spouse', b: 'spouse'})
+                for x, y in ((a, b), (b, a)):
+                    self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                                      "VALUES (?, 'spouse', ?, ?)", (x, y, cid))
+                self.build(linked=True)         # the private record alone
+                if not open_tie:
+                    self.assertEqual(self.figures(), before)
+                self.claim('marriage', '1831', [a], roles={a: 'spouse'})
+                self.build(linked=True)
+                if open_tie:
+                    self.assertIn('PaulFour', self.card('Widest age gap between spouses'))
+                    self.assertIn('4 couples', self.words('couples'))
+                else:
+                    self.assertEqual(self.figures(), before)
+
+    def test_a_couple_0_years_apart_counts_toward_three(self):
+        for n, hers in (('One', '1800'), ('Two', '1820'), ('Three', '1805')):
+            self.pair(n, '1840', ('1800', '1860'), (hers, '1890'))
+        self.build()
+        self.assertIn('PaulTwo Hale', self.card('Widest age gap between spouses'))
+        self.assertIn('19 or 20 years', self.card('Widest age gap between spouses'))
+
+    def test_a_death_in_the_wedding_year_counts_toward_three(self):
+        for n, death in (('One', '1830'), ('Two', '1850'), ('Three', '1840')):
+            self.pair(n, '1830', ('1800', death))
+        self.build()
+        self.assertIn('PaulTwo Hale', self.card('Longest marriage'))
+        self.assertEqual(self.rows('Married 1800 to 1849')[1], '10 years 3 marriages')
+
+    def test_the_longest_marriage_ends_at_the_first_death(self):
+        for n, his, hers in (('One', '1860', '1861'), ('Two', '1835', '1899'), ('Three', '1899', '1836')):
+            self.pair(n, '1830', ('1800', his), ('1804', hers))
+        self.build()
+        self.assertIn('29 or 30 years', self.card('Longest marriage'))
+        self.assertIn('PaulOne Hale', self.card('Longest marriage'))
+
+    def test_a_wedding_past_100_or_after_either_death_gives_nothing(self):
+        for n in ('One', 'Two', 'Three'):
+            self.pair(n, '1830')
+        self.pair('Hundred', '1900', ('1800', '1902'), ('1870', '1910'))        # 100: allowed
+        self.build()
+        self.assertIn('Of 4 couples', self.words('couples'))
+        self.pair('Old', '1901', ('1800', '1902'), ('1870', '1910'))            # he was 101
+        self.pair('HeDied', '1831', ('1800', '1829'), ('1804', '1870'))
+        self.pair('SheDied', '1831', ('1800', '1870'), ('1804', '1829'))
+        self.build()
+        self.assertIn('Of 4 couples', self.words('couples'))
+
+    def test_a_marriage_of_more_than_90_years_is_a_wrong_date(self):
+        for n, death in (('One', '1902'), ('Two', '1902'), ('Three', '1902'), ('Four', '1903')):
+            self.pair(n, '1812', ('1800', death), ('1800', death))
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849')[1], '90 years 3 marriages')
+
+    def test_the_gap_card_wants_births_and_the_length_wants_deaths_to_the_year(self):
+        for n in ('One', 'Two', 'Three'):
+            self.pair(n, '1830')
+        self.pair('AboutBorn', '1830', ('1770~', '1860'), ('1804', '1870'))
+        self.pair('AboutDied', '1830', ('1800', '1890~'), ('1804', '1891'))
+        self.build()
+        self.assertEqual(self.rows('Married 1800 to 1849'), ['4 years 5 couples', '30 years 4 marriages'])
+        self.assertNotIn('AboutBorn', self.card('Widest age gap between spouses'))
+        self.assertNotIn('AboutDied', self.card('Longest marriage'))
+
+    def test_two_dates_with_one_wife_are_not_two_wives(self):
+        for n in ('One', 'Two', 'Three', 'Four', 'Five'):
+            a, b = self.pair(n, '1830')
+            self.wed(a, b, '1850')
+        a, _b = self.pair('Six', '1830')
+        self.wed(a, self.person('Clara Hale', born='1810', died='1890'), '1850')
+        self.build()
+        self.assertEqual(self.rows('Men'), ['17% (1 of 6)'])
+
+    def test_nobody_married_twice_is_not_said(self):
+        for n in ('One', 'Two', 'Three', 'Four', 'Five'):
+            self.pair(n, '1830')
+        self.build()
+        self.assertIn('5 couples', self.words('couples'))
+        self.assertNotIn('Married more than once', self.words('couples'))
+
+
+class NamesOverTimeTests(_HalfCentury):
+    def born(self, year: int, *names: str, sex: str = 'F') -> None:
+        for name in names:
+            self.person(f'{name} Hale', sex, born=str(year), died=str(year + 60))
+
+    def test_the_commonest_names_of_each_half_century(self):
+        self.born(1810, 'Mary', 'Mary', 'Mary', 'Anna', 'Anna', 'Ruth')
+        self.born(1860, 'Ruth', 'Ruth', 'Ruth', 'Mary', 'Clara')
+        self.born(1910, 'Ruth', 'Ruth', 'Mary', 'Mary')                 # four people: too few
+        self.born(1810, 'Paul', 'Paul', 'John', 'Karl', 'Otto', sex='M')
+        self.build()
+        section = self.words('names-over-time')
+        self.assertIn('Born 1800 to 1849 Mary (3), Anna (2), Ruth (1) 6 people', section)
+        self.assertIn('Born 1850 to 1899 Ruth (3), Mary (1) 5 people', section)
+        self.assertNotIn('1900', section)
+        self.assertNotIn('Clara', section)
+        self.assertIn('Born 1800 to 1849 Paul (2) 5 people', section)
+        svgs = re.findall(r'<svg.*?</svg>', self.section('names-over-time'), re.S)
+        self.assertEqual(len(svgs), 1)      # one half-century of men shows no rise or fall
+        self.assertIn('<title>Mary, 1800 to 1849: 50% (3 of 6)</title>', svgs[0])
+        self.assertIn('<title>Mary, 1850 to 1899: 20% (1 of 5)</title>', svgs[0])
+
+    def test_spellings_that_differ_in_accents_are_one_name(self):
+        self.born(1810, 'Zoë', 'Zoë', 'Zoe', 'Anna', 'Ruth')
+        self.build()
+        self.assertIn('Zoë (3) 5 people', self.words('names-over-time'))
+
+    def test_no_name_twice_no_section(self):
+        self.born(1810, 'Mary', 'Anna', 'Ruth', 'Clara', 'Bea')
+        self.build()
+        self.assertEqual(self.section('names-over-time'), '')
+
+    def test_a_stand_in_for_a_name_nobody_knows_is_no_name(self):
+        self.born(1810, 'Unknown', 'Unknown', 'Unknown', 'Infant', 'Infant', 'Mary', 'Mary', 'Anna', 'Ruth', 'Bea')
+        self.person('Clara Unknown', born='1810', died='1880')
+        self.build()
+        self.assertIn('Born 1800 to 1849 Mary (2) 6 people', self.words('names-over-time'))
+        for word in ('Unknown', 'Infant'):
+            self.assertNotIn(word, self.words('common-names'))
+
+    def test_a_family_named_null_is_in_the_common_names(self):
+        for first in ('Mary', 'Ada', 'Ruth', 'Clara'):
+            self.person(f'{first} Null', born='1810', died='1880')
+        self.build()
+        self.assertIn('Null', self.words('common-names'))
+
+    def test_the_chart_draws_ten_names_at_most(self):
+        for i, names in enumerate((('Ada', 'Bea', 'Cora'), ('Dora', 'Edna', 'Fay'),
+                                   ('Gail', 'Hope', 'Ida'), ('June', 'Kate', 'Lena'))):
+            self.born(1710 + 50 * i, *names, *names)
+        self.build()
+        svg = re.search(r'<svg.*?</svg>', self.section('names-over-time'), re.S).group(0)
+        self.assertEqual(len(set(re.findall(r'<title>(\w+), ', svg))), 10)
+
+    def test_a_living_persons_name_changes_nothing(self):
+        self.born(1910, 'Mary', 'Mary', 'Anna', 'Ruth', 'Clara')
+        self.build()
+        before = self.section('names-over-time')
+        self.assertTrue(before)
+        for living in ('true', 'unknown'):
+            for _ in range(3):
+                self.person('Anna Hale', living=living, born='1911')
+        self.build()
+        self.assertEqual(self.section('names-over-time'), before)
+
+
+class NamedForAParentTests(_HalfCentury):
+    def kids(self, sex: str, year: int, names: list[str], father='Paul', mother='Anna', **kw) -> list[str]:
+        dad = self.person(f'{father} Hale', 'M', born=str(year - 30), died=str(year + 30))
+        mum = self.person(f'{mother} Hale', 'F', born=str(year - 28), died=str(year + 30))
+        out = []
+        for name in names:
+            kid = self.person(f'{name} Hale', sex, born=str(year), died=str(year + 50), **kw)
+            self.parent_of(kid, dad, mum)
+            out.append(kid)
+        return out
+
+    def test_sons_by_father_and_daughters_by_mother(self):
+        self.kids('M', 1810, ['Paul James', 'John', 'Karl', 'Otto', 'Adam', 'James Paul'])
+        self.kids('F', 1860, ['Ánna', 'Paula', 'Ruth', 'Mary', 'Clara', 'Bea', 'Edna'])
+        self.kids('F', 1910, ['Anna', 'Anna', 'Anna', 'Anna'])          # too few for a share
+        self.build()
+        self.assertEqual(self.row('named-for-a-parent', 'Born 1800 to 1849'), '17% (1 of 6)')
+        self.assertEqual(self.row('named-for-a-parent', 'Born 1850 to 1899'), '14% (1 of 7)')
+        self.assertEqual(self.row('named-for-a-parent', 'Born 1900 to 1949'), '')
+        # In words, the largest group.
+        self.assertIn('1 in 7 daughters born 1850 to 1899 was named for her mother.',
+                      self.words('named-for-a-parent'))
+        self.assertIn('Sons, 1800 to 1849: 17%<', self.section('named-for-a-parent'))
+
+    def test_the_figure_in_words(self):
+        say = site._stats_named_for_words
+        self.assertEqual(say('M', 1800, 3, 17), 'About 1 in 6 sons born 1800 to 1849 was named for his father.')
+        self.assertEqual(say('F', 1850, 5, 10), '1 in 2 daughters born 1850 to 1899 was named for her mother.')
+        self.assertEqual(say('F', 1850, 4, 6), '4 of the 6 daughters born 1850 to 1899 were named for their mothers.')
+
+    def test_an_initial_is_no_name_and_nobody_named_is_no_section(self):
+        self.kids('M', 1810, ['P.', 'P.', 'P.', 'P.', 'P.'], father='P.')
+        self.kids('M', 1810, ['John', 'Karl', 'Otto', 'Adam', 'James'])
+        self.build()
+        self.assertEqual(self.section('named-for-a-parent'), '')
+
+    def test_initials_and_stand_ins_are_no_name(self):
+        for name in ('J.B.', 'J. B.', 'JB', 'J', 'J.B', 'Unknown', 'Infant'):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.kids('M', 1810, ['Karl', 'John', 'Otto', 'Adam', 'James'], father='Karl')
+                self.build()
+                before = self.section('named-for-a-parent')
+                self.assertIn('20% (1 of 5)', before)
+                self.kids('M', 1810, [name] * 3, father=name)
+                self.build()
+                self.assertEqual(self.section('named-for-a-parent'), before)
+
+    def test_a_short_name_is_a_name(self):
+        self.kids('M', 1810, ['Jo', 'John', 'Wm.', 'Adam', 'James'], father='Jo')
+        self.build()
+        self.assertEqual(self.row('named-for-a-parent', 'Born 1800 to 1849'), '20% (1 of 5)')
+
+    def test_two_fathers_or_two_mothers_on_record_say_nothing(self):
+        self.kids('M', 1810, ['Paul', 'John', 'Karl', 'Otto', 'Adam'])
+        self.kids('F', 1810, ['Anna', 'Mary', 'Ruth', 'Clara', 'Bea'])
+        self.build()
+        before = self.section('named-for-a-parent')
+        self.assertEqual(before.count('20% (1 of 5)'), 2)
+        for sex, name in (('M', 'Paul'), ('F', 'Anna')):
+            pair = [self.person(f'{name} Hale', sex, born='1780', died='1840') for _ in range(2)]
+            self.parent_of(self.person(f'{name} Hale', sex, born='1810', died='1860'), *pair)
+        self.build()
+        self.assertEqual(self.section('named-for-a-parent'), before)
+
+    def test_a_private_child_or_parent_changes_nothing(self):
+        self.kids('M', 1910, ['Paul', 'John', 'Karl', 'Otto', 'Adam'])
+        self.build()
+        before = self.section('named-for-a-parent')
+        self.assertIn('20% (1 of 5)', before)
+        for living, extra in (('true', ''), ('unknown', ''), ('false', 'restricted: true\n')):
+            own = self.ensure_source('s-' + _letters(self._next()))
+            with unittest.mock.patch.object(self, 'ensure_source', return_value=own):
+                self.kids('M', 1910, ['Paul', 'Paul'], living=living, extra=extra)
+                dad = self.person('Karl Hale', 'M', born='1880', living=living, extra=extra)
+                self.parent_of(self.person('Karl Hale', 'M', born='1911', died='1950'), dad)
+        for linked in (False, True):
+            self.build(linked=linked)
+            self.assertEqual(self.section('named-for-a-parent'), before)
+
+
+class RecordDecadeTests(_HalfCentury):
+    def record(self, date: str, *, copy_of: str = '', restricted: bool = False) -> str:
+        sid = self.ensure_source('s-' + _letters(self._next()))
+        self.conn.execute('UPDATE sources SET date_edtf = ? WHERE id = ?', (date, sid))
+        if copy_of:
+            self.conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?,?)', (sid, copy_of))
+        if restricted:
+            self.seal(sid, 'true')
+        return sid
+
+    def test_records_by_decade_copies_once_private_ones_never(self):
+        first = self.record('1851-03')
+        self.record('1862', copy_of=first)          # a later copy of the same record
+        for date in ('1855', '1859~', '1881', ''):
+            self.record(date)
+        self.record('1871', restricted=True)
+        self.build()
+        self.assertEqual(self.row('records-by-decade', '1850s'), '3')
+        self.assertEqual(self.row('records-by-decade', '1880s'), '1')
+        self.assertEqual(self.row('records-by-decade', 'Undated'), '1')
+        self.assertEqual(self.row('records-by-decade', '1860s') + self.row('records-by-decade', '1870s'), '')
+        self.assertIn('<title>1850s: 3 records</title>', self.section('records-by-decade'))
+
+    def test_one_decade_is_no_comparison(self):
+        for date in ('1851', '1852', '1853'):
+            self.record(date)
+        self.build()
+        self.assertEqual(self.section('records-by-decade'), '')
+
+    def test_two_dated_records_are_too_few(self):
+        for date in ('1851', '1862', ''):
+            self.record(date)
+        self.build()
+        self.assertEqual(self.section('records-by-decade'), '')
+        self.record('1862')
+        self.build()
+        self.assertEqual(self.row('records-by-decade', '1860s'), '2')
+
+
+class BirthdayLinkTests(_Records):
+    def days(self) -> None:
+        for d in ('1801-06-14', '1802-06-14', '1804-02-29'):
+            self.person('Mary Hale', born=d, died='1870')
+
+    def links(self) -> dict[str, str]:
+        return {title: href for href, title in re.findall(
+            r'<a href="([^"]+)" aria-label="([^"]+)"><rect class="heat-day', self.html())}
+
+    def test_a_square_links_to_its_day_when_the_calendar_is_on(self):
+        self.config('site:\n  statistics: true\n  calendar: true\n')
+        self.days()
+        for year, leap_day in (('2026', 28), ('2028', 29)):
+            with self.subTest(year):
+                self.build(today=f'{year}-06-15')
+                links = self.links()
+                self.assertEqual(links['14 June: 2 birthdays'], 'calendar/06.html#d-14')
+                self.assertEqual(links['29 February: 1 birthday'], f'calendar/02.html#d-{leap_day}')
+                self.assertNotIn('1 January: no birthdays', links)
+                for href in links.values():
+                    page, anchor = href.split('#')
+                    self.assertIn(f'id="{anchor}"', (self.out / page).read_text(encoding='utf-8'))
+                self.assertIn('heat-chart" xmlns="http://www.w3.org/2000/svg" role="group"', self.html())
+                self.assertEqual(len(self.titles()), 366)
+
+    def test_the_keyboard_can_skip_the_linked_squares(self):
+        # Each linked square is a stop for the Tab key: up to 366 of them.
+        self.days()
+        self.build()
+        self.assertNotIn('skip-link', self.section('birthdays'))
+        self.config('site:\n  statistics: true\n  calendar: true\n')
+        self.build()
+        section = self.section('birthdays')
+        skip = re.search(r'<a class="skip-link" href="#([\w-]+)">Skip the birthday chart</a>', section)
+        self.assertIsNotNone(skip)
+        self.assertLess(skip.start(), section.index('class="heat-box"'))
+        self.assertGreater(section.index(f'id="{skip.group(1)}" tabindex="-1"'), section.index('</svg>'))
+
+    def test_nobody_withheld_gives_a_link(self):
+        self.config('site:\n  statistics: true\n  calendar: true\n')
+        self.days()
+        self.person('Ruth Livesey', living='true', born='1990-03-02')
+        self.build()
+        self.assertIn('2 March: no birthdays', self.titles())
+        self.assertFalse([t for t in self.links() if t.startswith('2 March')])
+
+    def test_no_link_with_the_calendar_off(self):
+        self.days()
+        self.build()
+        self.assertEqual(self.links(), {})
+        self.assertNotIn('calendar/', self.section('birthdays'))
+
+
+class NewSectionsTogetherTests(_HalfCentury):
+    def test_every_new_section_in_order_and_the_same_bytes_twice(self):
+        for i in range(6):
+            a = self.person('Paul Hale', 'M', born='1800', died='1860')
+            b = self.person('Anna Hale', born='1804', died='1870')
+            self.wed(a, b, '1825')
+            self.parent_of(self.person('Paul Hale' if i else 'John Hale', 'M', born='1830', died='1890'), a, b)
+            sid = self.ensure_source('s-' + _letters(self._next()))
+            self.conn.execute('UPDATE sources SET date_edtf = ? WHERE id = ?', (str(1850 + 10 * i), sid))
+        self.build()
+        first = (self.out / 'statistics.html').read_bytes()
+        self.build()
+        self.assertEqual(first, (self.out / 'statistics.html').read_bytes())
+        names = re.findall(r'<section id="([\w-]+)"', self.html())
+        self.assertEqual(names[-6:], ['couples', 'parents-ages', 'common-names', 'names-over-time',
+                                      'named-for-a-parent', 'records-by-decade'])
+        self.assertIn('5 of the 6 sons born 1800 to 1849 were named for their fathers.',
+                      self.words('named-for-a-parent'))
+        self.assertNotIn('Too few to say', self.html().split('id="couples"')[1].split('</section>')[0])
+
+
+class NewDrawingTests(unittest.TestCase):
+    """Words on the new drawings never touch or leave the drawing."""
+
+    def texts(self, svg: str) -> list[tuple[float, float, float, str]]:
+        """(left, right, y, words) of each text, 7 to a letter at most."""
+        root = ElementTree.fromstring(svg)
+        width, height = float(root.get('width')), float(root.get('height'))
+        out = []
+        for t in root.iter('{http://www.w3.org/2000/svg}text'):
+            x, wide = float(t.get('x')), 7 * len(t.text)
+            lo = {'end': x - wide, 'middle': x - wide / 2}.get(t.get('text-anchor'), x)
+            self.assertTrue(-1 <= lo and lo + wide <= width + 1 and 0 < float(t.get('y')) <= height,
+                            (t.text, lo, lo + wide, width))
+            out.append((lo, lo + wide, float(t.get('y')), t.text))
+        for r in root.iter('{http://www.w3.org/2000/svg}rect'):
+            self.assertGreaterEqual(float(r.get('y')), 0)
+            self.assertLessEqual(float(r.get('y')) + float(r.get('height')), height)
+        return out
+
+    def assert_apart(self, svg: str) -> None:
+        texts = self.texts(svg)
+        for i, a in enumerate(texts):
+            for b in texts[i + 1:]:
+                if abs(a[2] - b[2]) < 12:
+                    self.assertTrue(a[1] <= b[0] or b[1] <= a[0], (a, b))
+
+    def test_the_decades(self):
+        for first, last, n in ((1850, 1860, 1), (1800, 1990, 12), (1500, 2020, 340), (1060, 2020, 9999)):
+            with self.subTest(first=first, last=last):
+                self.assert_apart(site._stats_decades_svg({first: n, last: 1}, 'Records'))
+
+    def test_the_names(self):
+        for columns in range(1, 13):
+            starts = [1500 + 50 * i for i in range(columns)]
+            cells = [(3, 10), None, (0, 10), (10, 10)] * 3
+            self.assert_apart(site._stats_names_svg(
+                starts, [('Jo', cells[:columns]), ('Wilhelmina-Elizabeth', cells[:columns])], 'Names'))
 
 
 if __name__ == '__main__':

@@ -93,6 +93,7 @@ def narrow(builder, choice, asked: Asked, out_dir) -> str | None:
     todo = set(named)
     if not asked.page_only:
         todo |= site_changes.reach_of(builder, choice.manifest, named) & plan.rebuild
+    plan.waiting = frozenset(plan.rebuild)
     asked.corrected = frozenset({f's:{sid}' for sid in plan.facts_moved} & plan.rebuild)
     plan.rebuild = todo
     plan.only = asked

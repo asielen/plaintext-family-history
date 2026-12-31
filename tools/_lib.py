@@ -37963,6 +37963,114 @@ def match_repository(name: str, rows: list[dict] | None) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Hosts whose catalog rows do not give the name to write. None keeps the address.
+_REPOSITORY_HOST_NAMES = {
+    # Every page there would be named after one collection or data set.
+    'catalog.archives.gov': None,
+    'census.nationalarchives.ie': None,
+    'des.genealogy.net': None,
+    'digital.wienbibliothek.at': None,
+    'gens.info': None,
+    # The row describes many archives, not this website.
+    'rusarchives.ru': None,
+    # One website, listed two ways.
+    'ancestry.co.uk': 'Ancestry',
+    'data.matricula-online.eu': 'Matricula Online',
+    'digitalarkivet.no': 'Digitalarkivet',
+    'geni.com': 'Geni',
+    'yvng.yadvashem.org': "Yad Vashem Central Database of Shoah Victims' Names",
+    'arolsen-archives.org': 'Arolsen Archives',
+    'nationalarchives.gov.uk': 'The National Archives (UK)',
+    'pares.cultura.gob.es': 'PARES',
+    # The list's words describe the site; these are its name.
+    'archive.kyivcity.gov.ua': 'State Archives of Kyiv City',
+    'archives.tverreg.ru': 'State Archive of Tver Region',
+    'asp.gov.md': 'Public Services Agency of Moldova',
+    'avotaynu.com': 'Avotaynu',
+    'bessarabia.ru': 'Bessarabia.ru',
+    'dspace.nplg.gov.ge': 'National Parliamentary Library of Georgia',
+    'familio.org': 'Familio',
+    'francearchives.gouv.fr': 'FranceArchives',
+    'gavo.volgograd.ru': 'State Archive of Volgograd Region',
+    'genway.ru': 'Genway',
+    'gov.uz': 'National Archive of Uzbekistan',
+    'heritage.statueofliberty.org': 'Statue of Liberty-Ellis Island Foundation',
+    'irbis-nbuv.gov.ua': 'Vernadsky National Library of Ukraine',
+    'kounb.ru': 'Kostroma regional library',
+    'niab-grodno.by': 'National Historical Archives of Belarus in Grodno',
+    'petrovy.su': 'Petrovy',
+    'pomnim.online': 'Pomnim.online',
+    'soldat.ru': 'Soldat.ru',
+    'wiki.genealogy.net': 'GenWiki',
+    'wikipedia.org': 'Wikipedia',
+}
+
+# The countries and regions the catalog puts in brackets after a name.
+_REPOSITORY_PLACES = frozenset({
+    'argentina', 'belgium', 'czechia', 'england and wales', 'finland', 'italy',
+    'latvia', 'lithuania', 'mexico', 'moravia', 'netherlands', 'new zealand',
+    'russia', 'são paulo', 'uk',
+})
+
+_TRAILING_BRACKET_RE = re.compile(r'\s*\(([^()]*)\)$')
+
+
+def _repository_listed_name(row: dict) -> str:
+    """A catalog row's name without the description after a spaced dash."""
+    return re.split(r' \u2014 ', str(row.get('name') or ''))[0].strip()
+
+
+def url_site_host(url: str | None) -> str:
+    """The host of a web address, lower case and without a leading `www.`, or
+    '' when there is none. The browser add-on names a site it has no reader for
+    by exactly this."""
+    try:
+        host = urllib.parse.urlsplit(str(url or '').strip()).hostname or ''
+    except ValueError:
+        return ''
+    return host[4:] if host.startswith('www.') else host
+
+
+def repository_name_for_url(url: str | None, rows: list[dict] | None = None) -> str | None:
+    """The website's name for a captured page's address, from the catalog
+    (`repositories.json`), or None so that the caller keeps the address.
+
+    A leading `www.` is ignored; every other subdomain is its own site. Where a
+    row's address is one section of a site (`gob.mx/agn`), only pages in that
+    section are named, so another office's page on the same site is not.
+
+    A description after a spaced long dash is left off. A trailing "(…)" is
+    left off too, unless it names a country or region, or another site on the
+    list would then have the same name. Rows that still give one host different
+    names name nothing. `_REPOSITORY_HOST_NAMES` settles the rest."""
+    host = url_site_host(url)
+    if not host:
+        return None
+    path = urllib.parse.urlsplit(str(url).strip()).path
+    rows = (load_repositories() if rows is None else rows) or []
+    mine, elsewhere, covered = [], set(), False
+    for row in rows:
+        address = str(row.get('url') or '')
+        if url_site_host(address) != host:
+            elsewhere.add(_TRAILING_BRACKET_RE.sub('', _repository_listed_name(row)))
+            continue
+        mine.append(_repository_listed_name(row))
+        section = urllib.parse.urlsplit(address).path.rstrip('/')
+        covered = covered or f'{path}/'.startswith(f'{section}/')
+    if not covered:
+        return None
+    if host in _REPOSITORY_HOST_NAMES:
+        return _REPOSITORY_HOST_NAMES[host]
+    names = set()
+    for name in mine:
+        bracket = _TRAILING_BRACKET_RE.search(name)
+        if bracket and not set(bracket[1].lower().split(', ')) <= _REPOSITORY_PLACES:
+            short = name[:bracket.start()]
+            name = name if short in elsewhere else short
+        names.add(name)
+    return (names.pop() or None) if len(names) == 1 else None
+
+
 def _census_left_out_note(country: str) -> str:
     """A country name as written, with the reason it has no table when it is
     left out on purpose ("United Kingdom (names several census countries; ...)")."""
