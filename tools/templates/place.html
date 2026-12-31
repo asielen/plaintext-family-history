@@ -14,6 +14,26 @@
   <span class="who-years"><span class="who-when">{% if r.unknown %}here for a period; dates not yet known{% else %}{{ r.years }}{% endif %}</span>{% if r.ties %}<span class="who-ties">{{ r.ties }}</span>{% endif %}</span>
 </div>
 {%- endmacro %}
+{#- A place listed inside another, with the figures the Places list gives it. -#}
+{%- macro inside_figures(p) %}
+{%- set said = [] %}
+{%- if p.years %}{% set _ = said.append('family here ' ~ p.years) %}{% endif %}
+{%- if p.people %}{% set _ = said.append('{:,}'.format(p.people) ~ (' person' if p.people == 1 else ' people')) %}{% endif %}
+{%- if said %} <span class="inside-figures">{{ said | join(' · ') }}</span>{% endif %}
+{%- endmacro %}
+{%- macro inside_more(more, spot) %}
+{%- if more %}
+<p class="inside-more"><a href="{{ root_prefix }}/places.html{% if spot %}#{{ spot }}{% endif %}">and {{ '{:,}'.format(more) }} more</a></p>
+{%- endif %}
+{%- endmacro %}
+{%- macro inside_list(places, more, spot) %}
+<ul class="inside-list">
+  {%- for p in places %}
+  <li><a href="{{ p.lid }}.html">{{ p.name }}</a>{{ inside_figures(p) }}</li>
+  {%- endfor %}
+</ul>
+{{- inside_more(more, spot) }}
+{%- endmacro %}
 {#- A decade of more than twelve rows shows six and folds the rest (#773, 3e):
     one list, the rows past six carry tl-rest, which the stylesheet hides only
     while the "Show all N" <details> after the list is closed, so it opens
@@ -129,6 +149,7 @@
 
   {%- set menu = [] %}
   {%- if place.who or place.visitors %}{% set _ = menu.append(('who-was-here', 'Who was here')) %}{% endif %}
+  {%- if place.inside %}{% set _ = menu.append(('places-inside', 'Places inside')) %}{% endif %}
   {%- if place.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
   {%- if place.history_html or place.biography_html or place.notes_html %}{% set _ = menu.append(('history', 'History')) %}{% endif %}
   {%- if place.stories_html or place.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
@@ -177,6 +198,29 @@
   {%- endif %}
   </section>
   {% endif %}
+
+  {%- if place.inside %}
+  {#- The places with a page inside this one, so a country's page leads to its
+      states and towns, and a town's to its cemetery and addresses. -#}
+  {%- set inside = place.inside %}
+  {{ section_open('places-inside', 'places-inside') }}
+  <h2 class="section-heading">Places inside this one</h2>
+  {%- if inside.direct %}{{ inside_list(inside.direct, inside.more, inside.spot) }}{% endif %}
+  {%- if inside.opened %}
+  {%- for g in inside.groups %}
+  <h3>{% if g.lid %}<a href="{{ g.lid }}.html">{{ g.name }}</a>{% else %}{{ g.name }}{% endif %}{{ inside_figures(g) }}</h3>
+  {{- inside_list(g.places, g.more, g.spot) }}
+  {%- endfor %}
+  {%- else %}
+  <ul class="inside-list">
+    {%- for g in inside.groups %}
+    <li>{% if g.lid %}<a href="{{ g.lid }}.html">{{ g.name }}</a>{% else %}{{ g.name }}{% endif %}{{ inside_figures(g) }} <a href="{{ root_prefix }}/places.html#{{ g.spot }}" class="inside-figures">{{ g.count }}</a></li>
+    {%- endfor %}
+  </ul>
+  {{- inside_more(inside.more_groups, inside.spot) }}
+  {%- endif %}
+  </section>
+  {%- endif %}
 
   {% if place.timeline %}
   {{ section_open('timeline', 'place-timeline') }}

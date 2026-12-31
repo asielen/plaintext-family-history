@@ -266,6 +266,12 @@ TRACE: dict[str, dict[str, Trace]] = {
         'who-was-here': _t(FACT_EDIT, Feed(CLAIMS, 'place', 'accepted claims at this place, or a '
                                            'place inside it; the type and roles say who lived '
                                            'here and who was a visitor ("Also here")')),
+        'places-inside': _t(
+            'fha places set <that place\'s l-id> --kind WORD | --aka NAME (its `within:` and '
+            '`hierarchy:` in places/places.yaml say what it is inside)',
+            Feed(PLACES, 'within,hierarchy,name', 'every place with a page inside this one, in '
+                 'places/places.yaml'),
+            Feed(TOOLS, 'counts', 'each one\'s years and people, as the Places list counts them')),
         'timeline': _t(
             FACT_EDIT + ' Names over time: `fha places set {id} --history "..."`.',
             Feed(CLAIMS, 'place', 'accepted claims at this place, but a visitor\'s visit or '

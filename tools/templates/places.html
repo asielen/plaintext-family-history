@@ -7,7 +7,9 @@
     places across the top, the List / Map switch to the family map and the
     graves button, then every place with a page in a tree: country, state,
     county, town, then the places in the town. Each level is the browser's
-    own open-and-close element, so it works with no script. A short list has
+    own open-and-close element, so it works with no script. A place's page
+    links a level's own spot (`plevel-at`), inside it, so that following the
+    link opens it. A short list has
     every level open and no filter bar; a longer one starts with the
     countries, all closed. vendor/fha-index.js runs the bar: a search, a
     kind or a sort shows the places as one flat list in place of the tree,
@@ -23,6 +25,7 @@
 {%- else %}
 <li class="plevel"><details{% if not bar %} open{% endif %}>
 <summary><span class="sgroup-chev" aria-hidden="true"></span><span class="plevel-name">{% for n in it.names %}{% if not loop.first %} <span class="crumb-sep" aria-hidden="true">›</span> {% endif %}{{ level_name(n) }}{% endfor %}</span> <span class="plevel-n">{{ it.line }}</span></summary>
+{% for n in it.names if n.spot %}<span class="plevel-at" id="{{ n.spot }}"></span>{% endfor %}
 <ul>{{ place_items(it['items']) }}
 </ul></details></li>
 {%- endif %}
