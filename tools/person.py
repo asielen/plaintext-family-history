@@ -6550,6 +6550,9 @@ to look at, such as ties you typed yourself, your estimates, and the lines of
 the life story and notes that rest on what moves. With --to it also says which
 facts the second person has already from the same record.
 
+No photo is ever changed. --photos says which photos marked with the first person
+are likely the second one's, each with the commands that change its mark.
+
 Nothing is changed until you add --apply. Then all of the plan is carried out,
 or, if anything goes wrong, none of it, and `fha undo` takes the whole split
 back.
@@ -6579,8 +6582,9 @@ def _add_split_arguments(sub: argparse._SubParsersAction) -> None:
     sp.add_argument('--confirm-deceased', action='store_true', dest='confirm_deceased',
                     help='The second person is marked as living, and you confirm that they have died.')
     sp.add_argument('--photos', action='store_true',
-                    help='Also show the photos whose mark would move: those only the records that move use.')
-    sp.add_argument('--apply', action='store_true', help='Carry the plan out. Not with --photos yet.')
+                    help='Also say which photos marked with the first person are likely the second one\'s, with the '
+                         'commands that change the mark. No photo is changed.')
+    sp.add_argument('--apply', action='store_true', help='Carry the plan out.')
     sp.add_argument('--json', action='store_true', dest='use_json', help='The whole plan as JSON.')
     sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')

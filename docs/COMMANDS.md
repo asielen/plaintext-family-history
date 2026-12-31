@@ -2263,6 +2263,9 @@ to look at, such as ties you typed yourself, your estimates, and the lines of
 the life story and notes that rest on what moves. With --to it also says which
 facts the second person has already from the same record.
 
+No photo is ever changed. --photos says which photos marked with the first person
+are likely the second one's, each with the commands that change its mark.
+
 Nothing is changed until you add --apply. Then all of the plan is carried out,
 or, if anything goes wrong, none of it, and `fha undo` takes the whole split
 back.
@@ -2280,8 +2283,8 @@ Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 | `--sources` `s-id,...` | Records in which every fact about the first person is the second one's. |
 | `--claims` `c-id,...` | Single facts that are the second one's. |
 | `--confirm-deceased` | The second person is marked as living, and you confirm that they have died. |
-| `--photos` | Also show the photos whose mark would move: those only the records that move use. |
-| `--apply` | Carry the plan out. Not with --photos yet. |
+| `--photos` | Also say which photos marked with the first person are likely the second one's, with the commands that change the mark. No photo is changed. |
+| `--apply` | Carry the plan out. |
 | `--json` | The whole plan as JSON. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 

@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "32a1c72922c7d2054806933d3297353febda0efced9d12589d99787d25deb047",
+      "sha256": "e999e8f594ebe5037136b6c14522286f6b5c6849e5660cf856661ffe61f55d77",
       "spec_version": "2.108",
       "src": "tools/README.md"
     },
@@ -2089,14 +2089,14 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "9907ed459cc5283068d50b9af441057a64d49731aeee958a106e99a021e60a03",
+      "sha256": "64e505cd6bcceb9487c052b7719a8edb75b7b90168d54022ae7c558bc86b38b8",
       "spec_version": "2.108",
       "src": "tools/person.py"
     },
     {
       "path": ".fha/tools/person_split.py",
       "category": "operating",
-      "sha256": "f1128ed11e83e1f9923c4321db101cbf7a5250d29f04b7a39d3c2869b13565cd",
+      "sha256": "c7696fc9c9092f30a1cf1ca08581694912f3a3f65a3ca864d5849804c5428d3b",
       "spec_version": "2.108",
       "src": "tools/person_split.py"
     },
@@ -3381,7 +3381,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "03e2beba8a2e98eda6ba03aeef4edb903e48b00bdff2caf3f2a0af7a31837ddb",
+      "sha256": "da827656b4ff2e8618c8c518d1680b50cc9c6c2625e7fee25a9871e945c588af",
       "spec_version": "2.108"
     },
     {
@@ -3448,7 +3448,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "46b2c6ee12abf24ec6ac3db717206d3669cbbf7f8535b9469dd6b8bd21ec9666",
+      "sha256": "9ed533174b5392779f1236034ed64b36bd9dd18ac4f45c95392598b11c8f8304",
       "spec_version": "2.108",
       "src": "TOOLING.md"
     },

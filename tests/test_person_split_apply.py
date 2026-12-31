@@ -34,9 +34,11 @@ from _lib import (  # noqa: E402
     apply_private_fence,
     claims_in_text,
     export_privacy,
+    fha_launcher,
     link_field_refs,
     parse_frontmatter_strict,
     read_household,
+    shell_quote,
 )
 from test_person_split_plan import (  # noqa: E402
     BIRTH, CALEB, CENSUS, CERT, CHILD, DEATH, DNA, ETHEL, FILES, HOME, JR_WORK, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
@@ -436,9 +438,6 @@ class TestAllOfItOrNothing(ApplyCase):
         self.plan(EXIT_FAILURE, claims=[BIRTH])
         self.refused('1880-census', 'people', sources=[CENSUS])
 
-    def test_what_is_not_there_yet(self):
-        self.refused('--photos', 'without', claims=[BIRTH], photos=True)
-
     def test_the_same_split_again(self):
         for asked in ({'claims': [BIRTH]}, {'sources': [CENSUS]}):
             with self.subTest(asked):
@@ -450,6 +449,46 @@ class TestAllOfItOrNothing(ApplyCase):
                 self.assertIn(THOMAS, self.said(again))
                 if 'claims' in asked:
                     self.assertIn(self.new, self.said(again))
+
+
+class TestPhotosWithTheSplit(ApplyCase):
+    """`--photos --apply` makes the split and says which photos to look at. The
+    marks in them are his to change, with the commands it prints."""
+
+    def setUp(self):
+        super().setUp()
+        self.write('photos/a.jpg', 'the picture')
+        import photoindex
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn:
+            conn.executescript(photoindex._DDL)
+            conn.execute('INSERT INTO photos(path, source_id) VALUES (?,?)', ('photos/a.jpg', CENSUS))
+            conn.execute('INSERT INTO photo_keywords VALUES (?,?)', ('photos/a.jpg', THOMAS))
+            conn.execute("INSERT INTO photo_people VALUES (?,?,'pid-keyword')", ('photos/a.jpg', THOMAS))
+            conn.commit()
+
+    def test_the_split_is_the_one_without_photos(self):
+        for to in {}, {'to': THOMAS_JR}:
+            with self.subTest(to):
+                self.setUp()
+                kept = [self.root / 'photos/a.jpg', self.root / '.cache/photos.sqlite']
+                before = [p.read_bytes() for p in kept]
+                done = self.split(sources=[CENSUS], photos=True, **to)
+                self.assertEqual([p.read_bytes() for p in kept], before)
+                said = person_split.render(done.data)
+                # The split changes records, and the two commands refuse a photo list older than those.
+                name, fha = shell_quote('photos/a.jpg'), fha_launcher()
+                at = [said.index(f' {fha} photoindex{rest}\n') for rest in (
+                    '', f' untag-person {name} {THOMAS}', f' tag-person {self.new} --paths {name}')]
+                self.assertEqual(at, sorted(at))
+                self.assertIn('Until you run them, such a photo still shows under Thomas Hartley', said)
+
+    def test_one_undo(self):
+        before = self.records()
+        self.command('person', 'split', THOMAS, '--to', THOMAS_JR, '--sources', CENSUS, '--reason', 'x',
+                     '--photos', '--apply', code=EXIT_WARNINGS)
+        self.assertNotEqual(self.records(), before)
+        self.command('undo', '--yes', code=0)
+        self.assertEqual(self.records(), before)
 
 
 class TestTheCommandCarriesItOut(ApplyCase):
