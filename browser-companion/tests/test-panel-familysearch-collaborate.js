@@ -66,16 +66,42 @@ test('a page still showing another person, or not drawn yet, is not read', () =>
   assert.match(read('<html><body><main></main></body></html>').error, /has not finished showing/);
 });
 
-test('a part the page did not show, or an entry it could not read, is said; nothing at all is refused', () => {
+// One whole item cut out of a list, as when the list is still being drawn.
+const FIRST_NOTE = HTML.slice(HTML.indexOf('<div data-testid="notes-list">') + 30, HTML.indexOf('\n<div><div align-x', HTML.indexOf('data-testid="notes-list"') + 40));
+
+test('a list only partly drawn is not saved as if it were all of it', () => {
+  const partial = HTML.replace(FIRST_NOTE, '');
+  assert.notStrictEqual(partial, HTML);
+  const r = read(partial);
+  assert.strictEqual(r.ok, false);
+  assert.match(r.error, /has not finished loading: its Collaborate tab counts 4 notes and discussions, and 3 are shown/);
+  assert.match(r.error, /try again/);
+});
+
+test('another person\'s notes left on the page are not saved under this person', () => {
+  const url = URL_EN.replace('KWCB-X7M', 'KWCB-X7N');
+  // The heading has changed to the new person; the tab and the lists have not.
+  const heading = HTML.replace('data-gray-chip="">KWCB-X7M<', 'data-gray-chip="">KWCB-X7N<');
+  assert.match(read(heading, url).error, /has not finished showing/);
+  // The tab has changed too, and counts the new person's; the lists have not.
+  const tab = heading.replace('collaborate/KWCB-X7M">Collaborate (4)', 'collaborate/KWCB-X7N">Collaborate (9)');
+  assert.match(read(tab, url).error, /counts 9 notes and discussions, and 4 are shown/);
+  // The tab has no number yet.
+  assert.match(read(heading.replace('collaborate/KWCB-X7M">Collaborate (4)', 'collaborate/KWCB-X7N">Collaborate'), url).error,
+    /has not finished loading/);
+});
+
+test('a closed or absent part stops the save; an entry it could not read is said', () => {
   const noDiscussions = HTML.replace('data-testid="discussions-list"', 'data-testid="other"');
-  assert.deepStrictEqual(read(noDiscussions).missing, ['the discussions (the page did not show that part)']);
+  assert.match(read(noDiscussions).error, /4 notes and discussions, and 2 are shown/);
   const closed = noDiscussions.replace('aria-controls="sec-discussions" aria-expanded="true"',
     'aria-controls="sec-discussions" aria-expanded="false"');
-  assert.deepStrictEqual(read(closed).missing, ['the discussions (that part of the page is closed)']);
-  const odd = HTML.replace('data-testid="notes-list">', 'data-testid="notes-list"><div>A new kind of entry</div>');
-  assert.deepStrictEqual(read(odd).missing, ['1 of the 3 notes']);
-  assert.match(read(noDiscussions.replace('data-testid="notes-list"', 'data-testid="other2"')).error,
-    /shows no notes or discussions/);
+  assert.match(read(closed).error, /The Discussions part of the page is closed: open it/);
+  const odd = HTML.replace('data-testid="notes-list">', 'data-testid="notes-list"><div>A new kind of entry</div>')
+    .replace('Collaborate (4)', 'Collaborate (5)');
+  assert.deepStrictEqual([read(odd).ok, read(odd).missing], [true, ['1 of the 3 notes']]);
+  const none = noDiscussions.replace('data-testid="notes-list"', 'data-testid="other2"').replace('(4)', '(0)');
+  assert.match(read(none).error, /shows no notes or discussions/);
 });
 
 test('the text says whose words they are, and nothing in them can hide a part of the file', () => {
@@ -143,11 +169,19 @@ test('a page the archive already holds is said before Capture, and can be captur
   const p = await open({ seenIt: { 'fscollab:KWCB-X7M': 'filed' } });
   await settle();
   assert.match(p.$('asset-status').textContent, /The archive already has this page/);
+  assert.match(p.$('asset-status').textContent, /a later capture is filed as a separate source/);
   await p.capture();
   assert.strictEqual(p.written.length, 1, p.result());
   const q = await open({ seenIt: {} });
   await settle();
   assert.ok(!/already has/.test(q.$('asset-status').textContent));
+});
+
+test('a page still loading its notes stages nothing', async () => {
+  const p = await open({ html: HTML.replace(FIRST_NOTE, '') });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /has not finished loading/);
 });
 
 test('when the page shows another person, nothing is staged and the panel says to wait', async () => {

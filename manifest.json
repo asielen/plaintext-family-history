@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.105",
-  "generated": "2026-12-30",
+  "generated": "2026-12-31",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "6bd7b0ffc59892272f1bed4dab0b1bcd09ecbb0d573a705930e5a35fc8380da2",
+      "sha256": "3aecdf997e02363ab44723480b2ad4df4a8398638cd2627c4726b65bdc677aa3",
       "spec_version": "2.105",
       "src": "browser-companion/src/content.js"
     },
@@ -829,7 +829,7 @@
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
-      "sha256": "876c2ee798c401b21080d57b586846c53af71e3ea79b6f29e508d8afecb38f60",
+      "sha256": "d9fde8124534d08e0a08c5f3fe6e445e2dfbe34b5ae4d0192965db1d6269c655",
       "spec_version": "2.105",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },
@@ -927,7 +927,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "1348ea0ce41d3115f5009bd98babcfe70e7221eff43b0bdc34b5223907b9d874",
+      "sha256": "da53ec5c1410f430af3a20e4f4cfe1d0cf19539de92cce13c52edc881eacc85a",
       "spec_version": "2.105",
       "src": "browser-companion/src/panel.js"
     },

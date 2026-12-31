@@ -2883,7 +2883,7 @@
     const data = {
       note: 'Captured from FamilySearch by the archive capture extension: the notes and discussions FamilySearch users ' +
         'wrote about one tree person. They are other people\'s statements, not evidence. "commentCount" is how many ' +
-        'comments the page counts under a discussion; their text is not saved. "missing" lists what the page did not show.',
+        'comments the page counts under a discussion; their text is not saved. "missing" lists entries that could not be read.',
       collaborate: Object.assign({}, rec, { accessed }),
       citation: info.citation,
       notes: info.notes,
@@ -3606,7 +3606,7 @@
       } else if (state.fsCollab) {
         parts.push('Record files: the notes and discussions on this page as text, with who wrote each and when ' +
           '(FamilySearch, auto)' + (state.fsCollabHeld ? '. The archive already has this page' + src(state.fsCollabHeld) +
-          '. Capture it again only if something new was written' : ''));
+          '. Capture it again only if something new was written: a later capture is filed as a separate source' : ''));
       } else if (state.wtPage) {
         parts.push('Record files: the page’s text, its cited sources as a list + the files WikiTree holds for them ' +
           '(WikiTree, auto)');

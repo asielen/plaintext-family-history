@@ -697,7 +697,7 @@ function fsDiscussionFrom(item) {
 
 // The notes and discussions on the page at `href`: { ok, record, notes,
 // discussions, missing, title } or { ok:false, error }. `missing` says in
-// words what the page did not show, so a partial read is never taken for all.
+// words which entries could not be read.
 function fsCollaborateFrom(doc, href) {
   const page = fsParseCollaboratePage(href);
   if (!page) return { ok: false, error: 'this is not a FamilySearch Collaborate page' };
@@ -706,27 +706,44 @@ function fsCollaborateFrom(doc, href) {
   const name = fsWords(fsByTest(doc, 'fullName'));
   // FamilySearch changes the page without reloading it: the person drawn must
   // be the one in the address, or their notes would be filed as another's.
-  if (shown !== page.pid || !name) {
+  // The Collaborate tab is drawn for that person too, and counts their notes and
+  // discussions: "Collaborate (31)".
+  const tab = fsByTest(doc, 'collaborate-tab');
+  const tabPage = tab && fsParseCollaboratePage(new URL(tab.getAttribute('href') || '', href).href);
+  if (shown !== page.pid || !name || !tabPage || tabPage.pid !== page.pid) {
     return { ok: false, error: 'FamilySearch has not finished showing this person’s notes and discussions' + again };
   }
   const missing = [];
+  let seen = 0;
+  let closedPart = '';
   const read = (word, one) => {
     const card = fsByTest(doc, 'section-card-' + word);
     const list = card && fsByTest(card, word + '-list');
     if (!list) {
       // The section's own heading button, not a note's "More" button after it.
       const heading = card && fsAll(card, (e) => e.getAttribute('aria-expanded') !== null)[0];
-      const closed = heading && heading.getAttribute('aria-expanded') === 'false';
-      missing.push('the ' + word + (closed ? ' (that part of the page is closed)' : ' (the page did not show that part)'));
+      if (heading && heading.getAttribute('aria-expanded') === 'false') {
+        closedPart += ' The ' + word[0].toUpperCase() + word.slice(1) + ' part of the page is closed: open it.';
+      }
       return [];
     }
     const items = fsListItems(list);
     const got = items.map(one).filter(Boolean);
+    seen += items.length;
     if (got.length < items.length) missing.push((items.length - got.length) + ' of the ' + items.length + ' ' + word);
     return got;
   };
   const notes = read('notes', fsNoteFrom);
   const discussions = read('discussions', fsDiscussionFrom);
+  // Fewer than the tab counts: still loading. Another number: the lists may be
+  // the last person's, left on the page. Neither is saved as this person's.
+  const count = /\((\d+)\)\s*$/.exec(fsWords(tab).replace(/(\d)[,.\s](?=\d{3})/g, '$1'));
+  if (seen && (!count || Number(count[1]) !== seen)) {
+    return { ok: false, error: 'the page has not finished loading: its Collaborate tab ' +
+      (count ? 'counts ' + count[1] + ' notes and discussions, and ' + seen + (seen === 1 ? ' is' : ' are') + ' shown'
+        : 'does not say yet how many notes and discussions there are') + '.' + closedPart +
+      ' Wait a moment, then try again. If it stays like this, reload the page' };
+  }
   if (!notes.length && !discussions.length) {
     return { ok: false, error: 'the page shows no notes or discussions to save. If the Notes or Discussions part ' +
       'is closed, open it; if it is still loading, wait. Then press Capture again' };
