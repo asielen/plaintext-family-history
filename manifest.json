@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "683edd955bbc96c5f338767d2f56d4c82b7517342ee3734449270a26d07aaafe",
+      "sha256": "05249fa8ae3dbb86946693d049ca8929d18efc16b18b5fc751cea61fd3a3c31e",
       "spec_version": "2.108",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "683edd955bbc96c5f338767d2f56d4c82b7517342ee3734449270a26d07aaafe",
+      "sha256": "05249fa8ae3dbb86946693d049ca8929d18efc16b18b5fc751cea61fd3a3c31e",
       "spec_version": "2.108"
     },
     {
@@ -1942,7 +1942,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "4876d9559bef454c4c1e81be16363afe94076bd1dfe0c769f0478f4b417aa011",
+      "sha256": "233bf7717060a6e475770af7aba6452177a1ecb4783e05d2c8c51aebd48be3ba",
       "spec_version": "2.108",
       "src": "tools/confirm.py"
     },
@@ -3448,7 +3448,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "9ed533174b5392779f1236034ed64b36bd9dd18ac4f45c95392598b11c8f8304",
+      "sha256": "a905a75f9d27e4bf26e78dc5487c21a8a44be3dbaf1fa07a4ff19da1945f1568",
       "spec_version": "2.108",
       "src": "TOOLING.md"
     },

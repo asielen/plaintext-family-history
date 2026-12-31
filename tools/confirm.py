@@ -4940,8 +4940,8 @@ def _add_name_lines(result: Result, name_plan: dict, survivor_disp: str, *,
 # check below exists because the wrong answer would be silent: a claim, a part
 # in a household or a family tie on the wrong man reads like any other.
 
-_BY_HAND = ('ask your assistant to move the facts back one at a time (the merge-identities '
-            'skill, step 4b)')
+_BY_HAND = ('ask your assistant to take the kept record apart with `fha person split`, naming the '
+            'facts to move (the merge-identities skill, step 4b)')
 
 
 class _UnmergeRefused(Exception):

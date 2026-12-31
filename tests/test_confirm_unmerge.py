@@ -277,7 +277,7 @@ class AnOlderNote(_TempArchive):
         record = old_record(root)
         head, tail = record.read_text(encoding='utf-8').split('merge_moved:', 1)
         record.write_text(head + '---' + tail.split('\n---', 1)[1], encoding='utf-8')
-        self.assert_refused(root, 'no-note', 'merge-identities', 'step 4b')
+        self.assert_refused(root, 'no-note', 'fha person split', 'step 4b')
 
     def test_a_damaged_note(self) -> None:
         for was, now, says in (
