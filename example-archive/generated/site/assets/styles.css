@@ -2422,11 +2422,13 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-found li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-4); margin: 0; padding: var(--space-2) 0;
                  border-bottom: 1px solid var(--rule); }
 .wall-found span { color: var(--muted); font-size: var(--text-sm); }
+.wall-chosen { display: none; }
 @media (pointer: coarse), (max-width: 40rem) {
   .wall-calendar :is(.fbar, .wall-print) :is(.pill, .ctl, .seg > button, label:not(.visually-hidden)) { min-height: 2.75rem; }
   .wall-found a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 }
-.wall-calendar .wall-month.for-paper { display: table; width: 10.2in; }
+.wall-calendar .wall-month-block .wall-month.for-paper { display: table; width: 10.2in; }
+.prints-list .for-paper .wall-line:has(> a[href^="#d-"]) { display: none; }
 .wall-month.for-paper :is(th, td) { font-size: var(--wall-pt, 8pt); padding: 1px 3px; }
 .wall-month.for-paper td { height: var(--wall-row, 0.6in); }
 .wall-month.for-paper .wall-line { line-height: 1.15; }
@@ -2786,13 +2788,15 @@ table.family-children th:nth-child(2) { width: 38%; }
   .page-calendar-month main { page: wall-month; }
   .page-calendar-month .site-header, .page-calendar-month .crumbs, .wall-nav { display: none; }
   .page-calendar-month h1 { font-size: 20pt; margin: 0 0 0.1in; }
-  .wall-calendar .wall-month.for-paper { width: 100%; }
+  .wall-calendar .wall-month-block .wall-month.for-paper { width: 100%; }
   .wall-month :is(th, td) { font-size: var(--wall-pt, 8pt); padding: 1px 3px; }
   .wall-month td { height: var(--wall-row, 0.6in); }
   .wall-month .wall-line { line-height: 1.15; }
-  .wall-calendar:not(.prints-list) :is(.wall-days, .wall-legend-list, .wall-legend:not(:has(.wall-legend-marks)),
-    .wall-month .wall-line:has(> a[href^="#d-"])) { display: none; }
+  .wall-calendar:not(.prints-list) :is(.wall-days, .wall-legend-list, .wall-legend:not(:has(.wall-legend-marks))) { display: none; }
+  .prints-list .wall-month .wall-line:has(> a[href^="#d-"]) { display: none; }
   .wall-days { break-before: page; }
+  .is-bare .wall-days { break-before: auto; }
+  .wall-chosen:not(:empty) { display: block; font-size: 10pt; margin: 0 0 0.05in; }
   .wall-list { columns: 3; column-gap: 0.3in; }
   .wall-day { padding: 0.05in 0; font-size: 10pt; }
   .wall-day h3 { font-size: 10pt; }

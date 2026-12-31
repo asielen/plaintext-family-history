@@ -14,7 +14,7 @@
   <p class="note">Births, marriages, deaths and other dated events in the lives of the family's ancestors, by the day of the year. Only dates recorded to the month or the day appear; a year alone cannot be placed. <a href="index.html">Back to the home page</a>.</p>
   {% if bar %}{{ parts.filter_bar('Find a name in the calendar', search={'label': 'Find a name in the whole year', 'placeholder': 'Find a name in the whole year', 'short': 'Find a name'}, clear='Show the whole year') }}
   <ul class="wall-found" data-index-list hidden></ul>
-  <div class="list-empty" data-index-empty hidden><p>No event dated to the day has a name like that.</p></div>
+  <div class="list-empty" data-index-empty hidden><p>No event dated to the day has a name like that. Events known only to the month are on the month's page.</p></div>
   {{ parts.more(50) }}{% endif %}
   <ul class="wall-year">
     {% for m in months %}<li id="m-{{ m.number }}"><a href="{{ m.href }}"><b>{{ m.label }}</b> <span>{% if m.count %}{{ '{:,}'.format(m.count) }} event{{ '' if m.count == 1 else 's' }}{% else %}Nothing on file for {{ m.label }} yet.{% endif %}</span></a></li>

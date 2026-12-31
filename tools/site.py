@@ -487,6 +487,7 @@ from _lib import (
     family_calendar_year,
     calendar_date_parts,
     WALL_BOX_YEARS,
+    wall_box_events,
     wall_month_days_html,
     wall_month_squares_html,
     person_completeness,
@@ -36461,6 +36462,9 @@ class _SiteBuilder:
                     year, month, person, mark, self.calendar_box_years)),
                 'days': self._markup(wall_month_days_html(month, person)), 'dated': bool(month['days']),
                 'count': len(events), 'bar': len(events) > _LIST_BAR_FROM,
+                # No square has a line: paper would have an empty grid, so the list prints too.
+                'bare': bool(events) and not any(
+                    wall_box_events(year, evs, self.calendar_box_years) for evs in month['days'].values()),
                 'since': since, 'box_years': self.calendar_box_years,
                 'kinds': [{'value': kind, 'label': label, 'count': tally[kind]}
                           for kind, label in _CALENDAR_KINDS if tally[kind]]})

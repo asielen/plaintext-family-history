@@ -15,6 +15,7 @@ Reuses the synthetic-index fixtures of tests/test_site_rings_calendar.py.
 
 import base64
 import datetime
+import io
 import json
 import os
 import re
@@ -727,8 +728,14 @@ class CalendarScriptTests(unittest.TestCase):
     def test_only_the_names_of_a_line_are_looked_in(self):
         got = self.node('console.log(JSON.stringify(input.map(C.namesOf)));', [
             'b. Ada Hartley (1850)', ' bap. Ada (Addie) Hartley (1850)', 'm. Ada Hartley and Bert Cole (1870)',
-            'd. Ada Hartley (29 February) (1852)'])
-        self.assertEqual(got, ['Ada Hartley', 'Ada (Addie) Hartley', 'Ada Hartley and Bert Cole', 'Ada Hartley'])
+            'd. Ada Hartley (29 February) (1852)', 'm. Ada Hartley, Bert Cole and Ida Anderson (1870)'])
+        self.assertEqual(got, ['Ada Hartley', 'Ada (Addie) Hartley', 'Ada Hartley Bert Cole', 'Ada Hartley',
+                               'Ada Hartley Bert Cole Ida Anderson'])
+        # "and" on the way to Anderson is not every wedding, here as in the year's box.
+        lines = ['m. Ada Hartley and Bert Cole (1870)', 'b. Ida Anderson (1880)', 'm. Cole Hartley and Ida Anderson (1890)']
+        got = self.node('console.log(JSON.stringify(input.map((l) => C.passes('
+                        "{names: C.namesOf(l), kind: '', year: 1}, {q: 'and', kind: '', period: ''}, 0))));", lines)
+        self.assertEqual(got, [False, True, True])
 
     ROWS = [{'names': 'Mary O\u2019Brien', 'kind': 'birth', 'year': 1700},
             {'names': 'Thomas Hartley', 'kind': 'birth', 'year': 1876},
@@ -756,6 +763,26 @@ class CalendarScriptTests(unittest.TestCase):
         got = self.node('console.log(JSON.stringify(input.map((a) => C.countWords(...a))));',
                         [[340, 340, False], [12, 1340, True], [0, 340, True], [1, 1, False]])
         self.assertEqual(got, ['340 events', '12 of 1,340 events', '0 of 340 events', '1 event'])
+
+    def test_the_choices_in_words_for_paper(self):
+        got = self.node('console.log(JSON.stringify(input.map((a) => C.chosenWords(...a))));', [
+            [{'q': 'hartley', 'kind': 'marriage', 'period': 'before'}, 'Marriages', 1876],
+            [{'q': '', 'kind': '', 'period': 'near'}, 'All', 1876], [{'q': '', 'kind': '', 'period': ''}, 'All', 0]])
+        self.assertEqual(got, ['names with \u201chartley\u201d, marriages, before 1876', '1876 and later', ''])
+
+    def test_a_name_is_read_once_however_often_the_year_is_searched(self):
+        # Eleven thousand names read again for each word of each search held up
+        # every letter typed on a slow computer.
+        data = {'people': [[f'Zo\u00eb Hartley{i}', ''] for i in range(50)],
+                'events': [['06-14', 'birth', 1875, [i]] for i in range(50)]}
+        got = self.node('let n = 0; const real = String.prototype.normalize;'
+                        'String.prototype.normalize = function (f) { n++; return real.call(this, f); };'
+                        "const out = []; for (const q of ['zoe', 'zoe hart', 'zoe hartley1 z h'])"
+                        ' { n = 0; out.push([C.findInYear(input, q, 2026).length, n]); }'
+                        'console.log(JSON.stringify(out));', data)
+        self.assertEqual([found for found, _n in got], [50, 50, 11])
+        self.assertLessEqual(got[0][1], 150)
+        self.assertEqual([n for _found, n in got[1:]], [0, 0])
 
     def test_the_years_file_gives_names_dates_and_the_day_on_its_page(self):
         data = {'people': [['Thomas Hartley', 'persons/a.html'], ['Mary O\u2019Brien', ''], ['Ada Cole', '']],
@@ -806,11 +833,17 @@ class InTheBrowserTests(_Busy):
         self.build()
         cdp = self.open(JUNE)
         self.assertEqual(cdp.value(self.SEEN)['count'], '19 events')
+        kinds = ("(function () { var out = {}; document.querySelectorAll('[data-filter=kind] [data-value]').forEach(function (b) {"
+                 " out[b.getAttribute('data-value')] = [Number(b.querySelector('[data-count]').textContent),"
+                 " b.classList.contains('is-empty')]; }); return out; })()")
+        self.assertEqual(cdp.value(kinds)['birth'], [10, False])
         self.type(cdp, 'hartley')
         cdp.wait_for("document.querySelector('[data-index-count]').textContent === '9 of 19 events'")
         seen = cdp.value(self.SEEN)
         self.assertEqual((seen['lines'], seen['days'], seen['undated'], seen['focus']),
                          (9, ['d-14', 'd-20', 'd-21', 'd-22'], 1, 'index-q'))
+        self.assertEqual(cdp.value(kinds), {'': [9, False], 'birth': [0, True], 'marriage': [1, False],
+                                            'death': [6, False], 'baptism': [1, False], 'burial': [1, False]})
         seen = self.press(cdp, '[data-value="marriage"]')
         self.assertEqual((seen['lines'], seen['days'], seen['undated']), (1, ['d-14'], 0))
         self.assertTrue(cdp.value("document.activeElement.getAttribute('aria-pressed') === 'true'"))
@@ -835,6 +868,32 @@ class InTheBrowserTests(_Busy):
         self.assertEqual(cdp.value(self.SEEN)['lines'], 19)
         # A day with nothing on it is not a button.
         self.assertFalse(cdp.value("document.querySelectorAll('.wall-month td')[29].hasAttribute('data-day')"))
+
+    def test_an_address_with_a_day_opens_on_that_day(self):
+        for n in range(40):
+            self.event('death', f'{1850 + n}-06-{15 + n % 15}', (OTHER,))
+        self.build()
+        # On a slow line the page has gone to the day before the script comes
+        # and puts the bar in over the list.
+        page, tag = self.out / JUNE, '<script src="../vendor/fha-calendar.js" defer></script>'
+        html = page.read_text(encoding='utf-8')
+        self.assertIn(tag, html)
+        page.write_text(html.replace(tag, ''), encoding='utf-8')
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open(page.as_uri() + '#d-14')
+        cdp.wait_for('window.scrollY > 0')
+        cdp.value("(function () { var s = document.createElement('script'); s.src = '../vendor/fha-calendar.js';"
+                  " document.body.appendChild(s); })()")
+        cdp.wait_for("document.querySelector('[data-index]').hasAttribute('data-drawn')")
+        cdp.frames()
+        top, bar, down = cdp.value(
+            "[document.getElementById('d-14').getBoundingClientRect().top,"
+            " document.querySelector('.fbar').getBoundingClientRect().bottom, window.scrollY]")
+        self.assertGreater(down, 0)
+        self.assertGreaterEqual(top, bar - 1)      # below the bar, which has just come in
+        self.assertLess(top, bar + 40)
 
     def test_a_phone_has_room_for_a_finger(self):
         self.build()
@@ -862,6 +921,137 @@ class InTheBrowserTests(_Busy):
         self.assertEqual(cdp.value("document.querySelector('.wall-found a').getAttribute('href')"), 'calendar/06.html#d-1')
         self.type(cdp, 'zzyzx')
         cdp.wait_for("!document.querySelector('[data-index-empty]').hidden")
+        self.assertIn('Events known only to the month are on the month\u2019s page.',
+                      cdp.value("document.querySelector('[data-index-empty]').innerText"))
+
+    def test_the_year_shows_fifty_names_and_then_more(self):
+        for n in range(60):
+            self.event('death', f'{1800 + n}-07-{n % 28 + 1:02d}')
+        self.build()
+        cdp = self.open('calendar.html')
+        self.type(cdp, 'obrien')
+        cdp.wait_for("document.querySelectorAll('.wall-found li').length > 0")
+        seen = ("(function () { var m = document.querySelector('[data-index-more]'); return ["
+                "document.querySelectorAll('.wall-found li').length, m.getClientRects().length > 0]; })()")
+        self.assertEqual(cdp.value(seen), [50, True])
+        cdp.value("(function () { var m = document.querySelector('[data-index-more]'); m.focus(); m.click(); })()")
+        self.assertEqual(cdp.value(seen), [71, False])
+        self.assertEqual(cdp.value("Array.prototype.indexOf.call(document.querySelectorAll('.wall-found a'),"
+                                   " document.activeElement)"), 50)
+
+    def test_the_year_says_when_the_names_did_not_arrive_and_asks_again(self):
+        self.build()
+        names = self.out / 'data' / 'calendar-data.js'
+        kept = names.read_bytes()
+        names.unlink()
+        cdp = self.open('calendar.html')
+        self.type(cdp, 'obrien')
+        cdp.wait_for("document.querySelector('[data-index-count]').textContent === 'The list of names did not arrive.'")
+        self.assertTrue(cdp.value("document.querySelector('[data-index-empty]').hidden"))
+        names.write_bytes(kept)
+        self.type(cdp, 'obrie')
+        cdp.wait_for("document.querySelectorAll('.wall-found li').length === 11")
+
+    def sheets(self, cdp, paper=(8.5, 11)):
+        """The words on each printed sheet, which must lie on its side."""
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            self.skipTest('pypdf is not installed')
+        pdf = base64.b64decode(cdp.send('Page.printToPDF', preferCSSPageSize=True,
+                                        paperWidth=paper[0], paperHeight=paper[1])['data'])
+        pages = PdfReader(io.BytesIO(pdf)).pages
+        self.assertTrue(all(p.mediabox.width > p.mediabox.height for p in pages))
+        return [' '.join(p.extract_text().split()) for p in pages]
+
+    def ask_for_the_list(self, cdp):
+        cdp.value("document.querySelector('[data-print-list]').click()")
+
+    def test_a_month_with_nothing_in_its_squares_prints_its_list(self):
+        for n in range(20):
+            self.event('birth', f'{1850 + n}-07-{n + 3:02d}')      # all before the squares' first year
+        self.event('birth', '1861-09')                             # and one month with no day at all
+        self.build(today='2026-06-15')
+        for rel, said in (('calendar/07.html', '(1869)'), ('calendar/09.html', '(1861)')):
+            with self.subTest(rel):
+                cdp = self.cdp_plain(rel)
+                self.assertTrue(cdp.value("document.querySelector('[data-print-list]').checked"))
+                for paper in ((8.5, 11), (8.27, 11.69)):
+                    sheets = self.sheets(cdp, paper)
+                    self.assertEqual(len(sheets), 1, sheets)
+                    self.assertIn(said, sheets[0])
+                    self.assertNotIn('more on this day', sheets[0])
+        self.ask_for_the_list(cdp := self.cdp_plain('calendar/07.html'))      # not wanted after all
+        sheets = self.sheets(cdp)
+        self.assertEqual(len(sheets), 1)
+        self.assertEqual(sheets[0].count('1 more on this day'), 20)
+        self.assertNotIn('(1869)', sheets[0])
+        self.assertFalse(self.cdp_plain(JUNE).value("document.querySelector('[data-print-list]').checked"))
+
+    def cdp_plain(self, rel):
+        """`open` for a month too short to have the filter bar."""
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((self.out / rel).as_uri())
+        cdp.wait_for("!document.querySelector('.wall-print').hidden", 20, 'the print button')
+        return cdp
+
+    def test_a_filtered_list_on_paper_says_so_and_has_only_its_lines(self):
+        self.build(today='2026-06-15')
+        cdp = self.open(JUNE)
+        self.assertIn('1 more on this day', self.sheets(cdp)[0])      # the grid alone tells of the rest
+        self.ask_for_the_list(cdp)
+        whole = ' '.join(self.sheets(cdp))
+        self.assertIn('(1921)', whole)
+        self.assertNotIn('19 events', whole)
+        self.assertNotIn('more on this day', whole)
+        self.type(cdp, 'hartley')
+        cdp.wait_for("document.querySelector('[data-index-count]').textContent === '9 of 19 events'")
+        self.press(cdp, '[data-value="death"]')
+        self.press(cdp, '[data-value="near"]')
+        grid, listed = self.sheets(cdp)
+        self.assertNotIn('more on this day', grid)
+        self.assertIn('6 of 19 events: names with \u201chartley\u201d, deaths, 1876 and later', listed)
+        self.assertEqual(re.findall(r'(\w+)\. Fern Hartley \((\d+)\)', listed),
+                         [('d', str(y)) for y in (1920, 1921, 1922, 1923, 1924, 1931)])
+        self.assertNotIn('Ada', listed)
+        # The screen has its own count, once.
+        self.assertFalse(cdp.value("document.querySelector('.wall-chosen').getClientRects().length > 0"))
+        self.press(cdp, '[data-index-clear]')
+        self.assertNotIn('of 19 events', ' '.join(self.sheets(cdp)))
+
+    def test_the_foot_line_is_never_alone_on_a_sheet(self):
+        for day in range(1, 32):
+            for n in range(5):
+                self.event('death', f'{1900 + n}-08-{day:02d}', (OTHER,))
+        self.event('birth', '1899-08-01', (OTHER,))      # a square with a line, so the list is asked for
+        self.build(today='2026-06-15')
+        cdp = self.open('calendar/08.html')
+        self.ask_for_the_list(cdp)
+        for left in range(155, 60, -5):      # a sheet that is just full is somewhere on the way
+            cdp.value("document.querySelectorAll('.wall-days li').forEach(function (li, i) { li.hidden = i >= %d; });"
+                      "document.querySelectorAll('.wall-day').forEach(function (d) {"
+                      " d.hidden = !d.querySelector('li:not([hidden])'); });" % left)
+            last = self.sheets(cdp)[-1]
+            self.assertIn('Printed from', last, left)
+            self.assertIn('Fern Hartley', last, left)
+        self.assertTrue(cdp.value("!!document.querySelector('main > .print-foot')"))      # and it is put back
+
+    def test_a_quiet_month_prints_larger_than_a_full_one(self):
+        self.event('birth', '1950-09-09')
+        for day in range(1, 32):
+            for n in range(4):
+                self.event('marriage', f'{1900 + n}-08-{day:02d}', (ME, OTHER))
+        self.build(today='2026-06-15')
+        size = {}
+        for rel in ('calendar/08.html', 'calendar/09.html'):
+            size[rel] = self.cdp_plain(rel).value(
+                "(function () { window.dispatchEvent(new Event('beforeprint'));"
+                " var pt = parseFloat(document.querySelector('.wall-month').style.getPropertyValue('--wall-pt'));"
+                " window.dispatchEvent(new Event('afterprint')); return pt; })()")
+        self.assertEqual(size['calendar/09.html'], 10)
+        self.assertLess(size['calendar/08.html'], 8)
 
     def printed(self, cdp):
         """(the number of sheets, True when each lies on its side)."""

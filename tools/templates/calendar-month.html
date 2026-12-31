@@ -8,8 +8,10 @@
     (`fha calendar --format html`); the site passes in only the events its own
     privacy rules allow. The links between months need no script. Finding a
     name, choosing kinds and years, and the print button do
-    (vendor/fha-calendar.js), so they are hidden until it runs. -#}
-<article class="wall-calendar"{% if bar %} data-index="calendar-month"{% endif %}{% if since %} data-since="{{ since }}"{% endif %}>
+    (vendor/fha-calendar.js), so they are hidden until it runs. In a month
+    with nothing to show in any square (`bare`) the list prints unless the
+    reader says otherwise. -#}
+<article class="wall-calendar{% if bare %} is-bare prints-list{% endif %}"{% if bar %} data-index="calendar-month"{% endif %}{% if since %} data-since="{{ since }}"{% endif %}>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} {{ year }}</h1>
   <div class="wall-nav">
     <nav class="wall-steps" aria-label="Previous and next month">
@@ -20,7 +22,7 @@
     {{ parts.page_links(months, 'Months of ' ~ year) }}
   </div>
   <p class="print-page wall-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this month</button>
-    {%- if days %} <label><input type="checkbox" data-print-list autocomplete="off"> Also print the full list</label>{% endif %}</p>
+    {%- if days %} <label><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}> Also print the full list</label>{% endif %}</p>
   {{ squares }}
   {% if days %}<div class="wall-days">
     {% if dated %}<h2>{{ name }}, day by day</h2>{% endif %}
@@ -37,6 +39,7 @@
     {{ parts.filter_bar('Choose which events to show', search=search, pills=pills, count=said, clear='Show the whole month') }}
     {% endif %}
     {% endif %}
+    {% if bar %}<p class="wall-chosen"></p>{% endif %}
     {{ days }}
     {% if bar %}<div class="list-empty" data-index-empty hidden><p>No event in {{ name }} matches these choices.</p></div>{% endif %}
   </div>{% endif %}

@@ -36,10 +36,13 @@
 
   /* The names in a line of the list, "b. Ada Hartley (29 February) (1852)":
    * the short form before them and the brackets that hold a date after them
-   * are not names, so typing "b" does not find every birth. */
+   * are not names, so typing "b" does not find every birth. Nor is the word
+   * that joins a couple, so "and", on the way to Anderson, does not find
+   * every wedding. */
   function namesOf(line) {
     return String(line).trim().replace(/^[a-z]+\.\s+/, '')
-      .replace(/(?:\s*\((?:\d+|29 February)\))+\s*$/, '');
+      .replace(/(?:\s*\((?:\d+|29 February)\))+\s*$/, '')
+      .replace(/,\s+|\s+and\s+/g, ' ');
   }
 
   /* Does an event ({names, kind, year}) pass the choices ({q, kind, period})?
@@ -49,7 +52,9 @@
     if (state.kind && but !== 'kind' && row.kind !== state.kind) return false;
     if (state.period === 'near' && row.year < since) return false;
     if (state.period === 'before' && row.year >= since) return false;
-    return !state.q || folding().starts(row.names, state.q);
+    if (!state.q) return true;
+    if (!row.read) row.read = folding().read(row.names);      // once for each line
+    return folding().startsAny(row.read, state.q);
   }
 
   /* How many events each kind's button would show, '' being All. */
@@ -69,6 +74,17 @@
     return (chosen ? number(shown) + ' of ' : '') + number(total) + (total === 1 ? ' event' : ' events');
   }
 
+  /* The choices in words, for the list on paper, which has no buttons to
+   * show them: "names with “hartley”, marriages, before 1876". `kind` is the
+   * words on the kind's button. */
+  function chosenWords(state, kind, since) {
+    var out = [];
+    if (state.q) out.push('names with \u201c' + state.q + '\u201d');
+    if (state.kind) out.push(kind.toLowerCase());
+    if (state.period) out.push(state.period === 'near' ? since + ' and later' : 'before ' + since);
+    return out.join(', ');
+  }
+
   function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
 
   /* The place in the calendar of an event on `md` ("06-14"). In a year with
@@ -80,6 +96,20 @@
     return 'calendar/' + parts[0] + '.html#d-' + day;
   }
 
+  /* The people of the year's file as the box reads them: [{key, read}]. Read
+   * once and kept, since reading thousands of names again at every letter
+   * typed holds up a slow computer. */
+  var readFrom = null, readPeople = [];
+  function peopleOf(data) {
+    if (readFrom !== data) {
+      readFrom = data;
+      readPeople = (data.people || []).map(function (p) {
+        return { key: folding().fold(p[0]), read: folding().read(p[0]) };
+      });
+    }
+    return readPeople;
+  }
+
   /* The events of the year's file whose names hold every word of `query`,
    * by name and then year: [{names, when, href}]. Each word is looked up once
    * for each person, not once for each event. */
@@ -87,15 +117,17 @@
     var words = String(query).split(/\s+/).filter(function (w) { return folding().fold(w); });
     if (!words.length) return [];
     var people = data.people || [];
+    var known = peopleOf(data);
     var hits = words.map(function (w) {
-      return people.map(function (p) { return folding().starts(p[0], w); });
+      return known.map(function (p) { return folding().startsAny(p.read, w); });
     });
     return (data.events || []).filter(function (e) {
       return hits.every(function (hit) { return e[3].some(function (i) { return hit[i]; }); });
     }).map(function (e) {
       var md = e[0].split('-');
-      var names = e[3].map(function (i) { return people[i] ? people[i][0] : ''; }).filter(Boolean).join(' and ');
-      return { names: names, key: folding().fold(names), year: e[2], md: e[0], href: dayHref(e[0], year),
+      var who = e[3].filter(function (i) { return people[i] && people[i][0]; });
+      var names = who.map(function (i) { return people[i][0]; }).join(' and ');
+      return { names: names, key: who.map(function (i) { return known[i].key; }).join(' and '), year: e[2], md: e[0], href: dayHref(e[0], year),
                when: (WORDS[e[1]] || '') + ' ' + Number(md[1]) + ' ' + MONTHS[Number(md[0]) - 1] + ' ' + e[2] };
     }).sort(function (a, b) {
       return (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.year - b.year ||
@@ -105,7 +137,7 @@
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { namesOf: namesOf, passes: passes, kindCounts: kindCounts, countWords: countWords,
-                       dayHref: dayHref, findInYear: findInYear };
+                       chosenWords: chosenWords, dayHref: dayHref, findInYear: findInYear };
   }
   if (typeof document === 'undefined') return;
 
@@ -154,7 +186,10 @@
       failed = false;
       var s = document.createElement('script');
       s.src = 'data/calendar-data.js';
-      s.onload = search;
+      s.onload = function () {
+        if (root.FHA_CALENDAR) peopleOf(root.FHA_CALENDAR);      // before the first letter waits for it
+        search();
+      };
       s.onerror = function () { asked = false; failed = true; s.remove(); search(); };
       document.body.appendChild(s);
     }
@@ -214,6 +249,7 @@
     var done = page.querySelector('[data-fbar-done]');
     var since = Number(page.getAttribute('data-since')) || 0;
     var groups = page.querySelectorAll('.wall-day, .wall-undated');
+    var onPaper = page.querySelector('.wall-chosen');
     var state = { q: '', kind: '', period: '' };
     var rows = Array.prototype.map.call(page.querySelectorAll('.wall-days li[data-kind]'), function (li) {
       return { el: li, names: namesOf(li.textContent), kind: li.getAttribute('data-kind'),
@@ -237,6 +273,10 @@
       count.textContent = countWords(shown, rows.length, chosen);
       clear.hidden = !chosen;
       empty.hidden = !!shown;
+      // Some lines alone would look like the whole month once on paper.
+      var kindOn = page.querySelector('[data-filter="kind"] [data-value="' + state.kind + '"]');
+      if (onPaper) onPaper.textContent = !chosen ? '' : countWords(shown, rows.length, true) + ': ' +
+        chosenWords(state, kindOn ? kindOn.getAttribute('data-label') : '', since) + '.';
       press('kind', state.kind);
       press('period', state.period);
       var counts = kindCounts(rows, state, since);
@@ -344,18 +384,32 @@
   var SIZES = [[10, 1.12, true], [9, 0.92, true], [8, 0.8, true], [8, 0.6, false],
                [7.5, 0.5, false], [7, 0.4, false], [6.5, 0.3, false], [6, 0.2, false]];
   var SHEET_ROOM = 6.2 * 96;   // CSS pixels: what A4, the shorter sheet, leaves under the title
+  var BARE = [[8, 0.28, false]];   // a grid of bare days, which shares its sheet with the list
+
+  /* The line at the foot of the sheet. vendor/fha-site.js has just put it
+   * after the list, where a list in columns that fills its sheet leaves it on
+   * a sheet of its own; inside the columns it follows the last day. That
+   * script puts it back on the page after printing. */
+  function footWithList() {
+    var foot = document.querySelector('.print-foot');
+    var list = document.querySelector('.prints-list .wall-list');
+    var after = document.querySelector('.wall-undated');
+    if (foot && list && list.querySelector('.wall-day:not([hidden])') && (!after || after.hidden)) list.appendChild(foot);
+  }
 
   function paper(page) {
     var grid = page.querySelector('.wall-month');
     var whole = page.querySelector('[data-print-list]');
+    var bare = page.classList.contains('is-bare');      // no birthday or anniversary in any square
     if (whole) {
-      whole.checked = false;
+      whole.checked = whole.defaultChecked;       // a browser may put back the last visit's tick
       whole.addEventListener('change', function () { page.classList.toggle('prints-list', whole.checked); });
     }
     if (!grid) return;
     root.addEventListener('beforeprint', function () {
+      footWithList();
       grid.classList.add('for-paper');
-      SIZES.some(function (size) {
+      (bare && whole && whole.checked ? BARE : SIZES).some(function (size) {
         grid.style.setProperty('--wall-pt', size[0] + 'pt');
         grid.style.setProperty('--wall-row', size[1] + 'in');
         grid.classList.toggle('no-faces', !size[2]);
@@ -378,7 +432,9 @@
     } else {
       squares(page);
       monthList(page);
-      paper(page);
+      // After vendor/fha-site.js, so its part of printing is done first.
+      if (document.readyState === 'complete') paper(page);
+      else document.addEventListener('DOMContentLoaded', function () { paper(page); });
     }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
