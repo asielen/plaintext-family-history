@@ -59,10 +59,12 @@ class _Tree(idx._Indexes):
         for lid, name, hierarchy, kind, people in places:
             self.add(lid, name, hierarchy, kind=kind, people=people)
 
-    def add(self, lid, name, hierarchy='', *, kind=None, within=None, restricted=None, people=()):
+    def add(self, lid, name, hierarchy='', *, kind=None, within=None, restricted=None, people=(), alts=()):
         self.conn.execute(
             'INSERT INTO places(id, name, hierarchy, kind, within, restricted) VALUES (?,?,?,?,?,?)',
             (lid, name, hierarchy, kind, within, restricted))
+        self.conn.executemany('INSERT INTO place_names(place_id, alt_name) VALUES (?,?)',
+                              [(lid, alt) for alt in alts])
         for pid, year in people:
             self.n += 1
             cid = f'c-{self.n:010d}'
@@ -152,7 +154,7 @@ class TreeTests(_Tree):
     def test_a_town_registered_under_a_longer_name_holds_the_places_in_it(self):
         self.seed()
         self.add('l-000000000c', 'New York City', 'New York, New York, USA', kind='town',
-                 people=[(MARGARET, '1880')])
+                 people=[(MARGARET, '1880')], alts=['New York'])
         self.add('l-000000000d', 'Trinity Church', 'Trinity Church, New York, New York, USA', kind='church',
                  people=[(MARGARET, '1880')])
         tree = self.tree()
@@ -197,6 +199,140 @@ class TreeTests(_Tree):
         self.assertEqual(idx._outline(ash['items']),
                          ['Ashton', ['Millbrook › 9 Hidden Lane', ['Family Cemetery']]])
         self.assertEqual(ash['line'], '4 places · 3 people · 1849 to 1950')
+
+    def test_a_hierarchy_that_leaves_out_the_place_itself_is_all_above_it(self):
+        self.seed()
+        # No "Riverton" and no "Oak Cemetery" at the front of either.
+        self.add('l-000000000k', 'Riverton', 'Ash County, Kansas, USA', kind='town', people=[(EDITH, '1880')])
+        self.add('l-000000000m', 'Oak Cemetery', 'Fairview, Breton County, Kansas, USA', kind='cemetery',
+                 people=[(EDITH, '1880')])
+        tree = self.tree()
+        kansas = self.level(tree, 'USA', 'Kansas')
+        self.assertEqual(idx._outline(kansas['items']), [
+            ['Ash County', ['Ashton', 'Millbrook', 'Riverton']],
+            ['Breton County › Fairview', ['Fairview Cemetery', 'Oak Cemetery']]])
+        self.assertEqual(self.level(tree, 'USA', 'Kansas', 'Breton County › Fairview')['links'],
+                         ['Fairview'])
+        # Its own page's trail says the county too.
+        crumbs = re.search(r'<nav[^>]*crumb.*?</nav>', self.text('places/l-000000000k.html'), re.S).group(0)
+        self.assertIn('Ash County', crumbs)
+
+    def test_a_name_with_its_state_is_still_the_place_its_hierarchy_opens_with(self):
+        self.seed()
+        self.add('l-000000000n', 'Riverton, Kansas', 'Riverton, Ash County, Kansas, USA', kind='town',
+                 people=[(EDITH, '1880')])
+        self.add('l-000000000p', 'Grace Church', 'Grace Church, Riverton, Ash County, Kansas, USA', kind='church',
+                 people=[(EDITH, '1880')])
+        ash = self.level(self.tree(), 'USA', 'Kansas', 'Ash County')
+        self.assertEqual(idx._outline(ash['items']),
+                         ['Ashton', 'Millbrook', ['Riverton, Kansas', ['Grace Church']]])
+
+    def private_address(self, name, hierarchy, words, cemetery, *, alts=(), within=None):
+        """A private place and a public Family Cemetery whose hierarchy
+        passes through it: `words` are in no file of the shared site that
+        says where the cemetery is, and its trail closes over the gap."""
+        self.seed()
+        self.add('l-000000000h', name, hierarchy, restricted='true', people=[(MARGARET, '1950')],
+                 alts=alts, within=within)
+        self.add('l-000000000j', 'Family Cemetery', cemetery, kind='cemetery', people=[(EDITH, '1880')])
+        self.build()
+        for path in sorted(self.out.rglob('*')):
+            if path.suffix in ('.html', '.js', '.json') and path.is_file():
+                self.assertNotIn(words, path.read_text(encoding='utf-8'), path.name)
+        tree = idx._PlaceTree(self.text('places.html'))
+        self.assertIn(['Millbrook', ['Family Cemetery']],
+                      idx._outline(self.level(tree, 'USA', 'Kansas', 'Ash County')['items']))
+        self.assertIn('Millbrook', self.text('places/l-000000000j.html'))
+        self.build(linked=True, out=self.root / '.cache' / 'linked')
+        self.assertIn(words, (self.root / '.cache' / 'linked' / 'places.html').read_text(encoding='utf-8'))
+
+    def test_another_spelling_of_the_country_does_not_show_a_private_address(self):
+        self.private_address('9 Hidden Lane', '9 Hidden Lane, Millbrook, Ash County, Kansas, USA', 'Hidden Lane',
+                             'Family Cemetery, 9 Hidden Lane, Millbrook, Ash County, Kansas, United States')
+
+    def test_a_private_house_with_a_name_does_not_show_by_its_address(self):
+        self.private_address('Hartley Home', '9 Hidden Lane, Millbrook, Ash County, Kansas, USA', 'Hidden Lane',
+                             'Family Cemetery, 9 Hidden Lane, Millbrook, Ash County, Kansas, USA')
+
+    def test_a_private_house_does_not_show_by_its_other_name(self):
+        self.private_address('Hartley Home', '', 'Hidden Lane', within='l-0000000005', alts=['9 Hidden Lane'],
+                             cemetery='Family Cemetery, 9 Hidden Lane, Millbrook, Ash County, Kansas, USA')
+
+    def test_a_curly_apostrophe_does_not_show_a_private_farm(self):
+        self.private_address("O'Hara Farm", "O'Hara Farm, Millbrook, Ash County, Kansas, USA", 'Hara Farm',
+                             'Family Cemetery, O\u2019Hara Farm, Millbrook, Ash County, Kansas, USA')
+
+    def test_a_cemetery_written_as_at_a_private_address_does_not_show_it(self):
+        self.private_address('9 Hidden Lane', '9 Hidden Lane, Millbrook, Ash County, Kansas, USA', 'Hidden Lane',
+                             '9 Hidden Lane, Millbrook, Ash County, Kansas, USA')
+
+    def test_a_public_town_named_as_a_private_house_keeps_its_words(self):
+        self.seed()
+        # A private farmhouse called Millbrook, elsewhere; and one whose
+        # hierarchy names only the county and the town it is in.
+        self.add('l-000000000h', 'Millbrook', 'Millbrook, Breton County, Kansas, USA', kind='farm',
+                 restricted='true', people=[(MARGARET, '1950')])
+        self.add('l-000000000q', 'Hartley Home', 'Ash County, Kansas, USA', kind='farm',
+                 restricted='true', people=[(MARGARET, '1950')])
+        self.add('l-000000000r', 'Hartley Cabin', 'Millbrook, Ash County, Kansas, USA', kind='farm',
+                 restricted='true', people=[(MARGARET, '1950')])
+        self.add('l-000000000j', 'Family Cemetery', 'Family Cemetery, Millbrook, Ash County, Kansas, United States',
+                 kind='cemetery', people=[(EDITH, '1880')])
+        ash = self.level(self.tree(), 'USA', 'Kansas', 'Ash County')
+        self.assertEqual(idx._outline(ash['items']), ['Ashton', ['Millbrook', ['Family Cemetery']]])
+        for word in ('Hartley Home', 'Hartley Cabin'):
+            self.assertNotIn(word, self.text('places.html'))
+
+    def test_a_town_that_shares_a_countrys_name_is_not_the_country(self):
+        self.seed()
+        self.add('l-000000000s', 'Holland', people=[(EDITH, '1880')])
+        self.add('l-000000000t', 'Leiden', 'Leiden, South Holland, Netherlands', kind='town',
+                 people=[(EDITH, '1880')])
+        self.add('l-000000000u', 'Grace Church', within='l-000000000s', kind='church', people=[(EDITH, '1880')])
+        tree = self.tree()
+        self.assertEqual(idx._outline([self.level(tree, 'Netherlands › South Holland'),
+                                       self.level(tree, 'Holland')]),
+                         [['Netherlands › South Holland', ['Leiden']], ['Holland', ['Grace Church']]])
+
+    def test_a_country_with_no_kind_is_the_level_however_it_is_written(self):
+        self.seed()
+        self.add('l-000000000b', 'Salem', 'Salem, Kansas, United States', kind='town',
+                 people=[(THOMAS, '1870')])
+        for name, hierarchy, kind in (('USA', '', None), ('U.S.A.', 'U.S.A.', None),
+                                      ('United States', '', 'country'), ('United States', 'USA', None)):
+            with self.subTest(name=name, hierarchy=hierarchy, kind=kind):
+                self.conn.execute('DELETE FROM places WHERE id = ?', ('l-000000000v',))
+                self.add('l-000000000v', name, hierarchy, kind=kind)
+                tree = self.tree()
+                self.assertEqual([i['names'][0] for i in tree.items], [name, 'Canada', 'Other places'])
+                self.assertEqual(self.level(tree, name)['links'], [name])
+
+    def test_a_place_straight_under_a_county_sits_beside_its_towns(self):
+        self.seed()
+        self.add('l-000000000w', 'Prairie School', 'Prairie School, Ash County, Kansas, USA', kind='school',
+                 people=[(EDITH, '1899')])
+        ash = self.level(self.tree(), 'USA', 'Kansas', 'Ash County')
+        self.assertEqual(idx._outline(ash['items']), ['Ashton', 'Millbrook', 'Prairie School'])
+
+    def test_places_within_each_other_are_each_there_once(self):
+        self.seed()
+        self.add('l-000000000x', 'North Mill', within='l-000000000y', kind='mill', people=[(EDITH, '1880')])
+        self.add('l-000000000y', 'South Mill', within='l-000000000x', kind='mill', people=[(EDITH, '1880')])
+        self.tree()
+        page = self.text('places.html')
+        for lid in ('l-000000000x', 'l-000000000y'):
+            self.assertEqual(page.count(f'href="places/{lid}.html"'), 1)
+
+    def test_a_name_with_markup_in_it_is_only_words(self):
+        self.seed()
+        self.add('l-000000000z', '<b>Mill</b> & Sons', '<b>Mill</b> & Sons, <i>Oak</i> Township, Kansas, USA',
+                 kind='mill', people=[(EDITH, '1880')])
+        tree = self.tree()
+        page = self.text('places.html')
+        self.assertNotIn('<b>Mill', page)
+        self.assertNotIn('<i>Oak', page)
+        self.assertEqual(idx._outline(self.level(tree, 'USA', 'Kansas', '<i>Oak</i> Township')['items']),
+                         ['<b>Mill</b> & Sons'])
 
     def test_a_long_list_starts_closed_and_a_short_one_open(self):
         self.seed()
@@ -257,6 +393,28 @@ class InTheBrowserTests(_Tree):
             " s.focus(); var one = document.activeElement === s; a.focus();"
             " return [one, document.activeElement === a, a.getAttribute('href')]; })()"),
             [True, True, 'places/l-0000000001.html'])
+
+    def test_a_finger_can_press_a_levels_name_or_the_rest_of_its_line(self):
+        from _cdp import Cdp
+        self.seed()
+        self.build()
+        for width in (390, 1050):
+            with self.subTest(width=width):
+                cdp = Cdp(CHROME, width, 900, shared=True)
+                self.addCleanup(cdp.close)
+                cdp.open((self.out / 'places.html').as_uri())
+                cdp.wait_for(idx.LISTS_DRAWN, 60, 'the list to be drawn')
+                cdp.value("document.querySelector('.plevel summary').click()")
+                got = cdp.value(
+                    "(function () { var a = document.querySelector('.plevel summary a'), s = a.closest('summary');"
+                    " a.scrollIntoView({block: 'center'});"
+                    " var r = a.getBoundingClientRect(), l = s.getBoundingClientRect();"
+                    " function at(x, y) { var n = document.elementFromPoint(x, y); return n === a; }"
+                    " return {link: r.height, line: l.height, over: r.top < l.top - 1 || r.bottom > l.bottom + 1,"
+                    " top: at(r.left + 8, r.top + 3), rest: at(r.right + 20, r.top + r.height / 2)}; })()")
+                self.assertGreaterEqual(got['link'], 43.5)
+                self.assertLessEqual(got['line'], 72)
+                self.assertEqual((got['over'], got['top'], got['rest']), (False, True, False))
 
     def test_a_search_a_kind_or_a_sort_shows_one_flat_list(self):
         self.seed()
