@@ -328,6 +328,15 @@ class TreeTests(_Tree):
         self.assertIn('Riverton, Ash County, Kansas, USA.', page)
         self.assertIn('Fairview, Breton County, Kansas, USA.', self.text('places/l-0000000003.html'))
 
+    def test_a_place_spelled_another_way_in_its_hierarchy_is_cited_once(self):
+        self.seed()
+        self.add('l-000000000k', 'St. Louis', 'Saint Louis, Ash County, Kansas, USA', kind='town',
+                 people=[(EDITH, '1880')])
+        self.build()
+        page = self.text('places/l-000000000k.html')
+        self.assertIn('Saint Louis, Ash County, Kansas, USA.', page)
+        self.assertNotIn('St. Louis, Saint Louis', page)
+
     def test_a_town_that_shares_a_countrys_name_is_not_the_country(self):
         self.seed()
         self.add('l-000000000s', 'Holland', people=[(EDITH, '1880')])

@@ -11910,6 +11910,9 @@ class _SiteBuilder:
         # and 'last' (the first and last of them), 'pic' (its first photo, from
         # the site's top)}.
         self._place_glance: dict[str, dict] = {}
+        # Each word that names a place or a level above one, as the pages
+        # compare it, with the places that give it (`_place_cite_name`).
+        self._place_areas: dict[str, set[str]] | None = None
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
         # The place boxes beside each person's timeline, by p-id
@@ -30359,8 +30362,12 @@ class _SiteBuilder:
     def _place_cite_name(self, row, name: str) -> str:
         """The words "Cite this page" names the place by: its hierarchy as
         this build may print it, with the place's name in front when the
-        hierarchy opens with another place (Riverton written `Ash County,
-        Kansas, USA`)."""
+        hierarchy opens with a place above it (Riverton written `Ash County,
+        Kansas, USA`). The first part is taken for a place above only when
+        it is another place's name or a later part of some place's
+        hierarchy: a place whose own name is spelled another way there
+        (St. Louis written `Saint Louis, Missouri, USA`) is not named
+        twice."""
         text = self._shared_hierarchy_text(row['hierarchy'])
         first = _index_plain(text.split(',')[0]).strip()
         names = [name, name.split(',')[0], *(r['alt_name'] or '' for r in self.conn.execute(
@@ -30368,6 +30375,17 @@ class _SiteBuilder:
         if (not text or first in {_index_plain(n).strip() for n in names}
                 or (',' not in text and _written_country(name) == _written_country(text) != '')):
             return text or name
+        if self._place_areas is None:
+            areas: dict[str, set[str]] = {}
+            for r in self.conn.execute('SELECT id, name, hierarchy FROM places'):
+                words = [r['name'] or '', *str(r['hierarchy'] or '').split(',')[1:]]
+                for word in words:
+                    areas.setdefault(_index_plain(word).strip(), set()).add(r['id'])
+            for r in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+                areas.setdefault(_index_plain(r['alt_name'] or '').strip(), set()).add(r['place_id'])
+            self._place_areas = areas
+        if not self._place_areas.get(first, set()) - {row['id']}:
+            return text
         return f'{name}, {text}'
 
     def _place_where(self, lid: str) -> list[str]:
