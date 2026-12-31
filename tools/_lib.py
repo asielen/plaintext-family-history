@@ -12321,7 +12321,7 @@ def person_merge_chain(conn: sqlite3.Connection, pid: str) -> list:
     return [] if start is None else merge_chain(start, lookup)
 
 
-def person_is_living(conn: sqlite3.Connection, pid: str) -> bool:
+def person_is_living(conn: sqlite3.Connection, pid: str, *, carried=None) -> bool:
     """Whether a person counts as living in shared output, merges followed.
 
     True when the person, or anyone on their `merged_into` chain, is
@@ -12332,7 +12332,14 @@ def person_is_living(conn: sqlite3.Connection, pid: str) -> bool:
     as it always has: the exports' own checks for a dangling id still apply.
     One rule for the exports that share material: packet and wikitree read
     it through here, site through `merge_chain` (gedcom leaves merged
-    records out of its export entirely)."""
+    records out of its export entirely).
+
+    `carried` is `living_carried_to_survivors(conn)`, worked out once by a
+    caller that asks about many people in one go: it reads every merged
+    record, which in a large archive took minutes when done for each person.
+    Pass one read during this same piece of work and never keep it for the
+    next: `fha serve` holds a connection open for hours, and an old answer
+    would show someone marked living since. Left out, it is read here."""
     chain = person_merge_chain(conn, pid)
     if any((r['living'] or '') in ('true', 'unknown') for r in chain):
         return True
@@ -12340,7 +12347,11 @@ def person_is_living(conn: sqlite3.Connection, pid: str) -> bool:
     # survivor at the end of the chain hands him its claims, so its own
     # living/unknown status governs him as well (`living_carried_to_survivors`).
     survivor = merge_survivor(chain)
-    return survivor is not None and survivor['id'] in living_carried_to_survivors(conn)
+    if survivor is None:
+        return False
+    if carried is None:
+        carried = living_carried_to_survivors(conn)
+    return survivor['id'] in carried
 
 
 ADULT_AGE_YEARS = 18
@@ -42333,9 +42344,14 @@ def _calendar_subjects(claim_type: str, pairs: list[tuple[str, Any]]) -> list[st
     return people
 
 
-def _calendar_rows(conn: sqlite3.Connection, statuses: tuple[str, ...]) -> tuple[list, dict]:
+def calendar_rows(conn: sqlite3.Connection, statuses: tuple[str, ...] = ('accepted',),
+                  ) -> tuple[list, dict, dict]:
     """What `family_calendar_events` reads of every claim and every person,
-    whatever the day asked for: (claim rows, {person id: row})."""
+    whatever the day asked for: (claim rows, {person id: row}, the survivors
+    a merged record holds as living, `living_carried_to_survivors`).
+
+    Good for one pass over the calendar. The next pass reads it again, so a
+    merge or a changed `living:` line in between is seen."""
     status_ph = ','.join('?' * len(statuses))
     type_ph = ','.join('?' * len(CALENDAR_EVENT_TYPES))
     rows = conn.execute(
@@ -42349,13 +42365,13 @@ def _calendar_rows(conn: sqlite3.Connection, statuses: tuple[str, ...]) -> tuple
         (*CALENDAR_EVENT_TYPES, *statuses)).fetchall()
 
     persons = {r['id']: r for r in conn.execute('SELECT id, name, living FROM persons')}
-    return rows, persons
+    return rows, persons, living_carried_to_survivors(conn)
 
 
 def family_calendar_events(
     conn: sqlite3.Connection, *, month: int, day: int | None = None,
     statuses: tuple[str, ...] = ('accepted',), this_year: int | None = None,
-    read: tuple[list, dict] | None = None,
+    read: tuple[list, dict, dict] | None = None,
 ) -> list[dict]:
     """Family events falling in `month` (and on `day`, when given), by day
     and then oldest first.
@@ -42377,10 +42393,10 @@ def family_calendar_events(
     view leaves out events known only to the month. Negated claims (a
     confirmed absence) are never events.
 
-    `read` is `_calendar_rows(conn, statuses)`, for a caller that asks about
+    `read` is `calendar_rows(conn, statuses)`, for a caller that asks about
     several days or months."""
     year_now = this_year if this_year is not None else datetime.date.today().year
-    rows, persons = read if read is not None else _calendar_rows(conn, statuses)
+    rows, persons, carried = read if read is not None else calendar_rows(conn, statuses)
     events: dict[tuple, dict] = {}
     for r in rows:
         parts = calendar_date_parts(r['date_edtf'])
@@ -42406,7 +42422,7 @@ def family_calendar_events(
                 'year': year, 'month': m, 'day': d, 'date': date,
                 'years_ago': year_now - year,
                 'people': [{'id': p, 'name': persons[p]['name'],
-                            'living': person_is_living(conn, p)}
+                            'living': person_is_living(conn, p, carried=carried)}
                            for p in subjects],
                 'place': None, 'place_claim': None, 'claims': [], 'sources': [],
                 'source_restricted': False, 'accepted': False,
@@ -42467,7 +42483,7 @@ def family_calendar_week(
     workbench home page read this, so the two cannot disagree about a week.
     Privacy is the caller's, as for `family_calendar_events`."""
     events: list[dict] = []
-    read = _calendar_rows(conn, statuses)
+    read = calendar_rows(conn, statuses)
     for offset in range(max(0, int(days))):
         day = start + datetime.timedelta(days=offset)
         events.extend(family_calendar_events(
@@ -42490,7 +42506,7 @@ def family_calendar_year(
     to the 28th and carries `leap_moved: True`, so the page can say so beside
     the name. Privacy is the caller's, as for `family_calendar_events`."""
     months = []
-    read = _calendar_rows(conn, statuses)
+    read = calendar_rows(conn, statuses)
     for month in range(1, 13):
         days: dict[int, list[dict]] = {}
         month_only: list[dict] = []
@@ -42835,10 +42851,11 @@ def living_birthdays(conn: sqlite3.Connection, today: datetime.date, days: int =
     upcoming: list[dict] = []
     too_old: list[dict] = []
     inexact = 0
+    carried = living_carried_to_survivors(conn)
     for pid, claim in best.items():
         if pid not in names or (names[pid][1] or '') == 'merged':
             continue
-        if not person_is_living(conn, pid):
+        if not person_is_living(conn, pid, carried=carried):
             continue
         parts = calendar_date_parts(claim['date_edtf'])
         if parts is None or parts[2] is None:

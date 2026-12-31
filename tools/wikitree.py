@@ -140,6 +140,7 @@ from _lib import (
     CLAIM_UNWORDED,
     CLAIM_WITHHELD,
     indexed_claim_verdict,
+    living_carried_to_survivors,
     person_is_living,
     person_merge_chain,
     person_restricted_names,
@@ -468,9 +469,10 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
     # Count before withholding: a source with two dated, placed claims gets
     # no span even when one is private, or the other's town would be
     # stamped on the private one's sentence.
+    carried = living_carried_to_survivors(conn)
     by_source = {sid: claims for sid, claims in by_source.items()
                  if len(claims) == 1 and not _claim_restricted(claims[0], privacy)
-                 and _claim_verdict(conn, privacy, claims[0]['id'], claims[0]['type'])
+                 and _claim_verdict(conn, privacy, claims[0]['id'], claims[0]['type'], carried)
                  != CLAIM_WITHHELD}
 
     places = places if places is not None else export_place_names(conn)
@@ -885,7 +887,8 @@ def _living_person_refs(conn: sqlite3.Connection, text: str) -> list[sqlite3.Row
     ).fetchall()
     # Merges followed: a name that resolves to a merged duplicate of a
     # living person names that living person (#237).
-    return [r for r in rows if person_is_living(conn, r['id'])]
+    carried = living_carried_to_survivors(conn)
+    return [r for r in rows if person_is_living(conn, r['id'], carried=carried)]
 
 
 # ── Rendering ────────────────────────────────────────────────────────────────────
@@ -1222,7 +1225,8 @@ def _render_templates(
             if r['type'] not in VITAL_TYPES
             or claim_is_own_vital(conn, pid, r['id'], r['type'], own_vital)]
     rows = [r for r in rows if not _claim_restricted(r, privacy)]
-    verdicts = {r['id']: _claim_verdict(conn, privacy, r['id'], r['type']) for r in rows}
+    carried = living_carried_to_survivors(conn)
+    verdicts = {r['id']: _claim_verdict(conn, privacy, r['id'], r['type'], carried) for r in rows}
     rows = [r for r in rows if verdicts[r['id']] != CLAIM_WITHHELD]
     out: list[str] = []
     for c in rows:
@@ -1260,6 +1264,7 @@ def _claim_restricted(row: sqlite3.Row, privacy: ExportPrivacy) -> bool:
 
 def _claim_verdict(
     conn: sqlite3.Connection, privacy: ExportPrivacy, claim_id: str, claim_type: str | None,
+    carried=None,
 ) -> str:
     """What WikiTree may do with one claim, by who it names: the shared
     rule (`_lib.claim_people_verdict`, SPEC §21) with WikiTree's own
@@ -1273,13 +1278,16 @@ def _claim_verdict(
     (Research Notes items, infobox templates): there the right posture is a
     silent withhold, not a refusal naming the person - these are optional
     generated items, not authored prose the human must clean up.
+
+    `carried` is as for `person_is_living`: read once by a caller with many claims.
     """
     # Merges followed (#237): a claim naming an old merged id names the
     # survivor, so the survivor's marker withholds it. `export_privacy`
     # already counts a survivor a restricted record was merged into.
     return indexed_claim_verdict(
         conn, claim_id, claim_type,
-        withheld=lambda pid: person_is_living(conn, pid) or not person_merge_chain(conn, pid),
+        withheld=lambda pid: (person_is_living(conn, pid, carried=carried)
+                              or not person_merge_chain(conn, pid)),
         restricted=lambda pid: any(r['id'] in privacy.restricted_persons
                                    for r in person_merge_chain(conn, pid)))
 
@@ -1333,7 +1341,9 @@ def _research_notes_lines(
     # A claim naming anyone living or restricted is withheld, merges
     # followed: a claim written with a merged duplicate's old id names the
     # survivor (#237).
-    rows = [r for r in rows if _claim_verdict(conn, privacy, r['id'], r['type']) == CLAIM_SHOWN]
+    carried = living_carried_to_survivors(conn)
+    rows = [r for r in rows
+            if _claim_verdict(conn, privacy, r['id'], r['type'], carried) == CLAIM_SHOWN]
     items: list[str] = []
     for r in rows:
         line = f"* Unconfirmed: {r['value']}"

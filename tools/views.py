@@ -277,6 +277,7 @@ from _lib import (
     export_tie_ok,        # may a walk over the family use this tie (D16),
     person_restricted,    # asked to be left out (any `restricted:` value),
     person_withheld,      # living, unknown or restricted: not named in an export,
+    living_carried_to_survivors,  # the part of it that reads every merge, read once,
     read_restriction_marker,  # why a record's privacy marker would not read,
     public_source_sql,    # the sources an export may use,
     merge_chain,
@@ -7345,6 +7346,7 @@ class _ReportPrivacy:
         self.archive_root = Path(archive_root)
         self.places = PlaceReader(conn)
         self.privacy = export_privacy(conn, archive_root)
+        self._carried = living_carried_to_survivors(conn)
         self._rows = {
             normalize_id(str(r['id'])): r for r in conn.execute(
                 'SELECT id, name, sex, living, status, merged_into, path FROM persons')}
@@ -7385,7 +7387,7 @@ class _ReportPrivacy:
             elif person_restricted(row, self.privacy, self.lookup):
                 self._states[key] = _PERSON_RESTRICTED
                 self.unreadable_hit |= self.unreadable_paths(key)
-            elif person_withheld(self.conn, row, self.privacy, self.lookup):
+            elif person_withheld(self.conn, row, self.privacy, self.lookup, carried=self._carried):
                 self._states[key] = _PERSON_LIVING
             else:
                 self._states[key] = _PERSON_SHOWN
