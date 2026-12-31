@@ -4694,12 +4694,27 @@
     return m ? m[1].toUpperCase() : null;
   }
 
+  // The FamilySearch item a source's address names: an indexed record { fsId }
+  // (the image viewer opened from one, personArk=, is that record), a film image
+  // with no index entry { imageId } (a deed book page, a tax list), or null.
+  function batchFsItem(about) {
+    const r = /ark:\/61903\/1:1:([A-Z0-9-]+)/i.exec(about);
+    if (r) return { fsId: r[1].toUpperCase() };
+    const rec = fsParseRecordPage(about);
+    if (rec) return { fsId: rec.fsId };
+    const img = fsParseImagePage(about);
+    // The address must end at a whole image id: a cut-off or longer one names no
+    // image the batch could open.
+    return img && /\/3:1:[A-Z0-9]+(?:-[A-Z0-9]+)+\/?$/i.test(new URL(about).pathname) ? img : null;
+  }
+
   // A FamilySearch tree person's sources (the Sources tab shows no links, so
   // FamilySearch's own data service is asked, with `d` - { fetch, base, token }
   // - as fsJson takes it): the FamilySearch records among them as { fsId,
-  // title }; the links the other batches can save (`memorials`, `ancestry`
-  // records and Newspapers.com `clippings`); and a count of the rest. Two
-  // requests, one after the other, and no link is followed.
+  // title }; the film images with no index entry (`filmImages`, { imageId, title });
+  // the links the other batches can save (`memorials`, `ancestry` records and
+  // Newspapers.com `clippings`); and a count of the rest. Two requests, one
+  // after the other, and no link is followed.
   async function batchFsPersonSources(href, d) {
     const pid = batchFsPersonPid(href);
     if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
@@ -4710,6 +4725,7 @@
       return { ok: false, error: e.message, slowDown: !!e.slowDown };
     }
     const sources = [];
+    const filmImages = [];
     const others = [];
     const memorials = [];
     const ancestry = [];
@@ -4717,9 +4733,9 @@
     const seen = new Set();
     const all = Array.isArray(j && j.sourceDescriptions) ? j.sourceDescriptions : [];
     for (const s of all) {
-      const r = /ark:\/61903\/1:1:([A-Z0-9-]+)/i.exec(String((s && s.about) || ''));
+      const item = batchFsItem(String((s && s.about) || ''));
       const title = String((s && s.titles && s.titles[0] && s.titles[0].value) || '').slice(0, 200);
-      if (!r) {
+      if (!item) {
         let u = null;
         try {
           u = s && s.about ? new URL(s.about) : null;
@@ -4732,10 +4748,10 @@
         others.push(host ? 'links to ' + host : 'a note or citation with no link');
         continue;
       }
-      const fsId = r[1].toUpperCase();
-      if (seen.has(fsId)) continue;
-      seen.add(fsId);
-      sources.push({ fsId, title });
+      const key = item.fsId || 'fsimg:' + item.imageId;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      (item.fsId ? sources : filmImages).push(Object.assign(item, { title }));
     }
     let person = null;
     let slowDown = false;
@@ -4747,7 +4763,7 @@
       // The name is a label only - but a "slow down" is still said.
       slowDown = !!e.slowDown;
     }
-    return { ok: true, person, pid, sources, memorials, ancestry, clippings, total: all.length, other: others.length,
+    return { ok: true, person, pid, sources, filmImages, memorials, ancestry, clippings, total: all.length, other: others.length,
       otherWhat: batchDescribeOthers(others), slowDown };
   }
 

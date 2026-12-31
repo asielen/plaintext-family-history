@@ -7045,7 +7045,8 @@ _CONFIG_VALUES = (
     *(f'site.{name}' for name in (
         'archive_name', 'home_person', 'home_pedigree_generations', 'featured_person',
         'ancestry_tree', 'base_path', 'fan_degrees', 'fan_generations', 'picture_workers',
-        'completeness_rings', 'calendar', 'search', 'questions_page', 'contact_email',
+        'completeness_rings', 'calendar', 'calendar_box_years', 'search', 'questions_page',
+        'contact_email',
         'surname_pages', 'timeline_record_pictures', 'whats_new', 'statistics', 'photos')))
 
 
