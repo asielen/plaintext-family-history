@@ -352,6 +352,7 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
   ]);
   assert.strictEqual(r.other, 2);
   assert.deepStrictEqual(r.unsaved, [{ link: 'https://example.org/hartleys', title: '' }]);
+  assert.deepStrictEqual(r.citations, [{ title: 'A note', citation: '' }]);
   assert.strictEqual(svc.calls.length, 2);
   for (const c of svc.calls) {
     assert.match(c.url, /^https:\/\/www\.familysearch\.org\/platform\/tree\/persons\/KWHR-T01/);
@@ -366,6 +367,22 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
   assert.strictEqual(none.calls.length, 0);
   // A page that only looks like FamilySearch is not one.
   assert.strictEqual(BS.batchFsPersonPid('https://familysearch.org.evil.example/tree/person/details/KWHR-T01'), null);
+});
+
+test('batchFsPersonSources: only a tree site\'s own tree is a family tree citation; a tree on paper is one to check', async () => {
+  const read = async (title) => {
+    const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [{ titles: [{ value: title }] }] },
+      '/platform/tree/persons/KWHR-T01': {} });
+    return (await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN })).citations.length;
+  };
+  for (const t of ['Ancestry Family Trees', 'Ancestry Family Tree', 'Public Member Trees', 'Ancestry.com, One World Tree (sm)',
+    'MyHeritage Family Trees', 'Geni World Family Tree', 'Ancestral File', 'Pedigree Resource File']) {
+    assert.strictEqual(await read(t), 0, t);
+  }
+  for (const t of ['Hartley family tree, drawn by Margaret Cole', 'Family tree in the Hartley Bible', 'The Hartleys of Fairview, p. 12',
+    'Private papers of Ethel Hartley']) {
+    assert.strictEqual(await read(t), 1, t);
+  }
 });
 
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {

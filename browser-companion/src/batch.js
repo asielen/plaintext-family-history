@@ -110,8 +110,8 @@
 // stored, so no window's change can be lost to another's. A copy for reading
 // is written beside the bundles, `_{site}-batch-ledger.json`.
 //
-// The links among a tree person's sources that no batch can save, and the
-// set-aside records that name a person, are kept in one list she can come back
+// The links among a tree person's sources that no batch can save, the
+// citations with no link (a book, a family Bible), and the set-aside records that name a person, are kept in one list she can come back
 // to, `_tree-leads.json` beside the bundles (lib/tree-leads.js). It is written
 // when a page is read, when a run ends, and when something leaves the list. A
 // link the archive already has is left out, when the archive connection is on.
@@ -875,7 +875,7 @@
         say(siteName, 'Finished. ' + countsLine(L) +
           (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
           (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : '') +
-          (kept && kept.count && kept.file ? ' ' + plural(kept.count, 'link', 'links') + ' on your tree’s people that could not be ' +
+          (kept && kept.count && kept.file ? ' ' + plural(kept.count, 'source', 'sources') + ' of your tree’s people that could not be ' +
             'saved ' + (kept.count === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : ''),
           c.failed ? 'warn' : 'ok');
       } catch (e) {
@@ -1330,7 +1330,7 @@
       const held = new Set();
       if (nh && nh.checkUrl && (await nh.isAvailable())) {
         const until = Date.now() + LOOK_MS;
-        for (const link of new Set(leads.map((x) => x.link))) {
+        for (const link of new Set(leads.map((x) => x.link).filter(Boolean))) {
           if (Date.now() > until) break;
           // The archive is asked by site and path only: an address with a
           // query could be taken for another page of the same site.
@@ -1340,16 +1340,32 @@
         }
       }
       const add = leads.filter((x) => !held.has(x.link));
-      const n = add.length;
-      const had = leads.length - n;
+      const cited = add.filter((x) => !x.link);
+      const n = add.length - cited.length;
+      const had = leads.length - add.length;
       const inArchive = had ? plural(had, 'link is', 'links are') + ' already in your archive.' : '';
       try {
         const { file } = await treeLeads({ add, drop: [...held] }, true);
-        return [n && file ? plural(n, 'link', 'links') + ' the batch cannot save ' + (n === 1 ? 'is' : 'are') +
-          ' kept in ' + file + '.' : '', inArchive].filter(Boolean).join(' ');
+        const what = [n ? plural(n, 'link', 'links') + ' the batch cannot save' : '',
+          cited.length ? plural(cited.length, 'citation', 'citations') + ' to check' : ''].filter(Boolean).join(' and ');
+        return [what && file ? what + (add.length === 1 ? ' is' : ' are') + ' kept in ' + file + '.' : '',
+          citedLine(cited), inArchive].filter(Boolean).join(' ');
       } catch (e) {
         return 'The links the batch cannot save were not kept: ' + e.message + '.';
       }
+    }
+
+    // The citations with no link, in the tree's words: the first few, each cut
+    // short here and whole in the list.
+    const CITED_SHOWN = 5;
+    function citedLine(cited) {
+      if (!cited.length) return '';
+      const words = cited.slice(0, CITED_SHOWN).map((x) => {
+        const t = x.title || x.citation;
+        return '“' + (t.length > 80 ? t.slice(0, 79).trim() + '…' : t) + '”';
+      });
+      return 'To check: ' + words.join(', ') +
+        (cited.length > CITED_SHOWN ? ' and ' + (cited.length - CITED_SHOWN) + ' more' : '') + '.';
     }
 
     // A page she saved by hand leaves the list, and so does a set-aside record.

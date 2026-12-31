@@ -265,11 +265,12 @@ test('the kept links are listed after the four sites, as words, and only web add
   const lead = (link, title) => ({ person: 'Calvin Hartley', link, title, why: 'the batch cannot save pages from example.org',
     day: '2026-12-30' });
   const p = await openListPage({ batchDownloads: true,
-    treeLeads: { links: [lead('https://example.org/hartleys', '<b>county history</b>'), lead('javascript:alert(1)', 'bad')] } });
-  assert.deepStrictEqual(headings(p.root, 'h2').slice(4), ['Other links on your tree’s people']);
+    treeLeads: { links: [lead('https://example.org/hartleys', '<b>county history</b>'), lead('javascript:alert(1)', 'bad'),
+      Object.assign(lead('', 'Hartley family Bible'), { citation: 'In the hands of Margaret Cole' })] } });
+  assert.deepStrictEqual(headings(p.root, 'h2').slice(4), ['Other sources of your tree’s people']);
   assert.deepStrictEqual(links(p.root).map((a) => [a.href, a.textContent, a.target, a.rel]),
     [['https://example.org/hartleys', '<b>county history</b>', '_blank', 'noopener noreferrer']]);
-  assert.match(p.root.textContent, /1 link the batch cannot save\..*On: Calvin HartleyWhy: the batch cannot save pages from example\.org \(2026-12-30\)$/);
+  assert.match(p.root.textContent, /2 sources the batch cannot save\..*On: Calvin HartleyWhy: the batch cannot save pages from example\.org \(2026-12-30\)Hartley family BibleIn the hands of Margaret Cole/);
   delete p.store.treeLeads;
   for (const f of p.listeners) f({ treeLeads: {} }, 'local');
   await settle();

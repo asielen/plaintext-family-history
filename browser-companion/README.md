@@ -32,7 +32,9 @@ With batch downloads switched on (`src/batch.js` says how; they are off in every
 }
 ```
 
-The same links are on the page "Open the list of records still to save" opens, where each can be clicked. A link leaves the list once its page is captured by hand, or once its set-aside record is saved or queued again. The working copy is in the add-on's storage (`lib/tree-leads.js`), so removing the add-on from the browser loses it, and the next batch starts a new file. Every address goes through `lib/login-values.js` first.
+A FamilySearch citation with no link (a book, a family Bible, "personal knowledge") is listed as well, with an empty `link` and the tree's own text in `citation`, and the panel names the first few. A citation of another member's tree ("Ancestry Family Trees") is only counted. On an Ancestry person, sources with no link are not read.
+
+The same entries are on the page "Open the list of records still to save" opens, where each link can be clicked. A link leaves the list once its page is captured by hand, or once its set-aside record is saved or queued again. A citation with no link stays. The working copy is in the add-on's storage (`lib/tree-leads.js`), so removing the add-on from the browser loses it, and the next batch starts a new file. Every address goes through `lib/login-values.js` first.
 
 ---
 
