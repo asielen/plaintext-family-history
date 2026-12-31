@@ -878,6 +878,37 @@ class TestChangedBuildBattery(_ArchiveCase):
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
+    def test_the_pages_of_the_places_above_follow_the_registry(self) -> None:
+        """A state added, a town written into another state, and the state
+        taken out again: the page of every place above lists what is inside
+        it now, and the trail of every place below links what has a page."""
+        first = '- id: l-7c1a9f4e22\n'
+        usa, kansas = 'l-zz55555555', 'l-zz66666666'
+        state = f'- id: {kansas}\n  name: Kansas\n  kind: state\n  hierarchy: Kansas, USA\n'
+        self.edit('places/places.yaml', first, f'- id: {usa}\n  name: USA\n  kind: country\n' + first)
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full('country added')
+
+        def inside(lid: str) -> str:
+            page = (self.out / 'places' / f'{lid}.html').read_text(encoding='utf-8')
+            found = re.search(r'<section[^>]*id="places-inside".*?</section>', page, re.S)
+            return found.group(0) if found else ''
+        self.assertNotIn(kansas, inside(usa))
+        for msg, old, new, in_kansas in (
+                ('state added', first, state + first, False),
+                ('town written into the state', 'hierarchy: Easton, Washington County, New York, USA',
+                 'hierarchy: Easton, Breton County, Kansas, USA', True)):
+            with self.subTest(msg):
+                self.edit('places/places.yaml', old, new)
+                self.assert_targeted(self.changed_build())
+                self.assert_matches_full(msg)
+                self.assertIn(f'<a href="{kansas}.html">Kansas</a>', inside(usa))
+                self.assertIn('Fairview', inside(kansas))
+                self.assertEqual('Easton' in inside(kansas), in_kansas)
+        self.edit('places/places.yaml', state, '')
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full('state gone')
+        self.assertNotIn(kansas, inside(usa))
     def test_merge(self) -> None:
         self.edit('people/stubs/hartley__warren_calvin_p-6f7g8h9jka.md', 'tier: stub',
                   'tier: stub\nmerged_into: "[[p-fa7541e871]]"')

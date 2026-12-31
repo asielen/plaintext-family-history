@@ -173,6 +173,8 @@ TWIN_CHECKS = {
     '_place_parents': '_place_parent_ids',
     '_surname_cache': '_surname_groups',
     '_related_index': '_related_photo_keys',
+    '_place_nesting_cache': '_place_nesting',
+    '_places_within_cache': '_places_directly_within',
 }
 
 
@@ -199,6 +201,7 @@ MEMO_TWIN = {
     '_key_facts_cache': '_person_picked_vitals',
     '_place_spans_cache': '_place_spans_of',
     '_town_boxes_cache': '_town_boxes_of',
+    '_place_figures_cache': '_place_figures',
 }
 
 

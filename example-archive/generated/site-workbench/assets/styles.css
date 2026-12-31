@@ -2315,6 +2315,9 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .heat-0 { fill: none; stroke: var(--rule-strong); }
 .heat-1 { fill-opacity: 0.18; } .heat-2 { fill-opacity: 0.38; } .heat-3 { fill-opacity: 0.58; }
 .heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
+.heat-chart a:hover .heat-day, .heat-chart a:focus-visible .heat-day { stroke: var(--focus-ring); stroke-width: 3; }
+/* "Skip the birthday chart" shows at the chart's own corner, not the page's. */
+.heat-skip { position: relative; }
 .heat-box { max-width: 100%; }
 .heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart, .heat-box .stats-plot { min-width: 36rem; } }
@@ -2324,6 +2327,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
    line passing behind it does not strike it through. */
 .stats-grid { stroke: var(--rule); stroke-width: 1; }
 .stats-area { fill: var(--heat); fill-opacity: 0.25; }
+.stats-col { fill: var(--heat); }
 .stats-line, .stats-line-2 { fill: none; stroke: var(--heat); stroke-width: 2; }
 .stats-line-2 { stroke: var(--muted); }
 .stats-dot { fill: var(--heat); }
@@ -2977,6 +2981,14 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .record-summary p { margin: 0 0 var(--space-2); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
+.place-kind a { color: inherit; }
+/* "Places inside this one": a place and its figures to a line, grouped under
+   the next level down. */
+.places-inside h3 { margin: var(--space-4) 0 var(--space-2); }
+.inside-list { list-style: none; margin: 0; padding: 0; }
+.inside-list li { margin: 0 0 var(--space-2); }
+.inside-figures { margin-left: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
+.inside-more { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
@@ -3335,6 +3347,9 @@ a.ctl:hover { border-color: var(--ink); }
 .plevel-name a { display: inline-block; min-height: 2.75rem; padding: .6rem .25rem; margin: calc(-1 * var(--space-1)) -.25rem; box-sizing: border-box; }
 .plevel-n { color: var(--muted); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums lining-nums; }
 .plevel > details > ul { padding-left: var(--space-5); }
+/* Where a place's page links a level: its name, above, stays clear of the
+   filter bar at its tallest (fha-index.js fits the room to the bar). */
+.plevel-at { display: block; scroll-margin-top: 16rem; }
 @media (max-width: 40rem) {
   .plevel summary { grid-template-columns: 1.25rem minmax(0, 1fr); }
   .plevel-n { grid-column: 2; text-align: left; margin-top: calc(-1 * var(--space-1)); padding-bottom: var(--space-1); }

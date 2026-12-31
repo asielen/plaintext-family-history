@@ -3466,6 +3466,19 @@
     };
   }
 
+  // A bundle's files with no login value in any address: the page, capture.json
+  // (its address, citation and notes), and every text file made here. A file she
+  // dropped in is hers and is kept byte for byte.
+  const strip = (text) => FHA.loginValues.stripLoginValues(text);
+  async function withoutLogins(pageHtml, cap, assets) {
+    const out = [];
+    for (const a of assets) {
+      const written = a.mode !== 'manual' && /^(?:text\/|application\/json)/.test((a.blob && a.blob.type) || '');
+      out.push(written ? Object.assign({}, a, { blob: new Blob([strip(await a.blob.text())], { type: a.blob.type }) }) : a);
+    }
+    return { pageHtml: strip(pageHtml), cap: JSON.parse(strip(JSON.stringify(cap))), assets: out };
+  }
+
   // Stage one bundle: straight into the archive when the native host answers,
   // else the staging-folder download. Returns { viaHost, where, hostWarning,
   // bundle }. `opts.forceDownload` (the owner's batch downloads) always takes
@@ -3473,7 +3486,9 @@
   // ledger, to be swept in by `fha capture --ingest` in chunks the owner
   // chooses, rather than filing hundreds of stubs into the inbox unasked. The
   // files are the same either way.
-  async function stageBundle(bundleName, pageHtml, cap, assets, opts = {}) {
+  // Every file goes through withoutLogins first: no bundle holds a sign-in.
+  async function stageBundle(bundleName, rawHtml, rawCap, rawAssets, opts = {}) {
+    const { pageHtml, cap, assets } = await withoutLogins(rawHtml, rawCap, rawAssets);
     let hostWarning = null;
     if (!opts.forceDownload && (await nativeHost.isAvailable())) {
       try {
@@ -4267,7 +4282,7 @@
         })),
       };
       const cap = captureJson.build(fields);
-      const bundleName = captureJson.bundleName(title || (cap.url || 'capture'));
+      const bundleName = captureJson.bundleName(strip(title || (cap.url || 'capture')));
 
       // Seamless path (§5.7) when the human opted in and a host answers; else the
       // honest staging-folder download (§5.1). The extension never claims it
