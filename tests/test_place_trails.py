@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -29,6 +30,12 @@ from index import build_index
 
 LAKE = (400, 'City and County of Lakeside', 'City and County of Lakeside', 'Lakeside County',
         38.7, -99.3, 'A', 'ADM2', 'KS', '165', '', 3000)
+# A state line: Westbank is in Kansas, Riverton in Missouri.
+BORDER_ADMIN1 = 'US.MO\tMissouri\tMissouri\t6\n'
+BORDER_ADMIN2 = 'US.KS.021\tCedar County\tCedar County\t7\nUS.MO.009\tBarry County\tBarry County\t8\n'
+BORDER = [
+    (410, 'Westbank', 'Westbank', '', 37.05, -94.70, 'P', 'PPL', 'KS', '021', '', 900),
+    (411, 'Riverton', 'Riverton', '', 37.05, -94.55, 'P', 'PPL', 'MO', '009', '', 900)]
 LAKESIDE = (401, 'Lakeside', 'Lakeside', '', 38.7, -99.3, 'P', 'PPL', 'KS', '165', '', 3000)
 
 
@@ -68,15 +75,18 @@ class _Registry(unittest.TestCase):
         os.utime(self.root / '.cache' / 'index.sqlite')
         write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
 
-    def _geonames(self) -> None:
-        """The data and the cache `fha places geocode` leaves behind."""
-        gdir = self.root / '.cache' / 'geonames'
-        extra = [LAKE, LAKESIDE]
-        base._US_FEATURES.extend(extra)
-        try:
+    def _dumps(self, gdir: Path, us=(), pl=(), admin1='', admin2='') -> None:
+        """The files GeoNames offers for download, with these rows added."""
+        with mock.patch.multiple(
+                base, _US_FEATURES=[*base._US_FEATURES, LAKE, LAKESIDE, *us],
+                _PL_FEATURES=[*base._PL_FEATURES, *pl],
+                _ADMIN1=base._ADMIN1 + admin1, _ADMIN2=base._ADMIN2 + admin2):
             base._write_geonames(gdir)
-        finally:
-            del base._US_FEATURES[-len(extra):]
+
+    def _geonames(self, **more) -> None:
+        """The data and the cache `fha places geocode` leaves behind."""
+        shutil.rmtree(self.root / '.cache' / 'geonames', ignore_errors=True)
+        self._dumps(self.root / '.cache' / 'geonames', **more)
         gaz, _notes = places._prepare_gazetteer(
             self.root, [base._row('Fairview', 'Fairview, Kansas, USA'),
                         base._row('Tykwin', 'Tykwin, Poland')],
@@ -95,9 +105,10 @@ class _Registry(unittest.TestCase):
 
         def yes(prompt):
             prompts.append(prompt)
-            return answer
+            return answer if isinstance(answer, bool) else answer[len(prompts) - 1]
         with contextlib.redirect_stderr(io.StringIO()):
-            result = places.run_geocode(self.root, {}, offline=True, confirm=yes, **kw)
+            result = places.run_geocode(self.root, {}, offline=kw.pop('offline', True),
+                                        confirm=yes, **kw)
         return result, prompts, '\n'.join(result['messages'])
 
     def _entry(self, n: int = 0) -> dict:
@@ -113,7 +124,7 @@ class NoCountryTests(_Registry):
         self.assertIn('Lakeside (l-0000000000)', message)
         self.assertIn('"Lakeside, Marsh County, Kansas" stops before a country', message)
         self.assertIn('fha places set l-0000000000 --coords', message)
-        self.assertIn('fha places geocode --place l-0000000000', message)
+        self.assertIn('fha places geocode --place l-0000000000 --country COUNTRY', message)
 
     def test_a_place_with_a_country_or_coordinates_is_not_named(self) -> None:
         self._write([{'hierarchy': h} for h in (
@@ -131,16 +142,43 @@ class NoCountryTests(_Registry):
         self.assertTrue(message.startswith('Lakeside '))
 
     def test_a_country_only_the_saved_geonames_list_knows(self) -> None:
-        self._write([{'hierarchy': 'Moundou, Chad'}, {'hierarchy': 'Atlanta, Georgia'}])
+        self._write([{'hierarchy': 'Moundou, Ruritania'}, {'hierarchy': 'Atlanta, Georgia'}])
         self.assertEqual(len(self._lint('PL007')), 2)
         gdir = self.root / '.cache' / 'geonames'
         gdir.mkdir(parents=True)
         (gdir / 'countryInfo.txt').write_text(
-            'TD\tTCD\t148\tCD\tChad\tNdjamena\nGE\tGEO\t268\tGG\tGeorgia\tTbilisi\n',
+            'RU\tRUR\t148\tCD\tRuritania\tStrelsau\nGE\tGEO\t268\tGG\tGeorgia\tTbilisi\n',
             encoding='utf-8')
         # Georgia at the end of a place is the state.
         (message,) = self._lint('PL007')
         self.assertTrue(message.startswith('Atlanta '))
+
+    def test_a_country_said_in_the_name_or_in_another_way(self) -> None:
+        self._write([{'name': n} for n in ('Paris, France', 'Topeka, Kansas, USA')]
+                    + [{'hierarchy': f'Easton, {c}'} for c in (
+                        'the United States', 'The Philippines', 'Republic of Ireland', 'Česko',
+                        'Россия', 'Україна', 'Ελλάδα', 'Austro-Hungary', 'Chad', 'Gibraltar',
+                        'Guam')])
+        self.assertEqual(self._lint('PL007'), [])
+        # A name that stops at a state, and a country nobody knows, still say so.
+        self._write([{'name': 'Topeka, Kansas'}, {'hierarchy': 'Easton, 中国'}])
+        self.assertEqual(len(self._lint('PL007')), 2)
+
+    def test_a_saved_country_is_known_by_its_other_names(self) -> None:
+        self._write([{'hierarchy': 'Tykwin, Lechistan'}])
+        self.assertEqual(len(self._lint('PL007')), 1)
+        self._geonames(pl=[(290, 'Poland', 'Poland', 'Lechistan', 52.0, 20.0, 'A', 'PCLH',
+                            '00', '', '', 0)])
+        self.assertEqual(self._lint('PL007'), [])
+
+    def test_a_place_at_sea_is_in_no_country(self) -> None:
+        self._write([{'name': 'At sea'}, {'hierarchy': 'Off the Azores, Atlantic Ocean'},
+                     {'name': 'On board the Bremen'}, {'hierarchy': 'Southend on Sea'}])
+        (message,) = self._lint('PL007')
+        self.assertTrue(message.startswith('Southend on Sea '))
+        self._geonames()
+        _result, _prompts, out = self._geocode()
+        self.assertIn('3 places at sea: no country and no coordinates to look up.', out)
 
     def test_a_long_list_is_cut_with_its_count(self) -> None:
         self._write([{'hierarchy': f'Farm {n}, Kansas'} for n in range(14)])
@@ -196,6 +234,40 @@ class TwoSpellingsTests(_Registry):
                           'Fairview, City and County of Lakeside, Kansas Territory, United States'}]},
             {'hierarchy': 'Lakeside County, Kansas, USA', 'alt_names': ['City and County of Lakeside']},
             {'hierarchy': 'Millbrook, Lakeside County, Kansas, USA'}])
+        self.assertEqual(self._lint('PL008'), [])
+
+    def test_different_units_of_one_name_are_different_places(self) -> None:
+        trails = [f'Wola Mała, {unit} Tykwin, Podlasie, Poland'
+                  for unit in ('gmina', 'parafia', 'powiat')]
+        trails += ['Fairview, Marsh Parish, Louisiana, USA', 'Easton, Marsh County, Louisiana, USA']
+        for with_geonames in (False, True):
+            if with_geonames:
+                self._geonames()
+            self._write([{'hierarchy': h} for h in trails])
+            self.assertEqual(self._lint('PL008'), [])
+
+    def test_spacing_apostrophes_and_short_words_are_one_name(self) -> None:
+        for one, other in (("O'Brien County", 'OBrien County'),
+                           ("Prince George's County", 'Prince Georges County'),
+                           ('LaPorte County', 'La Porte County'), ('DuPage Co.', 'Du Page County'),
+                           ('Franklin Twp.', 'Franklin Township')):
+            self._write([{'hierarchy': f'Fairview, {one}, Kansas, USA'},
+                         {'hierarchy': f'Easton, {other}, Kansas, USA'}])
+            self.assertEqual(len(self._lint('PL008')), 1, one)
+        self._write([{'hierarchy': 'Easton, Czech Republic'}, {'hierarchy': 'Fairview, Czechia'}])
+        self.assertEqual(len(self._lint('PL008')), 1)
+
+    def test_a_spelling_geonames_lacks_joins_the_one_it_has(self) -> None:
+        self._geonames(admin2="US.KS.141\tO'Brien County\tO'Brien County\t9\n")
+        for order in (1, -1):
+            self._write([{'hierarchy': f'{t}, {c}, Kansas, USA'} for t, c in (
+                ('Fairview', "O'Brien County"), ('Easton', 'OBrien County'))][::order])
+            self.assertEqual(len(self._lint('PL008')), 1)
+
+    def test_the_hierarchy_of_a_place_inside_another_is_not_read(self) -> None:
+        self._write([{'hierarchy': 'Fairview, Breton County, Kansas, USA'},
+                     {'name': 'Mill', 'hierarchy': 'Mill, Breton Co., Kansas, USA',
+                      'within': 'l-0000000000'}])
         self.assertEqual(self._lint('PL008'), [])
 
     def test_a_damaged_cache_is_read_as_none(self) -> None:
@@ -262,13 +334,161 @@ class TrailFromCoordinatesTests(_Registry):
         self._write([{'hierarchy': 'Fairview, Marsh County, Kansas', 'coords': [39.56, -95.12]}])
         result, prompts, out = self._geocode()
         self.assertEqual((result['written'], prompts), (0, []))
-        self.assertIn('"Marsh County" in its hierarchy is no name GeoNames has there', out)
+        self.assertIn('its coordinates and its words do not agree', out)
+        self.assertIn('nearest Fairview, Breton County, Kansas, United States', out)
+        self.assertIn('the words are "Fairview, Marsh County, Kansas"', out)
 
     def test_far_from_every_saved_town_nothing_is_guessed(self) -> None:
         self._write([{'name': 'Old Mill', 'coords': [48.85, 2.35]}])
         result, prompts, out = self._geocode()
         self.assertEqual((result['written'], prompts), (0, []))
         self.assertIn('no town within 25 km', out)
+
+    def _border(self, *more) -> None:
+        self._geonames(us=[*BORDER, *more], admin1=BORDER_ADMIN1, admin2=BORDER_ADMIN2)
+
+    def test_near_a_state_line_his_words_choose_the_town(self) -> None:
+        self._border()
+        # 3.6 km from Riverton in Missouri, 9.8 km from Westbank in Kansas.
+        self._write([{'hierarchy': 'Hill Cemetery, Westbank', 'coords': [37.05, -94.59]},
+                     {'hierarchy': 'Mill Cemetery, Kansas', 'coords': [37.05, -94.59]}])
+        _result, prompts, _out = self._geocode()
+        self.assertEqual(self._entry(0)['hierarchy'],
+                         'Hill Cemetery, Westbank, Cedar County, Kansas, United States')
+        self.assertEqual(self._entry(1)['hierarchy'],
+                         'Mill Cemetery, Cedar County, Kansas, United States')
+        self.assertIn('nearest town that fits Westbank', prompts[0])
+
+    def test_two_states_about_equally_near_are_both_shown(self) -> None:
+        self._border()
+        self._write([{'name': 'Hill Cemetery', 'coords': [37.05, -94.62]},
+                     {'name': 'Hartley farm', 'coords': [37.05, -94.56]}])
+        kansas = 'Hill Cemetery, Cedar County, Kansas, United States'
+        missouri = 'Hill Cemetery, Barry County, Missouri, United States'
+        _result, prompts, out = self._geocode()
+        self.assertNotIn('Hill Cemetery', prompts[0])
+        self.assertIn(kansas, out)
+        self.assertIn(missouri, out)
+        self.assertIn('fha places geocode --place l-0000000000', out)
+        self.assertNotIn('hierarchy', self._entry(0))
+        self.assertIn('Barry County, Missouri', self._entry(1)['hierarchy'])
+        self._write_text(self.yaml_path.read_text(encoding='utf-8'))    # index it again
+        result, prompts, out = self._geocode(place_id='l-0000000000', dry_run=True)
+        self.assertEqual((result['written'], prompts), (0, []))
+        self.assertIn(kansas, out)
+        self.assertIn(missouri, out)
+        self._geocode(place_id='l-0000000000', answer=(False, False))
+        self.assertNotIn('hierarchy', self._entry(0))
+        _result, prompts, _out = self._geocode(place_id='l-0000000000', answer=(False, True))
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(self._entry(0)['hierarchy'], kansas)
+
+    def test_a_batch_says_how_to_take_them_one_at_a_time(self) -> None:
+        self._write([{'name': n, 'coords': [39.56, -95.12]} for n in ('Hartley farm', 'Old Mill')])
+        _result, prompts, _out = self._geocode(answer=False)
+        self.assertIn('fha places geocode --place L-id', prompts[0])
+
+    def test_a_fresh_archive_from_the_warning_to_the_hierarchy(self) -> None:
+        shutil.rmtree(self.root / '.cache' / 'geonames')
+        source = self.root / 'source'
+        self._dumps(source)
+        fetched = []
+
+        def fetch(url, dest):
+            fetched.append(url.rsplit('/', 1)[1])
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((source / dest.name).read_bytes())
+
+        self._write([{'name': 'Old Mill', 'coords': [39.56, -95.12]}])
+        with mock.patch.object(places, '_fetch_url', side_effect=fetch):
+            _result, prompts, out = self._geocode(offline=False)
+            self.assertEqual(prompts, [])
+            self.assertIn('fha places geocode --all --country COUNTRY', out)
+            _result, prompts, out = self._geocode(offline=False, place_id='l-0000000000')
+            self.assertIn('fha places geocode --place l-0000000000 --country COUNTRY', out)
+            self.assertNotIn('US.zip', fetched)
+            _result, _prompts, out = self._geocode(
+                offline=False, place_id='l-0000000000', country='Ruritania')
+            self.assertIn('no country called "Ruritania"', out)
+            self._geocode(offline=False, place_id='l-0000000000', country='the USA')
+        self.assertIn('US.zip', fetched)
+        self.assertEqual(self._entry()['hierarchy'],
+                         'Old Mill, Fairview, Breton County, Kansas, United States')
+        self.assertEqual(self._entry()['coords'], [39.56, -95.12])
+
+    def test_coordinates_he_gave_are_never_offered_others(self) -> None:
+        # The country is there, the state and county are not.
+        self._write([{'hierarchy': 'Old Mill, USA', 'coords': [39.56, -95.12]},
+                     {'hierarchy': 'Fairview, USA', 'coords': [10.0, 10.0]}])
+        _result, _prompts, out = self._geocode(place_id='l-0000000001')
+        self.assertNotIn('places set', out)
+        self.assertIn('no town within 25 km', out)
+        self._geocode(place_id='l-0000000000')
+        self.assertEqual(self._entry(0)['hierarchy'], 'Old Mill, Breton County, Kansas, USA')
+        self.assertEqual(self._entry(0)['coords'], [39.56, -95.12])
+
+    def test_every_place_left_alone_gets_one_true_line(self) -> None:
+        self._write_text(
+            '- id: l-0000000000\n  name: Odd\n  hierarchy: Odd, Kansas, Breton County\n'
+            '  coords: [39.56, -95.12]\n'
+            '- {id: l-0000000001, name: Old Mill, coords: [39.56, -95.12]}\n'
+            '- name: Hartley farm\n  id: l-0000000002\n  coords: [39.56, -95.12]\n'
+            '- id: l-0000000003\n  name: Fairview\n  coords: [39.56, -95.12]\n')
+        result, _prompts, out = self._geocode()
+        self.assertEqual(result['written'], 1)
+        (odd,) = [line for line in out.splitlines() if 'l-0000000000' in line]
+        self.assertIn('does not run in order', odd)
+        for pid in ('l-0000000001', 'l-0000000002'):
+            (line,) = [line for line in out.splitlines() if pid in line]
+            self.assertIn('does not begin with a `- id:` line', line)
+        self.assertIn('hierarchy: Old Mill, Fairview, Breton County, Kansas', out)
+        self.assertNotIn('comment', out)
+
+    def test_a_place_inside_another_is_left_alone(self) -> None:
+        self._write([{'hierarchy': 'Fairview, Breton County, Kansas, USA'},
+                     {'name': 'Old Mill', 'coords': [39.56, -95.12], 'within': 'l-0000000000'}])
+        for kw in ({}, {'place_id': 'l-0000000001'}):
+            self._geocode(**kw)
+            self.assertNotIn('hierarchy', self._entry(1))
+
+    def test_the_town_is_added_only_close_by_and_never_over_his_words(self) -> None:
+        # 0.045 of a degree north of Fairview is 5.0 km, 0.054 is 6.0 km.
+        self._write([{'name': 'Hill farm', 'coords': [39.5631 + 0.054, -95.1216]},
+                     {'name': 'Mill farm', 'coords': [39.5631 + 0.043, -95.1216]},
+                     {'hierarchy': 'Elm farm, Kansas', 'coords': [39.5631, -95.1216]}])
+        self._geocode()
+        self.assertEqual([self._entry(n)['hierarchy'].split(', ')[1] for n in range(3)],
+                         ['Breton County', 'Fairview', 'Breton County'])
+
+    def test_nearest_is_measured_on_the_globe(self) -> None:
+        # At 60 north a degree east is half a degree north: Eastend is
+        # nearer though its degrees are further apart.
+        self._geonames(us=[
+            (420, 'Northend', 'Northend', '', 60.15, -95.0, 'P', 'PPL', 'KS', '091', '', 9),
+            (421, 'Eastend', 'Eastend', '', 60.0, -94.8, 'P', 'PPL', 'NY', '017', '', 9)])
+        self._write([{'name': 'Hartley farm', 'coords': [60.0, -95.0]}])
+        _result, prompts, _out = self._geocode(place_id='l-0000000000', answer=False)
+        self.assertIn('nearest town Eastend', prompts[0])
+
+    def test_a_long_registry_costs_no_more_per_place(self) -> None:
+        n = 40
+        counties = ''.join(f'US.KS.5{i:02d}\tCounty{i} County\tCounty{i} County\t9\n' for i in range(n))
+        self._geonames(admin2=counties)
+        self._write([{'hierarchy': f'Town{i}, County{i} Co., Kansas, USA', 'coords': [39.5, -95.1]}
+                     for i in range(n)]
+                    + [{'name': f'Farm {i}', 'coords': [39.56, -95.12]} for i in range(n)])
+        asked = []
+        prepare = places._prepare_gazetteer
+
+        def traced(*a, **kw):
+            gaz, notes = prepare(*a, **kw)
+            gaz.conn.set_trace_callback(
+                lambda sql: asked.append(sql) if 'FROM admin_labels' in sql else None)
+            return gaz, notes
+        with mock.patch.object(places, '_prepare_gazetteer', traced):
+            result, _prompts, _out = self._geocode()
+        self.assertEqual(result['written'], n)
+        self.assertLess(len(asked), 2 * n)
 
     def test_a_trail_with_a_comment_is_not_rewritten(self) -> None:
         self._write_text('- id: l-0000000000\n  name: Fairview\n  coords: [39.56, -95.12]\n'
@@ -306,6 +526,7 @@ class NewPlaceSpellingTests(unittest.TestCase):
         self.registry = self.root / 'places' / 'places.yaml'
 
     _geonames = _Registry._geonames
+    _dumps = _Registry._dumps
 
     def _place(self, hierarchy: str, **kw):
         return confirm.run_confirm_place(self.root, claim_ids=[self.CLAIM], name='Millbrook',
@@ -324,6 +545,30 @@ class NewPlaceSpellingTests(unittest.TestCase):
                             text.index('Millbrook, Breton Co., Kansas, United States'))
             self.assertIn('--keep-spelling', text)
             self.assertEqual(self.registry.read_bytes(), before)
+
+    def _offered(self, name: str, hierarchy: str, *others: str) -> str:
+        self.registry.write_text(yaml.safe_dump(
+            [{'id': f'l-{n:010d}', 'name': h.split(',')[0], 'hierarchy': h}
+             for n, h in enumerate(others)], allow_unicode=True), encoding='utf-8')
+        result = confirm.run_confirm_place(self.root, claim_ids=[self.CLAIM], name=name,
+                                           hierarchy=hierarchy, dry_run=True)
+        self.assertEqual(result['status'], 'other-spelling')
+        return result.messages[-1].text
+
+    def test_the_places_own_name_is_never_swapped(self) -> None:
+        self._geonames()
+        self.assertIn('"New York, New York State, USA"', self._offered(
+            'New York', 'New York, New York, USA', 'Easton, New York State, USA',
+            'Coleville, New York State, USA').replace("'", '"'))
+        self.assertIn('"Breton, Breton County, Kansas, USA"', self._offered(
+            'Breton', 'Breton, Breton, Kansas, USA', 'Easton, Breton County, Kansas, USA',
+            'Fairview, Breton County, Kansas, USA').replace("'", '"'))
+
+    def test_another_unit_of_the_same_name_is_not_offered(self) -> None:
+        self._geonames()
+        self.registry.write_text('- id: l-0000000000\n  name: Wola\n'
+                                 '  hierarchy: Wola, gmina Tykwin, Podlasie, Poland\n', encoding='utf-8')
+        self.assertTrue(self._place('Millbrook, parafia Tykwin, Podlasie, Poland', dry_run=True).ok)
 
     def test_his_own_spelling_stands_when_he_says_so(self) -> None:
         self._geonames()

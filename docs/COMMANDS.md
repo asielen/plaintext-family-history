@@ -1241,6 +1241,7 @@ Match places without coordinates against GeoNames, the free world gazetteer: tow
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--place` `l-id` | Geocode only this place. |
 | `--all` | Every place with no coordinates, or with a hierarchy that stops before a country. |
+| `--country` `NAME` | Fetch this country's GeoNames data too, once. Needed for a place that has only coordinates when no other place names its country; with --place, only that country's towns are looked at. |
 | `--offline` | Never download; match only against GeoNames data already saved. |
 | `--dry-run` | Show the same table without asking or writing. |
 

@@ -1,8 +1,8 @@
 {
   "about": "Written by `python tools/scaffold.py write-manifest --repo .`. It says which code decides the search index, so the index is rebuilt only when that code changed. Do not edit it.",
-  "fingerprint": "1a39504a12cc120e",
+  "fingerprint": "d9c6d6c3d67f66b9",
   "files": {
-    "_lib.py": "c8c833e7d2749755",
+    "_lib.py": "8dd812f67997382a",
     "index.py": "13b89091bdb8a209",
     "word_list.py": "d4cf14247e633a6e"
   }

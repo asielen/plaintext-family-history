@@ -1593,15 +1593,17 @@ def run_confirm_place(
     if into is None and hierarchy and not keep_spelling:
         offers = _other_spellings(archive_root, name, hierarchy)
         if offers:
-            ours = {typed: kept for typed, kept, _n in offers}
             parts = [' '.join(p.split()) for p in hierarchy.split(',') if p.strip()]
+            # Level by level: the place's own name may be the same word.
+            for level, _typed, kept, _n in offers:
+                parts[-1 - level] = kept
             command = (f'{fha_launcher()} confirm place {" ".join(map(fmt_id_display, norm_claims))} '
                        f'--name {shell_quote(name)} --hierarchy ')
             return _fail(result, 'other-spelling', '\n'.join([
                 *(f'You wrote "{typed}". The archive already writes that place "{kept}" '
-                  f'({n} place{"" if n == 1 else "s"}).' for typed, kept, n in offers),
+                  f'({n} place{"" if n == 1 else "s"}).' for _level, typed, kept, n in offers),
                 'Nothing was written. To use the spelling already in the archive:',
-                '  ' + command + shell_quote(', '.join(ours.get(p, p) for p in parts)),
+                '  ' + command + shell_quote(', '.join(parts)),
                 'To keep yours:',
                 '  ' + command + shell_quote(hierarchy) + ' --keep-spelling']))
 
@@ -1751,9 +1753,9 @@ def run_confirm_place(
     return result
 
 
-def _other_spellings(archive_root: Path, name: str, hierarchy: str) -> list[tuple[str, str, int]]:
+def _other_spellings(archive_root: Path, name: str, hierarchy: str) -> list[tuple[int, str, str, int]]:
     """The levels of a new place's hierarchy that the archive writes another
-    way: (as typed, the archive's spelling, how many places use it). Asked
+    way (`_lib.PlaceLevels.offers`). Asked
     only when the GeoNames data `fha places geocode` saves is there, which is
     what knows that two names are one county; nothing is downloaded."""
     rows, _error = read_places_registry(archive_root)

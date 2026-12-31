@@ -153,7 +153,7 @@
     {
       "path": ".agents/skills/place-research/SKILL.md",
       "category": "operating",
-      "sha256": "04f5ce37baafba4d16e15928ebcb62d24b388ec6252d663fdc5beb05eebcd001",
+      "sha256": "aaa94d89c731e409b4124ae3aa129259cd2b172989ea97561cc421652825c318",
       "spec_version": "2.107",
       "src": ".claude/skills/place-research/SKILL.md"
     },
@@ -496,7 +496,7 @@
     {
       "path": ".claude/skills/place-research/SKILL.md",
       "category": "operating",
-      "sha256": "04f5ce37baafba4d16e15928ebcb62d24b388ec6252d663fdc5beb05eebcd001",
+      "sha256": "aaa94d89c731e409b4124ae3aa129259cd2b172989ea97561cc421652825c318",
       "spec_version": "2.107"
     },
     {
@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "c8c833e7d27497553b152b9544c23350c3c8f8aba6839869d576de3679673ab6",
+      "sha256": "8dd812f67997382a1e8fc4ea50d9e16663d7023b7c77dab9055423d133b50990",
       "spec_version": "2.107",
       "src": "tools/_lib.py"
     },
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "b324b06cac2de724afa1196c20ea16760bbf6ec0c5ab0bc2c1b4bcb954df2e40",
+      "sha256": "e60d51a4af68d0464f7b52d540bbd7e580db259843b0e41fa23eeb4a793134af",
       "spec_version": "2.107",
       "src": "tools/confirm.py"
     },
@@ -2026,7 +2026,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "f7628f14455467e572feae02b0c77545886cbded02b45abb04388b45bd2fb658",
+      "sha256": "2c4a172719fdb3e58e5bf15ea2f908369e36aca0b9045339e3cd48bbfb525423",
       "spec_version": "2.107",
       "src": "tools/index_code.json"
     },
@@ -2096,7 +2096,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "68e6ff6c6a1191dad7debe2d7f80ea7b566c849565ca23af565b290884831f97",
+      "sha256": "946b258845f3ef23fe112b8fe428cd6b43d5047a33ca158873eba5723bf0bb4d",
       "spec_version": "2.107",
       "src": "tools/places.py"
     },
@@ -2565,7 +2565,7 @@
     {
       "path": ".fha/tools/site_towns.py",
       "category": "operating",
-      "sha256": "bed34d4b4fb8e52174c347a31d055a660b59cdb62341f67d595521bd2f9fe394",
+      "sha256": "f2b064de6781f5c8fa4aecb7a8a678687e63994c3258a3d2a68e551cec3271e7",
       "spec_version": "2.107",
       "src": "tools/site_towns.py"
     },
@@ -3367,7 +3367,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "ea915e759d8dc653425bac0106246ee0579df069c172610677a1874f1ba31e8a",
+      "sha256": "e75b2c7f3f41c8126fc96095b5480cc981bc416aa293e558464caad4d82045ed",
       "spec_version": "2.107"
     },
     {
@@ -3434,7 +3434,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ddcc737ea4836ee0322bedec5c6e2b0af10f679640659c6892ead3af68899c56",
+      "sha256": "723443e9fcea1ece6433405e92db8677ae9eeacc87aa9de364dc0fd1d90bd491",
       "spec_version": "2.107",
       "src": "TOOLING.md"
     },
