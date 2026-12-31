@@ -353,7 +353,8 @@ CODE MAP
       ._calendar_event_is_shown - the site's own privacy rules, per event
       ._calendar_event_entry   - one calendar line, people linked
       .build_wall_calendar_pages - site.calendar: calendar/01.html to 12.html,
-          a wall calendar page a month, a small face beside each name, and
+          a page a month (its squares: birthdays and wedding anniversaries
+          of the last site.calendar_box_years), a small face beside each name, and
           calendar.html, the year's front page
       ._workbench_week         - workbench only: "This week in the family",
                                  the next seven days, everyone named
@@ -484,6 +485,7 @@ from _lib import (
     family_calendar_week,
     family_calendar_year,
     calendar_date_parts,
+    WALL_BOX_YEARS,
     wall_month_page_html,
     person_completeness,
     PARKED_CLAIM_SQL,
@@ -4525,6 +4527,29 @@ def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
         return _FEATURED_MIN_WORDS_DEFAULT, (
             f'WARNING: fha.yaml site.featured_article_min_words {raw!r} is not a whole number '
             f'of 1 or more; using the default of {_FEATURED_MIN_WORDS_DEFAULT} words.')
+    return value, None
+
+
+def _calendar_box_years(site_cfg: dict) -> tuple[int, str | None]:
+    """fha.yaml `site: calendar_box_years`: how many years back the day squares
+    of the family calendar show birthdays and wedding anniversaries. Left out
+    or left blank is the default of 150; 0 is no limit. Anything that is not a
+    whole number of 0 or more uses the default with a warning naming the
+    setting, as the other `site:` numbers do.
+
+    Returns (years, warning or None)."""
+    raw = site_cfg.get('calendar_box_years')
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return WALL_BOX_YEARS, None
+    value = raw
+    if isinstance(raw, str) and raw.strip().isascii() and raw.strip().isdigit():
+        value = int(raw.strip())
+    elif isinstance(raw, float) and math.isfinite(raw) and raw == int(raw):
+        value = int(raw)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return WALL_BOX_YEARS, (
+            f'WARNING: fha.yaml site.calendar_box_years {raw!r} is not a whole number of years '
+            f'(0 for no limit); using the default of {WALL_BOX_YEARS}.')
     return value, None
 
 
@@ -9458,20 +9483,29 @@ def _stat_year(edtf) -> int | None:
     return (lo_y + hi_y) // 2
 
 
-def _stat_median(values: list[int]) -> int | None:
+def _stat_median(values: list[int], *, halves: bool = False) -> int | float | None:
     """The middle value (halves round up), or None for too few people. A
-    median, never a mean: one very long life should not move the line."""
+    median, never a mean: one very long life should not move the line.
+    `halves` keeps a half (2.5), for small numbers such as children in a
+    family, where rounding would tell another story."""
     if len(values) < _STATS_MIN_PEOPLE:
         return None
     vals = sorted(values)
     mid = len(vals) // 2
     if len(vals) % 2:
         return vals[mid]
-    return (vals[mid - 1] + vals[mid] + 1) // 2
+    both = vals[mid - 1] + vals[mid]
+    return both / 2 if halves and both % 2 else (both + 1) // 2
 
 
-def _stat_century(year: int) -> str:
-    return f'{year // 100 * 100}s'
+def _stat_half_century(year: int) -> int:
+    """The first year of the fifty a year falls in: 1699 is in 1650's, 1700
+    in 1700's. A century hides the changes the page is there to show."""
+    return year // 50 * 50
+
+
+def _stat_half_century_words(start: int) -> str:
+    return f'{start} to {start + 49}'
 
 
 # The first year a weekday is worked out for: before it an English record's
@@ -9480,6 +9514,15 @@ _STATS_WEEKDAY_FROM = 1752
 
 # The oldest age the page takes from two dates; past it a date is wrong.
 _STATS_MAX_AGE = 120
+
+# A mother (F) or father (M) younger or older than this at a child's birth is
+# a wrong date or a wrong link, not a parent's age.
+_STATS_PARENT_AGES = {'F': (12, 55), 'M': (12, 80)}
+
+# "How long they lived" shows a half-century once everyone born in it would be
+# this old. Only the dead are counted, so an earlier look would find mostly
+# those who died young.
+_STATS_LIVED_OUT = 90
 
 # Sunday first, as the calendar page's months start.
 _STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
@@ -9520,6 +9563,71 @@ def _stats_age_span(birth, death) -> tuple[int, int] | None:
     except (ValueError, TypeError):
         return None
     return (lo, hi) if 0 <= lo <= _STATS_MAX_AGE else None
+
+
+def _stats_reached(birth, death, by_years: int, age: int) -> bool:
+    """Whether someone lived to `age`: by their dates where those settle it
+    (born December 1800, died February 1880 is 79), else by `by_years`, the
+    difference between the two years, as the page's other ages are."""
+    span = _stats_age_span(birth, death)
+    if span is not None and (span[0] >= age or span[1] < age):
+        return span[0] >= age
+    return by_years >= age
+
+
+def _stats_in_one_year(edtf) -> bool:
+    """Whether a date is known to the year or better: `1840` and `1840-06`,
+    but not `1840~`, which may be the year before or after."""
+    try:
+        lo, hi = edtf_bounds_strict(str(edtf or ''))
+    except (ValueError, TypeError):
+        return False
+    return lo[:4] == hi[:4]
+
+
+def _stats_alive(lives: list[tuple[int, int]]) -> dict[int, int]:
+    """How many of `lives` (birth year, death year) were alive in each year,
+    from the earliest birth to the latest death. A life counts in the year it
+    began and the year it ended: they were alive for some of both."""
+    if not lives:
+        return {}
+    change: dict[int, int] = {}
+    for born, died in lives:
+        change[born] = change.get(born, 0) + 1
+        change[died + 1] = change.get(died + 1, 0) - 1
+    alive, now = {}, 0
+    for year in range(min(b for b, _d in lives), max(d for _b, d in lives) + 1):
+        now += change.get(year, 0)
+        alive[year] = now
+    return alive
+
+
+def _stats_peak(alive: dict[int, int]) -> tuple[list[tuple[int, int]], int]:
+    """The runs of years (first, last) in which the most were alive, and how
+    many that was."""
+    top = max(alive.values(), default=0)
+    runs: list[tuple[int, int]] = []
+    for year in sorted(y for y, n in alive.items() if n == top):
+        if runs and runs[-1][1] == year - 1:
+            runs[-1] = (runs[-1][0], year)
+        else:
+            runs.append((year, year))
+    return runs, top
+
+
+def _stats_years_words(run: tuple[int, int]) -> str:
+    return str(run[0]) if run[0] == run[1] else f'{run[0]} to {run[1]}'
+
+
+def _stats_step(span: int, most: int) -> int:
+    """The round step that marks a stretch of `span` years, people or ages in
+    at most `most` places."""
+    step = 1
+    while True:
+        for k in (1, 2, 5):
+            if span // (step * k) < most:
+                return step * k
+        step *= 10
 
 
 def _stats_one_wedding_each(records: list) -> list[list]:
@@ -9596,7 +9704,7 @@ def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
     return ''.join(parts)
 
 
-def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
+def _stats_bar_svg(rows: list[tuple[str, int | float]], max_value: int | float, title: str,
                    unit: str = '', *, label_w: int = 170, bar_w: int = 300) -> str:
     """A small horizontal bar chart as inline SVG: no script, words in
     `currentColor` and bars in a quiet grey (`.stats-bar`, the
@@ -9625,6 +9733,124 @@ def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
             f'fill="currentColor" fill-opacity="0.35"/>'
             f'<text x="{label_w + w + 6}" y="{y + 17}" fill="currentColor" '
             f'font-size="13">{value}{_escape(unit)}</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_chart_frame(title: str, width: int, height: int, left: int, right: int,
+                       ticks: list[tuple[float, str]]) -> list[str]:
+    """The opening of a line or area chart: the svg tag, and a hairline and a
+    number for each (height on the chart, words) of `ticks`."""
+    parts = [f'<svg class="stats-chart stats-plot" xmlns="http://www.w3.org/2000/svg" role="img" '
+             f'aria-label="{_escape(title)}" viewBox="0 0 {width} {height}" '
+             f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
+    for y, words in ticks:
+        parts.append(f'<line class="stats-grid" x1="{left}" y1="{y:.1f}" x2="{width - right}" y2="{y:.1f}"/>'
+                     f'<text x="{left - 8}" y="{y + 4:.1f}" text-anchor="end" fill="currentColor" '
+                     f'font-size="12">{_escape(words)}</text>')
+    return parts
+
+
+def _stats_area_svg(counts: dict[int, int], title: str, peak: tuple[int, int]) -> str:
+    """How many people in each year as a filled area under a line, the axis
+    starting at none, with the run of years `peak` marked and labelled in
+    words. Inline SVG, no script; the colour is the `--heat` token (`.stats-area`), so it
+    follows both themes and prints. Deterministic."""
+    if not counts:
+        return ''
+    width, height, left, right, head, foot = 620, 250, 84, 24, 34, 26
+    first, last = min(counts), max(max(counts), min(counts) + 1)
+    step = _stats_step(max(counts.values()), 5)
+    top = max(-(-max(counts.values()) // step) * step, 1)
+
+    def said(n: int) -> str:
+        return f'{n} {"person" if n == 1 else "people"}'
+
+    def x(year: float) -> float:
+        return left + (year - first) * (width - left - right) / (last - first)
+
+    def y(n: float) -> float:
+        return head + (top - n) * (height - head - foot) / top
+
+    parts = _stats_chart_frame(title, width, height, left, right, [
+        (y(n), said(n) if n == top else str(n)) for n in range(0, top + 1, step)])
+    line = ' '.join(f'{x(yr):.1f},{y(counts.get(yr, 0)):.1f}' for yr in range(first, last + 1))
+    parts.append(f'<polygon class="stats-area" fill="currentColor" fill-opacity="0.25" '
+                 f'points="{x(first):.1f},{y(0):.1f} {line} {x(last):.1f},{y(0):.1f}"/>'
+                 f'<polyline class="stats-line" fill="none" stroke="currentColor" points="{line}"/>')
+    every = _stats_step(last - first, 8)
+    for yr in range(-(-first // every) * every, last + 1, every):
+        parts.append(f'<text x="{x(yr):.1f}" y="{height - 8}" text-anchor="middle" fill="currentColor" '
+                     f'font-size="12">{yr}</text>')
+    px, n = x((peak[0] + peak[1]) / 2), counts[peak[0]]
+    share = (px - left) / (width - left - right)
+    anchor = 'start' if share < 0.2 else 'end' if share > 0.8 else 'middle'
+    parts.append(f'<circle class="stats-dot" cx="{px:.1f}" cy="{y(n):.1f}" r="4"/>'
+                 f'<text class="stats-label" x="{px:.1f}" y="{y(n) - 11:.1f}" text-anchor="{anchor}" '
+                 f'fill="currentColor" font-size="13">{_stats_years_words(peak)}: {said(n)}</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]]], title: str,
+                     unit: str) -> str:
+    """One or two lines over the same `columns`, each with its name beside its
+    last point. The first is solid with round points and the second dashed
+    with square ones, so they are told apart without colour (`.stats-line`,
+    `.stats-line-2`). None breaks a line: too few people there to say. The
+    axis starts near the lowest value, not at none. Pointing at a point gives
+    its words. Inline SVG, no script. Deterministic."""
+    known = [v for _name, values in lines for v in values if v is not None]
+    if not known:
+        return ''
+    width, height, left, right, head, foot = 620, 250, 84, 84, 20, 26
+    step = _stats_step(max(known) - min(known) + 5, 6)
+    low, top = min(known) // step * step, -(-max(known) // step) * step
+    if low == top:
+        top += step
+
+    def x(i: int) -> float:
+        return left + (i + 0.5) * (width - left - right) / len(columns)
+
+    def y(v: float) -> float:
+        return head + (top - v) * (height - head - foot) / (top - low)
+
+    parts = _stats_chart_frame(title, width, height, left, right, [
+        (y(v), f'{v} {unit}' if v == top else str(v)) for v in range(low, top + 1, step)])
+    every = -(-len(columns) // 5)       # as many words as fit side by side
+    for i in range(0, len(columns), every):
+        parts.append(f'<text x="{x(i):.1f}" y="{height - 6}" text-anchor="middle" fill="currentColor" '
+                     f'font-size="12">{_escape(columns[i])}</text>')
+    names: list[list] = []      # [x, y, name], beside each line's last point
+    marks: list[str] = []       # the round points last, so one inside a square shows
+    for k, (name, values) in enumerate(lines):
+        cls, dash = ('', '') if k == 0 else ('-2', ' stroke-dasharray="6 4"')
+        points = [(i, v) for i, v in enumerate(values) if v is not None]
+        for (i, v), (j, w) in zip(points, points[1:]):
+            if j == i + 1:
+                parts.append(f'<line class="stats-line{cls}" stroke="currentColor"{dash} x1="{x(i):.1f}" '
+                             f'y1="{y(v):.1f}" x2="{x(j):.1f}" y2="{y(w):.1f}"/>')
+        for i, v in points:
+            said = f'<title>{_escape(name)}, {_escape(columns[i])}: {v} {_escape(unit)}</title>'
+            if k == 0:
+                marks.append(f'<circle class="stats-dot" cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.5">{said}</circle>')
+            else:
+                marks.insert(0, f'<rect class="stats-dot-2" x="{x(i) - 5:.1f}" y="{y(v) - 5:.1f}" '
+                                f'width="10" height="10">{said}</rect>')
+        if points:
+            names.append([x(points[-1][0]) + 10, y(points[-1][1]) + 4, name])
+    parts += marks
+    if len(names) == 2:
+        # Names that would touch stand one above the other, clear of the words
+        # under the axis. A letter is at most 8 wide.
+        first, second = sorted(names, key=lambda n: n[0])
+        if first[0] + 8 * len(first[2]) > second[0] and abs(first[1] - second[1]) < 16:
+            upper, lower = sorted(names, key=lambda n: n[1])
+            lower[1] = min((upper[1] + lower[1]) / 2 + 8, height - foot + 4)
+            upper[1] = lower[1] - 16
+    for nx, ny, name in names:
+        parts.append(f'<text class="stats-label" x="{nx:.1f}" y="{ny:.1f}" fill="currentColor" '
+                     f'font-size="13">{_escape(name)}</text>')
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -11707,6 +11933,7 @@ class _SiteBuilder:
                             'family site: the "how well documented" ring is shown only in '
                             'your workbench (`fha serve`). You can delete the line.')
         self.show_calendar, calendar_warning = _site_switch(site_cfg, 'calendar')
+        self.calendar_box_years, box_years_warning = _calendar_box_years(site_cfg)
         # The search box at the top of every page: on unless fha.yaml says
         # `search: false` (TOOLING §12, "Search").
         self.show_search, search_warning = _site_switch(site_cfg, 'search', default=True)
@@ -11749,7 +11976,7 @@ class _SiteBuilder:
         self.ancestry_by_source: dict[str, dict[str, str]] | None = None
         # Other sites' pages about people the shared site does not show.
         self._private_profile_keys: set[str] | None = None
-        self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
+        self._switch_warnings = [w for w in (ring_warning, calendar_warning, box_years_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
                                              featured_warning, ancestry_warning,
@@ -36079,7 +36306,7 @@ class _SiteBuilder:
         the year's dated events, once and small, for the script that shows the week around
         today. The events come from the shared engine
         (`_lib.family_calendar_events`, accepted claims only), so the panel,
-        the wall calendar page and `fha calendar` cannot disagree about
+        the calendar's month pages and `fha calendar` cannot disagree about
         whose event a record is or which day it fell on.
 
         The site is a snapshot and cannot know today, so the page writes no
@@ -36090,11 +36317,11 @@ class _SiteBuilder:
         (`[name, page address]`) and one of places (the town
         a private address reads as, `_calendar_event_place`) and of event pages
         (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
-        is its heading and its link to the calendar page. An event
-        known only to its month cannot sit in a week and is left to the
-        calendar page. Each event is checked against this site's own privacy
+        is its heading and its link to the calendar. An event
+        known only to its month cannot sit in a week and is left to that
+        month's page. Each event is checked against this site's own privacy
         rules (`_calendar_event_is_shown`), not the engine's flags alone, so
-        what the page carries is what the calendar page may show. No one is
+        what the page carries is what the month pages may show. No one is
         marked or ranked by how near they are to the root person: the week
         reads the same whoever the archive was started from.
 
@@ -36177,7 +36404,10 @@ class _SiteBuilder:
         `_lib.family_calendar_year`'s (accepted claims, dates recorded to the
         month or day), each held to `_calendar_event_is_shown` like the home
         page's week, so the counts on the front page are of shown events only.
-        The grid is the private printed calendar's (`_lib._wall_grid_html`).
+        The day squares show the birthdays and wedding anniversaries of the
+        last `site: calendar_box_years` years, and link the rest of the day in
+        the list (`_lib.wall_month_page_html`); the filter comes first, so
+        "2 more on this day" never counts a withheld event.
         The year is the build's own (`_today`): the site is a snapshot, and a
         rebuild next January makes next year's. A 29 February moves to the
         28th in a year without one, as on the printed calendar."""
@@ -36195,6 +36425,9 @@ class _SiteBuilder:
             return (f'<img class="wall-face" src="{_escape(href)}" alt="" '
                     f'width="28" height="28" loading="lazy"> {link}')
 
+        def mark(kind: str) -> str | None:
+            return self._symbol_href(timeline_mark(kind), page_dir)
+
         # The site holds one year, so December's next month is its January.
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
@@ -36211,7 +36444,8 @@ class _SiteBuilder:
                 'root_prefix': '..', 'year': year, 'name': names[at]['label'],
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
-                'body': self._markup(wall_month_page_html(year, month, person))})
+                'body': self._markup(wall_month_page_html(
+                    year, month, person, mark, self.calendar_box_years))})
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
                           'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
@@ -37894,21 +38128,6 @@ class _SiteBuilder:
             return None
         return first_year
 
-    def _stats_seed_behind(self, seed: str) -> bool:
-        """Whether the generation table may start behind a starting person
-        it does not count: a living adult the home tree draws as a "Private"
-        card (owner decisions D16 and D20), never a restricted or by-request
-        one. The local preview reads the markers itself."""
-        meta = self.person_meta.get(seed)
-        if meta is None or meta['merged_into']:
-            return False
-        if not self.linked:
-            return self._tree_card_kind(seed) == 'private'
-        chain = [r for r in self.person_meta.values()
-                 if r['id'] == seed or (r['merged_into'] and
-                                        (merge_survivor(self._merge_chain(r)) or {'id': None})['id'] == seed)]
-        return not any(self._stats_marker_withholds(r) for r in chain)
-
     def _stats_parents(self, pid: str, eligible: set[str]) -> set[str]:
         """The counted people recorded as this person's genetic parents,
         through edges a shared page would show. A parent the statistics do not
@@ -37939,20 +38158,6 @@ class _SiteBuilder:
             rows.append({'name': shown, 'count': sum(spellings.values())})
         rows.sort(key=lambda r: (-r['count'], r['name'].lower(), r['name']))
         return rows[:limit]
-
-    @staticmethod
-    def _stat_generation_label(gen: int) -> str:
-        if gen == 0:
-            return 'Starting person'
-        if gen == 1:
-            return 'Parents'
-        if gen == 2:
-            return 'Grandparents'
-        if gen == 3:
-            return 'Great-grandparents'
-        n = gen - 2
-        suffix = 'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')
-        return f'{n}{suffix} great-grandparents'
 
     def _age_at_death(self, pid: str, born: dict[str, int]) -> int | None:
         if pid not in born:
@@ -38127,7 +38332,51 @@ class _SiteBuilder:
                 out.append({**singles[i][1], **singles[j][1]})
         return out + [rows for i, (_pid, rows) in enumerate(singles) if i not in joined]
 
-    def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], int],
+    def _stats_parent_ages(self, pids: list[str], parents: dict[str, list[str]],
+                           born: dict[str, int]) -> tuple[dict, list[tuple[int, int, str]]]:
+        """How old mothers and fathers were when their children were born:
+        ({'F': [(child's birth year, age)], 'M': ...} for the chart, and
+        (surely reached, at most, parent) for the record card, which takes
+        only births known to the year or better on both sides).
+
+        One entry a child, so twins are two. A child with two counted mothers
+        or two counted fathers has records that disagree, and gives no age for
+        them. A mother who had surely died before the birth, a father who had
+        surely died a full year before it, or an age outside
+        `_STATS_PARENT_AGES` is a wrong link or a wrong date, and would
+        otherwise always be the oldest."""
+        ages: dict[str, list[tuple[int, int]]] = {'F': [], 'M': []}
+        sure: list[tuple[int, int, str]] = []
+        for child in pids:
+            if child not in born:
+                continue
+            birth = self._vitals_cached(child).get('birth')
+            born_from = edtf_bounds_strict(str(birth))[0]
+            for sex, (youngest, oldest) in _STATS_PARENT_AGES.items():
+                named = [p for p in parents[child]
+                         if (self.person_meta[p]['sex'] or '').strip().upper() == sex]
+                if len(named) != 1 or named[0] not in born:
+                    continue
+                parent = named[0]
+                vitals = self._vitals_cached(parent)
+                try:
+                    dead_by = edtf_bounds_strict(str(vitals.get('death') or ''))[1]
+                except ValueError:
+                    dead_by = '9999-12-31'
+                if (dead_by < born_from if sex == 'F'
+                        else _whole_years_between(dead_by, born_from) >= 1):
+                    continue
+                age = born[child] - born[parent]
+                if youngest <= age <= oldest:
+                    ages[sex].append((born[child], age))
+                span = (_stats_age_span(vitals.get('birth'), birth)
+                        if _stats_in_one_year(vitals.get('birth')) and _stats_in_one_year(birth) else None)
+                if span is not None and youngest <= span[0] and span[1] <= oldest:
+                    sure.append((*span, parent))
+        return ages, sure
+
+    def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], list[str]],
+                     parent_ages: list[tuple[int, int, str]], alive: dict[int, int],
                      birthdays: dict[tuple[int, int], int], weekdays: dict[int, int],
                      months: dict[int, int]) -> list[dict]:
         """The record holders at the top of the page: {'label', 'figure',
@@ -38137,7 +38386,11 @@ class _SiteBuilder:
         (`_stats_age_span`), so loose dates take part and nobody is named for
         years they may not have lived. Someone who was 90 and someone who was
         90 or 91 share it ("90 or 91 years"); dates looser than that read "at
-        least 103 years"."""
+        least 103 years". The oldest parent is ranked the same way.
+
+        The most alive are counted by the year, so the card says "in one
+        year": someone who died that January and someone born that December
+        are both in it."""
         cards: list[dict] = []
 
         def link(pid: str) -> str:
@@ -38157,21 +38410,31 @@ class _SiteBuilder:
             span = _stats_age_span(vitals.get('birth'), vitals.get('death'))
             if span is not None:
                 lives.append((*span, pid))
-        reached = max((lo for lo, _hi, _p in lives), default=0)
-        if len(lives) >= _STATS_MIN_PEOPLE and reached > 0:
-            oldest = max(hi for lo, hi, _p in lives if lo == reached)
-            age = age_phrase((reached, oldest)) if oldest - reached <= 1 else f'at least {reached}'
-            cards.append({'label': 'Longest life', 'figure': f'{age} years',
-                          'lines': holders([link(p) for p in sorted(
-                              (p for lo, _hi, p in lives if lo == reached), key=by_name)])})
+        for label, spans in (('Longest life', lives),
+                             ("Oldest parent at a child's birth", parent_ages)):
+            reached = max((lo for lo, _hi, _p in spans), default=0)
+            if len(spans) >= _STATS_MIN_PEOPLE and reached > 0:
+                most_years = max(hi for lo, hi, _p in spans if lo == reached)
+                age = (age_phrase((reached, most_years)) if most_years - reached <= 1
+                       else f'at least {reached}')
+                cards.append({'label': label, 'figure': f'{age} years',
+                              'lines': holders([link(p) for p in sorted(
+                                  {p for lo, _hi, p in spans if lo == reached}, key=by_name)])})
 
-        most = max(families.values(), default=0)
+        most = max((len(kids) for kids in families.values()), default=0)
         if len(families) >= _STATS_MIN_PEOPLE and most > 1:
             cards.append({'label': 'Largest family', 'figure': f'{most} children',
                           'lines': holders([
                               f'{link(a)} and {link(b)}' for a, b in sorted(
-                                  (c for c, n in families.items() if n == most),
+                                  (c for c, kids in families.items() if len(kids) == most),
                                   key=lambda c: (by_name(c[0]), by_name(c[1])))])})
+
+        runs, top = _stats_peak(alive)
+        if top >= _STATS_MIN_PEOPLE and len(runs) <= _STATS_CARD_NAMES:
+            each = len(runs) > 1 or runs[0][0] != runs[0][1]
+            cards.append({'label': 'Most alive in one year',
+                          'figure': _and_list([_stats_years_words(r) for r in runs]),
+                          'lines': [f'{top} people' + (' each year' if each else '')]})
 
         for label, counts, name, of in (
                 ('Most common birthday', birthdays,
@@ -38194,6 +38457,7 @@ class _SiteBuilder:
         pids = sorted(eligible)
         born: dict[str, int] = {}
         lifespans: list[tuple[str, int, int]] = []    # (sex, born year, age at death)
+        life_ends: dict[int, list[int]] = {}          # half-century -> [died before 5, reached 80]
         wedded: list[tuple[str, int, int]] = []       # (sex, born year, age at first marriage)
         no_sex = 0
         for pid in pids:
@@ -38206,6 +38470,9 @@ class _SiteBuilder:
             age = self._age_at_death(pid, born)
             if age is not None:
                 lifespans.append((sex, by, age))
+                ends = life_ends.setdefault(_stat_half_century(by), [0, 0])
+                ends[0] += not _stats_reached(vitals.get('birth'), vitals.get('death'), age, 5)
+                ends[1] += _stats_reached(vitals.get('birth'), vitals.get('death'), age, 80)
             my = self._marriage_pick(pid)
             if my is not None and 0 <= my - by <= 100:
                 if sex in ('F', 'M'):
@@ -38213,30 +38480,31 @@ class _SiteBuilder:
                 else:
                     no_sex += 1
 
-        def by_century(items: list[tuple[str, int, int]], sexes: tuple[str, ...]) -> list[dict]:
-            groups: dict[str, list[int]] = {}
-            for sex, year, value in items:
-                if not sexes or sex in sexes:
-                    groups.setdefault(_stat_century(year), []).append(value)
-            return [{'label': f'Born in the {century}', 'short': century,
-                     'value': _stat_median(groups[century]), 'count': len(groups[century])}
-                    for century in sorted(groups)]
+        def by_half_century(items: list[tuple[int, int]], what: str, halves: bool = False) -> list[dict]:
+            """The median value in each half-century that has any (`items`:
+            (year, value)), its label opening with `what`."""
+            groups: dict[int, list[int]] = {}
+            for year, value in items:
+                groups.setdefault(_stat_half_century(year), []).append(value)
+            return [{'start': k, 'label': f'{what} {_stat_half_century_words(k)}',
+                     'short': _stat_half_century_words(k),
+                     'value': _stat_median(groups[k], halves=halves), 'count': len(groups[k])}
+                    for k in sorted(groups)]
 
-        # Children per family: a couple of two counted people with at least one
-        # counted genetic child; a child belongs to the couple only when
-        # exactly two counted people are their genetic parents.
-        families: dict[tuple[str, str], int] = {}
+        # A family is a couple of two counted people with at least one counted
+        # genetic child; a child belongs to the couple only when exactly two
+        # counted people are their genetic parents.
+        parents = {pid: sorted(self._stats_parents(pid, eligible)) for pid in pids}
+        families: dict[tuple[str, str], list[str]] = {}
         for pid in pids:
-            parents = sorted(self._stats_parents(pid, eligible))
-            if len(parents) == 2:
-                key = (parents[0], parents[1])
-                families[key] = families.get(key, 0) + 1
-        sizes: dict[int, int] = {}
-        for n_children in families.values():
-            k = min(n_children, 11)
-            sizes[k] = sizes.get(k, 0) + 1
-        child_rows = [{'label': ('11 or more' if k == 11 else str(k)), 'count': sizes[k]}
-                      for k in sorted(sizes)]
+            if len(parents[pid]) == 2:
+                families.setdefault((parents[pid][0], parents[pid][1]), []).append(pid)
+        # A family with one child on the site is mostly one whose other
+        # children nobody has looked up, so the family sizes leave it out.
+        sizes = [(min(born[k] for k in kids if k in born), len(kids))
+                 for kids in families.values() if len(kids) > 1 and any(k in born for k in kids)]
+        parent_ages, sure_parent_ages = self._stats_parent_ages(pids, parents, born)
+        alive = _stats_alive([(by, by + age) for _sex, by, age in lifespans])
 
         events = self._stats_calendar(eligible)
         birthdays = self._stats_birthdays(events['birth'])
@@ -38267,56 +38535,20 @@ class _SiteBuilder:
                 spell = surnames.setdefault(fold_accents(surname).lower(), {})
                 spell[surname] = spell.get(surname, 0) + 1
 
-        # Generation by generation: the direct line of the home person (or the
-        # root person), through counted people only. The walk stops at anyone
-        # the statistics do not count, so nothing hides behind a gap.
-        generations: list[dict] = []
-        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
-        seed = normalize_id(str(site_cfg.get('home_person') or ''))
-        if not self._has_record(seed):
-            seed = normalize_id(str(self.fha_config.get('root_person', '')))
-        levels: list[list[str]] = []
-        if seed in eligible:
-            levels = [[seed]]
-        elif self._stats_seed_behind(seed):
-            # The usual starting person is the living owner: he is not
-            # counted, but his parents and their line are, as on the home
-            # page's tree. His own row is left off.
-            levels = [[], sorted(self._stats_parents(seed, eligible))]
-            if not levels[1]:
-                levels = []
-        if levels:
-            # Each entry is one place in the tree with the line that led to
-            # it, so a cousin marriage counts the shared ancestor in every
-            # generation he fills, and a record that loops back stops.
-            frontier = [(pid, (pid,)) for pid in levels[-1]]
-            while len(levels) < 16 and frontier:
-                nxt: list[tuple[str, tuple]] = []
-                for pid, path in frontier:
-                    for parent in sorted(self._stats_parents(pid, eligible)):
-                        if parent not in path:
-                            nxt.append((parent, path + (parent,)))
-                if not nxt:
-                    break
-                levels.append(sorted({p for p, _ in nxt}))
-                frontier = nxt
-            for gen, members in enumerate(levels):
-                if gen == 0 and not members:
-                    continue
-                ages = [a for a in (self._age_at_death(p, born) for p in members) if a is not None]
-                generations.append({
-                    'label': self._stat_generation_label(gen),
-                    'known': f'{len(members)} of {2 ** gen}',
-                    'born': _stat_median([born[p] for p in members if p in born]),
-                    'age': _stat_median(ages)})
-
         return {
-            'lived': by_century(lifespans, ()),
-            'married_women': by_century(wedded, ('F',)),
-            'married_men': by_century(wedded, ('M',)),
+            'lived': [r for r in by_half_century([(y, a) for _sex, y, a in lifespans], 'Born')
+                      if r['start'] + 49 + _STATS_LIVED_OUT <= int(_today()[:4])],
+            'lives': len(lifespans),
+            'life_ends': life_ends,
+            'married_women': by_half_century([(y, a) for sex, y, a in wedded if sex == 'F'], 'Born'),
+            'married_men': by_half_century([(y, a) for sex, y, a in wedded if sex == 'M'], 'Born'),
             'no_sex': no_sex,
-            'children': child_rows,
-            'cards': self._stats_cards(pids, families, birthdays, weekdays, months),
+            'children': by_half_century(sizes, 'First child born', halves=True),
+            'mothers': by_half_century(parent_ages['F'], 'Born'),
+            'fathers': by_half_century(parent_ages['M'], 'Born'),
+            'alive': alive,
+            'cards': self._stats_cards(pids, families, sure_parent_ages, alive,
+                                       birthdays, weekdays, months),
             'birthdays': birthdays,
             'weekdays': weekdays,
             'months': months,
@@ -38324,28 +38556,76 @@ class _SiteBuilder:
             'women': self._stat_name_rows(given['F']),
             'men': self._stat_name_rows(given['M']),
             'surnames': self._stat_name_rows(surnames),
-            'generations': generations,
         }
 
     def build_statistics_page(self) -> None:
         """`statistics.html`: who holds the family's records, the birthdays on
-        each day of the year, when they married, how long they lived, how old
-        they were at their first marriage, how many children they had, the
-        commonest names, and the direct line generation by generation. Written only
-        when fha.yaml says `site: statistics: true`."""
+        each day of the year, when they married, how many were alive in each
+        year, how long they lived, how old they were at their first marriage
+        and when their children were born, how many children they had, and the
+        commonest names. Written only when fha.yaml says
+        `site: statistics: true`."""
         self._page_label = 'statistics.html'
         ctx = self._statistics_context()
 
-        def table(rows: list[dict]) -> list[dict]:
+        def table(rows: list[dict], unit: str = 'years') -> list[dict]:
             return [{'label': r['label'], 'count': r['count'],
-                     'text': None if r['value'] is None else f"{r['value']} years"}
+                     'text': None if r['value'] is None else f"{r['value']} {unit}"}
                     for r in rows]
 
-        def chart(rows: list[dict], title: str) -> str:
+        def chart(rows: list[dict], title: str, unit: str = ' years') -> str:
             shown = [(r['short'], r['value']) for r in rows if r['value'] is not None]
             if not shown:
                 return ''
-            return self._markup(_stats_bar_svg(shown, max(v for _, v in shown), title, ' years'))
+            return self._markup(_stats_bar_svg(shown, max(v for _, v in shown), title, unit))
+
+        # How many died young and how many grew old, beside each median: two
+        # charts on one scale, and one table under both.
+        end_rows = []
+        for r in ctx['lived']:
+            counted = r['count'] >= _STATS_MIN_PEOPLE
+            shares = [(200 * n + r['count']) // (2 * r['count']) for n in ctx['life_ends'][r['start']]]
+            end_rows.append({
+                'label': r['label'], 'short': r['short'], 'count': r['count'],
+                'shares': shares if counted else None,
+                'texts': [f"{share}% ({n} of {r['count']})" for share, n in
+                          zip(shares, ctx['life_ends'][r['start']])] if counted else None})
+        drawn = [r for r in end_rows if r['shares']]
+        end_charts = [self._markup(_stats_bar_svg(
+            [(r['short'], r['shares'][i]) for r in drawn], max(max(r['shares']) for r in drawn),
+            title, '%', label_w=110, bar_w=180)) if drawn else ''
+            for i, title in enumerate(('Share who died before age 5, by half-century of birth',
+                                       'Share who reached 80, by half-century of birth'))]
+
+        # Every half-century between the first and the last has its place on
+        # the axis, so a gap in the records is a gap in the lines.
+        by_start = [{r['start']: r for r in ctx[who]} for who in ('mothers', 'fathers')]
+        starts = sorted({k for rows in by_start for k in rows})
+        parent_rows = [{'label': f'Born {_stat_half_century_words(k)}',
+                        'cells': [(rows[k]['value'] if k in rows else None,
+                                   rows[k]['count'] if k in rows else 0) for rows in by_start]}
+                       for k in starts]
+        told = [k for k in starts if any(k in rows and rows[k]['value'] is not None for rows in by_start)]
+        axis = list(range(told[0], told[-1] + 1, 50)) if told else []
+        parents_svg = self._markup(_stats_lines_svg(
+            [_stat_half_century_words(k) for k in axis],
+            [(name, [rows[k]['value'] if k in rows else None for k in axis])
+             for name, rows in zip(('Mothers', 'Fathers'), by_start)],
+            "Median age of mothers and fathers when their children were born, "
+            "by half-century of the child's birth", 'years')) if axis else ''
+
+        alive = ctx['alive']
+        alive_rows, alive_svg = [], ''
+        if ctx['lives'] >= _STATS_MIN_PEOPLE:
+            runs, _top = _stats_peak(alive)
+            first, last = min(alive), max(alive)
+            every = _stats_step(last - first, 20)
+            # Every run the card names, or the one the chart marks.
+            named = runs if len(runs) <= _STATS_CARD_NAMES else runs[:1]
+            years = {first, last, *(run[0] for run in named), *range(-(-first // every) * every, last + 1, every)}
+            alive_rows = [{'year': y, 'count': alive[y]} for y in sorted(years)]
+            alive_svg = self._markup(_stats_area_svg(
+                alive, 'How many of the family were alive in each year', runs[0]))
 
         births = ctx['birthdays']
         birthday_rows = []
@@ -38364,13 +38644,6 @@ class _SiteBuilder:
                 [(r['label'], r['count']) for r in rows], max(counts.values()), title,
                 label_w=90, bar_w=200))}
 
-        kids = ctx['children']
-        enough_kids = sum(r['count'] for r in kids) >= _STATS_MIN_PEOPLE
-        kids_svg = ''
-        if enough_kids:
-            kids_svg = self._markup(_stats_bar_svg(
-                [(r['label'], r['count']) for r in kids], max(r['count'] for r in kids),
-                'Number of families, by how many children they had'))
         self._write_page(self.out_dir / 'statistics.html', 'statistics.html', {
             'cards': ctx['cards'],
             'birthdays': birthday_rows,
@@ -38382,17 +38655,22 @@ class _SiteBuilder:
                                         'Weddings by month'),
             'old_calendar': ctx['old_calendar'],
             'lived': table(ctx['lived']),
-            'lived_svg': chart(ctx['lived'], 'Median age at death, by century of birth'),
+            'lived_svg': chart(ctx['lived'], 'Median age at death, by half-century of birth'),
+            'life_ends': end_rows, 'died_young_svg': end_charts[0], 'grew_old_svg': end_charts[1],
+            'alive': alive_rows, 'alive_svg': alive_svg,
             'women': table(ctx['married_women']),
             'women_svg': chart(ctx['married_women'],
-                               'Median age at first marriage, women, by century of birth'),
+                               'Median age at first marriage, women, by half-century of birth'),
             'men': table(ctx['married_men']),
             'men_svg': chart(ctx['married_men'],
-                             'Median age at first marriage, men, by century of birth'),
+                             'Median age at first marriage, men, by half-century of birth'),
             'no_sex': ctx['no_sex'],
-            'children': kids, 'children_svg': kids_svg, 'enough_children': enough_kids,
+            'parent_ages': parent_rows, 'parent_ages_svg': parents_svg,
+            'children': table(ctx['children'], 'children'),
+            'children_svg': chart(ctx['children'], 'Median children per family, by '
+                                  "half-century of the first child's birth", ''),
             'women_names': ctx['women'], 'men_names': ctx['men'],
-            'surnames': ctx['surnames'], 'generations': ctx['generations'],
+            'surnames': ctx['surnames'],
             'root_prefix': '.',
         })
 

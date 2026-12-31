@@ -318,10 +318,16 @@ class QuietStatisticsTests(unittest.TestCase):
                 heat = _token(block, last[1], name) if last[1] else last[0]
                 self.assertGreaterEqual(_contrast(heat, _token(block, '--paper', name)), 3.0)
 
+    def test_the_two_lines_stand_out_3_to_1_in_every_theme(self):
+        for cls, token in (('stats-line', '--heat'), ('stats-line-2', '--muted')):
+            self.assertRegex(CSS, rf'\.{cls}\s*\{{[^}}]*stroke:\s*var\({token}\)'
+                             if cls == 'stats-line-2' else r'\.stats-line, \.stats-line-2 \{[^}]*var\(--heat\)')
+        self.assertRegex(CSS, r'\.stats-label \{[^}]*stroke:\s*var\(--paper\)')
+
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
         self.assertNotIn('<table class="claims">', tpl)
-        self.assertEqual(tpl.count('<table class="claims stats-table">'), 6)
+        self.assertEqual(tpl.count('<table class="claims stats-table">'), 7)
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 
