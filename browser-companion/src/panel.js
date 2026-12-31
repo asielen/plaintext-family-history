@@ -1853,6 +1853,36 @@
   // would collide with. The name comes from the media id alone - checked to be
   // one - never from the title, so nothing the page writes reaches a filename.
 
+  // A picture this small on its longer side is taken for a preview, not the
+  // whole item: clippings sent to a tree from Newspapers.com arrive at 400
+  // pixels at most, with words cut off, while uploaded photos and scans come
+  // through at full size (#956).
+  const SMALL_PREVIEW_PIXELS = 400;
+
+  // How big the saved picture is, so she is told when it is only a preview.
+  // null for anything the browser cannot open: measuring never stops or fails
+  // a save.
+  async function pictureSize(blob) {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const size = { width: bitmap.width, height: bitmap.height };
+      if (bitmap.close) bitmap.close();
+      return size.width > 0 && size.height > 0 ? size : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // What she is told about a small preview, in the panel and in the record's
+  // notes. A newspaper item (or one linked to a Newspapers.com clipping) is a
+  // clipping; a small old family photo is not.
+  function smallPreviewLine(size, kind, clip) {
+    return 'This is a small preview (' + size.width + ' by ' + size.height + ' pixels), not the full ' +
+      (kind === 'newspaper' || clip ? 'clipping' : 'picture') + '. ' +
+      (clip ? 'Open it on Newspapers.com to save it at full size.'
+        : 'Look for the original where it was first published.');
+  }
+
   // `opts` (a batch download only): see captureNewspapers. A batch of her
   // gallery (src/batch.js) names the item queued as Seen It does,
   // med:{mediaId}. Returns what was staged: { key, record, bundle, where, note }.
@@ -2005,11 +2035,20 @@
       });
     }
 
+    // The picture itself (assets[0]), hers or Ancestry's; a PDF is not one.
+    const picture = assets[0];
+    const size = /\.pdf$/i.test(picture.filename) ? null : await pictureSize(picture.blob);
+    const small = !!size && Math.max(size.width, size.height) <= SMALL_PREVIEW_PIXELS;
+    const smallSay = small ? smallPreviewLine(size, kind, info.newspapersClip) : null;
+
     const data = {
       note: 'Captured from Ancestry by the archive capture extension: ' + (kind === 'photo' ? 'a photo' : 'an item') +
         ' shared to an Ancestry tree. "details" is what its Details panel showed - written by whoever shared it, ' +
         'not checked. "photoSaved" is false when the photo in this capture is a screen capture; "imageUrl" is ' +
-        'where the viewer shows it.' + (pdfFile ? ' "pdf" is true when the item\'s file is a PDF.' : ''),
+        'where the viewer shows it.' + (size ? ' "width" and "height" are the saved picture\'s size in pixels; ' +
+        '"smallPreview" is true when its longer side is ' + SMALL_PREVIEW_PIXELS + ' pixels or less, so it is ' +
+        'likely a preview and not the whole item.' : '') +
+        (pdfFile ? ' "pdf" is true when the item\'s file is a PDF.' : ''),
       media: {
         mediaId: media.mediaId,
         treeId: media.treeId,
@@ -2018,6 +2057,8 @@
         title: media.title,
         imageUrl: pdfFetched || media.imageUrl,
         photoSaved: !provisional,
+        ...(size || {}),
+        ...(small ? { smallPreview: true } : {}),
         ...(pdfFile ? { pdf: true } : {}),
       },
       details,
@@ -2050,6 +2091,7 @@
           'was saved. They can be read on Ancestry from the saved address.'
           : said.length ? '. Its details on Ancestry:\n' + said.join('\n') : '.'),
       details.description ? 'Description on Ancestry:\n' + details.description : '',
+      smallSay,
     ].filter((t) => t && t.trim()).join('\n\n');
     const fields = {
       url: media.url,
@@ -2071,9 +2113,9 @@
     };
     const cap = captureJson.build(fields);
     const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
-    reportStaged(st.where, st.viaHost, null, st.hostWarning || null);
+    reportStaged(st.where, st.viaHost, null, [smallSay, st.hostWarning].filter(Boolean).join('\n') || null);
     return { key: 'med:' + media.mediaId, record: { mediaId: media.mediaId, url: media.url, name: title },
-      bundle: st.bundle, where: st.where, note: null };
+      bundle: st.bundle, where: st.where, note: small ? 'small preview' : null };
   }
 
   // ── FamilySearch records and images ───────────────────────────────────────────

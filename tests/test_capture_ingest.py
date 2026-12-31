@@ -888,6 +888,17 @@ class IngestTestCase(unittest.TestCase):
         self.assertIn('unreconciled): Thomas Hartley, Margaret Hartley', text)
         self.assertNotIn('status: accepted', text)
 
+    def test_the_small_preview_warning_reaches_the_filed_source(self) -> None:
+        # The line the add-on puts in capture.json's notes for a picture that
+        # is only a preview (#956): he reads it on the source he files.
+        say = ('This is a small preview (400 by 312 pixels), not the full clipping. '
+               'Look for the original where it was first published.')
+        self._stuck_photo(notes='A photo on Ancestry.\n\n' + say)
+        self._ingest_quiet()
+        folder, = self._bundle_dirs()
+        _meta, text = self._process(folder)
+        self.assertIn(say, ' '.join(text.split()))
+
     def test_capture_json_wins_over_photo_data(self) -> None:
         self._stuck_photo(title='The porch at Fairview', source_date='1926', people=['Ethel Hartley'])
         self._ingest_quiet()
