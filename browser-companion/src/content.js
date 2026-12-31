@@ -72,8 +72,9 @@
   const LOGIN_PARAM_MAYBE_RE = /^(?:session|token|auth)$/i;
   const LOGIN_ORDINARY_VALUE_RE = /^(?:[\d-]{0,9}|true|false|yes|no)$/i;
   const SIGNATURE_PARAM_RE = /^(?:sig|signature)$/i;
-  // A signed pass (a JSON web token), wherever it is written.
-  const SIGNED_PASS_RE = /eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g;
+  // A signed pass (a JSON web token), wherever it is written. Its first part is
+  // short; the limit keeps a page holding a big block of base64 quick to clean.
+  const SIGNED_PASS_RE = /eyJ[\w-]{1,2000}\.eyJ[\w-]+\.[\w-]+/g;
 
   // A signature a computer worked out, not a shelf mark. It is long, and all
   // hex, or ends in `=`, or a jumble: capitals, small letters and digits change
