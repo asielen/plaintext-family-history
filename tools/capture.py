@@ -156,6 +156,8 @@ from _lib import (
     configure_utf8_stdout,
     format_edtf_error,
     format_source_type_error,
+    repository_name_for_url,
+    url_site_host,
     get_roots,
     id_type_of,
     is_template_file,
@@ -399,6 +401,12 @@ class RecipeResult:
     needs_info: str | None = None
 
 
+def _generic_citation(title: str, repository: str | None, url: str | None, accessed: str) -> str:
+    """The citation the generic recipe assembles: title, site, address, day seen."""
+    bits = [title.rstrip('.'), repository, url]
+    return '. '.join(b for b in bits if b) + f' (accessed {accessed}).'
+
+
 def generic_extract(html: str, url: str | None) -> RecipeResult:
     """The universal fallback: title, URL, accessed-date, visible text.
 
@@ -417,7 +425,7 @@ def generic_extract(html: str, url: str | None) -> RecipeResult:
         _strip_site_suffix(page.title),
         page.h1,
     ) or (domain_of(page_url) or 'captured page')
-    repository = domain_of(page_url)
+    repository = repository_name_for_url(page_url) or domain_of(page_url)
     accessed = _today()
 
     # An explicit published date wins; otherwise harvest a year from the title
@@ -428,12 +436,7 @@ def generic_extract(html: str, url: str | None) -> RecipeResult:
             ' '.join(filter(None, [title, meta_content(page, 'og:description')])))
         source_date = ym.group(1) if ym else None
 
-    citation_bits = [title.rstrip('.')]
-    if repository:
-        citation_bits.append(repository)
-    if page_url:
-        citation_bits.append(page_url)
-    citation = '. '.join(citation_bits) + f' (accessed {accessed}).'
+    citation = _generic_citation(title, repository, page_url, accessed)
 
     external_links = [{'url': page_url}] if page_url else []
     return RecipeResult(
@@ -759,9 +762,19 @@ def _resolve_recipe_result(
     if someone had read them. Everything comes from the explicit fields.
     """
     if html is None:
-        recipe_name, result = _NO_PAGE, RecipeResult(repository=domain_of(url) or None)
+        recipe_name, result = _NO_PAGE, RecipeResult(
+            repository=repository_name_for_url(url) or domain_of(url) or None)
     else:
         recipe_name, result = choose_recipe(html, url, _load_site_recipes())
+
+    # The add-on fills "Where it's from" with the bare address for a site it has
+    # no reader for. Nobody typed that, so it does not count as his answer.
+    if repository and repository.strip() == url_site_host(url):
+        repository = None
+    if recipe_name == 'generic' and repository:
+        # His name for the site goes in the assembled citation too, so the two agree.
+        page_url = result.external_links[0]['url'] if result.external_links else None
+        result.citation = _generic_citation(result.title, repository, page_url, _today())
 
     result.needs_info = needs_info
     if title:

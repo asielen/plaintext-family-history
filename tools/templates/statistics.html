@@ -4,7 +4,8 @@
 {#- The optional statistics page (fha.yaml `site: statistics: true`). Every
     number is worked out in Python from the people this site already shows;
     each chart is plain inline SVG with the same numbers in a table below it,
-    so a screen reader or a printout loses nothing. No script. -#}
+    so a screen reader or a printout loses nothing. No script. A section with
+    nothing to show is left off the page. -#}
 {% macro age_table(rows, caption, one='person', many='people') %}
 <table class="claims stats-table">
   <caption class="note">{{ caption }}</caption>
@@ -15,19 +16,20 @@
   </tbody>
 </table>
 {% endmacro %}
-{% macro name_table(rows, caption) %}
+{% macro name_table(rows, heading, caption) %}
 {% if rows %}
+<h3>{{ heading }}</h3>
 <table class="claims stats-table">
   <caption class="note">{{ caption }}</caption>
   <tbody>{% for r in rows %}<tr><th scope="row">{{ r.name }}</th><td>{{ r.count }}</td></tr>
   {% endfor %}</tbody>
 </table>
-{% else %}<p class="empty">Too few to say.</p>{% endif %}
+{% endif %}
 {% endmacro %}
 {% macro wedding_chart(chart, heading, first, caption) %}
+{% if chart.rows %}
 <div>
   <h3>{{ heading }}</h3>
-  {% if chart.rows %}
   {{ chart.svg }}
   {{ caller() if caller }}
   <table class="claims stats-table">
@@ -36,8 +38,8 @@
     <tbody>{% for r in chart.rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.count }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
 </div>
+{% endif %}
 {% endmacro %}
 <article class="statistics">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family statistics</h1>
@@ -57,34 +59,36 @@
   </section>
   {% endif %}
 
+  {% if birthdays_svg %}
   {{ section_open('birthdays') }}
   <h2 class="section-heading">Birthdays</h2>
-  {% if birthdays_svg %}
+  {% if birthdays_linked %}<div class="heat-skip"><a class="skip-link" href="#birthdays-by-month">Skip the birthday chart</a>{% endif %}
   <div class="heat-box" tabindex="0" role="region" aria-label="Birthdays on each day of the year">{{ birthdays_svg }}</div>
-  <table class="claims stats-table">
+  {% if birthdays_linked %}</div>{% endif %}
+  <table class="claims stats-table" id="birthdays-by-month" tabindex="-1">
     <caption class="note">Birthdays in each month, and how many fall on each day</caption>
     <thead><tr><th scope="col">Month</th><th scope="col">Birthdays</th><th scope="col">Days</th></tr></thead>
     <tbody>{% for r in birthdays %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.count }}</td><td>{{ r.days }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if wed_days.rows or wed_months.rows %}
   {{ section_open('when-they-married') }}
   <h2 class="section-heading">When they married</h2>
-  {% if wed_days.rows or wed_months.rows %}
   <div class="stats-pair">
   {% call wedding_chart(wed_days, 'By day of the week', 'Day', 'Weddings on each day of the week') %}
   {% if old_calendar %}<p class="note">Counts weddings from 1752 on, when the calendar changed.</p>{% endif %}
   {% endcall %}
   {{ wedding_chart(wed_months, 'By month', 'Month', 'Weddings in each month') }}
   </div>
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if alive %}
   {{ section_open('through-time') }}
   <h2 class="section-heading">The family through time</h2>
-  {% if alive %}
   <div class="heat-box" tabindex="0" role="region" aria-label="How many were alive in each year">{{ alive_svg }}</div>
   <table class="claims stats-table">
     <caption class="note">How many were alive, by year</caption>
@@ -93,13 +97,13 @@
     {% endfor %}</tbody>
   </table>
   <p class="note">Counts people who have died and whose birth and death years are both known.</p>
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if lived_svg %}
   {{ section_open('how-long-they-lived') }}
   <h2 class="section-heading">How long they lived</h2>
-  {% if lived %}
-  {% if lived_svg %}{{ lived_svg }}{% endif %}
+  {{ lived_svg }}
   {{ age_table(lived, 'Median age at death, by half-century of birth') }}
   {% if died_young_svg %}
   <div class="stats-pair">
@@ -113,29 +117,58 @@
     {% endfor %}</tbody>
   </table>
   {% endif %}
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if women_svg or men_svg %}
   {{ section_open('age-at-marriage') }}
   <h2 class="section-heading">Age at first marriage</h2>
-  {% if women or men %}
-  {% if women %}
+  {% if women_svg %}
   <h3>Women</h3>
-  {% if women_svg %}{{ women_svg }}{% endif %}
+  {{ women_svg }}
   {{ age_table(women, 'Median age at first marriage, women') }}
   {% endif %}
-  {% if men %}
+  {% if men_svg %}
   <h3>Men</h3>
-  {% if men_svg %}{{ men_svg }}{% endif %}
+  {{ men_svg }}
   {{ age_table(men, 'Median age at first marriage, men') }}
   {% endif %}
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   {% if no_sex %}<p class="note">{{ no_sex }} {{ 'person with no recorded sex is' if no_sex == 1 else 'people with no recorded sex are' }} not counted here.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if gap_words or lasted_marriages or remarried %}
+  {{ section_open('couples') }}
+  <h2 class="section-heading">Couples</h2>
+  {% if gap_words %}
+  <h3>Years between their ages</h3>
+  <p>{{ gap_words }}</p>
+  {% if gaps %}
+  {{ gaps_svg }}
+  {{ age_table(gaps, 'Median age gap, by half-century of marriage', 'couple', 'couples') }}
+  {% endif %}
+  {% endif %}
+  {% if lasted_marriages %}
+  <h3>How long marriages lasted</h3>
+  {{ lasted_marriages_svg }}
+  {{ age_table(lasted_marriages, 'Median years from the wedding to the first death, by half-century of marriage', 'marriage', 'marriages') }}
+  {% endif %}
+  {% if remarried %}
+  <h3>Married more than once</h3>
+  {{ remarried_svg }}
+  <table class="claims stats-table">
+    <caption class="note">How many of those who married did so more than once</caption>
+    <thead><tr><th scope="col">Who</th><th scope="col">Married more than once</th></tr></thead>
+    <tbody>{% for r in remarried %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.share }}% ({{ r.n }} of {{ r.of }})</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+  </section>
+  {% endif %}
+
+  {% if parent_ages_svg %}
   {{ section_open('parents-ages') }}
   <h2 class="section-heading">Parents' ages</h2>
-  {% if parent_ages_svg %}
   <div class="heat-box" tabindex="0" role="region" aria-label="Ages of mothers and fathers when their children were born">{{ parent_ages_svg }}</div>
   <table class="claims stats-table">
     <caption class="note">Median age of mothers and fathers when their children were born</caption>
@@ -143,26 +176,68 @@
     <tbody>{% for r in parent_ages %}<tr><th scope="row">{{ r.label }}</th>{% for value, count in r.cells %}<td>{% if value is not none %}{{ value }} years ({{ count }} children){% else %}Too few to say.{% endif %}</td>{% endfor %}</tr>
     {% endfor %}</tbody>
   </table>
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
+  {% endif %}
 
+  {% if children_svg %}
   {{ section_open('children-per-family') }}
   <h2 class="section-heading">Children per family</h2>
-  {% if children %}
-  {% if children_svg %}{{ children_svg }}{% endif %}
+  {{ children_svg }}
   {{ age_table(children, "Median children per family, by half-century of the first child's birth", 'family', 'families') }}
-  {% else %}<p class="empty">Too few to say.</p>{% endif %}
   <p class="note">Counts families with two or more children shown on this site.</p>
   </section>
+  {% endif %}
 
+  {% if women_names or men_names or surnames %}
   {{ section_open('common-names') }}
   <h2 class="section-heading">Common names</h2>
-  <h3>Women's first names</h3>
-  {{ name_table(women_names, 'The ten most common first names among women') }}
-  <h3>Men's first names</h3>
-  {{ name_table(men_names, 'The ten most common first names among men') }}
-  <h3>Surnames</h3>
-  {{ name_table(surnames, 'The ten most common surnames') }}
+  {{ name_table(women_names, "Women's first names", 'The ten most common first names among women') }}
+  {{ name_table(men_names, "Men's first names", 'The ten most common first names among men') }}
+  {{ name_table(surnames, 'Surnames', 'The ten most common surnames') }}
   </section>
+  {% endif %}
+
+  {% if name_charts %}
+  {{ section_open('names-over-time') }}
+  <h2 class="section-heading">Names over time</h2>
+  {% for c in name_charts %}
+  <h3>{{ c.heading }}</h3>
+  {% if c.svg %}<div class="heat-box" tabindex="0" role="region" aria-label="{{ c.heading }}, by half-century of birth">{{ c.svg }}</div>{% endif %}
+  <table class="claims stats-table">
+    <caption class="note">The most common first names in each half-century, and how many had each</caption>
+    <thead><tr><th scope="col">Half-century</th><th scope="col">Names</th><th scope="col">People</th></tr></thead>
+    <tbody>{% for r in c.rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.names }}</td><td>{{ r.count }} people</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if named_for %}
+  {{ section_open('named-for-a-parent') }}
+  <h2 class="section-heading">Named for a parent</h2>
+  <p>{{ named_for_words }}</p>
+  <div class="heat-box" tabindex="0" role="region" aria-label="Sons and daughters named for a parent">{{ named_for_svg }}</div>
+  <table class="claims stats-table">
+    <caption class="note">Sons with their father's first name, and daughters with their mother's</caption>
+    <thead><tr><th scope="col">Half-century</th><th scope="col">Sons</th><th scope="col">Daughters</th></tr></thead>
+    <tbody>{% for r in named_for %}<tr><th scope="row">{{ r.label }}</th>{% for text in r.cells %}<td>{{ text }}</td>{% endfor %}</tr>
+    {% endfor %}</tbody>
+  </table>
+  </section>
+  {% endif %}
+
+  {% if decades %}
+  {{ section_open('records-by-decade') }}
+  <h2 class="section-heading">Records from each decade</h2>
+  <div class="heat-box" tabindex="0" role="region" aria-label="Records from each decade">{{ decades_svg }}</div>
+  <table class="claims stats-table">
+    <caption class="note">How many records on this site date from each decade</caption>
+    <thead><tr><th scope="col">Decade</th><th scope="col">Records</th></tr></thead>
+    <tbody>{% for r in decades %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.count }}</td></tr>
+    {% endfor %}{% if undated_records %}<tr><th scope="row">Undated</th><td>{{ undated_records }}</td></tr>{% endif %}</tbody>
+  </table>
+  </section>
+  {% endif %}
 </article>
 {% endblock %}

@@ -246,6 +246,7 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import datetime
+import difflib
 import errno
 import functools
 import glob
@@ -4757,7 +4758,8 @@ def _mark_shown(mark: str | None) -> str:
     return 'not restricted' if mark is None else f'marked `restricted: {"true" if mark == "plain" else mark}`'
 
 
-def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str, *, dry_run: bool) -> dict | None:
+def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str, title: str, *,
+                          dry_run: bool) -> dict | None:
     """The source that looks like this capture's record saved from another
     website, with the line that says so, or None.
 
@@ -4769,26 +4771,41 @@ def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str
     capture often does not name yet. A source of the same batch counts too: the
     index has not read it, and before it is filed it has no id he could type.
     A `restricted:` source is passed over: `fha source merge` refuses two
-    records with different marks.
+    records with different marks. When several match (two men of one name and
+    age) it names them and gives no command, since a guess could join him to
+    the wrong man.
     """
-    found = held_from_other_site(archive_root, fha_config, record)
-    if found is not None:
-        its_id, its_folder, title = fmt_id_display(found[0]), '', str(found[1].get('title') or '')
-    else:
-        run = [] if _RUN is None else [*_RUN.planned.values()] if dry_run else _RUN.filed
-        one = next((r for r in run if r.get('site_record') and one_record_two_sites(record, r['site_record'])), None)
-        if one is None:
-            return None
-        title = str(one['title'])
-        new = dry_run and (not one.get('joins') or one.get('joins_new'))
-        its_id, its_folder = (None, one['folder']) if new else (one['source_id'], '')
+    matches = {sid: (fmt_id_display(sid), '', str(meta.get('title') or ''), str(meta.get('source_date') or ''))
+               for sid, meta in held_from_other_site(archive_root, fha_config, record,
+                                                     None if _RUN is None else _RUN.site_subjects)}
+    for one in [] if _RUN is None else [*_RUN.planned.values()] if dry_run else _RUN.filed:
+        if one.get('site_record') and one_record_two_sites(record, one['site_record']):
+            new = dry_run and (not one.get('joins') or one.get('joins_new'))
+            its_id, its_folder = (None, one['folder']) if new else (fmt_id_display(one['source_id']), '')
+            matches.setdefault(its_folder or normalize_id(its_id),
+                               (its_id, its_folder, str(one['title']), one['site_record'].date))
+    if not matches:
+        return None
+    # The likeliest first: the same day, then the title most like this one.
+    likely = sorted(matches.values(), key=lambda one: (
+        one[3] != record.date, -difflib.SequenceMatcher(None, one[2].casefold(), title.casefold()).ratio()))
     site = RECORD_SITE_NAMES[next(name for name in RECORD_SITE_NAMES if name != record.site)]
-    command = _fha(f'source merge {its_id or "<its id>"} {"<the id of this one>" if dry_run else sid} --dry-run')
-    said = f'This looks like {its_id or its_folder}, saved from {site}: "{title}". ' + (
-        f'Once {"it is" if its_id else "both are"} filed, `{command}` shows what joining them would do.' if dry_run else
-        f'To see what joining them would do, run `{command}`.')
-    return {'source_id': None if dry_run else sid, 'held': its_id, 'title': title, 'site': site,
-            'command': command, 'said': said}
+    its_id = its_title = command = None
+    if len(likely) == 1:
+        its_id, its_folder, its_title, _date = likely[0]
+        command = _fha(f'source merge {its_id or "<its id>"} {"<the id of this one>" if dry_run else sid} --dry-run')
+        said = f'This looks like {its_id or its_folder}, saved from {site}: "{its_title}". ' + (
+            f'Once {"it is" if its_id else "both are"} filed, `{command}` shows what joining them would do.' if dry_run
+            else f'To see what joining them would do, run `{command}`.')
+    else:
+        named = [f'{one[0] or one[1]}, "{one[2]}"' for one in likely[:3]]
+        if len(likely) > 3:
+            named.append(f'and {len(likely) - 3} more')
+        said = (f'This looks like one of {len(likely)} records saved from {site}: {"; ".join(named)}. '
+                'Open them to see which one it is, if any.')
+    return {'source_id': None if dry_run else sid, 'held': its_id, 'title': its_title, 'site': site,
+            'command': command, 'said': said,
+            'matches': [{'held': one[0], 'folder': one[1] or None, 'title': one[2]} for one in likely]}
 
 
 def _bundle_attach_target(
@@ -5515,7 +5532,8 @@ def process_bundle(
             record = source_site_record(filed_as, site_data_reader(
                 archive_root, fha_config, files_at={**before, **files_at}))
     if record is not None and attach is None and not _own_source_asked(sidecar_meta):
-        looks_like = _held_from_other_site(archive_root, fha_config, record, sid, dry_run=dry_run)
+        looks_like = _held_from_other_site(archive_root, fha_config, record, sid,
+                                           str(filed_as.get('title') or ''), dry_run=dry_run)
 
     if report is not None:
         report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None,
@@ -8634,6 +8652,7 @@ class _BatchRun:
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
         self.planned: dict[str, dict] = {}          # a folder in the preview -> what it becomes (`report`)
         self.filed: list[dict] = []                 # the folders filed so far, the same way
+        self.site_subjects: dict = {}               # whose entries the held sources have (`held_from_other_site`)
 
     def read_names(self) -> None:
         """Those of `people`, and the file names that links are written with."""

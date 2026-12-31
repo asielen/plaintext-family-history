@@ -404,7 +404,8 @@ Other limits:
 **Said at filing too.** `fha process` gives the same finding in one line when the second copy is filed, because that is when he has the record in hand and no facts are drafted from it yet; lint finds a pair whenever it looks, whichever way the two came in. Filing never waits for an answer and joins nothing. A person in common is not asked for there, since a new capture often names nobody by id.
 
 - **Joining the copy by itself, as an entry on the same sheet is.** The page image's number proves that two entries are on one sheet. A name, an age and a year only make it likely that two websites show one record.
-- **Reading the site data of every source to find the copy.** The index keeps the collection and whose entry it is, so filing opens only the source that matches.
+- **A column in the index for the collection and whose entry it is.** It would save reading the site data of one year's sources, a fraction of a second, and cost every archive a full rebuild of its index.
+- **Picking one when several match.** Two men of one name and age are on one census, and a merge command for the wrong one is worse than none.
 
 **Another entry on a page he has (`same_image_as`).** A website gives everyone on a census sheet an index entry of their own, and every entry names one page image. When the sheet is in a source here already, `fha process` adds the entry to that source and makes no second one. This holds for census sheets only, where both the entry and the source are of type `census`: one sheet, one date, one place. Entries of another household on the same sheet join the same source too (SPEC §7, §14: one sheet, one source), and `attach_to: none` keeps one apart. The sheet is one piece of evidence (SPEC §7): a source for each person on it counts that evidence once for each of them, gives the family several citations of one page, and leaves the owner to notice and merge them. The entry itself is never dropped, because it can hold what the head's household table does not (a birthplace, a birth date). Its site data and page copy are filed under names of their own, its address goes into `external_links:`, its citation and notes go into `## Notes`, and nothing the source said changes, so each entry can still be cited and opened by itself. The source is found by the page image's number in the site data of both. When no source has the page, or two do, the entry gets a source of its own and the output says why. So does an entry that is more restricted than the source: a source has one mark for all its files, and a `by-request` entry inside a `restricted: true` source would leave the archive with `--include-restricted`, which SPEC §21 forbids. An entry that is less restricted joins, takes on the source's mark, and the owner is told. The order (no mark, then `true` and other words, then `dna`, then `by-request`) is not stated by SPEC; it is read from the export rules of §19 and §21. `dna` joins only `dna`, because it also names the kind of evidence. `attach_to: none`, just below the first `---` line of its notes, always gives it one, and `attach_to: s-…` joins two entries on another kind of page when he knows that they are one record.
 
@@ -1112,5 +1113,18 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 - **Every kind of event in the square, newest first.** A day's deaths and burials would still push a birthday behind the link.
 - **Leaving old events off the page.** They are part of the family's record. The list has room for them.
 - **Changing the printed calendar too.** Paper has no link to follow, and the owner prints his own with living relatives on it.
+
+---
+
+## 58. A printed month of the family calendar is one sheet, and its list is asked for
+
+**The rule.** Printing a month gives the grid alone on one sheet on its side, its type as large as fits. The day-by-day list follows only when the reader ticks "Also print the full list". A square's "2 more on this day" prints only without the list. A month with nothing in its squares prints its list unless the reader says otherwise, and a list narrowed by choices says which.
+
+**Why.** The sheet goes on a wall or a refrigerator. A busy month's list runs to many sheets that nobody asked for. Without it, "2 more on this day" is the only sign that the day has more; beside the list it says nothing new, and beside a narrowed list its number is wrong. A month whose events are all from before the squares' first year would print as an empty calendar, and some of a list would pass for all of it once it is on paper.
+
+**Rejected.**
+
+- **One size of small type for every month.** A quiet month would be hard to read across a room for the sake of a full one.
+- **Cutting off what does not fit a square.** A birthday would be missing with nothing to say so.
 
 ---

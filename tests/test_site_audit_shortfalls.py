@@ -256,9 +256,11 @@ class LongNamesBreakOnlyWhenTheyMustTests(unittest.TestCase):
 
 class EmptyMonthsShowNoGridOnScreenTests(unittest.TestCase):
 
-    def _month(self, days=None, month_only=None, page=_lib.wall_month_page_html):
+    def _month(self, days=None, month_only=None, page=None):
         entry = {'month': 3, 'days': days or {}, 'month_only': month_only or []}
-        return page(2026, entry)
+        if page:
+            return page(2026, entry)
+        return _lib.wall_month_squares_html(2026, entry) + _lib.wall_month_days_html(entry)
 
     def _ev(self):
         return {'type': 'birth', 'word': 'birth', 'year': 1840, 'people': [{'name': 'Thomas Hartley'}]}
@@ -327,7 +329,7 @@ class QuietStatisticsTests(unittest.TestCase):
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
         self.assertNotIn('<table class="claims">', tpl)
-        self.assertEqual(tpl.count('<table class="claims stats-table">'), 7)
+        self.assertEqual(tpl.count('<table class="claims stats-table"'), 11)
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 

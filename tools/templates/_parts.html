@@ -158,6 +158,7 @@
     ns       the list's namespace when a page has two lists ('rec', for
              address keys "rec.type=Census" and ids "recindex-q");
              leave it out for a page's only list
+    clear    the words of the button that takes every choice off
     display  address keys that change how the list looks, not which rows
              show ('view tile'): kept by "Clear filters", not counted
     reserve  draw the bar from the first paint, its controls inert until
@@ -171,7 +172,7 @@
              page to finish loading before the box works. The box stays
              writable (a phone opens its keyboard); what is typed before the
              list is ready is searched once the list binds -#}
-{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false, wake=false) -%}
+{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false, wake=false, clear='Clear filters') -%}
 <div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools {% if reserve %}{% if not wake %}inert {% endif %}data-reserve{% if wake %} data-wake{% endif %}{% else %}hidden{% endif %}
   {%- if ns %} data-ns="{{ ns }}"{% endif %}{% if size %} data-page-size="{{ size }}"{% endif %}{% if display %} data-display="{{ display }}"{% endif %}>
   <div class="fbar-main">
@@ -187,7 +188,7 @@
   </div>
   <div class="fbar-foot">
     <span class="fbar-count" data-index-count aria-live="polite">{{ count }}</span>
-    <button type="button" class="ctl fbar-clear" data-index-clear hidden>{{ icon('close') }}Clear filters</button>
+    <button type="button" class="ctl fbar-clear" data-index-clear hidden>{{ icon('close') }}{{ clear }}</button>
     {%- if sizes %}{% set opts = [] %}{% for s in sizes %}{% set _ = opts.append({'value': s, 'label': s | string}) %}{% endfor %}
     <span class="fbar-size"><span aria-hidden="true">Show</span> {{ switch('size', 'Rows on each page', opts, size) }}</span>
     {%- endif %}

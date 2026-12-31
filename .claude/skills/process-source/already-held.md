@@ -57,7 +57,7 @@ On any other shared page (a parish register, a newspaper) each entry gets a sour
 
 ## The same record from another website
 
-`fha process` says "This looks like s-…, saved from FamilySearch" (or Ancestry) when the archive holds what looks like this record from the other site. It files the capture all the same. Before you draft anything, open both and compare them, tell him, and on his yes join them as under "Both are filed already" below. Keep the one with the picture of the record: when that is the new one, swap the two ids in the command. When they are two records, leave them and carry on.
+`fha process` says "This looks like s-…, saved from FamilySearch" (or Ancestry) when the archive holds what looks like this record from the other site. It files the capture all the same. Before you draft anything, open both and compare them, tell him, and on his yes join them as under "Both are filed already" below. Keep the one with the picture of the record: when that is the new one, swap the two ids in the command. When they are two records, leave them and carry on. When it says "one of 2 records" (or more), open each one and compare: people can share a name and an age. Show him what tells them apart, and let him say which it is, if any.
 
 ## If the archive holds it already
 

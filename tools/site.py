@@ -355,7 +355,8 @@ CODE MAP
       .build_wall_calendar_pages - site.calendar: calendar/01.html to 12.html,
           a page a month (its squares: birthdays and wedding anniversaries
           of the last site.calendar_box_years), a small face beside each name, and
-          calendar.html, the year's front page
+          calendar.html, the year's front page (vendor/fha-calendar.js finds
+          names in both and prints a month)
       ._workbench_week         - workbench only: "This week in the family",
                                  the next seven days, everyone named
       ._vitals_cached: `_person_vitals`, once per person per build
@@ -486,7 +487,9 @@ from _lib import (
     family_calendar_year,
     calendar_date_parts,
     WALL_BOX_YEARS,
-    wall_month_page_html,
+    wall_box_events,
+    wall_month_days_html,
+    wall_month_squares_html,
     person_completeness,
     PARKED_CLAIM_SQL,
     CLAIM_UNWORDED,
@@ -1141,6 +1144,9 @@ _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
 # Reading time counts this many words a minute.
 _LIST_BAR_FROM = 12
 _STORIES_PAGE_SIZE = 25
+# The kinds a calendar month's list can be narrowed to, in the buttons' order.
+_CALENDAR_KINDS = (('birth', 'Births'), ('marriage', 'Marriages'), ('death', 'Deaths'),
+                   ('baptism', 'Baptisms'), ('burial', 'Burials'), ('immigration', 'Arrivals'))
 _READING_WORDS_A_MINUTE = 200
 
 
@@ -2064,6 +2070,13 @@ def _research_known(word: str) -> str:
     """`word`, or '' when it is only a stand-in for a name nobody knows."""
     core = word.strip('[]().').casefold()
     return '' if not core or core in _RESEARCH_UNKNOWN_NAME else word
+
+
+def _stats_known(word: str) -> str:
+    """`word` as the statistics page counts a name, or '' for a stand-in
+    (`_research_known`). Null and None are counted: they are real family
+    names, and a family of that name belongs in its own lists."""
+    return word if word.strip('[]().').casefold() in ('null', 'none') else _research_known(word)
 
 
 # ── Prose / HTML ────────────────────────────────────────────────────────────
@@ -9371,6 +9384,13 @@ def _place_tie_when(word: str, spans: list) -> str:
 _FACT_NAMES_MAX = 6
 # Names on a place page's "Also here" line before "and N more".
 _ALSO_HERE_MAX = 12
+# How many places one list under "Places inside this one" shows before "and N
+# more" (the ones with the most people), and how many levels under the place
+# (those with the most places in them).
+_PLACES_INSIDE_MAX = 12
+# Up to this many levels each have their places listed under them; with more
+# (a state of a hundred counties), each is one line saying how many it holds.
+_PLACES_INSIDE_OPENED = 3
 # How many separate stretches the "Family here" row lists before it gives
 # the first and last year and "at several times" instead.
 _FAMILY_YEARS_MAX = 5
@@ -9402,6 +9422,14 @@ def _merged_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             merged.append([lo, hi])
     return [(lo, hi) for lo, hi in merged]
+
+
+def _first_to_last(lo, hi) -> str:
+    """The family's years at a place as the Places list words them: the first
+    and the last ("1850 to 1920"), one year alone, or '' with none."""
+    if lo is None:
+        return ''
+    return f'{int(lo)}' if int(lo) == int(hi) else f'{int(lo)} to {int(hi)}'
 
 
 def _family_years(spans: list[tuple[int, int]]) -> str:
@@ -9524,6 +9552,26 @@ _STATS_PARENT_AGES = {'F': (12, 55), 'M': (12, 80)}
 # those who died young.
 _STATS_LIVED_OUT = 90
 
+# A wedding before either of the couple was this old, or after they were the
+# second, is a wrong date or a wrong link, and the couple is not counted.
+_STATS_WED_AGES = (12, 100)
+
+# A marriage that lasted longer than this has a wrong date in it.
+_STATS_MAX_MARRIAGE = 90
+
+# "How long marriages lasted" shows a half-century this many years after its
+# last wedding, when a bride of 15 would be 90 (`_STATS_LIVED_OUT`). Only
+# couples who have both died are counted, so an earlier look would find mostly
+# the marriages that death cut short.
+_STATS_MARRIED_OUT = _STATS_LIVED_OUT - 15
+
+# Fewer people than this and a share of them is not given: one of three is 33%.
+_STATS_MIN_SHARE = 5
+
+# How many names each half-century's row leads with, and the most names one
+# chart of names draws.
+_STATS_TOP_NAMES, _STATS_CHART_NAMES = 3, 10
+
 # Sunday first, as the calendar page's months start.
 _STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
 
@@ -9583,6 +9631,48 @@ def _stats_in_one_year(edtf) -> bool:
     except (ValueError, TypeError):
         return False
     return lo[:4] == hi[:4]
+
+
+def _stats_years_apart(first, second) -> tuple[int, int] | None:
+    """`_stats_age_span` for two dates each known to the year or better, the
+    earlier first. Two dates in one year are 0 whole years apart, though
+    nothing says which came first."""
+    if _stat_year(first) is not None and _stat_year(first) == _stat_year(second):
+        return 0, 0
+    return _stats_age_span(first, second)
+
+
+def _stats_only_initials(name: str) -> bool:
+    """Whether a first name is only initials: "J", "J.", "J.B." or "JB".
+    "Jo" and "Wm." are names."""
+    letters = name.replace('.', '')
+    return (all(len(part) < 2 for part in name.split('.'))
+            or len(letters) < 3 and letters.isupper())
+
+
+def _stats_percent(n: int, of: int) -> int:
+    """`n` of `of` as a whole percentage, halves up."""
+    return (200 * n + of) // (2 * of)
+
+
+def _stats_unit(value: int | float, unit: str) -> str:
+    """The unit after a number: "2 years", but "1 year"."""
+    return unit.removesuffix('s') if value == 1 else unit
+
+
+def _stats_named_for_words(sex: str, start: int, n: int, of: int) -> str:
+    """The one figure "Named for a parent" gives in words: "1 in 6 sons born
+    1800 to 1849 was named for his father". "About" when the division is not
+    exact; plain numbers when more than half were, which "1 in 2" would
+    understate."""
+    child, whose, parent = (('sons', 'his', 'father') if sex == 'M' else
+                            ('daughters', 'her', 'mother'))
+    when = f'born {_stat_half_century_words(start)}'
+    if 2 * n > of:
+        return f'{n} of the {of} {child} {when} were named for their {parent}s.'
+    each = (2 * of + n) // (2 * n)
+    about = '' if each * n == of else 'About '
+    return f'{about}1 in {each} {child} {when} was named for {whose} {parent}.'
 
 
 def _stats_alive(lives: list[tuple[int, int]]) -> dict[int, int]:
@@ -9660,13 +9750,19 @@ def _heat_scale(top: int) -> list[tuple[int, int, int]]:
             for k in range(1, steps + 1)]
 
 
-def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
+def _birthday_heat_svg(counts: dict[tuple[int, int], int],
+                       links: dict[tuple[int, int], str] | None = None) -> str:
     """Every day of the year as a square, a row to a month, the deeper the
     more birthdays (`counts`: (month, day) -> people), with a key under it.
     Inline SVG, no script. The colour is the `--heat` token at five
     strengths (`.heat-1` to `.heat-5` in styles.css); a day with no birthday
     is an empty outline (`.heat-0`), so it is told from one birthday without
-    colour. Pointing at a square gives its day and number."""
+    colour. Pointing at a square gives its day and number.
+
+    `links` ((month, day) -> address) makes a square a link to that day on
+    the calendar. The drawing is then a group and not one image, because a
+    screen reader does not look for links inside an image."""
+    links = links or {}
     pitch, size, left, head = 20, 17, 38, 20
     scale = _heat_scale(max(counts.values(), default=0))
     width, height = left + 31 * pitch, head + 12 * pitch + 34
@@ -9680,7 +9776,8 @@ def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
         return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" fill="currentColor" '
                 f'font-size="12">{_escape(text)}</text>')
 
-    parts = [f'<svg class="stats-chart heat-chart" xmlns="http://www.w3.org/2000/svg" role="img" '
+    parts = [f'<svg class="stats-chart heat-chart" xmlns="http://www.w3.org/2000/svg" '
+             f'role="{"group" if links else "img"}" '
              f'aria-label="Birthdays on each day of the year" viewBox="0 0 {width} {height}" '
              f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
     for day in (1, 5, 10, 15, 20, 25, 30):
@@ -9693,8 +9790,11 @@ def _birthday_heat_svg(counts: dict[tuple[int, int], int]) -> str:
             n = counts.get((month, day), 0)
             shade = next((s for lo, hi, s in scale if lo <= n <= hi), 0)
             said = f'{n} birthday{"" if n == 1 else "s"}' if n else 'no birthdays'
-            parts.append(square(left + (day - 1) * pitch, y, shade,
-                                f'{day} {_MONTH_NAMES[month - 1]}: {said}'))
+            title = f'{day} {_MONTH_NAMES[month - 1]}: {said}'
+            drawn = square(left + (day - 1) * pitch, y, shade, title)
+            href = links.get((month, day))
+            parts.append(f'<a href="{_escape(href)}" aria-label="{_escape(title)}">{drawn}</a>'
+                         if href else drawn)
     y = height - size - 2
     for i, (lo, hi, shade) in enumerate([(0, 0, 0), *scale]):
         x = left + i * 76
@@ -9732,7 +9832,7 @@ def _stats_bar_svg(rows: list[tuple[str, int | float]], max_value: int | float, 
             f'<rect class="stats-bar" x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
             f'fill="currentColor" fill-opacity="0.35"/>'
             f'<text x="{label_w + w + 6}" y="{y + 17}" fill="currentColor" '
-            f'font-size="13">{value}{_escape(unit)}</text>')
+            f'font-size="13">{value}{_escape(_stats_unit(value, unit))}</text>')
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -9803,6 +9903,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
     known = [v for _name, values in lines for v in values if v is not None]
     if not known:
         return ''
+    unit = unit if unit == '%' else f' {unit}'
     width, height, left, right, head, foot = 620, 250, 84, 84, 20, 26
     step = _stats_step(max(known) - min(known) + 5, 6)
     low, top = min(known) // step * step, -(-max(known) // step) * step
@@ -9816,7 +9917,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
         return head + (top - v) * (height - head - foot) / (top - low)
 
     parts = _stats_chart_frame(title, width, height, left, right, [
-        (y(v), f'{v} {unit}' if v == top else str(v)) for v in range(low, top + 1, step)])
+        (y(v), f'{v}{unit}' if v == top else str(v)) for v in range(low, top + 1, step)])
     every = -(-len(columns) // 5)       # as many words as fit side by side
     for i in range(0, len(columns), every):
         parts.append(f'<text x="{x(i):.1f}" y="{height - 6}" text-anchor="middle" fill="currentColor" '
@@ -9831,7 +9932,7 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
                 parts.append(f'<line class="stats-line{cls}" stroke="currentColor"{dash} x1="{x(i):.1f}" '
                              f'y1="{y(v):.1f}" x2="{x(j):.1f}" y2="{y(w):.1f}"/>')
         for i, v in points:
-            said = f'<title>{_escape(name)}, {_escape(columns[i])}: {v} {_escape(unit)}</title>'
+            said = f'<title>{_escape(name)}, {_escape(columns[i])}: {v}{_escape(unit)}</title>'
             if k == 0:
                 marks.append(f'<circle class="stats-dot" cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.5">{said}</circle>')
             else:
@@ -9851,6 +9952,82 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
     for nx, ny, name in names:
         parts.append(f'<text class="stats-label" x="{nx:.1f}" y="{ny:.1f}" fill="currentColor" '
                      f'font-size="13">{_escape(name)}</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_decades_svg(counts: dict[int, int], title: str) -> str:
+    """How many records in each decade (`counts`: 1850 -> 12) as upright bars
+    side by side, an empty decade keeping its place so a gap in the papers is
+    a gap in the row. Decades are named as far apart as the words need.
+    Inline SVG, no script; the bars are the `--heat` token (`.stats-col`).
+    Deterministic."""
+    if not counts:
+        return ''
+    width, height, left, right, head, foot = 620, 230, 100, 10, 14, 26
+    first, last = min(counts), max(counts)
+    pitch = (width - left - right) / ((last - first) // 10 + 1)
+    step = _stats_step(max(counts.values()), 5)
+    top = -(-max(counts.values()) // step) * step
+
+    def y(n: float) -> float:
+        return head + (top - n) * (height - head - foot) / top
+
+    parts = _stats_chart_frame(title, width, height, left, right, [
+        (y(n), f'{n} {_stats_unit(n, "records")}' if n == top else str(n)) for n in range(0, top + 1, step)])
+    # "1850s" is under 40 wide; the names fall on round decades.
+    every = next(k for k in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if k * pitch >= 50 or k == 1000)
+    bar = min(max(pitch * 0.8, 1), 44)
+    for i, decade in enumerate(range(first, last + 1, 10)):
+        mid = left + (i + 0.5) * pitch
+        n = counts.get(decade, 0)
+        if n:
+            parts.append(f'<rect class="stats-col" fill="currentColor" x="{mid - bar / 2:.1f}" y="{y(n):.1f}" '
+                         f'width="{bar:.1f}" height="{y(0) - y(n):.1f}">'
+                         f'<title>{decade}s: {n} {_stats_unit(n, "records")}</title></rect>')
+        if decade % (10 * every) == 0 and left + 10 <= mid <= width - 20:
+            parts.append(f'<text x="{mid:.1f}" y="{height - 8}" text-anchor="middle" fill="currentColor" '
+                         f'font-size="12">{decade}s</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _stats_names_svg(starts: list[int], rows: list[tuple[str, list[tuple[int, int] | None]]],
+                     title: str) -> str:
+    """How names rise and fall: a row to a name and a column to each
+    half-century of `starts`, the bar the taller the larger the share of
+    people born then who had the name ((how many had it, of how many); None
+    where too few were born to say). One scale for the whole chart. Pointing
+    at a bar gives its numbers. Inline SVG, no script; the bars are the
+    `--heat` token (`.stats-col`). Deterministic."""
+    tallest = max((n / of for _name, cells in rows for n, of in filter(None, cells)), default=0)
+    if not tallest:
+        return ''
+    # A letter is at most 8 wide, a year 32 and "to 1849" under 48.
+    left = 20 + 8 * max(len(name) for name, _cells in rows)
+    pitch, row_h, head = 62, 34, 38
+    width, height = left + pitch * len(starts) + 4, head + row_h * len(rows) + 4
+    wide = ' stats-plot' if width >= 500 else ''
+    parts = [f'<svg class="stats-chart{wide}" xmlns="http://www.w3.org/2000/svg" role="img" '
+             f'aria-label="{_escape(title)}" viewBox="0 0 {width} {height}" '
+             f'width="{width}" height="{height}" style="max-width:100%;height:auto">']
+    for i, start in enumerate(starts):
+        for y, words in ((13, str(start)), (28, f'to {start + 49}')):
+            parts.append(f'<text x="{left + (i + 0.5) * pitch:.1f}" y="{y}" text-anchor="middle" '
+                         f'fill="currentColor" font-size="12">{words}</text>')
+    for k, (name, cells) in enumerate(rows):
+        base = head + (k + 1) * row_h
+        parts.append(f'<text x="{left - 8}" y="{base - 5}" text-anchor="end" fill="currentColor" '
+                     f'font-size="13">{_escape(name)}</text>'
+                     f'<line class="stats-grid" x1="{left}" y1="{base}" x2="{width - 4}" y2="{base}"/>')
+        for i, cell in enumerate(cells):
+            if cell and cell[0]:
+                n, of = cell
+                tall = max(1.5, 27 * n / of / tallest)
+                parts.append(
+                    f'<rect class="stats-col" fill="currentColor" x="{left + i * pitch + 11}" y="{base - tall:.1f}" '
+                    f'width="40" height="{tall:.1f}"><title>{_escape(name)}, {_stat_half_century_words(starts[i])}: '
+                    f'{_stats_percent(n, of)}% ({n} of {of})</title></rect>')
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -12139,6 +12316,17 @@ class _SiteBuilder:
         # and 'last' (the first and last of them), 'pic' (its first photo, from
         # the site's top)}.
         self._place_glance: dict[str, dict] = {}
+        # Which places sit inside which (`_place_nesting`), and the figures a
+        # page lists the places inside it with (`_place_figures`).
+        self._place_nesting_cache: dict | None = None
+        self._place_figures_cache: dict[str, tuple[int, str]] = {}
+        # What a quick build kept of the place pages it leaves as they were,
+        # and the places whose page is out of date but not built this time
+        # (`fha site page`): both from the plan (`_keep_place_figures`).
+        self._place_kept: dict[str, dict] = {}
+        self._place_waiting: set[str] = set()
+        # Which places are written `within:` each (`_places_directly_within`).
+        self._places_within_cache: dict[str, list[str]] | None = None
         # Each word that names a place or a level above one, as the pages
         # compare it, with the places that give it (`_place_cite_name`).
         self._place_areas: dict[str, set[str]] | None = None
@@ -12160,6 +12348,10 @@ class _SiteBuilder:
         self._organizations_cache: list[dict] | None = None
         self._record_tags: list[str] = []   # the record tags the lists' `g` points into
         self._index_entries: dict | None = None   # `_search_entries`, once per build
+        # (month, day) -> the address of that day on the calendar's month page,
+        # for each day that has one (`build_wall_calendar_pages`).
+        self._calendar_day_links: dict[tuple[int, int], str] = {}
+        self._marriage_shown_cache: dict[str, frozenset] = {}   # `_stats_record_names`
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
         # p-id -> the occupations that person's page prints, for the search
         # file (`_printed_work`): claim id -> the words as printed (HTML).
@@ -30398,6 +30590,37 @@ class _SiteBuilder:
         Returns two lists of {'pid', 'html', 'ties'}; `ties` names each tie
         with its own dates, so two weddings read "married 1898, 1903" under
         the bar that spans them."""
+        found, here = self._place_found(claim_rows)
+
+        def first_year(spans) -> int | None:
+            years = [y for span in spans for y in span if y is not None]
+            return min(years) if years else None
+
+        def tie_key(item):
+            _word, (spans, order) = item
+            first = first_year(spans)
+            return (first is None, first or 0, order)
+
+        people = []
+        for pid, entry in found.items():
+            ordered = sorted(entry['ties'].items(), key=tie_key)
+            ties = ', '.join(
+                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
+                for word, (spans, _o) in ordered)
+            first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
+            name = self.person_meta[pid]['name'] or ''
+            people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
+                'pid': pid,
+                'html': self._markup(self._person_link(pid, page_dir)),
+                'ties': ties,
+            }))
+        people.sort(key=lambda kv: kv[0])
+        return ([p for _k, p in people if p['pid'] in here],
+                [p for _k, p in people if p['pid'] not in here])
+
+    def _place_found(self, claim_rows: list) -> tuple[dict[str, dict], set[str]]:
+        """Everyone `_place_people` names, as {p-id: {'ties', 'sources'}},
+        and which of them were here rather than visiting."""
         found: dict[str, dict] = {}
         here: set[str] = set()
         for order, c in enumerate(claim_rows):
@@ -30428,32 +30651,7 @@ class _SiteBuilder:
                 if (sid and sid in self.source_meta and sid not in entry['sources']
                         and (not self._withholds(lambda: sid not in self.source_pages))):
                     entry['sources'].append(sid)
-
-        def first_year(spans) -> int | None:
-            years = [y for span in spans for y in span if y is not None]
-            return min(years) if years else None
-
-        def tie_key(item):
-            _word, (spans, order) = item
-            first = first_year(spans)
-            return (first is None, first or 0, order)
-
-        people = []
-        for pid, entry in found.items():
-            ordered = sorted(entry['ties'].items(), key=tie_key)
-            ties = ', '.join(
-                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
-                for word, (spans, _o) in ordered)
-            first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
-            name = self.person_meta[pid]['name'] or ''
-            people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
-                'pid': pid,
-                'html': self._markup(self._person_link(pid, page_dir)),
-                'ties': ties,
-            }))
-        people.sort(key=lambda kv: kv[0])
-        return ([p for _k, p in people if p['pid'] in here],
-                [p for _k, p in people if p['pid'] not in here])
+        return found, here
 
     def _place_off_timeline(self, claim_rows: list, people: list[dict],
                             visitors: list[dict]) -> set[str]:
@@ -30508,13 +30706,7 @@ class _SiteBuilder:
         'home_years'}; positions are percentages of the axis."""
         if not people:
             return None
-        in_scope = set(scope)
-        is_address = bool(self.place_meta[lid]['within']) and not any(
-            normalize_id(str(m['within'] or '')) == lid for m in self.place_meta.values())
-        spans_of: dict[str, list[dict]] = {}
-        for p in people:
-            spans_of[p['pid']] = [s for s in self._person_place_spans(
-                p['pid'], fold_addresses=not is_address) if s['key'] in in_scope]
+        spans_of = self._place_spans_here(lid, scope, [p['pid'] for p in people])
         years = [y for spans in spans_of.values() for s in spans for y in (s['lo'], s['hi'])]
         axis_lo, axis_hi, ticks = _who_axis(min(years), max(years)) if years else (0, 1, [])
 
@@ -30552,6 +30744,16 @@ class _SiteBuilder:
                 'stretches': len(_merged_spans(all_spans)),
                 'first_year': min((lo for lo, _hi in all_spans), default=None),
                 'last_year': max((hi for _lo, hi in all_spans), default=None)}
+
+    def _place_spans_here(self, lid: str, scope: list[str], pids) -> dict[str, list[dict]]:
+        """Each person's spans and marks at this place or within it, the span
+        rule's (`_person_place_spans`). An address's own page reads the
+        address, so it can draw who lived at the house; any other place counts
+        an address as its town."""
+        in_scope = set(scope)
+        is_address = bool(self.place_meta[lid]['within']) and lid not in self._place_parent_ids()
+        return {pid: [s for s in self._person_place_spans(pid, fold_addresses=not is_address)
+                      if s['key'] in in_scope] for pid in sorted(pids)}
 
     def _place_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
         """The place's breadcrumb, outermost first: "Places", then the parts
@@ -30642,16 +30844,302 @@ class _SiteBuilder:
         above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
         return [n for n in names if n] + above
 
-    def _place_kind_line(self, lid: str) -> str:
+    def _place_kind_line(self, lid: str, crumbs: list[dict]) -> str:
         """What a place is, under its name on its page: its `kind:` word with
         a capital, then the two places nearest above it ("Cemetery, Breton
-        County, Kansas"). Empty when the place has no kind. The word is
-        shown as written in the registry, on the list or not (lint W202 is
-        where an off-list word is named)."""
+        County, Kansas"), each a link when it is one in the page's trail
+        (`crumbs`). Empty when the place has no kind. The word is shown as
+        written in the registry, on the list or not (lint W202 is where an
+        off-list word is named)."""
         kind = str(self.place_meta[lid]['kind'] or '').strip()
         if not kind:
             return ''
-        return ', '.join([kind[:1].upper() + kind[1:]] + self._place_where(lid)[:2])
+        parts = [_escape(kind[:1].upper() + kind[1:])]
+        above = iter(crumbs[::-1])
+        for name in self._place_where(lid)[:2]:
+            crumb = next((c for c in above if c['label'] == name), None)
+            href = html.escape(crumb['href'], quote=True) if crumb and crumb['href'] else ''
+            parts.append(f'<a href="{href}">{_escape(name)}</a>' if href else _escape(name))
+        return self._markup(', '.join(parts))
+
+    def _place_nesting(self) -> dict:
+        """What sits inside what, worked out once for the whole site by the
+        rule of the Places tree (`_place_tree_steps`) and read by both the
+        tree and each place's own page, so the two never disagree. Only
+        places with a page on this build take part, so a place a shared
+        build holds back is nowhere in it.
+
+        Returns {'steps': `_place_tree_steps`' answer, 'root': a level}. A
+        level is {'lids': the places at exactly this path, 'spelled': how
+        often each name for it is written, 'inside': {key: level}, 'spot':
+        the `id` of its own spot in the Places list ('' when nothing is
+        inside it)}. A level with one place is that place; with two, the
+        words cannot say which of them holds the places below, so it is
+        neither.
+
+        A spot is a hash of the names the list prints on the way down to the
+        level, with a number for each of two levels printed alike side by
+        side (two places shown as Salem in one county), so no two levels
+        share one and it changes only when one of those names does."""
+        if self._place_nesting_cache is None:
+            def new() -> dict:
+                return {'lids': [], 'spelled': Counter(), 'inside': {}, 'spot': ''}
+
+            def mark(level: dict, above: str) -> None:
+                alike: Counter = Counter()
+                for _key, below in sorted(level['inside'].items()):
+                    if below['inside']:
+                        name = self._place_level_name(below)
+                        way = repr((above, name, alike[name]))
+                        alike[name] += 1
+                        below['spot'] = 'in-' + hashlib.sha256(way.encode('utf-8')).hexdigest()[:12]
+                        mark(below, below['spot'])
+            rows = [{'lid': lid, 'name': self._place_shown_name(lid)} for lid in self.place_pages]
+            rows.sort(key=lambda r: (_index_plain(r['name']), _page_filename(r['lid'])))
+            steps = self._place_tree_steps(rows)
+            root = new()
+            for r in rows:
+                node = root
+                for key, name in steps[r['lid']]:
+                    node = node['inside'].setdefault(key, new())
+                    if name is not None:
+                        node['spelled'][name] += 1
+                node['lids'].append(r['lid'])
+            mark(root, '')
+            self._place_nesting_cache = {'steps': steps, 'root': root}
+        return self._place_nesting_cache
+
+    def _place_shown_name(self, lid: str) -> str:
+        """The name a list gives a place: its own, else its id."""
+        return str(self.place_meta[lid]['name'] or fmt_id_display(lid))
+
+    def _place_level_name(self, level: dict) -> str:
+        """The name of a level of `_place_nesting`: the place's own when it
+        is one place, else the spelling most places use. Two places that are
+        `within:` each other's namesakes have no spelling but their own."""
+        if level['lids'] and (len(level['lids']) == 1 or not level['spelled']):
+            return self._place_shown_name(level['lids'][0])
+        return min(level['spelled'], key=lambda s: (-level['spelled'][s], s), default='')
+
+    def _place_levels(self, lid: str) -> list[dict]:
+        """The levels of `_place_nesting` a place sits in, outermost first,
+        its own last."""
+        nesting = self._place_nesting()
+        out, node = [], nesting['root']
+        for key, _name in nesting['steps'].get(lid, ()):
+            node = node['inside'][key]
+            out.append(node)
+        return out
+
+    def _places_directly_within(self) -> dict[str, list[str]]:
+        """{place: the places written `within:` it}, read from the registry
+        once a build."""
+        if self._places_within_cache is None:
+            out: dict[str, list[str]] = {}
+            for lid, up in self.conn.execute(
+                    "SELECT id, within FROM places WHERE COALESCE(within, '') != '' ORDER BY id"):
+                out.setdefault(up, []).append(lid)
+            self._places_within_cache = out
+        return self._places_within_cache
+
+    def _place_scope(self, lid: str) -> list[str]:
+        """The place and every place `within:` it, in ID order. SPEC A.9 makes
+        this one hop; the depth cap guards a registry cycle."""
+        within = self._places_directly_within()
+        scope, edge = {lid}, [lid]
+        for _step in range(8):
+            edge = [x for up in edge for x in within.get(up, ()) if x not in scope]
+            scope.update(edge)
+        return sorted(scope)
+
+    def places_around(self, lid: str) -> list[str]:
+        """The places whose pages list this one under "Places inside this
+        one" or count what is recorded at it: the levels of the Places tree
+        above it that are one place, and every place it sits `within:`. A
+        quick build reads it (`site_changes`)."""
+        out = [level['lids'][0] for level in self._place_levels(lid)[:-1] if len(level['lids']) == 1]
+        seen = {lid}
+        up = self.place_meta[lid]['within'] if lid in self.place_meta else None
+        while up and (up := normalize_id(str(up))) in self.place_meta and up not in seen:
+            seen.add(up)
+            if up in self.place_pages and up not in out:
+                out.append(up)
+            up = self.place_meta[up]['within']
+        return out
+
+    def _place_trail_links(self, lid: str, labels: tuple[str, ...]) -> list[str | None]:
+        """For each word of a place's trail (`labels`, outermost first), the
+        place whose page it leads to: the one place at that level of the
+        Places tree, or None. So "Kansas" links by its whole path, never by
+        its name alone. From the first word the tree does not have at that
+        level, no word is matched."""
+        names = [name for _key, name in self._place_nesting()['steps'].get(lid, ())[:-1]]
+        out: list[str | None] = []
+        for i, label in enumerate(labels):
+            if i >= len(names) or names[i] != label:
+                break
+            lids = self._place_levels(lid)[i]['lids']
+            out.append(lids[0] if len(lids) == 1 else None)
+        return out + [None] * (len(labels) - len(out))
+
+    def _place_linked_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
+        """`_place_crumbs`, with each hierarchy word that is a place with a
+        page (`_place_trail_links`) made a link. The words themselves are
+        `_place_crumbs`' alone, so nothing is named here that it left out."""
+        crumbs = self._place_crumbs(lid, page_dir)
+        ups = self._twin_checked('_place_trail_links', lid, tuple(c['label'] for c in crumbs[1:]))
+        for crumb, up in zip(crumbs[1:], ups):
+            if crumb['href'] is None and up:
+                crumb['href'] = _rel_href(self.places_dir / _page_filename(up), page_dir)
+        return crumbs
+
+    def _keep_place_figures(self, plan) -> None:
+        """Before a build's first page: what the last build's record says of
+        each place page this one leaves as it is, so a page listing thousands
+        of places reads their figures and works out only the changed ones."""
+        if plan is None:
+            return
+        waiting = plan.rebuild if plan.waiting is None else plan.waiting
+        self._place_waiting = {key[2:] for key in waiting if key.startswith('l:')}
+        self._place_kept = {key[2:]: rec for key, rec in plan.units.items()
+                            if key.startswith('l:') and 'tally' in rec
+                            and isinstance(rec.get('glance'), dict)
+                            and key[2:] not in self._place_waiting}
+
+    def _place_figures(self, lid: str) -> tuple[int, str]:
+        """A place's people count and the family's years there, the two
+        figures its row in the Places list gives: from what its page left
+        (`_place_tally`, `_place_glance`) when that is built or kept, else
+        worked out the same way, since the page listing it may be built
+        first."""
+        if lid in self._place_figures_cache:
+            return self._place_figures_cache[lid]
+        kept = self._place_kept.get(lid)
+        if kept is not None:
+            found, years = kept['tally'][0], kept['glance'].get('years') or ''
+        elif lid not in self._place_waiting and lid in self._place_tally and lid in self._place_glance:
+            found, years = self._place_tally[lid][0], self._place_glance[lid]['years']
+        else:
+            scope, claim_rows = self._place_scope_claims(lid)
+            found, here = self._place_found(claim_rows)
+            spans = [s for found_spans in self._place_spans_here(lid, scope, here).values()
+                     for s in found_spans]
+            years = _first_to_last(min((s['lo'] for s in spans), default=None),
+                                   max((s['hi'] for s in spans), default=None))
+        people = sum(1 for pid in found
+                     if pid in self.person_pages and not self.person_meta[pid]['merged_into'])
+        self._place_figures_cache[lid] = (people, years)
+        return people, years
+
+    def _place_inside_levels(self, lid: str) -> tuple[list[str], list[tuple[str, str, str, list[str]]]]:
+        """The places inside this one, as (those with no level between and
+        nothing inside them, the next levels down that hold places). Each
+        level is (its name, the l-id of the place it is or '', its spot in
+        the Places list, every place under it, however deep).
+
+        What is inside is the Places tree's answer (`_place_nesting`). A
+        place written `within:` this one that the tree cannot put under it
+        (two places share this one's whole path) is inside it all the same."""
+        above = self._place_levels(lid)
+        if not above:
+            return [], []
+
+        def under(level: dict) -> list[str]:
+            return [x for below in level['inside'].values() for x in below['lids'] + under(below)]
+
+        direct: list[str] = []
+        groups = []
+        listed = {lid}
+
+        def add(level: dict) -> None:
+            members = [x for x in under(level) if x != lid]
+            head = level['lids'][0] if len(level['lids']) == 1 else ''
+            if not members or not head:
+                direct.extend(level['lids'])
+            if members:
+                groups.append((self._place_level_name(level), head, level['spot'], members))
+            listed.update(level['lids'], members)
+
+        if above[-1]['lids'] == [lid]:
+            for level in above[-1]['inside'].values():
+                add(level)
+        for child in self._places_directly_within().get(lid, ()):
+            if child in listed or child not in self.place_pages:
+                continue
+            way = self._place_levels(child)
+            if way and way[-1]['lids'] == [child]:
+                add(way[-1])
+            else:
+                direct.append(child)
+                listed.add(child)
+        return direct, groups
+
+    def _place_inside(self, lid: str) -> dict | None:
+        """"Places inside this one" on a place's page, or None when nothing
+        is inside it. The places with nothing between them and this one come
+        first, then the next levels down that hold places ("Kansas" on the
+        USA's page).
+
+        The section stays short however many places there are: at most
+        `_PLACES_INSIDE_MAX` places of the first kind (those with the most
+        people) and as many levels (those with the most places), A to Z, with
+        the rest as a count. Up to `_PLACES_INSIDE_OPENED` levels are headings
+        with their places listed, `_PLACES_INSIDE_MAX` each; more are one line
+        each with how many places it holds. Every count leads to that level's
+        own spot in the Places list (`_place_nesting`).
+
+        Plain data: {'spot', 'direct', 'more', 'opened', 'groups': [{'name',
+        'lid', 'people', 'years', 'spot', 'count', 'places', 'more'}],
+        'more_groups'}, each place {'lid', 'name', 'people', 'years'}."""
+        direct, groups = self._place_inside_levels(lid)
+        if not direct and not groups:
+            return None
+
+        def entry(inner: str) -> dict:
+            people, years = self._place_figures(inner)
+            return {'lid': inner, 'people': people, 'years': years,
+                    'name': self._place_shown_name(inner)}
+
+        def by_name(row: dict) -> tuple:
+            return (_index_plain(row['name']), row['lid'])
+
+        def listed(members: list[str]) -> tuple[list[dict], int]:
+            rows = sorted((entry(x) for x in members), key=lambda r: (-r['people'], by_name(r)))
+            return (sorted(rows[:_PLACES_INSIDE_MAX], key=by_name),
+                    max(0, len(rows) - _PLACES_INSIDE_MAX))
+
+        shown, more = listed(direct)
+        opened = len(groups) <= _PLACES_INSIDE_OPENED
+        groups.sort(key=lambda g: (-len(g[3]), _index_plain(g[0]), g[1]))
+        out_groups = []
+        for name, head, spot, members in groups[:_PLACES_INSIDE_MAX]:
+            row = entry(head) if head else {'lid': '', 'name': name, 'people': 0, 'years': ''}
+            places, hidden = listed(members) if opened else ([], 0)
+            out_groups.append({**row, 'spot': spot, 'places': places, 'more': hidden,
+                               'count': _count_words(len(members), ('place', 'places'))})
+        out_groups.sort(key=by_name)
+        return {'spot': self._place_levels(lid)[-1]['spot'],
+                'direct': shown, 'more': more, 'opened': opened, 'groups': out_groups,
+                'more_groups': max(0, len(groups) - _PLACES_INSIDE_MAX)}
+
+    def _place_inside_decisions(self) -> dict[str, list[str]]:
+        """`site_decisions`' 'row:place_inside': for each place, a short hash
+        of which places its page lists, under which headings, where its
+        counts lead, and which places its trail links; then the places
+        around it (`places_around`), so `fha site page` can take a place off
+        the page it has left. A place added, gone, renamed or written another
+        way in the registry changes it for every place above and below."""
+        out = {}
+        for lid in self.place_pages:
+            direct, groups = self._place_inside_levels(lid)
+            around = self.places_around(lid)
+            if direct or groups or around:
+                named = [[(x, self._place_shown_name(x)) for x in members]
+                         for members in (direct, *(g[3] for g in groups))]
+                spot = self._place_levels(lid)[-1]['spot'] if direct or groups else ''
+                out[lid] = [hashlib.sha256(repr((spot, named, [g[:3] for g in groups]))
+                                           .encode('utf-8')).hexdigest()[:12], *around]
+        return out
 
     def _place_page_prose(self, lid: str, name: object) -> dict:
         """What a relative reads about the place in the owner's own words:
@@ -30714,9 +31202,8 @@ class _SiteBuilder:
         """(the place and every place `within:` it, the claims at them a
         place page shows), the one read the place page and its photo
         gallery share. Claims at a cemetery or a house inside the town count
-        for the town, so its page tells the whole story; SPEC A.9 makes this
-        one hop, and the depth cap guards a registry cycle. A shared build
-        keeps accepted claims only, drops a claim about a living person, a
+        for the town, so its page tells the whole story (`_place_scope`). A
+        shared build keeps accepted claims only, drops a claim about a living person, a
         restricted claim and one on a hard-restricted source."""
         by_row = self._sql_filters_by_row()
         living_filter = '' if self._for_preview() or by_row else _NO_REDACTED_PERSON_SQL
@@ -30724,10 +31211,7 @@ class _SiteBuilder:
         # public = accepted only; linked/workbench keeps reviewed-but-open, marked.
         place_status_filter = (f'AND {_ACCEPTED_OR_PARKED_SQL}' if by_row else
                                self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL))
-        scope = [r[0] for r in self.conn.execute(
-            'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
-            'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
-            'WHERE scope.depth < 8) SELECT DISTINCT id FROM scope ORDER BY id', (lid,))]
+        scope = self._place_scope(lid)
         marks = ','.join('?' * len(scope))
         claim_rows = self.conn.execute(
             "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
@@ -31442,20 +31926,11 @@ class _SiteBuilder:
         lo, hi = (who['first_year'], who['last_year']) if who else (None, None)
         self._place_glance[lid] = {
             # The first year and the last: the page's chart draws the gaps.
-            'years': ('' if lo is None else f'{int(lo)}' if int(lo) == int(hi)
-                      else f'{int(lo)} to {int(hi)}'),
+            'years': _first_to_last(lo, hi),
             'first': lo, 'last': hi, 'pic': first_photo}
 
-        # A restricted place inside this one is left off the list, so the
-        # town's page never points at a private address (SPEC §15).
-        micro = []
-        for r in self.conn.execute('SELECT id FROM places WHERE within = ? ORDER BY id', (lid,)):
-            child = r['id']
-            if child in self.place_meta and self._public_place(child) == child:
-                micro.append(self.render_token(fmt_id_display(child), page_dir))
-
         facts = self._place_key_facts(
-            who=who, people=people, micro=micro, alt_names=alt_names, history=history,
+            who=who, people=people, alt_names=alt_names, history=history,
             event_ids=event_ids, source_count=record_count, map_url=map_url,
             organizations=self._place_organizations(claim_rows), page_dir=page_dir)
 
@@ -31508,17 +31983,19 @@ class _SiteBuilder:
             self._withholds(lambda: self.place_restrictions.get(lid) is not None,
                             'restricted place')
         name = row['name'] or fmt_id_display(lid)
+        crumbs = self._place_linked_crumbs(lid, page_dir)
         ctx = {
             'display_id': fmt_id_display(lid), 'name': name,
-            'kind_line': self._place_kind_line(lid),
+            'kind_line': self._place_kind_line(lid, crumbs),
             'cite_name': self._place_cite_name(row, name),
-            'crumbs': self._place_crumbs(lid, page_dir),
+            'crumbs': crumbs,
             'summary_html': summary_html,
             'restricted_note': (place_restriction_words(
                 restriction, lambda x: self.place_names.get(x) or fmt_id_display(x))
                 if restriction is not None else ''),
             'map_url': map_url, 'map_embed_url': self._map_embed_url(lat, lon),
             'facts': facts, 'who': who, 'timeline': timeline,
+            'inside': self._twin_checked('_place_inside', lid),
             'visitors': self._place_also_here(visitors),
             'home_years': who['home_years'] if who else 0,
             'has_context': any(e['kind'] == 'context' for g in timeline for e in g['entries']),
@@ -31589,13 +32066,12 @@ class _SiteBuilder:
             seen.setdefault(fold_accents(org).casefold(), org)
         return list(seen.values())
 
-    def _place_key_facts(self, *, who, people, micro, alt_names, history, event_ids,
+    def _place_key_facts(self, *, who, people, alt_names, history, event_ids,
                          source_count, map_url, organizations, page_dir: Path) -> list[dict]:
         """The Key facts rows of a place's page, as [{'label', 'html'}]: when
         the family was here (the years "Who was here, when" draws, joined
         where they touch), who (the first few names and how many more), the
-        places within it, the organizations its claims name, its events, how
-        many records (the shared "Restricted" line is not one, and the count
+        organizations its claims name, its events, how many records (the shared "Restricted" line is not one, and the count
         is the link to them) and its other names; its map links are in the
         Elsewhere box beside these. A row with nothing to say is left out. Every count is
         of what the page itself shows, so no number tells a reader how many
@@ -31617,8 +32093,6 @@ class _SiteBuilder:
             if len(people) > len(shown):
                 text += f' <a href="#who-was-here">and {len(people) - len(shown)} more</a>'
             rows.append({'label': 'People', 'html': self._markup(text)})
-        if micro:
-            rows.append({'label': 'Places within', 'html': self._markup(' · '.join(micro))})
         if organizations:
             # Organizations have no page of their own (docs/DESIGN_RATIONALE.md
             # §6): a name opens the site's search for it, but only when the
@@ -36406,7 +36880,7 @@ class _SiteBuilder:
         page's week, so the counts on the front page are of shown events only.
         The day squares show the birthdays and wedding anniversaries of the
         last `site: calendar_box_years` years, and link the rest of the day in
-        the list (`_lib.wall_month_page_html`); the filter comes first, so
+        the list (`_lib.wall_month_squares_html`, `wall_month_days_html`); the filter comes first, so
         "2 more on this day" never counts a withheld event.
         The year is the build's own (`_today`): the site is a snapshot, and a
         rebuild next January makes next year's. A 29 February moves to the
@@ -36416,6 +36890,7 @@ class _SiteBuilder:
         except ValueError:
             year = datetime.date.today().year
         page_dir = self.calendar_dir
+        self._calendar_day_links = {}
 
         def person(p: dict) -> str:
             link = self._person_link(p['id'], page_dir)
@@ -36431,6 +36906,7 @@ class _SiteBuilder:
         # The site holds one year, so December's next month is its January.
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
+        dated = 0
         for entry in family_calendar_year(self.conn, year):
             days = {d: [ev for ev in evs if self._calendar_event_is_shown(ev)]
                     for d, evs in entry['days'].items()}
@@ -36439,19 +36915,42 @@ class _SiteBuilder:
                      'month_only': [ev for ev in entry['month_only']
                                     if self._calendar_event_is_shown(ev)]}
             at = entry['month'] - 1
+            events = [ev for evs in month['days'].values() for ev in evs] + month['month_only']
+            dated += sum(map(len, month['days'].values()))
+            tally = Counter(ev['type'] for ev in events)
+            # "Last 150 years" and "Before that" only where both have events.
+            since = year - self.calendar_box_years if self.calendar_box_years else 0
+            if len({ev['year'] >= since for ev in events}) < 2:
+                since = 0
             self._page_label = f'calendar/{names[at]["href"]}'
             self._write_page(page_dir / names[at]['href'], 'calendar-month.html', {
                 'root_prefix': '..', 'year': year, 'name': names[at]['label'],
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
-                'body': self._markup(wall_month_page_html(
-                    year, month, person, mark, self.calendar_box_years))})
+                'squares': self._markup(wall_month_squares_html(
+                    year, month, person, mark, self.calendar_box_years)),
+                'days': self._markup(wall_month_days_html(month, person)), 'dated': bool(month['days']),
+                'count': len(events), 'bar': len(events) > _LIST_BAR_FROM,
+                # No square has a line: paper would have an empty grid, so the list prints too.
+                'bare': bool(events) and not any(
+                    wall_box_events(year, evs, self.calendar_box_years) for evs in month['days'].values()),
+                'since': since, 'box_years': self.calendar_box_years,
+                'kinds': [{'value': kind, 'label': label, 'count': tally[kind]}
+                          for kind, label in _CALENDAR_KINDS if tally[kind]]})
+            for day, evs in month['days'].items():
+                at_day = f'calendar/{names[at]["href"]}#d-{day}'
+                self._calendar_day_links[entry['month'], day] = at_day
+                if day == 28 and any(str(ev['date']).endswith('-02-29') for ev in evs):
+                    self._calendar_day_links[2, 29] = at_day     # moved to the 28th this year
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
-                          'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
+                          'count': len(events)})
         self._page_label = 'calendar.html'
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
-            'root_prefix': '.', 'year': year, 'months': cards})
+            'root_prefix': '.', 'year': year, 'months': cards,
+            # The box looks in the home page's calendar-data.js, which holds
+            # the events dated to the day, under the same privacy rules.
+            'bar': dated > _LIST_BAR_FROM})
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
         """May this calendar event appear on this build's home page?
@@ -37868,12 +38367,12 @@ class _SiteBuilder:
     def _place_tree(self, rows: list[dict]) -> list[dict]:
         """The Places list as a tree (TOOLING §12, "Indexes"): country, then
         state, county and town, as deep as each place's trail goes
-        (`_place_tree_steps`: the levels are the words `_place_where` gives,
-        so a place a shared build holds back is no level).
+        (`_place_nesting`, by `_place_tree_steps`: the levels are the words
+        `_place_where` gives, so a place a shared build holds back is no level).
 
         Returns the outermost items; each is {'row': a place row} for a place
         with nothing inside it, or a level: {'names': [{'name', 'row' (its
-        own place row, None for a plain heading)}], 'line' ("119 places · 310
+        own place row, None for a plain heading), 'spot' (its `id`)}], 'line' ("119 places · 310
         people · 1849 to 2019"), 'items'}. A level has several names when
         each holds nothing but the next ("France › Grand Est"); its counts
         are then everything inside the first of them.
@@ -37882,23 +38381,11 @@ class _SiteBuilder:
         alone. When two places share one path the words cannot say which of
         them holds the places below, so the level stays a plain heading and
         both are rows beside it."""
-        def new() -> dict:
-            return {'rows': [], 'spelled': Counter(), 'inside': {}}
-
-        root = new()
-        other = []
-        steps = self._place_tree_steps(rows)
-        for r in rows:
-            node = root
-            for key, name in steps[r['lid']]:
-                node = node['inside'].setdefault(key, new())
-                if name is not None:
-                    node['spelled'][name] += 1
-            node['rows'].append(r)
-        for k, node in list(root['inside'].items()):
-            if not node['inside']:
-                other += node['rows']
-                del root['inside'][k]
+        row_of = {r['lid']: r for r in rows}
+        top = list(self._place_nesting()['root']['inside'].values())
+        # A place in no country and with nothing inside it is under "Other
+        # places".
+        other = [row_of[lid] for level in top if not level['inside'] for lid in level['lids']]
 
         def by_name(item: dict) -> tuple:
             row = item.get('row') or item['names'][0]['row']
@@ -37918,17 +38405,16 @@ class _SiteBuilder:
             return {'name': names[0]['name'], 'names': names, 'line': ' · '.join(line),
                     'items': items, 'people': len(pids)}
 
-        def items_in(node: dict, depth: int) -> list[dict]:
+        def items_in(levels: list[dict], depth: int) -> list[dict]:
             out = []
-            for child in node['inside'].values():
-                alone = child['rows'][0] if len(child['rows']) == 1 else None
+            for child in levels:
+                here = [row_of[lid] for lid in child['lids']]
+                alone = here[0] if len(here) == 1 else None
                 if child['inside']:
-                    items = items_in(child, depth + 1)
+                    items = items_in(list(child['inside'].values()), depth + 1)
                     inside = [r for it in items for r in it['all']]
-                    # The spelling most places use, for a plain heading.
-                    name = alone['name'] if alone else min(
-                        child['spelled'], key=lambda s: (-child['spelled'][s], s))
-                    names = [{'name': name, 'row': alone}]
+                    names = [{'name': self._place_level_name(child), 'row': alone,
+                              'spot': child['spot']}]
                     if len(items) == 1 and 'names' in items[0]:
                         names, items = names + items[0]['names'], items[0]['items']
                     lev = level(names, inside, items)
@@ -37936,17 +38422,17 @@ class _SiteBuilder:
                     out.append(lev)
                 if not child['inside'] or not alone:
                     out += [{'name': r['name'], 'row': r, 'people': r['people'], 'all': [r]}
-                            for r in child['rows']]
+                            for r in here]
             # Countries, and the states of one, by how many of the family
             # were there; everything smaller A to Z.
             if depth < 2:
                 return sorted(out, key=lambda it: (-it['people'], *by_name(it)))
             return sorted(out, key=by_name)
 
-        tree = items_in(root, 0)
+        tree = items_in([level for level in top if level['inside']], 0)
         if other:
             other.sort(key=lambda r: (_index_plain(r['name']), r['href']))
-            tree.append(level([{'name': _OTHER_PLACES, 'row': None}], other,
+            tree.append(level([{'name': _OTHER_PLACES, 'row': None, 'spot': ''}], other,
                               [{'name': r['name'], 'row': r} for r in other]))
         return tree
 
@@ -38199,23 +38685,26 @@ class _SiteBuilder:
                 for kind, events in (('birth', births), ('marriage', marriages.values()))}
 
     def _stats_marriage_event(self, cid: str) -> dict | None:
-        """One marriage record as `_calendar_event_is_shown` reads an event,
-        or None when it names nobody the site knows."""
+        """One marriage or divorce record as `_calendar_event_is_shown` reads
+        an event, or None when it names nobody the site knows."""
         pairs = claim_role_pairs(
             (normalize_id(str(p['person_id'])), p['role']) for p in self.conn.execute(
                 'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                 'ORDER BY position', (cid,)))
-        subjects = vital_subjects('marriage', pairs)
+        subjects = vital_subjects('marriage', pairs)        # a divorce is read alike
         if subjects is None:
             subjects = [p for p, _role in pairs][:1]
         people = sorted({p for p in subjects if p in self.person_meta})
-        if not people:
-            return None
-        restricted = self.conn.execute(
-            'SELECT 1 FROM claims c JOIN sources s ON s.id = c.source_id '
-            'WHERE c.id = ? AND COALESCE(s.restricted, 0) <> 0', (cid,)).fetchone()
-        return {'type': 'marriage', 'people': [{'id': p} for p in people],
-                'claims': [cid], 'source_restricted': restricted is not None}
+        return self._stats_claim_event(cid, people) if people else None
+
+    def _stats_claim_event(self, cid: str, people: list[str]) -> dict:
+        """What record `cid` says of `people`, as `_calendar_event_is_shown`
+        reads an event."""
+        row = self.conn.execute(
+            'SELECT c.type, s.restricted FROM claims c LEFT JOIN sources s ON s.id = c.source_id '
+            'WHERE c.id = ?', (cid,)).fetchone()
+        return {'type': str(row['type'] or '').strip().lower(), 'people': [{'id': p} for p in people],
+                'claims': [cid], 'source_restricted': bool(row['restricted'])}
 
     def _stats_birthdays(self, births: list[dict]) -> dict[tuple[int, int], int]:
         """How many people were born on each (month, day). Each person counts
@@ -38255,9 +38744,24 @@ class _SiteBuilder:
         archive ties the two as a couple (`_stats_join_couples`). With no such
         tie they stay two weddings: nothing says they are one."""
         by_claim = {cid: ev for ev in marriages for cid in ev['claims']}
+        out = []
+        for _who, found in self._stats_marriages({p['id'] for ev in marriages for p in ev['people']}):
+            if not any(cid in by_claim for cid in found):
+                continue
+            rows = self._stats_wedding_rows(found, lambda r: r['id'] in by_claim)
+            if rows:
+                ev = by_claim[rows[0]['id']]
+                out.append((ev['year'], ev['month'], ev['day']))
+        return out
+
+    def _stats_marriages(self, pids: set[str]) -> list[tuple[frozenset, dict]]:
+        """Every marriage of `pids` once, however many records and spouses
+        tell of it: (who married, the records by claim id). Who married is
+        the couple, or one person when no record or tie says to whom
+        (`_stats_weddings` gives the rules)."""
         couples: dict[frozenset, dict] = {}
         singles: list[tuple[str, dict]] = []      # (person, records by claim id)
-        for pid in sorted({p['id'] for ev in marriages for p in ev['people']}):
+        for pid in sorted(pids):
             for group in self._marriage_groups(pid):
                 couple = frozenset((pid,))
                 for r in group:
@@ -38273,29 +38777,243 @@ class _SiteBuilder:
                                 for one in _stats_one_wedding_each(group)]
                 elif len(couple) == 2:    # one claim of several marriages dates none of them
                     couples.setdefault(couple, {}).update({r['id']: r for r in group})
+        return [*((c, couples[c]) for c in sorted(couples, key=sorted)),
+                *self._stats_join_couples(singles, set(couples))]
 
-        def may_show(cid: str) -> bool:
-            if cid in by_claim:
-                return True
+    def _stats_record_names(self, cid: str) -> frozenset:
+        """Whom a marriage or divorce record is about, or nobody when this
+        build's figures may not use it: the calendar page's rule, whatever
+        the record's date."""
+        if cid not in self._marriage_shown_cache:
             ev = self._stats_marriage_event(cid)
-            return ev is not None and self._calendar_event_is_shown(ev)
+            self._marriage_shown_cache[cid] = (
+                frozenset(p['id'] for p in ev['people'])
+                if ev is not None and self._calendar_event_is_shown(ev) else frozenset())
+        return self._marriage_shown_cache[cid]
 
-        out = []
-        for found in [*(couples[c] for c in sorted(couples, key=sorted)),
-                      *self._stats_join_couples(singles, set(couples))]:
-            if not any(cid in by_claim for cid in found):
+    def _stats_marriage_shown(self, cid: str) -> bool:
+        """May this build's figures use this marriage or divorce record?"""
+        return bool(self._stats_record_names(cid))
+
+    def _stats_couple_shown(self, a: str, b: str, found: dict) -> bool:
+        """Whether something this build may show says these two married each
+        other: a marriage record that names both, or a spouse tie. An open
+        record that names one of them does not open the private one that
+        says to whom, in the preview either, where a private tie is drawn."""
+        both = {a, b}
+        if any(both <= self._stats_record_names(cid) for cid in found):
+            return True
+        return any(self._calendar_event_is_shown(self._stats_claim_event(r['claim_id'], [a, b]))
+                   if r['status'] is not None
+                   else not self._withholds(lambda: not self._tie_row_shown(a, b, r))
+                   for r in self._tree_relationship_rows(a, 'spouse') if r['other_id'] == b)
+
+    def _stats_wedding_rows(self, found: dict, usable) -> list:
+        """The records of one marriage that are `usable` for its date, the
+        best supported first, and only those that agree with the best
+        supported dated record this build may show."""
+        dated = [found[cid] for cid in sorted(found)
+                 if _fold_range(found[cid]) is not None and self._stats_marriage_shown(cid)]
+        best = min(dated, key=self._vital_order(dated), default=None)
+        rows = [r for r in dated if usable(r) and _marriage_dates_meet(r, best)]
+        return sorted(rows, key=self._vital_order(rows))
+
+    def _stats_couples(self, eligible: set[str], born: dict[str, int]) -> dict:
+        """What the "Couples" section and its two record cards count, a
+        couple once however many records tell of the marriage and whichever
+        of the two they name. Both must be counted people: a marriage to
+        anyone else is left out whole, remarriages included.
+
+        `gaps` and `lasted` are (year of the wedding, years) for the charts;
+        `sure_gaps` and `sure_lasted` are (surely, at most, couple) for the
+        cards, from dates known to the year or better; `spouses` is how many
+        counted people each person married.
+
+        A marriage lasts from the wedding to the first of the two deaths, so
+        both deaths are needed, and a couple with a divorce on record gives
+        no length. A divorce record this build may not show is passed over,
+        so no visitor can tell from the figures that there is one. Dates that cannot be right (`_STATS_WED_AGES`, a wedding
+        after a death, `_STATS_MAX_MARRIAGE`) leave the couple out of all
+        but `spouses`."""
+        out: dict = {'gaps': [], 'lasted': [], 'sure_gaps': [], 'sure_lasted': [], 'spouses': {}}
+        wed = {normalize_id(str(r['person_id'])) for r in self.conn.execute(
+            "SELECT DISTINCT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id "
+            "WHERE LOWER(c.type) = 'marriage' AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0")}
+        couples: dict[tuple[str, str], dict] = {}
+        for who, found in self._stats_marriages(wed & eligible):
+            if len(who) == 2 and who <= eligible and self._stats_couple_shown(*sorted(who), found):
+                couples.setdefault(tuple(sorted(who)), {}).update(found)
+        divorced = self._stats_divorces()
+        for pair, found in sorted(couples.items()):
+            for pid in pair:
+                out['spouses'][pid] = out['spouses'].get(pid, 0) + 1
+            near = self._stats_wedding_rows(found, lambda r: _stat_year(r['date_edtf']) is not None)
+            if not near:
                 continue
-            dated = [found[cid] for cid in sorted(found)
-                     if _fold_range(found[cid]) is not None and may_show(cid)]
-            best = min(dated, key=self._vital_order(dated), default=None)
-            rows = [r for r in dated if r['id'] in by_claim and _marriage_dates_meet(r, best)]
-            if rows:
-                ev = by_claim[min(rows, key=self._vital_order(rows))['id']]
-                out.append((ev['year'], ev['month'], ev['day']))
+            year = _stat_year(near[0]['date_edtf'])
+            births = [self._vitals_cached(p).get('birth') for p in pair]
+            deaths = [self._vitals_cached(p).get('death') for p in pair]
+            youngest, oldest = _STATS_WED_AGES
+            if (any(p in born and not youngest <= year - born[p] <= oldest for p in pair)
+                    or any(self._stats_over_by(d) < near[0]['date_min'] for d in deaths)):
+                continue
+            if all(p in born for p in pair):
+                out['gaps'].append((year, abs(born[pair[0]] - born[pair[1]])))
+                if all(map(_stats_in_one_year, births)):
+                    span = _stats_years_apart(*sorted(births, key=lambda b: edtf_bounds_strict(str(b))))
+                    if span is not None:
+                        out['sure_gaps'].append((*span, pair))
+            exact = self._stats_wedding_rows(found, lambda r: _stats_in_one_year(r['date_edtf']))
+            if (not exact or not all(map(_stats_in_one_year, deaths))
+                    or any(who <= set(pair) and self._stats_marriage_shown(cid)
+                           for pid in pair for cid, who in divorced.get(pid, ()))):
+                continue
+            year = _stat_year(exact[0]['date_edtf'])
+            lasted = min(map(_stat_year, deaths)) - year
+            if not 0 <= lasted <= _STATS_MAX_MARRIAGE:
+                continue
+            out['lasted'].append((year, lasted))
+            spans = [_stats_years_apart(exact[0]['date_edtf'], d) for d in deaths]
+            if None not in spans:
+                out['sure_lasted'].append((min(s[0] for s in spans), min(s[1] for s in spans), pair))
         return out
 
+    @staticmethod
+    def _stats_over_by(death) -> str:
+        """The last day a death date can mean, or the end of time when there
+        is none to read."""
+        try:
+            return edtf_bounds_strict(str(death or ''))[1]
+        except ValueError:
+            return '9999-12-31'
+
+    def _stats_divorces(self) -> dict[str, list[tuple[str, set[str]]]]:
+        """The accepted divorce records of each person: (the record's claim
+        id, who it says parted). That is the couple, or the one spouse it
+        names, whose marriages then all give no length because nothing says
+        which of them ended. The caller asks whether this build may show the
+        record (`_stats_marriage_shown`)."""
+        parties: dict[str, list] = {}
+        for r in self.conn.execute(
+                "SELECT cp.claim_id, cp.person_id, cp.role FROM claims c "
+                "JOIN claim_persons cp ON cp.claim_id = c.id "
+                "WHERE LOWER(c.type) = 'divorce' AND c.status = 'accepted' "
+                "AND COALESCE(c.negated, 0) = 0 ORDER BY cp.claim_id, cp.position"):
+            parties.setdefault(r['claim_id'], []).append((normalize_id(str(r['person_id'])), r['role']))
+        divorces: dict[str, list[tuple[str, set[str]]]] = {}
+        for cid, pairs in parties.items():
+            who = set(vital_subjects('divorce', pairs) or [pairs[0][0]])
+            for pid in who:
+                divorces.setdefault(pid, []).append((cid, who))
+        return divorces
+
+    def _stats_first_name(self, pid: str) -> str:
+        """A person's first given name as the page counts it, or '' when the
+        record gives none: the first word after any title, never "Mrs. Doe",
+        whose own name is not known, and never a stand-in like the "Unknown"
+        of "Unknown Hale" (`_stats_known`)."""
+        name = (self.person_meta[pid]['name'] or '').strip()
+        if not name or is_placeholder_name(name):
+            return ''
+        first = bracket_given_name(name)
+        return '' if ' ' in first else _stats_known(first)
+
+    def _stats_named_for(self, pids: list[str], parents: dict[str, list[str]],
+                         born: dict[str, int]) -> dict[str, dict[int, list[int]]]:
+        """How many sons ('M') have their father's first name, and daughters
+        ('F') their mother's, by half-century of the child's birth: {sex:
+        {1800: [how many do, of how many]}}.
+
+        A child counts when both first names are known and exactly one
+        counted parent of that sex is on record. Initials are no name: "J."
+        and "J." may be James and John (`_stats_only_initials`)."""
+        out: dict[str, dict[int, list[int]]] = {'M': {}, 'F': {}}
+
+        def key(pid: str) -> str:
+            name = fold_accents(self._stats_first_name(pid))
+            return '' if _stats_only_initials(name) else name.lower()
+
+        def sex_of(pid: str) -> str:
+            return (self.person_meta[pid]['sex'] or '').strip().upper()
+
+        for child in pids:
+            sex = sex_of(child)
+            same = [p for p in parents[child] if sex_of(p) == sex]
+            if child not in born or sex not in out or len(same) != 1:
+                continue
+            mine, theirs = key(child), key(same[0])
+            if mine and theirs:
+                cell = out[sex].setdefault(_stat_half_century(born[child]), [0, 0])
+                cell[0] += mine == theirs
+                cell[1] += 1
+        return out
+
+    def _stats_names_over_time(self, people: list[tuple[int, str]]) -> dict:
+        """The names of one sex by half-century of birth (`people`: (birth
+        year, first name)): `rows` for the table, each half-century's
+        commonest names first and then any other name the chart draws, and
+        `starts` and `names` for `_stats_names_svg`.
+
+        A half-century counts from `_STATS_MIN_SHARE` people, and a name
+        leads it only when two of them had it. The chart draws the names
+        that lead anywhere, the commonest `_STATS_CHART_NAMES` of them, in
+        the order in which each was at its height."""
+        spelled: dict[str, dict[str, int]] = {}
+        by_half: dict[int, dict[str, int]] = {}
+        for year, first in people:
+            key = fold_accents(first).lower()
+            spelled.setdefault(key, {})
+            spelled[key][first] = spelled[key].get(first, 0) + 1
+            counts = by_half.setdefault(_stat_half_century(year), {})
+            counts[key] = counts.get(key, 0) + 1
+        shown = {key: min(ways, key=lambda n: (-ways[n], n)) for key, ways in spelled.items()}
+
+        def ranked(counts: dict[str, int]) -> list[str]:
+            return sorted(counts, key=lambda k: (-counts[k], shown[k].lower(), k))
+
+        leads: dict[int, list[str]] = {}
+        for start, counts in sorted(by_half.items()):
+            top = [k for k in ranked(counts) if counts[k] > 1][:_STATS_TOP_NAMES]
+            if top and sum(counts.values()) >= _STATS_MIN_SHARE:
+                leads[start] = top
+        overall: dict[str, int] = {}
+        for start in leads:
+            for k in {k for top in leads.values() for k in top}:
+                overall[k] = overall.get(k, 0) + by_half[start].get(k, 0)
+        of = {start: sum(by_half[start].values()) for start in leads}
+
+        def height(k: str) -> tuple:
+            return (max(leads, key=lambda s: (by_half[s].get(k, 0) / of[s], -s)), -overall[k], shown[k].lower(), k)
+
+        drawn = sorted(ranked(overall)[:_STATS_CHART_NAMES], key=height)
+        starts = list(range(min(leads), max(leads) + 1, 50)) if leads else []
+        return {
+            'rows': [{'label': f'Born {_stat_half_century_words(s)}', 'count': of[s],
+                      'names': ', '.join(
+                          f'{shown[k]} ({by_half[s][k]})' for k in
+                          [*top, *(k for k in ranked(by_half[s]) if k in drawn and k not in top)])}
+                     for s, top in leads.items()],
+            'starts': starts,
+            'names': [(shown[k], [(by_half[s].get(k, 0), of[s]) if s in leads else None for s in starts])
+                      for k in drawn]}
+
+    def _stats_record_decades(self) -> tuple[dict[int, int], int]:
+        """({1850: 12}, how many have no date): the records the Records index
+        lists on this build, by the decade it files them under. Copies of one
+        record are one, in the decade of its earliest dated copy."""
+        decade_of: dict[str, int | None] = {}
+        for e in self._search_entries()['sources']:
+            key, decade = self._copy_key(_href_id(e['href'])), e.get('d')
+            was = decade_of.get(key)
+            decade_of[key] = min((d for d in (was, decade) if d is not None), default=None)
+        counts: dict[int, int] = {}
+        for decade in decade_of.values():
+            if decade is not None:
+                counts[decade] = counts.get(decade, 0) + 1
+        return counts, sum(d is None for d in decade_of.values())
+
     def _stats_join_couples(self, singles: list[tuple[str, dict]],
-                            couples: set[frozenset]) -> list[dict]:
+                            couples: set[frozenset]) -> list[tuple[frozenset, dict]]:
         """The one-name wedding records of `singles`, his and hers joined
         where a marriage record names both (`couples`, dated or not) or a
         spouse tie this build may show joins them, and the dates do not rule
@@ -38329,8 +39047,8 @@ class _SiteBuilder:
         for _loose, i, j in sorted(set(pairs)):
             if not joined & {i, j}:
                 joined |= {i, j}
-                out.append({**singles[i][1], **singles[j][1]})
-        return out + [rows for i, (_pid, rows) in enumerate(singles) if i not in joined]
+                out.append((frozenset((singles[i][0], singles[j][0])), {**singles[i][1], **singles[j][1]}))
+        return out + [(frozenset((pid,)), rows) for i, (pid, rows) in enumerate(singles) if i not in joined]
 
     def _stats_parent_ages(self, pids: list[str], parents: dict[str, list[str]],
                            born: dict[str, int]) -> tuple[dict, list[tuple[int, int, str]]]:
@@ -38376,7 +39094,7 @@ class _SiteBuilder:
         return ages, sure
 
     def _stats_cards(self, pids: list[str], families: dict[tuple[str, str], list[str]],
-                     parent_ages: list[tuple[int, int, str]], alive: dict[int, int],
+                     parent_ages: list[tuple[int, int, str]], couples: dict, alive: dict[int, int],
                      birthdays: dict[tuple[int, int], int], weekdays: dict[int, int],
                      months: dict[int, int]) -> list[dict]:
         """The record holders at the top of the page: {'label', 'figure',
@@ -38386,7 +39104,9 @@ class _SiteBuilder:
         (`_stats_age_span`), so loose dates take part and nobody is named for
         years they may not have lived. Someone who was 90 and someone who was
         90 or 91 share it ("90 or 91 years"); dates looser than that read "at
-        least 103 years". The oldest parent is ranked the same way.
+        least 103 years". The oldest parent, the longest marriage and the
+        widest age gap between spouses (`_stats_couples`) are ranked the same
+        way.
 
         The most alive are counted by the year, so the card says "in one
         year": someone who died that January and someone born that December
@@ -38410,24 +39130,32 @@ class _SiteBuilder:
             span = _stats_age_span(vitals.get('birth'), vitals.get('death'))
             if span is not None:
                 lives.append((*span, pid))
-        for label, spans in (('Longest life', lives),
-                             ("Oldest parent at a child's birth", parent_ages)):
+        def link_couple(c: tuple[str, str]) -> str:
+            return f'{link(c[0])} and {link(c[1])}'
+
+        def by_names(c: tuple[str, str]) -> tuple:
+            return by_name(c[0]), by_name(c[1])
+
+        for label, spans, whose, order in (
+                ('Longest life', lives, link, by_name),
+                ("Oldest parent at a child's birth", parent_ages, link, by_name),
+                ('Longest marriage', couples['sure_lasted'], link_couple, by_names),
+                ('Widest age gap between spouses', couples['sure_gaps'], link_couple, by_names)):
             reached = max((lo for lo, _hi, _p in spans), default=0)
             if len(spans) >= _STATS_MIN_PEOPLE and reached > 0:
                 most_years = max(hi for lo, hi, _p in spans if lo == reached)
                 age = (age_phrase((reached, most_years)) if most_years - reached <= 1
                        else f'at least {reached}')
-                cards.append({'label': label, 'figure': f'{age} years',
-                              'lines': holders([link(p) for p in sorted(
-                                  {p for lo, _hi, p in spans if lo == reached}, key=by_name)])})
+                cards.append({'label': label, 'figure': f'{age} {"year" if age == "1" else "years"}',
+                              'lines': holders([whose(p) for p in sorted(
+                                  {p for lo, _hi, p in spans if lo == reached}, key=order)])})
 
         most = max((len(kids) for kids in families.values()), default=0)
         if len(families) >= _STATS_MIN_PEOPLE and most > 1:
             cards.append({'label': 'Largest family', 'figure': f'{most} children',
                           'lines': holders([
-                              f'{link(a)} and {link(b)}' for a, b in sorted(
-                                  (c for c, kids in families.items() if len(kids) == most),
-                                  key=lambda c: (by_name(c[0]), by_name(c[1])))])})
+                              link_couple(c) for c in sorted(
+                                  (c for c, kids in families.items() if len(kids) == most), key=by_names)])})
 
         runs, top = _stats_peak(alive)
         if top >= _STATS_MIN_PEOPLE and len(runs) <= _STATS_CARD_NAMES:
@@ -38517,7 +39245,16 @@ class _SiteBuilder:
                 k = _stats_weekday(year, month, day)
                 weekdays[k] = weekdays.get(k, 0) + 1
 
-        # Common names.
+        couples = self._stats_couples(eligible, born)
+        married: dict[str, list[int]] = {'F': [0, 0], 'M': [0, 0]}    # [more than once, at all]
+        for pid, spouses in couples['spouses'].items():
+            sex = (self.person_meta[pid]['sex'] or '').strip().upper()
+            if sex in married:
+                married[sex][0] += spouses > 1
+                married[sex][1] += 1
+
+        # Common names, and the same names by half-century of birth.
+        named: dict[str, list[tuple[int, str]]] = {'F': [], 'M': []}
         given: dict[str, dict[str, dict[str, int]]] = {'F': {}, 'M': {}}
         surnames: dict[str, dict[str, int]] = {}
         for pid in pids:
@@ -38526,11 +39263,13 @@ class _SiteBuilder:
             if not name or is_placeholder_name(name):
                 continue
             sex = (meta['sex'] or '').strip().upper()
-            first = bracket_given_name(name)
-            if first and ' ' not in first and sex in given:
+            first = self._stats_first_name(pid)
+            if first and sex in given:
                 spell = given[sex].setdefault(fold_accents(first).lower(), {})
                 spell[first] = spell.get(first, 0) + 1
-            surname = person_surname(name, meta['surname']) or ''
+                if pid in born:
+                    named[sex].append((born[pid], first))
+            surname = _stats_known(person_surname(name, meta['surname']) or '')
             if surname:
                 spell = surnames.setdefault(fold_accents(surname).lower(), {})
                 spell[surname] = spell.get(surname, 0) + 1
@@ -38547,8 +39286,17 @@ class _SiteBuilder:
             'mothers': by_half_century(parent_ages['F'], 'Born'),
             'fathers': by_half_century(parent_ages['M'], 'Born'),
             'alive': alive,
-            'cards': self._stats_cards(pids, families, sure_parent_ages, alive,
+            'cards': self._stats_cards(pids, families, sure_parent_ages, couples, alive,
                                        birthdays, weekdays, months),
+            'gap': _stat_median([v for _y, v in couples['gaps']]),
+            'gap_couples': len(couples['gaps']),
+            'gaps': by_half_century(couples['gaps'], 'Married'),
+            'lasted': [r for r in by_half_century(couples['lasted'], 'Married')
+                       if r['start'] + 49 + _STATS_MARRIED_OUT <= int(_today()[:4])],
+            'married': married,
+            'names_over_time': {sex: self._stats_names_over_time(people) for sex, people in named.items()},
+            'named_for': self._stats_named_for(pids, parents, born),
+            'record_decades': self._stats_record_decades(),
             'birthdays': birthdays,
             'weekdays': weekdays,
             'months': months,
@@ -38562,16 +39310,23 @@ class _SiteBuilder:
         """`statistics.html`: who holds the family's records, the birthdays on
         each day of the year, when they married, how many were alive in each
         year, how long they lived, how old they were at their first marriage
-        and when their children were born, how many children they had, and the
-        commonest names. Written only when fha.yaml says
-        `site: statistics: true`."""
+        and when their children were born, how far apart in age couples were
+        and how long they were married, how many children they had, the
+        commonest names and how they changed, who was named for a parent, and
+        the records of each decade. A section with nothing to show is left
+        off. Written only when fha.yaml says `site: statistics: true`."""
         self._page_label = 'statistics.html'
         ctx = self._statistics_context()
 
         def table(rows: list[dict], unit: str = 'years') -> list[dict]:
             return [{'label': r['label'], 'count': r['count'],
-                     'text': None if r['value'] is None else f"{r['value']} {unit}"}
+                     'text': None if r['value'] is None else f"{r['value']} {_stats_unit(r['value'], unit)}"}
                     for r in rows]
+
+        def told_only(rows: list[dict]) -> list[dict]:
+            """The rows with a figure: the newer sections leave a
+            half-century with too few couples out."""
+            return [r for r in rows if r['value'] is not None]
 
         def chart(rows: list[dict], title: str, unit: str = ' years') -> str:
             shown = [(r['short'], r['value']) for r in rows if r['value'] is not None]
@@ -38584,7 +39339,7 @@ class _SiteBuilder:
         end_rows = []
         for r in ctx['lived']:
             counted = r['count'] >= _STATS_MIN_PEOPLE
-            shares = [(200 * n + r['count']) // (2 * r['count']) for n in ctx['life_ends'][r['start']]]
+            shares = [_stats_percent(n, r['count']) for n in ctx['life_ends'][r['start']]]
             end_rows.append({
                 'label': r['label'], 'short': r['short'], 'count': r['count'],
                 'shares': shares if counted else None,
@@ -38644,11 +39399,62 @@ class _SiteBuilder:
                 [(r['label'], r['count']) for r in rows], max(counts.values()), title,
                 label_w=90, bar_w=200))}
 
+        # Couples.
+        gaps, lasted = told_only(ctx['gaps']), told_only(ctx['lasted'])
+        remarried = [{'label': label, 'share': _stats_percent(*ctx['married'][sex]),
+                      'n': ctx['married'][sex][0], 'of': ctx['married'][sex][1]}
+                     for sex, label in (('F', 'Women'), ('M', 'Men'))
+                     if ctx['married'][sex][1] >= _STATS_MIN_SHARE]
+        if not any(r['n'] for r in remarried):
+            remarried = []      # no second marriage on record says nothing
+        gap_words = ''
+        if ctx['gap'] is not None:
+            apart = ('in the same year' if ctx['gap'] == 0 else
+                     f"no more than {ctx['gap']} {_stats_unit(ctx['gap'], 'years')} apart")
+            gap_words = f"Of {ctx['gap_couples']} couples, half were born {apart}."
+
+        # Names by half-century, women then men.
+        name_charts = []
+        for sex, heading in (('F', "Women's first names"), ('M', "Men's first names")):
+            found = ctx['names_over_time'][sex]
+            if found['rows']:
+                name_charts.append({'heading': heading, 'rows': found['rows'], 'svg': self._markup(
+                    _stats_names_svg(found['starts'], found['names'], f'{heading}, by half-century of birth'))
+                    if len(found['rows']) > 1 else ''})
+
+        # Named for a parent: sons first, as the lines are drawn.
+        cells = {sex: {start: cell for start, cell in ctx['named_for'][sex].items()
+                       if cell[1] >= _STATS_MIN_SHARE} for sex in ('M', 'F')}
+        named_rows, named_svg, named_words = [], '', ''
+        if any(n for by in cells.values() for n, _of in by.values()):
+            starts = sorted({*cells['M'], *cells['F']})
+            named_rows = [{'label': f'Born {_stat_half_century_words(s)}', 'cells': [
+                f'{_stats_percent(*by[s])}% ({by[s][0]} of {by[s][1]})' if s in by else ''
+                for by in cells.values()]} for s in starts]
+            axis = list(range(starts[0], starts[-1] + 1, 50))
+            named_svg = self._markup(_stats_lines_svg(
+                [_stat_half_century_words(k) for k in axis],
+                [(name, [_stats_percent(*by[k]) if k in by else None for k in axis])
+                 for name, by in zip(('Sons', 'Daughters'), cells.values())],
+                "Share of sons with their father's first name, and of daughters with their mother's, "
+                'by half-century of birth', '%'))
+            # The largest group of children any of whom shares the name: a
+            # high share of five would be chance. Then the earliest, sons first.
+            sex, start = max(((sex, s) for sex, by in cells.items() for s in by if by[s][0]),
+                             key=lambda at: (cells[at[0]][at[1]][1], -at[1]))
+            named_words = _stats_named_for_words(sex, start, *cells[sex][start])
+
+        decades, undated = ctx['record_decades']
+        if sum(decades.values()) < _STATS_MIN_PEOPLE or len(decades) < 2:
+            decades = {}        # one decade is no comparison
+
         self._write_page(self.out_dir / 'statistics.html', 'statistics.html', {
             'cards': ctx['cards'],
             'birthdays': birthday_rows,
-            'birthdays_svg': (self._markup(_birthday_heat_svg(births))
+            'birthdays_svg': (self._markup(_birthday_heat_svg(births, self._calendar_day_links))
                               if sum(births.values()) >= _STATS_MIN_PEOPLE else ''),
+            # A linked square is a stop for the Tab key, up to 366 of them.
+            'birthdays_linked': bool(births.keys() & self._calendar_day_links.keys()),
             'wed_days': wedding_chart(ctx['weekdays'], dict(enumerate(_STATS_WEEKDAYS)),
                                       'Weddings by day of the week'),
             'wed_months': wedding_chart(ctx['months'], dict(enumerate(_MONTH_NAMES, 1)),
@@ -38671,6 +39477,19 @@ class _SiteBuilder:
                                   "half-century of the first child's birth", ''),
             'women_names': ctx['women'], 'men_names': ctx['men'],
             'surnames': ctx['surnames'],
+            'gap_words': gap_words, 'gaps': table(gaps),
+            'gaps_svg': chart(gaps, 'Median age gap between spouses, by half-century of marriage'),
+            'lasted_marriages': table(lasted),
+            'lasted_marriages_svg': chart(lasted, 'Median length of a marriage, by half-century of marriage'),
+            'remarried': remarried,
+            'remarried_svg': self._markup(_stats_bar_svg(
+                [(r['label'], r['share']) for r in remarried], max(r['share'] for r in remarried),
+                'Share who married more than once', '%', label_w=90, bar_w=200)) if remarried else '',
+            'name_charts': name_charts,
+            'named_for': named_rows, 'named_for_svg': named_svg, 'named_for_words': named_words,
+            'decades': [{'label': f'{d}s', 'count': decades[d]} for d in sorted(decades)],
+            'decades_svg': self._markup(_stats_decades_svg(decades, 'Records from each decade')),
+            'undated_records': undated,
             'root_prefix': '.',
         })
 
@@ -40010,6 +40829,7 @@ class _SiteBuilder:
             # This build's own site's words only (`_slot`).
             self.slots = site_slots.SlotTable(
                 site_slots.LINKED if self.linked else site_slots.SHARED)
+        self._keep_place_figures(plan)
         # Before any page: the menu says whether the photo section is kept.
         held = self._hold_photo_section(plan)
         self._stage('ready')
@@ -41130,6 +41950,9 @@ class _SiteBuilder:
             # New York" a different town, so the page of everyone whose
             # records say them is rebuilt (`site_changes.plan`).
             'row:town': self._town_decisions(),
+            # Which places each place's page lists as inside it, and which
+            # its trail links: another place's new hierarchy can change both.
+            'row:place_inside': self._place_inside_decisions(),
             # How each place on a record of a birth, marriage or death reads,
             # and which record of each leads: a registry change can turn
             # "differs" into "agrees", or move the date a page shows.

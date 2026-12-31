@@ -12,6 +12,7 @@ never counted. In the browser, a search, a kind or a sort shows one flat
 list in the tree's place, and paper shows every level.
 """
 
+import random
 import re
 import shutil
 import sys
@@ -411,6 +412,78 @@ class TreeTests(_Tree):
         self.assertEqual((self.out / 'places.html').read_bytes(), first)
 
 
+class SpotTests(_Tree):
+    """Each level's own spot in the list, which "and 8 more" on a place's
+    page opens."""
+
+    def spots(self):
+        """{spot: the names on its level's line, and those above it}."""
+        out, levels = {}, []
+        for m in re.finditer(r'<details|</details>|<span class="plevel-name">(.*?)</span> <span class="plevel-n">'
+                             r'|class="plevel-at" id="([^"]+)"', self.text('places.html'), re.S):
+            if m.group(0) == '<details':
+                levels.append('')
+            elif m.group(0) == '</details>':
+                levels.pop()
+            elif m.group(2):
+                self.assertNotIn(m.group(2), out)
+                out[m.group(2)] = list(levels)
+            else:
+                levels[-1] = m.group(1)
+        return out
+
+    def test_two_places_of_one_name_in_one_county_have_a_spot_each(self):
+        self.seed()
+        salem, new_salem = 'l-0000000101', 'l-0000000102'
+        self.add(salem, 'Salem', 'Salem, Ash County, Ohio, USA', kind='town')
+        self.add(new_salem, 'Salem', 'New Salem, Ash County, Ohio, USA', kind='town', alts=['New Salem'])
+        for i in range(20):
+            self.add(f'l-{200 + i:010d}', f'Farm {i:02d}', f'Farm {i:02d}, Salem, Ash County, Ohio, USA',
+                     people=[(THOMAS, '1880')])
+            self.add(f'l-{300 + i:010d}', f'Mill {i:02d}', f'Mill {i:02d}, New Salem, Ash County, Ohio, USA',
+                     people=[(THOMAS, '1880')])
+        self.build()
+        spots = self.spots()
+        for lid in (salem, new_salem):
+            link = re.search(r'places\.html#([^"]+)">and 8 more', self.text(f'places/{lid}.html')).group(1)
+            self.assertIn(f'places/{lid}.html', spots[link][-1])
+
+    def test_a_county_of_one_name_in_two_states_has_a_spot_in_each(self):
+        self.seed()
+        for i, state in enumerate(('Kansas', 'Ohio')):
+            for n in range(2):
+                self.add(f'l-{100 + 10 * i + n:010d}', f'Town {i}{n}', f'Town {i}{n}, Clay County, {state}, USA',
+                         people=[(THOMAS, '1880')])
+        self.build()
+        clay = [levels for levels in self.spots().values() if 'Clay County' in levels[-1]]
+        # Ohio holds nothing else, so its two names are on one line.
+        self.assertEqual({levels[-1].count('Clay County') for levels in clay}, {1})
+        self.assertEqual(len({tuple(levels) for levels in clay}), 2)
+
+    def test_no_spot_repeats_and_every_link_finds_one(self):
+        self.seed()
+        pick = random.Random(7)
+        names = ['Salem', 'Fairview', 'Easton', 'Clay', 'Millbrook', 'Ash']
+        lids = [f'l-{1000 + i:010d}' for i in range(300)]
+        for i, lid in enumerate(lids):
+            name, word = pick.choice(names), pick.choice(names)
+            trail = [word] + [pick.choice(names) for _ in range(pick.randrange(3))]
+            trail += [pick.choice(('Kansas', 'Ohio')), pick.choice(('USA', 'United States'))]
+            within = pick.choice(lids[:i]) if i and pick.random() < .3 else None
+            self.add(lid, name, '' if within else ', '.join(trail), within=within,
+                     alts=[word] if pick.random() < .6 and word != name else [],
+                     people=[(pick.choice((THOMAS, MARGARET)), '1880')] if i % 3 else [])
+        self.build()
+        spots = self.spots()
+        self.assertGreater(len(spots), 60)
+        linked = 0
+        for page in sorted((self.out / 'places').glob('*.html')):
+            for spot in re.findall(r'places\.html#(in-[^"]*)"', page.read_text(encoding='utf-8')):
+                self.assertIn(spot, spots, page.name)
+                linked += 1
+        self.assertGreater(linked, 5)
+
+
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
 class InTheBrowserTests(_Tree):
     # What the reader sees: the levels on the screen, and the flat rows.
@@ -485,6 +558,36 @@ class InTheBrowserTests(_Tree):
                   " s.dispatchEvent(new Event('change')); })()")
         cdp.wait_for("!document.querySelector('.place-tree').hidden", 10, 'the tree to come back')
         self.assertEqual(cdp.value(self.SEEN)['flat'], [])
+
+    def test_a_link_to_a_level_opens_it_with_its_name_just_below_the_bar(self):
+        from _cdp import Cdp
+        self.seed()
+        for i in range(40):
+            self.add(f'l-{100 + i:010d}', f'Farm {i:02d}', f'Farm {i:02d}, Clay County, Kansas, USA',
+                     people=[(THOMAS, '1880')])
+        self.build()
+        page = self.text('places.html')
+        spot = re.search(r'Clay County</span></span>.*?class="plevel-at" id="([^"]+)"', page, re.S).group(1)
+        where = ("(function () { var at = document.getElementById(%r), d = at.parentNode,"
+                 " l = d.querySelector('summary').getBoundingClientRect(),"
+                 " b = document.querySelector('[data-fbar]').getBoundingClientRect();"
+                 " return {open: d.open, gap: l.top - b.bottom, bar: b.top, moved: window.scrollY}; })()" % spot)
+        for width in (700, 1050, 1400):
+            for arrive in ('on a new page', 'on the page already'):
+                with self.subTest(width=width, arrive=arrive):
+                    cdp = Cdp(CHROME, width, 600, shared=True)
+                    self.addCleanup(cdp.close)
+                    url = (self.out / 'places.html').as_uri()
+                    cdp.open(url + ('#' + spot if arrive == 'on a new page' else ''))
+                    cdp.wait_for(idx.LISTS_DRAWN, 60, 'the list to be drawn')
+                    if arrive != 'on a new page':
+                        cdp.value("location.hash = '%s'" % spot)
+                    cdp.wait_for('window.scrollY > 0', 10, 'the page to move to the level')
+                    got = cdp.value(where)
+                    self.assertTrue(got['open'])
+                    # Below the bar, and no further than a finger's width.
+                    self.assertGreaterEqual(got['gap'], 0, got)
+                    self.assertLessEqual(got['gap'], 20, got)
 
     def test_paper_shows_every_level_and_the_screen_closes_them_again(self):
         self.seed()

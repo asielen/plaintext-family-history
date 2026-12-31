@@ -4897,11 +4897,7 @@ _COMPANION_SUFFIXES = tuple(
 # 29: person_other_pages, a person's second page on another site (SPEC A.7
 # `external_duplicates:`). A v28 index has none, and a shared site would link a
 # living person's other WikiTree page from a record; bump to force the rebuild.
-# 30: sources.site_collection and site_subjects, which website's collection a
-# captured record is from and whose entry it is, so filing finds the copy saved
-# from the other site without opening every source. A v29 index has neither, and
-# would read as "no captures here"; bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 30
+INDEX_SCHEMA_VERSION = 29
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -18312,43 +18308,49 @@ def one_record_two_sites(a: SiteRecord, b: SiteRecord) -> bool:
             and source_dates_agree(a.date, b.date, a.group[2]))
 
 
-def held_from_other_site(archive_root: Path, fha_config: dict, record: SiteRecord) -> tuple[str, dict] | None:
-    """(s-id, frontmatter) of a source he holds that looks like `record` saved
-    from the other website, or None.
+def held_from_other_site(archive_root: Path, fha_config: dict, record: SiteRecord,
+                         subjects_read: dict | None = None) -> list[tuple[str, dict]]:
+    """(s-id, frontmatter) of each source he holds that looks like `record`
+    saved from the other website, by id.
 
-    The index names the sources from the same record set and whose entries they
-    are, so only one that matches is opened, to make sure that it still says
-    so. With no index that can be read there is no answer, and W162 finds the
-    pair later. A source with a `restricted:` mark is passed over."""
-    others = [f'{site}:{number}' for (site, number), group in record_collection_index().items()
-              if group[0] == record.group[0] and site != record.site and site in RECORD_SITE_NAMES]
-    conn = _open_index_for_lookup(archive_root, ('sources',)) if others else None
+    The index narrows it to the sources of that year with site data; their
+    site data is read, and only the record of one that names the same entry is
+    opened and put to the rule. `subjects_read` keeps the names between the
+    items of one batch. With no index that can be read there is no answer, and
+    W162 finds the pair later. A source with a `restricted:` mark is passed over."""
+    own_year = str(record.group[2] or '')
+    year = record.date[:4] if record.date[:4].isdigit() else own_year
+    if not year:
+        return []                           # `source_dates_agree` never matches it
+    conn = _open_index_for_lookup(archive_root, ('sources',))
     if conn is None:
-        return None
+        return []
     try:
         rows = conn.execute(
-            'SELECT id, path, site_collection, site_subjects, date_edtf FROM sources '
-            f'WHERE site_collection IN ({",".join("?" * len(others))}) AND restricted = 0 ORDER BY id',
-            others).fetchall()
+            "SELECT id, path, files FROM sources WHERE restricted = 0 AND files LIKE '%site-data%' AND "
+            "(substr(date_edtf, 1, 4) = ? OR ? AND COALESCE(date_edtf, '') NOT GLOB '[0-9][0-9][0-9][0-9]*') "
+            'ORDER BY id', (year, year == own_year)).fetchall()
     except sqlite3.Error:
-        return None
+        return []
     finally:
         conn.close()
-    for sid, path, collection, subjects, date in rows:
-        site, _, number = collection.partition(':')
-        listed = SiteRecord(site, number, record_collection_group(site, number),
-                            {(name, age) for name, age in json.loads(subjects)}, str(date or ''))
-        if not one_record_two_sites(record, listed):
+    subjects_read = {} if subjects_read is None else subjects_read
+    found = []
+    for sid, path, files in rows:
+        read = site_data_reader(archive_root, fha_config)
+        if (sid, files) not in subjects_read:
+            subjects_read[sid, files] = source_record_subjects({'files': json.loads(files)}, read)
+        if not same_record_subject(record.subjects, subjects_read[sid, files]):
             continue
         try:
             meta = read_record(Path(archive_root) / path.replace('\\', '/'))['meta']
         except OSError:
             continue                        # gone since the index was made
-        now = source_site_record(meta, site_data_reader(archive_root, fha_config))
-        if (now is not None and one_record_two_sites(record, now) and normalize_id(str(meta.get('id') or '')) == sid
+        held = source_site_record(meta, read)
+        if (held is not None and one_record_two_sites(record, held) and normalize_id(str(meta.get('id') or '')) == sid
                 and meta.get('restricted') in (None, False, '', 'false')):
-            return sid, meta
-    return None
+            found.append((sid, meta))
+    return found
 
 
 def site_data_reader(archive_root: Path, fha_config: dict,
@@ -37846,6 +37848,114 @@ def match_repository(name: str, rows: list[dict] | None) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Hosts whose catalog rows do not give the name to write. None keeps the address.
+_REPOSITORY_HOST_NAMES = {
+    # Every page there would be named after one collection or data set.
+    'catalog.archives.gov': None,
+    'census.nationalarchives.ie': None,
+    'des.genealogy.net': None,
+    'digital.wienbibliothek.at': None,
+    'gens.info': None,
+    # The row describes many archives, not this website.
+    'rusarchives.ru': None,
+    # One website, listed two ways.
+    'ancestry.co.uk': 'Ancestry',
+    'data.matricula-online.eu': 'Matricula Online',
+    'digitalarkivet.no': 'Digitalarkivet',
+    'geni.com': 'Geni',
+    'yvng.yadvashem.org': "Yad Vashem Central Database of Shoah Victims' Names",
+    'arolsen-archives.org': 'Arolsen Archives',
+    'nationalarchives.gov.uk': 'The National Archives (UK)',
+    'pares.cultura.gob.es': 'PARES',
+    # The list's words describe the site; these are its name.
+    'archive.kyivcity.gov.ua': 'State Archives of Kyiv City',
+    'archives.tverreg.ru': 'State Archive of Tver Region',
+    'asp.gov.md': 'Public Services Agency of Moldova',
+    'avotaynu.com': 'Avotaynu',
+    'bessarabia.ru': 'Bessarabia.ru',
+    'dspace.nplg.gov.ge': 'National Parliamentary Library of Georgia',
+    'familio.org': 'Familio',
+    'francearchives.gouv.fr': 'FranceArchives',
+    'gavo.volgograd.ru': 'State Archive of Volgograd Region',
+    'genway.ru': 'Genway',
+    'gov.uz': 'National Archive of Uzbekistan',
+    'heritage.statueofliberty.org': 'Statue of Liberty-Ellis Island Foundation',
+    'irbis-nbuv.gov.ua': 'Vernadsky National Library of Ukraine',
+    'kounb.ru': 'Kostroma regional library',
+    'niab-grodno.by': 'National Historical Archives of Belarus in Grodno',
+    'petrovy.su': 'Petrovy',
+    'pomnim.online': 'Pomnim.online',
+    'soldat.ru': 'Soldat.ru',
+    'wiki.genealogy.net': 'GenWiki',
+    'wikipedia.org': 'Wikipedia',
+}
+
+# The countries and regions the catalog puts in brackets after a name.
+_REPOSITORY_PLACES = frozenset({
+    'argentina', 'belgium', 'czechia', 'england and wales', 'finland', 'italy',
+    'latvia', 'lithuania', 'mexico', 'moravia', 'netherlands', 'new zealand',
+    'russia', 'são paulo', 'uk',
+})
+
+_TRAILING_BRACKET_RE = re.compile(r'\s*\(([^()]*)\)$')
+
+
+def _repository_listed_name(row: dict) -> str:
+    """A catalog row's name without the description after a spaced dash."""
+    return re.split(r' \u2014 ', str(row.get('name') or ''))[0].strip()
+
+
+def url_site_host(url: str | None) -> str:
+    """The host of a web address, lower case and without a leading `www.`, or
+    '' when there is none. The browser add-on names a site it has no reader for
+    by exactly this."""
+    try:
+        host = urllib.parse.urlsplit(str(url or '').strip()).hostname or ''
+    except ValueError:
+        return ''
+    return host[4:] if host.startswith('www.') else host
+
+
+def repository_name_for_url(url: str | None, rows: list[dict] | None = None) -> str | None:
+    """The website's name for a captured page's address, from the catalog
+    (`repositories.json`), or None so that the caller keeps the address.
+
+    A leading `www.` is ignored; every other subdomain is its own site. Where a
+    row's address is one section of a site (`gob.mx/agn`), only pages in that
+    section are named, so another office's page on the same site is not.
+
+    A description after a spaced long dash is left off. A trailing "(…)" is
+    left off too, unless it names a country or region, or another site on the
+    list would then have the same name. Rows that still give one host different
+    names name nothing. `_REPOSITORY_HOST_NAMES` settles the rest."""
+    host = url_site_host(url)
+    if not host:
+        return None
+    path = urllib.parse.urlsplit(str(url).strip()).path
+    rows = (load_repositories() if rows is None else rows) or []
+    mine, elsewhere, covered = [], set(), False
+    for row in rows:
+        address = str(row.get('url') or '')
+        if url_site_host(address) != host:
+            elsewhere.add(_TRAILING_BRACKET_RE.sub('', _repository_listed_name(row)))
+            continue
+        mine.append(_repository_listed_name(row))
+        section = urllib.parse.urlsplit(address).path.rstrip('/')
+        covered = covered or f'{path}/'.startswith(f'{section}/')
+    if not covered:
+        return None
+    if host in _REPOSITORY_HOST_NAMES:
+        return _REPOSITORY_HOST_NAMES[host]
+    names = set()
+    for name in mine:
+        bracket = _TRAILING_BRACKET_RE.search(name)
+        if bracket and not set(bracket[1].lower().split(', ')) <= _REPOSITORY_PLACES:
+            short = name[:bracket.start()]
+            name = name if short in elsewhere else short
+        names.add(name)
+    return (names.pop() or None) if len(names) == 1 else None
+
+
 def _census_left_out_note(country: str) -> str:
     """A country name as written, with the reason it has no table when it is
     left out on purpose ("United Kingdom (names several census countries; ...)")."""
@@ -41949,13 +42059,14 @@ def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]
     return out + ['</tbody>', '</table>']
 
 
-def _wall_undated_html(entry: dict, person=None) -> list[str]:
+def _wall_undated_html(entry: dict, item=lambda ev: f'<li>{wall_line_html(ev)}</li>') -> list[str]:
     """The lines under a month's grid that no day square can hold: the events
-    known only to the month, or that nothing is on file for it."""
+    known only to the month, or that nothing is on file for it. `item` turns
+    one event into its list item."""
     name = calendar.month_name[entry['month']]
     if entry['month_only']:
         return [f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>',
-                *(f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']),
+                *(item(ev) for ev in entry['month_only']),
                 '</ul>']
     if not entry['days']:
         return [f'<p class="wall-more">Nothing on file for {name} yet.</p>']
@@ -41965,7 +42076,7 @@ def _wall_undated_html(entry: dict, person=None) -> list[str]:
 def wall_month_html(year: int, entry: dict) -> str:
     """One month of the private printed calendar: its grid, the legend and,
     when a square could not hold its day, every event of the month in a list.
-    The family site's month page is `wall_month_page_html`."""
+    The family site's month page is `wall_month_squares_html` and `wall_month_days_html`."""
     month = entry['month']
     name = calendar.month_name[month]
     out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
@@ -41982,11 +42093,11 @@ def wall_month_html(year: int, entry: dict) -> str:
     return '\n'.join(out)
 
 
-def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
-                         box_years: int = WALL_BOX_YEARS) -> str:
-    """One month as the family site shows it, on a page of its own (the page
-    has the heading): the grid, the legend, every dated event once in a list
-    grouped by day, then the events known only to the month. The legend comes
+def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
+                            box_years: int = WALL_BOX_YEARS) -> str:
+    """The first part of a month's page on the family site: the grid and the
+    legend, or that nothing is on file. The page puts its heading, its
+    controls and the list (`wall_month_days_html`) around it. The legend comes
     before the list because a busy month's list runs for many screens.
 
     A square shows the birthdays and wedding anniversaries of the last
@@ -42016,16 +42127,40 @@ def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
         marks = ''
         if any(wall_box_events(year, evs, box_years) for evs in days.values()):
             marks = _wall_marks_legend_html(year, mark, box_years)
-        out.append(f'<p class="wall-legend">{marks}{WALL_LEGEND}</p>')
+        short = WALL_LEGEND
+        if marks:
+            short = ('<span class="wall-legend-list"><span class="wall-legend-marks">In the list: </span>'
+                     f'{WALL_LEGEND}</span>')
+        out.append(f'<p class="wall-legend">{marks}{short}</p>')
+    else:
+        out += _wall_undated_html(entry)
+    out.append('</div>')
+    return '\n'.join(out)
+
+
+def _wall_item_html(ev: dict, person=None) -> str:
+    """One line of the list on the family site. Its kind and year, which the
+    line also says, are there for the page's own script to choose by
+    (vendor/fha-calendar.js)."""
+    return (f'<li data-kind="{html.escape(ev["type"])}" data-year="{ev["year"]}">'
+            f'{wall_line_html(ev, person)}</li>')
+
+
+def wall_month_days_html(entry: dict, person=None) -> str:
+    """The second part of a month's page on the family site: every dated event
+    once in a list grouped by day, then the events known only to the month.
+    Empty for a month with nothing on file."""
+    days, name, out = entry['days'], calendar.month_name[entry['month']], []
     if days:
-        out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
+        out.append('<div class="wall-list">')
         for day in sorted(days):
             out += [f'<section class="wall-day" id="d-{day}">', f'<h3>{day} {name}</h3>', '<ul>',
-                    *(f'<li>{wall_line_html(ev, person)}</li>' for ev in days[day]),
+                    *(_wall_item_html(ev, person) for ev in days[day]),
                     '</ul>', '</section>']
         out.append('</div>')
-    out += _wall_undated_html(entry, person)
-    out.append('</div>')
+    if entry['month_only']:
+        out += ['<div class="wall-undated">',
+                *_wall_undated_html(entry, lambda ev: _wall_item_html(ev, person)), '</div>']
     return '\n'.join(out)
 
 
@@ -42041,8 +42176,7 @@ def _wall_marks_legend_html(year: int, mark, box_years: int) -> str:
         picture = (f'<img class="icon-mark wall-mark" src="{html.escape(href)}" alt="" '
                    'aria-hidden="true" width="16" height="16"> ') if href else ''
         marks.append(picture + CALENDAR_EVENT_WORDS[kind].lower())
-    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. '
-            'In the list: </span>')
+    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. </span>')
 
 
 def calendar_years_ago_phrase(years_ago: int) -> str:

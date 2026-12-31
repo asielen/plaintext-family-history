@@ -331,6 +331,8 @@ class SiteKindTests(unittest.TestCase):
 
     @staticmethod
     def _text(fragment: str) -> str:
+        # A link sits inside its sentence, so it adds no space of its own.
+        fragment = re.sub(r'</?a\b[^>]*>', '', fragment)
         return ' '.join(re.sub(r'<[^>]+>', ' ', fragment).split())
 
     def test_the_kind_is_a_plain_line_under_the_name_with_the_places_above(self) -> None:

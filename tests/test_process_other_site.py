@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 import _lib
 import index
+import index_code
 import lint
 import process
 import source
@@ -167,6 +169,47 @@ class OtherSite(BatchBase):
             self.assertEqual(like['source_id'], None if options else self.new_id(held))
             self.assertIn(f'source merge {held} ', like['command'])
 
+    def test_several_that_match_are_named_and_none_is_picked(self):
+        first = self.held(date='1880')
+        second = self.held(record=1002)
+        for options in (['--dry-run'], []):
+            out = self.file_it(self.capture('new', 'ancestry'), *options)
+            [line] = [x for x in out.splitlines() if 'looks like' in x]
+            # The one of the same day is first, whichever id is lower.
+            self.assertTrue(line.endswith(
+                f'This looks like one of 2 records saved from FamilySearch: {second}, "1880 census, Thomas Hartley"; '
+                f'{first}, "1880 census, Thomas Hartley". Open them to see which one it is, if any.'), line)
+            self.assertNotIn('source merge', out)
+
+    def test_no_more_than_three_are_named(self):
+        ids = {self.held(record=1001 + n) for n in range(4)}
+        out = self.file_it(self.capture('new', 'ancestry'))
+        [line] = [x for x in out.splitlines() if 'looks like' in x]
+        self.assertIn('one of 4 records', line)
+        self.assertIn('; and 1 more. Open', line)
+        self.assertEqual(sum(sid in line for sid in ids), 3)
+
+    def test_the_title_most_like_it_is_first(self):
+        self.held(record=1001)
+        near = self.held(record=1002)
+        [path] = [p for p in self.records() if near in p.name]
+        for p in self.records():
+            if p != path:
+                p.write_text(p.read_text(encoding='utf-8').replace('title: 1880 census, Thomas Hartley',
+                                                                   'title: The farm sheet'), encoding='utf-8')
+        self.reindex()
+        self.assertIn(f'saved from FamilySearch: {near}, ', self.file_it(self.capture('new', 'ancestry')))
+
+    def test_one_held_and_one_in_the_batch_are_both_named(self):
+        held = self.held()
+        self.capture('a', 'fs', record=1002)
+        self.capture('b', 'ancestry')
+        shown = self.file_it('inbox/*', '--dry-run')
+        [line] = [x for x in shown.splitlines() if 'looks like' in x]
+        self.assertIn('one of 2 records', line)
+        self.assertIn(held, line)
+        self.assertIn('inbox/a, "', line)
+
     def test_attach_to_is_not_a_way_to_join_them(self):
         held = self.held()
         self.file_it(self.capture('new', 'ancestry', notes=f'attach_to: {held}\n'), code=EXIT_ERRORS)
@@ -250,18 +293,23 @@ class OtherSite(BatchBase):
 
     # ── cost, and lint ──
 
-    def test_only_the_source_that_matches_is_opened(self):
+    def test_what_it_opens_in_a_busy_census_year(self):
         held = self.held()
         for n in range(6):
             self.held('fs', name=f'Caleb Hartley {n}', record=3000 + n)
+        self.held('fs', name='Rose Hartley', record=3100, date='1900-06-04', coll='1325221')
         folder = self.capture('new', 'ancestry')
-        with files_opened(self.archive) as opened:
-            record = _lib.source_site_record(*self.as_filed(folder))
-            found = _lib.held_from_other_site(self.archive, {}, record)
-        self.assertEqual(found[0], held)
-        self.assertEqual({p for p in opened if p.startswith(('sources/', 'documents/'))},
-                         {p for p in opened if held in p})
-        self.assertEqual(len({p for p in opened if held in p}), 2)      # the record and its site data
+        kept = {}
+        for again in (False, True):
+            with files_opened(self.archive) as opened:
+                record = _lib.source_site_record(*self.as_filed(folder))
+                [found] = _lib.held_from_other_site(self.archive, {}, record, kept)
+            self.assertEqual(found[0], held)
+            archive_files = {p for p in opened if p.startswith(('sources/', 'documents/'))}
+            # Every site data of that year once in a batch, one record, and nothing of another year.
+            self.assertEqual({p for p in archive_files if p.startswith('sources/')},
+                             {p for p in archive_files if p.startswith('sources/') and held in p})
+            self.assertEqual(len(archive_files), 2 if again else 1 + 7)
 
     def as_filed(self, folder):
         meta = read_record(self.archive / folder / 'notes.md')['meta']
@@ -269,25 +317,16 @@ class OtherSite(BatchBase):
             'record-data.json': self.archive / folder / 'record-data.json'})
         return meta, read
 
-    def test_a_quick_index_update_keeps_what_a_rebuild_writes(self):
-        self.held()
-        [record] = self.records()
-
-        def row():
-            with contextlib.closing(__import__('sqlite3').connect(self.archive / '.cache/index.sqlite')) as conn:
-                return conn.execute('SELECT site_collection, site_subjects FROM sources').fetchall()
-        self.assertEqual(row(), [('fs:1417683', '[["thomas hartley", 40]]')])
-        whole = row()
-
-        def update():
-            record.write_text(record.read_text(encoding='utf-8') + '\nMore.\n', encoding='utf-8')
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                index.update_index(self.archive, {}, paths=[record.relative_to(self.archive).as_posix()])
-            return row()
-        self.assertEqual(update(), whole)
-        # The drive with the documents is away.
-        os.rename(self.archive / 'documents', self.archive / 'away')
-        self.assertEqual(update(), whole)
+    def test_the_index_has_no_part_in_it(self):
+        # Code that counts for the index (tools/index_code.py) rebuilds every archive's
+        # index when it changes, which one line at filing is not worth.
+        counted = index_code.IndexCode(ROOT / 'tools').names
+        self.assertEqual({'held_from_other_site', 'source_site_record', 'one_record_two_sites', 'site_data_reader',
+                          'source_record_subjects', 'SiteRecord', 'RECORD_SITE_NAMES'} & counted, set())
+        with contextlib.closing(sqlite3.connect(':memory:')) as conn:
+            conn.executescript(index._SCHEMA)
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(sources)')}
+        self.assertFalse({c for c in columns if 'site' in c or 'subject' in c or 'collection' in c})
 
     def test_lint_still_finds_the_pair_once_filed(self):
         held = self.held()

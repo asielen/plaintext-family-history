@@ -2315,6 +2315,9 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .heat-0 { fill: none; stroke: var(--rule-strong); }
 .heat-1 { fill-opacity: 0.18; } .heat-2 { fill-opacity: 0.38; } .heat-3 { fill-opacity: 0.58; }
 .heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
+.heat-chart a:hover .heat-day, .heat-chart a:focus-visible .heat-day { stroke: var(--focus-ring); stroke-width: 3; }
+/* "Skip the birthday chart" shows at the chart's own corner, not the page's. */
+.heat-skip { position: relative; }
 .heat-box { max-width: 100%; }
 .heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart, .heat-box .stats-plot { min-width: 36rem; } }
@@ -2324,6 +2327,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
    line passing behind it does not strike it through. */
 .stats-grid { stroke: var(--rule); stroke-width: 1; }
 .stats-area { fill: var(--heat); fill-opacity: 0.25; }
+.stats-col { fill: var(--heat); }
 .stats-line, .stats-line-2 { fill: none; stroke: var(--heat); stroke-width: 2; }
 .stats-line-2 { stroke: var(--muted); }
 .stats-dot { fill: var(--heat); }
@@ -2977,6 +2981,14 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .record-summary p { margin: 0 0 var(--space-2); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
+.place-kind a { color: inherit; }
+/* "Places inside this one": a place and its figures to a line, grouped under
+   the next level down. */
+.places-inside h3 { margin: var(--space-4) 0 var(--space-2); }
+.inside-list { list-style: none; margin: 0; padding: 0; }
+.inside-list li { margin: 0 0 var(--space-2); }
+.inside-figures { margin-left: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
+.inside-more { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
@@ -3335,6 +3347,9 @@ a.ctl:hover { border-color: var(--ink); }
 .plevel-name a { display: inline-block; min-height: 2.75rem; padding: .6rem .25rem; margin: calc(-1 * var(--space-1)) -.25rem; box-sizing: border-box; }
 .plevel-n { color: var(--muted); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums lining-nums; }
 .plevel > details > ul { padding-left: var(--space-5); }
+/* Where a place's page links a level: its name, above, stays clear of the
+   filter bar at its tallest (fha-index.js fits the room to the bar). */
+.plevel-at { display: block; scroll-margin-top: 16rem; }
 @media (max-width: 40rem) {
   .plevel summary { grid-template-columns: 1.25rem minmax(0, 1fr); }
   .plevel-n { grid-column: 2; text-align: left; margin-top: calc(-1 * var(--space-1)); padding-bottom: var(--space-1); }
@@ -3486,6 +3501,43 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-month .wall-line { display: block; line-height: 1.25; }
 .wall-mark { width: 1rem; height: 1rem; vertical-align: -0.2em; }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
+/* A square with anything on its day goes to the day in the list when clicked
+   (vendor/fha-calendar.js marks it), and the day gone to is marked. The room
+   kept over it is the filter bar's, which stays at the top of the screen. */
+.wall-month td[data-day] { cursor: pointer; }
+.wall-month td[data-day]:hover { background: var(--surface); }
+.wall-day { scroll-margin-top: var(--wall-bar, 0px); }
+@media screen and (min-width: 40.01rem) {
+  .wall-day:target { background: var(--surface); box-shadow: inset 4px 0 0 var(--ink); padding-left: var(--space-4); }
+}
+.wall-print { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); max-width: none; }
+.wall-print label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.wall-print input { width: 1.1rem; height: 1.1rem; margin: 0; }
+/* The year's page: today's month first and named, and the names found. */
+.wall-year .wall-now { display: block; font-size: var(--text-xs); font-style: normal; font-weight: 700; color: var(--ink); }
+.wall-year a[aria-current] { border: 2px solid var(--ink); }
+.wall-found { list-style: none; padding: 0; margin: var(--space-3) 0; max-width: none; border-top: var(--rule-heavy); }
+.wall-found li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-4); margin: 0; padding: var(--space-2) 0;
+                 border-bottom: 1px solid var(--rule); }
+.wall-found span { color: var(--muted); font-size: var(--text-sm); }
+/* What the reader chose, over the printed list; the screen has the bar. */
+.wall-chosen { display: none; }
+/* Room for a finger. */
+@media (pointer: coarse), (max-width: 40rem) {
+  .wall-calendar :is(.fbar, .wall-print) :is(.pill, .ctl, .seg > button, label:not(.visually-hidden)) { min-height: 2.75rem; }
+  .wall-found a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+}
+/* The grid as paper has it, for the moment the script measures it before
+   printing: as wide as a Letter sheet on its side, narrower than A4's. */
+.wall-calendar .wall-month-block .wall-month.for-paper { display: table; width: 10.2in; }
+.prints-list .for-paper .wall-line:has(> a[href^="#d-"]) { display: none; }
+.wall-month.for-paper :is(th, td) { font-size: var(--wall-pt, 8pt); padding: 1px 3px; }
+.wall-month.for-paper td { height: var(--wall-row, 0.6in); }
+.wall-month.for-paper .wall-line { line-height: 1.15; }
+.wall-month.for-paper .wall-face { width: 16px; height: 16px; }
+.wall-month.for-paper .wall-mark { width: 1em; height: 1em; }
+.wall-month.no-faces .wall-face { display: none; }
+@page wall-month { size: landscape; margin: 1cm; }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
 /* Every dated event of the month once, under its day. */
@@ -3977,11 +4029,33 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* A Key facts line prints every record number and town, with no "and 11 more" to click. */
   .fn-extra { display: inline; }
   .fn-more { display: none; }
-  /* A month of the family calendar: the grid under its title, then the
-     list. A busy month's grid can be taller than a sheet, so it may run on to
-     the next one, between weeks: a week's row is kept whole (table tr, above). */
-  .wall-nav { display: none; }
-  .wall-month td { height: 4rem; }
+  /* A month of the family calendar, for the wall: the grid under its title on
+     one sheet on its side, and the legend. The list prints only when the reader
+     asks (.prints-list, vendor/fha-calendar.js), from the next sheet on, or
+     under the grid in a month with nothing in its squares (.is-bare). A
+     square's "2 more on this day" says that the day has events the sheet does
+     not list, so it goes when the list is there. The site's name is at the foot: a masthead on
+     another kind of page would have a sheet of its own. A grid too tall for a
+     sheet even in small type runs on to the next, between weeks: a week's row
+     is kept whole (table tr, above). */
+  .page-calendar-month main { page: wall-month; }
+  .page-calendar-month .site-header, .page-calendar-month .crumbs, .wall-nav { display: none; }
+  .page-calendar-month h1 { font-size: 20pt; margin: 0 0 0.1in; }
+  .wall-calendar .wall-month-block .wall-month.for-paper { width: 100%; }
+  .wall-month :is(th, td) { font-size: var(--wall-pt, 8pt); padding: 1px 3px; }
+  .wall-month td { height: var(--wall-row, 0.6in); }
+  .wall-month .wall-line { line-height: 1.15; }
+  .wall-calendar:not(.prints-list) :is(.wall-days, .wall-legend-list, .wall-legend:not(:has(.wall-legend-marks))) { display: none; }
+  .prints-list .wall-month .wall-line:has(> a[href^="#d-"]) { display: none; }
+  .wall-days { break-before: page; }
+  .is-bare .wall-days { break-before: auto; }
+  .wall-chosen:not(:empty) { display: block; font-size: 10pt; margin: 0 0 0.05in; }
+  .wall-list { columns: 3; column-gap: 0.3in; }
+  .wall-day { padding: 0.05in 0; font-size: 10pt; }
+  .wall-day h3 { font-size: 10pt; }
+  .wall-day ul { display: block; }
+  .wall-day li { padding: 1px 0; }
+  .wall-days > h2:first-child { margin-top: 0; }
   /* People list on paper: the open name flows across pages, buttons and chevrons
      stay off, a family name's small map stays small. */
   .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
@@ -3999,7 +4073,8 @@ table.family-children th:nth-child(2) { width: 38%; }
      search, who-chart, map and by-time lists alike, keeps its own box. */
   main .prow-face img, main .who-face img, main .wall-face { width: 100% !important; height: 100% !important; max-height: none !important; object-fit: cover; }
   main .wall-face { width: 28px !important; height: 28px !important; }
-  main .wall-mark { width: 1rem !important; height: 1rem !important; }
+  main .wall-month .wall-face { width: 16px !important; height: 16px !important; }
+  main .wall-mark { width: 1em !important; height: 1em !important; }
   main .prow-face.is-charm img { object-fit: contain; }
   main img.combo-face { width: 1.75rem !important; height: 1.75rem !important; max-height: none !important; }
   .period-bar.is-switch button[aria-pressed="true"] { background: none; color: var(--ink); border: 3px solid var(--ink); font-weight: 700; }

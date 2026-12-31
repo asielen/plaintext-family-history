@@ -193,7 +193,9 @@ class SharedFairviewTests(unittest.TestCase):
         facts = _facts(self.page)
         self.assertTrue(_text(facts['Family here']).startswith('Records from 1871 to 2015'))
         self.assertIn('Hartley-Cole wedding</a>, 1871', facts['Events'])
-        self.assertIn('Fairview Cemetery', facts['Places within'])
+        # What is inside the town is told once, in its own section.
+        self.assertNotIn('Places within', facts)
+        self.assertIn('Fairview Cemetery', _section(self.page, 'places-inside'))
         self.assertIn('Fairview City', facts['Also known as'])
         self.assertIn('href="#records"', facts['Sources'])
 
