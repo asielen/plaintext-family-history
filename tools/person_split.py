@@ -53,7 +53,8 @@ CODE MAP
     names                        - bare [[Name]] links, when both have the name
     look_first                   - what he should see before the rest
   _Lives                         - both lives as divided, from the index
-    lives / fact                 - each one's facts in the order of their dates; one fact
+    lives / fact / estimate      - each one's facts in the order of their dates; one fact; a
+                                   birth or death typed on a person's own record
     dates / _clashes             - the facts no one life can hold, by the shared date rules
   _header_fields                 - where a source's header and household name a person
   _lines_with                    - the line numbers of a field that name a person
@@ -100,6 +101,7 @@ from _lib import (
     claims_in_text,
     column_cell,
     column_lines,
+    edtf_bounds,
     extract_wikilinks,
     family_problems,
     fmt_id_display,
@@ -111,6 +113,7 @@ from _lib import (
     index_pending_note,
     is_merged_meta,
     is_placeholder_name,
+    is_valid_edtf,
     is_valid_id,
     link_field_refs,
     link_writer,
@@ -172,8 +175,8 @@ _LIFE_STATUSES = ('accepted', 'suggested', 'disputed')
 # What no one life can hold, in words. The rest of the kinds are in JOINED_LIFE_WORDS.
 _CLASH_WORDS = {kind: words for kind, (_topic, words) in JOINED_LIFE_WORDS.items()} | {
     'own-ancestor': 'One person would be their own ancestor.',
-    'two-births': 'One person would have been born twice. The dates are too far apart to be one birth.',
-    'two-deaths': 'One person would have died twice. The dates are too far apart to be one death.'}
+    'two-births': 'The records give two births that do not agree.',
+    'two-deaths': 'The records give two deaths that do not agree.'}
 _PART_WORDS = {'moves': 'moves', 'stays': 'stays', 'theirs': 'there already', None: "a relative's"}
 
 _RELATE_FLAGS = ('parent', 'child', 'sibling', 'spouse')
@@ -1210,7 +1213,12 @@ class _Lives:
         self._read("SELECT p.claim_id FROM claim_persons p JOIN claims c ON c.id = p.claim_id WHERE p.person_id IN ({0}) "
                    "AND c.type IN ('birth', 'baptism', 'death', 'burial')", sorted(kin))
         self.persons = {row['id']: row for row in self._in(
-            'SELECT id, sex FROM persons WHERE id IN ({0})', sorted({p for on in self.people.values() for p, _r in on}))}
+            'SELECT id, sex, birth, death FROM persons WHERE id IN ({0})',
+            sorted({p for on in self.people.values() for p, _r in on} | set(two)))}
+        # What a person's own record says of a birth or a death, under an id for the rules only.
+        self.estimates: dict[str, tuple[str, str, str]] = {
+            f'estimate-{kind}-{pid}': (pid, kind, noted) for pid, row in self.persons.items() for kind in ('birth', 'death')
+            if (noted := str(row[kind] or '').strip()) and is_valid_edtf(noted)}
 
     def _in(self, sql: str, *lists: list[str]) -> list[dict]:
         """The rows of a question about a list of ids, which stands in `{0}`."""
@@ -1240,6 +1248,8 @@ class _Lives:
     def fact(self, cid: str, whose: str | None = None) -> dict:
         """One fact as it is shown: what it says, when, where, its record, whose
         birth or wedding it is when it is not `whose`, and what becomes of it."""
+        if cid in self.estimates:
+            return self.estimate(cid, whose)
         row = self.rows[cid]
         on = self._on(cid)
         named = {pid for pid, _role in on}
@@ -1247,13 +1257,21 @@ class _Lives:
         both = {self.first: 'stays', self.second: 'theirs'}
         part = 'moves' if cid in self.split.facts else next(
             (both[pid] for pid in (whose, self.first, self.second) if pid in named), None)
-        start, end = str(row['date_min'] or ''), str(row['date_max'] or '')
-        # The day it stands at in a life: "before 1880" is at the end of 1880.
-        day = (start if start > '0001-01-01' else end) if row['date_edtf'] else None
+        day = _day(row['date_min'], row['date_max']) if row['date_edtf'] else None
         place = claim_place_shown(row['place_text'], row['place_name'] or '', row['place_hierarchy'] or '')
         return {**_said(row), 'day': day, 'place': place or None,
                 'source': row['source_id'], 'source_title': row['title'], 'negated': bool(row['negated']),
-                'of': None if whose in of or not of else ' and '.join(map(self.split.who, of)), 'part': part}
+                'of': None if whose in of or not of else ' and '.join(map(self.split.who, of)), 'part': part,
+                'estimate': False}
+
+    def estimate(self, cid: str, whose: str | None = None) -> dict:
+        """A birth or death typed on a person's own record, in the form of a
+        fact. It rests on no record, and it stays where it is typed."""
+        pid, kind, noted = self.estimates[cid]
+        return {**dict.fromkeys(('id', 'value', 'status', 'organization', 'place', 'source', 'source_title')),
+                'type': kind, 'date': noted, 'day': _day(*edtf_bounds(noted)), 'negated': False,
+                'of': None if pid == whose else self.split.who(pid),
+                'part': {self.first: 'stays', self.second: 'theirs'}.get(pid), 'estimate': True}
 
     def lives(self) -> dict:
         """Each one's facts in the order of their dates, those with none last."""
@@ -1263,6 +1281,7 @@ class _Lives:
             theirs += [cid for cid in self.own if cid not in self.split.facts and pid in self.split._parts(cid)]
             left_out = [cid for cid in theirs if cid in self.aside or self.rows[cid]['status'] not in _LIFE_STATUSES]
             out[side] = {'facts': sorted((self.fact(cid, pid) for cid in theirs if cid not in left_out), key=_when),
+                         'estimates': [self.estimate(cid, pid) for cid, (on, _k, _d) in self.estimates.items() if on == pid],
                          'left_out': left_out}
         return out
 
@@ -1281,7 +1300,25 @@ class _Lives:
             people[cid] = self._on(cid, divided)
             for pid in dict.fromkeys(p for p, _role in people[cid]):
                 of.setdefault(pid, []).append(cid)
-        return {'claims': claims, 'claim_people': people, 'person_claims': of}
+        ctx = {'claims': claims, 'claim_people': people, 'person_claims': of}
+        # An estimate counts until a dated record says better, as `fha compare` has it.
+        for cid, (pid, kind, _noted) in self.estimates.items():
+            if not self._dated(ctx, pid, kind):
+                claims[cid], people[cid] = self._estimate_for_rules(cid), [(pid, None)]
+                of.setdefault(pid, []).append(cid)
+        return ctx
+
+    def _estimate_for_rules(self, cid: str) -> dict:
+        _pid, kind, noted = self.estimates[cid]
+        start, end = edtf_bounds(noted)
+        lo, hi = _claim_year(start, end, noted)
+        return {'type': kind, 'subtype': '', 'status': 'accepted', 'negated': False, 'date': noted,
+                'y_lo': lo, 'y_hi': hi, 'd_lo': start, 'd_hi': end}
+
+    def _dated(self, ctx: dict, pid: str, kind: str) -> list[tuple[str, dict]]:
+        """The dated births (or deaths) that are this person's own."""
+        return [(cid, c) for cid, c in _own_vital_claims(ctx, pid, _LIFE_STATUSES, (kind,))
+                if _day(c['d_lo'], c['d_hi'])]
 
     def _clashes(self, pid: str, divided: bool) -> dict[str, list[str]]:
         """{kind: the facts that cannot all be true of this person}, by the
@@ -1292,7 +1329,13 @@ class _Lives:
         ctx = self._facts_for_rules(divided)
         found: dict[str, list[str]] = {}
         for kind in 'birth', 'death':
-            dated = [(cid, c) for cid, c in _own_vital_claims(ctx, pid, _LIFE_STATUSES, (kind,)) if c['date']]
+            dated = self._dated(ctx, pid, kind)
+            # A birth that moves to somebody who has only an estimate is held
+            # against it, or a father's birth would pass for his son's.
+            noted = f'estimate-{kind}-{pid}'
+            if (divided and pid == self.second and noted in self.estimates and dated
+                    and all(cid in self.split.facts for cid, _c in dated)):
+                dated.append((noted, self._estimate_for_rules(noted)))
             apart = [cid for cid, c in dated if any(vital_dates_apart(c, other) for _cid, other in dated)]
             if apart:
                 found[f'two-{kind}s'] = apart
@@ -1307,7 +1350,8 @@ class _Lives:
     def dates(self) -> dict:
         """What cannot be true of one person: of each of the two as divided, and
         of the record as it is now, where it hints at what to move. `remains`
-        says that the split leaves some of it on one side."""
+        says that the split leaves some of it on one side: two of its facts are
+        still together in a clash of that kind."""
         def told(clashes: dict[str, list[str]], pid: str) -> list[dict]:
             return [{'kind': kind, 'text': _CLASH_WORDS[kind],
                      'facts': sorted((self.fact(cid, pid) for cid in facts), key=_when)}
@@ -1315,7 +1359,7 @@ class _Lives:
         first, second, now = (self._clashes(self.first, True), self._clashes(self.second, True),
                               self._clashes(self.first, False))
         return {'first': told(first, self.first), 'second': told(second, self.second), 'now': [
-            {**item, 'remains': any(kind in side and set(side[kind]) <= set(now[kind]) for side in (first, second))}
+            {**item, 'remains': any(len(set(side.get(kind, ())) & set(now[kind])) > 1 for side in (first, second))}
             for item, kind in zip(told(now, self.first), now)]}
 
     def data(self) -> dict:
@@ -1441,12 +1485,21 @@ def _count(n: int, one: str, many: str | None = None) -> str:
 def _fact_line(fact: dict) -> str:
     """One fact on one line: its kind, what it says, when, and its id."""
     when = humanize_edtf(fact['date']) if fact['date'] else ''
+    if fact.get('estimate'):
+        return f'{fact["type"]}{f" of {fact['of']}" if fact["of"] else ""}: {when} (an estimate, with no record)'
     more = ', '.join(filter(None, [when, '' if fact['status'] == 'accepted' else fact['status'],
                                    'found not to be so' if fact.get('negated') else '']))
     org = str(fact.get('organization') or '').strip()
     said = fact['value'] if not org or org.lower() in str(fact['value']).lower() else f'{fact["value"]}, {org}'
     kind = f'{fact["type"]} of {fact["of"]}' if fact.get('of') else fact['type']
     return f'{kind}: {said}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
+
+
+def _day(start: object, end: object) -> str | None:
+    """The day a date stands at in a life, or None when nothing is known of it:
+    "before 1880" is at the end of 1880."""
+    start, end = str(start or '')[:10], str(end or '')[:10]
+    return start if start > '0001-01-01' else end if '' < end < '9999-12-31' else None
 
 
 def _when(fact: dict) -> tuple[str, str]:
@@ -1515,17 +1568,25 @@ def _render_dates(data: dict) -> list[str]:
     """The dates no one life can hold, what is left of them first."""
     dates, first, second = data['dates'], data['person']['called'], data['second']['called']
 
+    def part(fact: dict) -> str:
+        if fact['estimate'] and fact['part']:
+            return f'on the record of {first if fact["part"] == "stays" else second}'
+        return _PART_WORDS[fact['part']]
+
     def listed(items: list[dict]) -> list[str]:
         return [line for item in items for line in (f'    {item["text"]}', *(
-            f'      {_short_fact(fact)}, {_PART_WORDS[fact["part"]]}' for fact in item['facts']))]
+            f'      {_short_fact(fact)}, {part(fact)}' for fact in item['facts']))]
 
     # What is wrong between the two of them, as when one would be the other's
     # parent, stands with the first, so a fact that moves is looked for in both.
-    parts = {side: {fact['part'] for item in dates[side] for fact in item['facts']} for side in ('first', 'second')}
+    parts = {side: {fact['part'] for item in dates[side] for fact in item['facts'] if not fact['estimate']}
+             for side in ('first', 'second')}
     out = []
     for side, who in ('first', first), ('second', second):
         if dates[side]:
             out += [f'  {who}, as divided:', *listed(dates[side])]
+    if dates['first'] or dates['second']:
+        out.append('  One of the records may simply have a wrong date, and then nothing has to move for it.')
     if 'stays' in parts['first']:
         out.append(f'  If a fact that stays belongs to {second}, add its id to --claims.')
     if 'moves' in parts['first'] | parts['second']:
@@ -1556,6 +1617,9 @@ def _render_lives(data: dict) -> list[str]:
                              'status': fact['status']}]}
     out = ['THE TWO LIVES, AS THEY WOULD BE', *column_lines([], *(
         head(who, side['facts']) for who, side in zip((data['person'], data['second']), sides)))]
+    if any(side['estimates'] for side in sides):
+        out += column_lines(['Estimates'], *(column_cell([{'text': _short_fact(fact), 'records': []} for fact in side[
+            'estimates']]) for side in sides))
     for date, cells in _by_date(*(side['facts'] for side in sides)):
         label = textwrap.wrap(humanize_edtf(date) if date else 'No date', COLUMN_LABEL_WIDTH - 1)
         out += column_lines(label, *(column_cell([entry(fact) for fact in cell]) for cell in cells))

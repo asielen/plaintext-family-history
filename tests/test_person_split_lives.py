@@ -37,7 +37,7 @@ class LivesCase(PlanCase):
 
     def dates(self, side, code=None, **asked):
         """{what cannot be: [(fact, what becomes of it)]} on one side of the plan."""
-        return {item['kind']: [(f['id'], f['part']) for f in item['facts']]
+        return {item['kind']: [(f['id'] or f'{f["type"]} {f["date"]}', f['part']) for f in item['facts']]
                 for item in self.plan(code, **asked)['dates'][side]}
 
     def page(self, *words):
@@ -47,16 +47,19 @@ class LivesCase(PlanCase):
     def part(self, page, heading):
         return next(p for p in page.split('\n\n') if p.startswith(heading))
 
-
-class TestTheTwoColumns(LivesCase):
-    def ids(self, side, **asked):
-        return [f['id'] for f in self.plan(**asked)['lives'][side]['facts']]
-
     def row(self, lines, date):
         """What the two columns say at one date, each run together."""
         at = next(i for i, line in enumerate(lines) if line.startswith(f'  {date}'))
         end = next((i for i in range(at + 1, len(lines)) if lines[i][:19].strip()), len(lines))
         return tuple(' '.join(' '.join(line[a:b] for line in lines[at:end]).split()) for a, b in ((19, 50), (50, None)))
+
+    def note(self, who, line):
+        self.change(f'people/stubs/{who}.md', 'tier: stub', f'{line}\ntier: stub')
+
+
+class TestTheTwoColumns(LivesCase):
+    def ids(self, side, **asked):
+        return [f['id'] for f in self.plan(**asked)['lives'][side]['facts']]
 
     def test_each_fact_is_on_the_side_of_the_one_who_gets_it(self):
         self.assertEqual(self.ids('second', claims=[WORK, BIRTH]), [BIRTH, WORK])
@@ -122,7 +125,7 @@ class TestDatesNoOneLifeCanHold(LivesCase):
         self.assertEqual((plan['dates']['first'], plan['dates']['second']), ([], []))
         page = self.part(self.page('--claims', SON_BIRTH, '--as', 'Tom'), 'DO THE DATES')
         self.assertIn('This split takes them apart', page)
-        self.assertIn('born twice', page)
+        self.assertIn('two births that do not agree', page)
         self.assertIn(f'(1 May 1872) [{SON_BIRTH}], moves', page)
         self.assertIn('no dates in either life rule each other out', page)
 
@@ -133,7 +136,7 @@ class TestDatesNoOneLifeCanHold(LivesCase):
         page = self.part(self.page('--claims', WORK, '--as', 'Tom'), 'DO THE DATES')
         self.assertIn('Thomas Hartley, as divided:', page)
         self.assertIn('add its id to --claims', page)
-        self.assertEqual(page.count('born twice'), 1, 'said once, not again of the record as it is')
+        self.assertEqual(page.count('two births that do not agree'), 1, 'said once, not again of the record as it is')
 
     def test_ages_that_drift_are_one_birth(self):
         """"About 1840" and 1843 are how one man's census ages differ."""
@@ -184,6 +187,53 @@ class TestDatesNoOneLifeCanHold(LivesCase):
         found = self.dates('second', EXIT_WARNINGS, claims=[WORK], to=THOMAS_JR)['life-before-birth']
         self.assertIn((WORK, 'moves'), found)
         self.assertIn((SON_BIRTH, 'theirs'), found)
+
+    def test_the_receivers_estimate_rules_out_an_earlier_marriage(self):
+        self.note('hartley__thomas_p-bbbbbbbbbb', 'birth: 1872')
+        asked = {'claims': [WED], 'to': THOMAS_JR}
+        self.assertEqual(self.dates('second', EXIT_WARNINGS, **asked)['married-before-born'],
+                         [(WED, 'moves'), ('birth 1872', 'theirs')])
+        page = self.page('--claims', WED, '--to', THOMAS_JR)
+        dates = self.part(page, 'DO THE DATES')
+        self.assertIn('birth: 1872 (an estimate, with no record), on the record of Thomas Hartley Jr', dates)
+        self.assertNotIn('no dates in either life', dates)
+        lines = self.part(page, 'THE TWO LIVES').splitlines()
+        self.assertEqual(self.row(lines, 'Estimates'), ('birth: about 1840 (an estimate, with no record)',
+                                                        'birth: 1872 (an estimate, with no record)'))
+        estimate, = self.plan(**asked)['lives']['second']['estimates']
+        self.assertEqual((estimate['id'], estimate['type'], estimate['date'], estimate['estimate']),
+                         (None, 'birth', '1872', True))
+
+    def test_the_fathers_birth_does_not_pass_for_the_sons_estimate(self):
+        self.note('hartley__thomas_p-bbbbbbbbbb', 'birth: 1872')
+        self.assertEqual(self.dates('second', EXIT_WARNINGS, claims=[BIRTH], to=THOMAS_JR)['two-births'],
+                         [(BIRTH, 'moves'), ('birth 1872', 'theirs')])
+
+    def test_a_dated_record_counts_before_the_estimate(self):
+        self.note('hartley__thomas_p-aaaaaaaaaa', 'death: 1860')
+        self.assertEqual(self.dates('first', claims=[WORK]), {})
+        self.assertIn(('death 1860', 'stays'),
+                      self.dates('first', EXIT_WARNINGS, claims=[DEATH])['life-after-death'])
+
+    def test_a_childs_estimate_counts(self):
+        self.note('hartley__ethel_p-eeeeeeeeee', 'birth: 1845')
+        self.assertIn(('birth 1845', None), self.dates('first', EXIT_WARNINGS, claims=[WORK])['parent-too-young'])
+        self.assertIn("birth of Ethel Hartley: 1845 (an estimate, with no record), a relative's",
+                      self.page('--claims', WORK, '--as', 'Tom'))
+
+    def test_a_childs_dated_birth_counts_before_the_estimate(self):
+        self.note('hartley__ethel_p-eeeeeeeeee', 'birth: 1845')
+        self.add(LATE, 'Baptisms', [ETHEL], claim(GIRL_BIRTH, 'birth', 'Ethel born', [ETHEL], extra='  date: 1890\n'))
+        self.assertEqual(self.dates('first', claims=[WORK]), {}, 'her own dated birth counts instead')
+
+    def test_records_a_year_or_two_apart_may_be_a_wrong_date(self):
+        """Ordinary for one person, so he is not only told to move a fact."""
+        self.add(LATE, 'Burial register', [THOMAS], claim(
+            LATE_HOME, 'death', 'Thomas Hartley died', [THOMAS], extra='  date: 1916\n'))
+        page = self.part(self.page('--claims', WORK, '--as', 'Tom'), 'DO THE DATES')
+        self.assertIn('two deaths that do not agree', page)
+        self.assertIn('One of the records may simply have a wrong date', page)
+        self.assertNotIn('twice', page)
 
     def test_a_rejected_date_rules_nothing_out(self):
         self.add(REGISTER, 'Birth register', [THOMAS], claim(
