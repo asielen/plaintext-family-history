@@ -522,6 +522,7 @@ from _lib import (
     read_household,
     place_page_orphan_region_ends,
     claim_subjects,
+    claim_role_lines,
     claim_role_pairs,
     claim_place_parts,
     claim_has_dates,
@@ -15377,9 +15378,6 @@ class _SiteBuilder:
             # public output even when its source page is published (SPEC §8.4).
             if self._withholds(lambda: normalize_id(str(c['id'])) in self.restricted_claims):
                 continue
-            person_rows = self.conn.execute(
-                'SELECT person_id FROM claim_persons WHERE claim_id = ? ORDER BY position', (c['id'],)
-            ).fetchall()
             # A census kept for the dead father whose living son is in it:
             # the son is not listed, linked or labelled, and the claim's
             # wording, which names him, gives way to the people it is about.
@@ -15471,7 +15469,7 @@ class _SiteBuilder:
                 'value_raw': c['value'] or '',
                 'place_text': self._place_label(c['place_text'], c['place_id']),
                 'place_id': fmt_id_display(c['place_id']) if c['place_id'] else '',
-                'persons_ids': ','.join(fmt_id_display(p['person_id']) for p in person_rows),
+                **self._edit_people(c['id']),
             })
             anchors.append(c['anchor'])
             shown_rows.append(c)
@@ -19256,15 +19254,6 @@ class _SiteBuilder:
         thereby suppress the person's own.
         """
         by_type = self._person_picked_vitals(pid)
-        claim_persons: dict[str, str] = {}
-        if self.workbench:
-            # Raw person lists per claim, for the sourced-row edit affordance's
-            # prefill (only the picked claims reach a row).
-            for r in by_type.values():
-                prs = self.conn.execute(
-                    'SELECT person_id FROM claim_persons WHERE claim_id = ? ORDER BY position',
-                    (r['id'],)).fetchall()
-                claim_persons[r['id']] = ','.join(fmt_id_display(p['person_id']) for p in prs)
         summary = []
         for t in _VITAL_ORDER:
             if t in by_type:
@@ -19309,7 +19298,7 @@ class _SiteBuilder:
                         'date_raw': r['date_edtf'] or '',
                         'place_text_raw': self._place_label(r['place_text'], r['place_id']),
                         'place_id_raw': fmt_id_display(r['place_id']) if r['place_id'] else '',
-                        'persons_ids': claim_persons.get(r['id'], ''),
+                        **self._edit_people(r['id']),
                     })
                 if t == 'marriage':
                     summary.extend(self._marriage_rows(pid, row_out, page_dir))
@@ -19514,6 +19503,15 @@ class _SiteBuilder:
         text, lid = self._shared_place(r['place_text'], r['place_id'])
         return self._town_of(lid, text)
 
+    def _edit_people(self, claim_id: str) -> dict:
+        """Workbench only: who is on a claim and what part each has, as "Correct
+        the claim" opens with them: `persons_ids` (p-ids with commas) and
+        `roles` (`_lib.claim_role_lines`)."""
+        rows = self.conn.execute('SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                                 'ORDER BY position', (claim_id,)).fetchall()
+        return {'persons_ids': ','.join(fmt_id_display(r['person_id']) for r in rows),
+                'roles': claim_role_lines((r['person_id'], r['role']) for r in rows)}
+
     def _marriage_rows(self, pid: str, base: dict, page_dir: Path) -> list[dict]:
         """One Married key fact per marriage (`_marriage_groups`), each
         naming the husband or wife with the date, place and wedding page of
@@ -19538,7 +19536,8 @@ class _SiteBuilder:
                 row.update({'claim_id': fmt_id_display(g['id']), 'value_raw': g['value'] or '',
                             'date_raw': g['date_edtf'] or '',
                             'place_text_raw': self._place_label(g['place_text'], g['place_id']),
-                            'place_id_raw': fmt_id_display(g['place_id']) if g['place_id'] else ''})
+                            'place_id_raw': fmt_id_display(g['place_id']) if g['place_id'] else '',
+                            **self._edit_people(g['id'])})
             rows.append(row)
         return rows or [base]
 
