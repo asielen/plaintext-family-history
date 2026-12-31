@@ -577,8 +577,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    remove_claims_from_relationships: take claims out of every entry's `claims:`;
 #                                 an entry it cannot edit comes back 'stuck'
 #    plan_relationship_entries / plan_relationship_removals /
-#      plan_relationship_corrections: the per-record edits for a claim accepted, taken
-#                                 out of accepted, or corrected while it stays accepted,
+#      plan_relationship_corrections (one claim) / plan_relationship_changes (several):
+#                                 the per-record edits for a claim accepted, taken out of
+#                                 accepted, or corrected while it stays accepted,
 #                                 worked out in memory before anything is written. Only a
 #                                 correction removes an entry, and only one that says
 #                                 line for line what a tool writes (_tie_entry_lines)
@@ -11420,7 +11421,7 @@ def relink_claims_in_source(
             raise ClaimEditRefused(
                 'its ## Claims block does not read back cleanly, so the claim '
                 'relink has no safe landing place. Run `fha lint`, repair this '
-                'file by hand, then re-run the merge'
+                'file by hand, then run the same command again'
             )
         return text, [], []
     ids = [normalize_id(str(c.get('id') or '')) if isinstance(c, dict) else '' for c in parsed]
@@ -22807,44 +22808,74 @@ def plan_relationship_corrections(
     Returns the shape of `plan_relationship_entries`, with `stranded` as
     `[(owner, name, phrase, why, other p-id)]`; the p-id is '' where another
     accepted claim makes the tie, so removing it is no answer."""
-    cid = normalize_id(str(after.get('id') or ''))
+    return plan_relationship_changes([(before, after)], people, alias_map, naming=naming,
+                                     claim_sources=claim_sources, links=links)
+
+
+def plan_relationship_changes(
+    changes: Iterable[tuple[dict, dict | None]],
+    people: dict[str, tuple[Path, dict]], alias_map: dict[str, str] | None,
+    *, naming: Callable[..., list[tuple[str, dict]]] | None = None,
+    claim_sources: dict[str, str] | None = None, links: LinkWriter | None = None,
+    read_text: Callable[[Path], str] | None = None,
+) -> dict:
+    """`plan_relationship_corrections` for several accepted claims at once.
+
+    Two records can make one tie. When both leave a person together, neither
+    may keep the tie for the other, so they are weighed as one change.
+
+    `changes` are `(claim as it was, claim as it is now)` pairs; the second is
+    None for a claim that stops counting (superseded). `read_text(path)` gives
+    the text of a record an entry is added to, for one not on disk yet
+    (default `read_text_exact`)."""
+    changes = {normalize_id(str(before.get('id') or '')): (before, after) for before, after in changes}
+    now = [after for _before, after in changes.values() if after is not None]
+    read_text = read_text or read_text_exact
     sources = {normalize_id(k): normalize_id(v) for k, v in (claim_sources or {}).items()}
 
-    def support(claim: dict, pid: str, entry: dict) -> int:
+    def support(claim: dict | None, pid: str, entry: dict) -> int:
         return relationship_entry_support(claim, pid, entry, alias_map)
 
+    def cited(entry: dict) -> list[str]:
+        return [c for c in relationship_entry_claim_ids(entry) if c in changes]
+
     def lost(pid: str, entry: dict) -> bool:
-        return support(after, pid, entry) < support(before, pid, entry)
+        return any(support(after, pid, entry) < support(before, pid, entry)
+                   for before, after in map(changes.get, cited(entry)))
 
     def written(_pid: str, entry: dict) -> list[str]:
         role = str(entry.get('type') or '').strip().lower()
         other = relationship_entry_target(entry, alias_map)
         if other is None or role not in _ENTRY_TYPE_PHRASE:
             return []
-        return _tie_entry_lines(people, other, role, claim_relationship_nature(before, role), cid, links)
+        cid = cited(entry)[0]
+        return _tie_entry_lines(people, other, role,
+                                claim_relationship_nature(changes[cid][0], role), cid, links)
 
-    plan = plan_relationship_removals([cid], people, alias_map, naming=naming, only=lost,
+    plan = plan_relationship_removals(list(changes), people, alias_map, naming=naming, only=lost,
                                       written=written)
     edits = plan['edits']
     added = plan_relationship_entries(
-        [after], people, alias_map, claim_sources=sources, links=links,
-        read_text=lambda path: edits[path]['after'] if path in edits else read_text_exact(path))
+        now, people, alias_map, claim_sources=sources, links=links,
+        read_text=lambda path: edits[path]['after'] if path in edits else read_text(path))
     for path, edit in added['edits'].items():
         edits[path] = {**edit, 'before': edits[path]['before'],
                        'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
-    others = [*plan['others'], (sources.get(cid, ''), after)]
+    others = [*plan['others'],
+              *((sources.get(normalize_id(str(c.get('id') or '')), ''), c) for c in now)]
     stranded = []
     for pid, (path, meta) in people.items():
         block = (_strict_meta(edits[path]['after']) if path in edits else meta).get('relationships')
         for entry in block if isinstance(block, list) and not is_merged_meta(meta) else []:
-            if (cid not in relationship_entry_claim_ids(entry) or relationship_entry_is_guess(entry)
-                    or lost(pid, entry) or support(after, pid, entry)
-                    or _claim_puts_them_so(after, pid, entry, alias_map)):
+            mine = [c for c in cited(entry) if changes[c][1] is not None] if isinstance(entry, dict) else []
+            if (not mine or relationship_entry_is_guess(entry) or lost(pid, entry)
+                    or any(support(changes[c][1], pid, entry)
+                           or _claim_puts_them_so(changes[c][1], pid, entry, alias_map) for c in mine)):
                 continue
             other, name, phrase = _entry_in_words(entry, people, alias_map)
             if relationship_entry_proofs(entry, pid, others, alias_map):
                 other = ''
-            stranded.append((pid, name, phrase, f'citing {fmt_id_display(cid)}, which does not say so',
+            stranded.append((pid, name, phrase, f'citing {fmt_id_display(mine[0])}, which does not say so',
                              other))
     return {**plan, 'problems': plan['problems'] + added['problems'],
             'no_list': added['no_list'], 'stranded': stranded, 'others': others}
