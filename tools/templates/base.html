@@ -1,4 +1,5 @@
 {%- import "_chrome.html" as chrome -%}
+{%- from "_icons.html" import icon -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,6 +42,7 @@
       reached from Places, events from "Stories & events", and Discoveries,
       Questions and "Where the records differ" from the footer below, which
       every page carries. #}
+  <div class="site-bar">
   <nav class="site-nav" aria-label="Primary">
     {#- Between the markers, the menu's links: written again, in every page a
         quick build did not rebuild, when a section comes or goes
@@ -48,20 +50,25 @@
     <!-- fha:menu root="{{ root_prefix }}" current="{{ nav_current }}" -->{% if nav_block is defined %}{{ nav_block }}{% else %}{{ chrome.nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories, own_menu) }}{% endif %}<!-- /fha:menu -->
   </nav>
   {%- if show_search %}
-  {#- One box on every page (fha.yaml `site: search`, on unless false). It
+  {#- One box on every page (fha.yaml `site: search`, on unless false), at
+      the right of the menu on a wide screen and first on a phone. It
       sends the words to search.html, which looks them up in the site's own
       search file: nothing leaves the computer. #}
   {#- With its script it suggests as she types (vendor/fha-search.js,
       loading the site's lists the first time it is used); without, Enter
       sends the words to search.html. #}
   <form class="site-search" action="{{ root_prefix }}/search.html" method="get" role="search" data-root="{{ root_prefix }}">
-    <label for="site-q" class="visually-hidden">Search this site</label>
-    <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
+    {#- The box she sees: the suggestions hang from it (the script puts
+        their list after the field), and the magnifier is part of the
+        label, so a click on it starts typing. #}
+    <span class="site-search-box"><label for="site-q">{{ icon('research') }}<span class="visually-hidden">Search this site</span></label>
+    <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off"></span>
     {#- Enter sends the words; the button is kept for screen readers, out
         of the Tab order, where its hidden box would hide the focus ring. #}
     <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
   {%- endif %}
+  </div>
 </header>
 <main id="main" tabindex="-1">
 {#- The breadcrumb, small and grey above the title, on every page but the

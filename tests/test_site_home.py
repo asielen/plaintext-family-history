@@ -392,14 +392,15 @@ class WaysInTests(_Home):
         self.assertEqual(m.group(1), '1')
         self.assertIn('All 1 place', self.home())
 
-    def test_the_search_box_has_no_suggested_searches(self):
+    def test_the_only_search_box_is_the_one_in_the_masthead(self):
         self._run()
-        self.assertIn('id="home-q"', self.home())
+        self.assertEqual(self.home().count('type="search"'), 1)
+        self.assertIn('id="site-q"', self.home().split('</header>', 1)[0])
         self.assertNotIn('Try:', self.home())
         self._config('  search: false\n')
         self._run()
-        self.assertNotIn('Try:', self.home())
-        self.assertNotIn('home-search', self.home())
+        self.assertNotIn('type="search"', self.home())
+        self.assertNotIn('site-search', self.home())
 
     def test_the_family_chart_is_on_its_own_page(self):
         self._run()
@@ -804,7 +805,8 @@ class HomeTopBalanceTests(_Home):
         self._run()
         welcome = self.welcome()
         self.assertIn('Welcome, cousins.', welcome)
-        self.assertLess(welcome.index('home-search'), welcome.index('Welcome, cousins.'))
+        self.assertLess(welcome.index('</h1>'), welcome.index('Welcome, cousins.'))
+        self.assertNotIn('type="search"', welcome)
 
     def test_a_short_welcome_holds_the_picture_lower(self):
         self._home_md('Welcome, cousins.\n')
@@ -913,7 +915,7 @@ class HomeFamilyFirstTests(_Home):
     def test_there_are_no_suggested_searches(self):
         self._config()
         self._run()
-        self.assertIn('id="home-q"', self.home())
+        self.assertIn('id="site-q"', self.home())
         self.assertNotIn('Try:', self.home())
         self.assertNotIn('home-examples', self.home())
 

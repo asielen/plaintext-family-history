@@ -36751,7 +36751,7 @@ class _SiteBuilder:
 
         In order: the banner (`site.hero`), the family line over the site's
         name and one sentence (the owner's `hero.tagline` is the only
-        opening line), a search box, the featured ancestor the owner chose
+        opening line), the featured ancestor the owner chose
         (`_featured_person`), the family lines (`_family_lines`), the other
         ways in (by place, by time, by chart), the owner's own words from
         `notes/home.md`, the first story, what was added lately, then the
@@ -36854,9 +36854,9 @@ class _SiteBuilder:
                 self.messages.append(
                     f'WARNING: notes/home.md could not be read ({e}); using the default intro.')
         # Is the owner's text long enough to stand beside the featured
-        # ancestor (it sits under the search box, in the same row)? A few
+        # ancestor (it sits under the title, in the same row)? A few
         # lines or none leave the welcome column short, and the page holds
-        # the ancestor's picture lower so no hole opens under the search box.
+        # the ancestor's picture lower so no hole opens under the words.
         # Read with the words filled in: a picture in the writing is held in
         # a slot when the two sites draw it differently.
         intro_long = self._decided(
