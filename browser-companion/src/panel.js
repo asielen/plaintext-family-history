@@ -132,6 +132,10 @@
     // A WikiTree profile or free-space page: Capture saves what WikiTree says,
     // its text, its cited sources as a list and the files WikiTree holds for them.
     wtPage: false,
+    // A FamilySearch tree person's Collaborate page: that person's id, else
+    // null, and where the archive holds it already (checkCollaborate).
+    fsCollab: null,
+    fsCollabHeld: null,
     // Internet Archive: a page of a book (Capture saves the page image, its
     // OCR text, the book's details and a citation).
     iaPage: false,
@@ -801,14 +805,14 @@
   const FILE_PREFILL_KEYS = ['imageUrl', 'pdfUrl', 'ancestryImageViewer', 'ancestryRecord', 'ancestryPhoto',
     'ancestryMediaId', 'ancestryPhotoShown', 'ancestryPhotoNotReady',
     'familysearchRecord', 'familysearchImageViewer', 'familysearchImagePage', 'familysearchImageId', 'findagraveMemorial',
-    'wvcultureImagePage', 'wikitreePage', 'archiveorgPage', 'newspapers', 'iiif'];
+    'familysearchCollaborate', 'wvcultureImagePage', 'wikitreePage', 'archiveorgPage', 'newspapers', 'iiif'];
 
   // Pages whose record file is fetched without her: there the "File address
   // on the page" box has no job, and is hidden (the drop zone stays).
   function autoFilePage(prefill) {
     return !!(prefill.ancestryImageViewer || prefill.ancestryRecord || prefill.ancestryPhoto || prefill.familysearchRecord ||
       prefill.familysearchImageViewer || prefill.findagraveMemorial || prefill.wvcultureImagePage || prefill.archiveorgPage ||
-      prefill.wikitreePage ||
+      prefill.wikitreePage || prefill.familysearchCollaborate ||
       prefill.iiif ||
       prefill.newspapers);
   }
@@ -853,6 +857,7 @@
     state.fagRecord = !!prefill.findagraveMemorial;
     state.wvImage = !!prefill.wvcultureImagePage;
     state.wtPage = !!prefill.wikitreePage;
+    state.fsCollab = prefill.familysearchCollaborate || null;
     state.iaPage = !!prefill.archiveorgPage;
     if ($('ia-note')) $('ia-note').style.display = state.iaPage ? 'block' : 'none';
     // Pre-fill the evidence url box with the best-guess image/PDF the page
@@ -878,6 +883,7 @@
     state.preflightSlowDown = false;
     state.npReading = loadNewspapers(prefill, keepNp);
     state.fsChecking = checkFamilySearch();
+    checkCollaborate();
     updateAddressRow();
     updateAssetStatus();
   }
@@ -2853,6 +2859,93 @@
     };
   }
 
+  // ── a FamilySearch person's Collaborate page ────────────────────────────────
+  // The notes and discussions other researchers wrote about a tree person, one
+  // bundle for the person: collaborate.md (their words, each with who wrote it
+  // and when; role transcript, the page's own text and no machine reading),
+  // record-data.json (the same as data, role site-data) and the page copy when
+  // she ticked it. Read from the open page only: FamilySearch is asked for
+  // nothing. It is filed as what other people say, never as evidence, and
+  // whoever wrote it is not a name hint: they are not the family.
+  async function captureCollaborate(pageHtml, wantPageCopy, form, recordUrl, opts = {}) {
+    const accessed = captureJson.accessedDate();
+    const info = await autoFetch('FamilySearch notes and discussions',
+      { action: 'familysearchCollaborateInfo', accessed }, { recordUrl });
+    if (!info || !info.ok) throw new Error((info && info.error) || 'could not read the notes and discussions');
+    const rec = info.record;
+    await checkTabStillOn(recordUrl, [rec.pid]);
+    const pageCopy = await recordPageCopy('early', !!wantPageCopy, recordUrl, [rec.pid]);
+    const dropped = form.dropped;
+    const provisional = !!dropped && form.provisional;
+
+    const data = {
+      note: 'Captured from FamilySearch by the archive capture extension: the notes and discussions FamilySearch users ' +
+        'wrote about one tree person. They are other people\'s statements, not evidence. "commentCount" is how many ' +
+        'comments the page counts under a discussion; their text is not saved. "missing" lists entries that could not be read.',
+      collaborate: Object.assign({}, rec, { accessed }),
+      citation: info.citation,
+      notes: info.notes,
+      discussions: info.discussions,
+      missing: info.missing,
+    };
+    const assets = [];
+    if (pageCopy) assets.push({ filename: pageCopy.filename, blob: pageCopy.blob, role: 'webpage', mode: 'singlefile' });
+    assets.push({ filename: 'collaborate.md', blob: writtenFile(info.text, 'text/markdown'),
+      role: 'transcript', mode: 'familysearch-collaborate', primary: true });
+    if (dropped) {
+      assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record', mode: 'manual', provisional });
+    }
+    assets.push({ filename: 'record-data.json', role: 'site-data', mode: 'familysearch-collaborate-data',
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json') });
+
+    const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+    const saved = plural(info.notes.length, 'note') + ' and ' + plural(info.discussions.length, 'discussion');
+    const comments = info.discussions.reduce((n, d) => n + (d.commentCount || 0), 0);
+    const warning = [
+      info.missing.length ? 'Not saved: ' + info.missing.join('; ') + '.' : '',
+      comments ? plural(comments, 'comment') + ' under the discussions ' + (comments === 1 ? 'is' : 'are') +
+        ' not in the saved text. To keep one, open it on FamilySearch and copy it into the Notes box.' : '',
+    ].filter(Boolean).join('\n');
+    const title = (form.edited.has('f-title') && form.title) || info.title;
+    const cap = captureJson.build({
+      url: rec.url,
+      title,
+      accessed,
+      sourceDate: form.date || '',
+      sourceType: form.type || 'website',
+      sourceClass: 'derivative',
+      repository: form.edited.has('f-repo') && form.repo ? form.repo : 'FamilySearch',
+      people: form.people,
+      citation: info.citation,
+      notes: [
+        gatherNotes(provisional, form.notes),
+        'What FamilySearch users wrote about ' + rec.name + ' (' + saved + '). These are other people’s statements, ' +
+          'not evidence: use them to find the records they name.',
+        warning,
+      ].filter((t) => t && t.trim()).join('\n\n'),
+      recipeHint: 'familysearch',
+      assets: assets.map((a) => ({
+        file: a.filename, role: a.role, mode: a.mode, provisional: !!a.provisional, primary: !!a.primary,
+      })),
+    });
+    const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
+    reportStaged(st.where, st.viaHost, null, [warning, st.hostWarning].filter(Boolean).join('\n') || null);
+    return { bundle: st.bundle, where: st.where, note: saved + ' saved' };
+  }
+
+  // Whether the archive holds this person's notes and discussions already, as
+  // Seen It knows them (fscollab:{person id}), for the status line. People go
+  // on writing there, so a held page can still be captured again.
+  async function checkCollaborate() {
+    const pid = state.fsCollab;
+    state.fsCollabHeld = null;
+    if (!pid) return;
+    const held = await seenItImage('fscollab:' + pid);
+    if (state.fsCollab !== pid || !held) return;
+    state.fsCollabHeld = held;
+    updateAssetStatus();
+  }
+
   // ── Find a Grave memorials ──────────────────────────────────────────────────
   // A memorial (/memorial/{id}/{slug}) is one bundle: page.html, the page
   // copy, record-data.json (what the memorial says, with Find a Grave's own
@@ -3475,7 +3568,7 @@
     // full record on Capture, so "Yes" is satisfied with no dropped file or URL.
     // A dropped file or a typed URL still takes precedence (manual override).
     if (state.ancestryViewer || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImage || state.fagRecord ||
-        state.wvImage || state.wtPage || state.iaPage || state.iiif) return true;
+        state.wvImage || state.wtPage || state.fsCollab || state.iaPage || state.iiif) return true;
     if (npActive() && !state.droppedAsset) return state.npSelected.size > 0;
     return !!(state.droppedAsset || evidenceUrl());
   }
@@ -3531,6 +3624,10 @@
             'description can be read on Ancestry from that address'));
       } else if (state.wvImage) {
         parts.push('Record file: the image on this page (West Virginia Archives, auto)');
+      } else if (state.fsCollab) {
+        parts.push('Record files: the notes and discussions on this page as text, with who wrote each and when ' +
+          '(FamilySearch, auto)' + (state.fsCollabHeld ? '. The archive already has this page' + src(state.fsCollabHeld) +
+          '. Capture it again only if something new was written: a later capture is filed as a separate source' : ''));
       } else if (state.wtPage) {
         parts.push('Record files: the page’s text, its cited sources as a list + the files WikiTree holds for them ' +
           '(WikiTree, auto)');
@@ -3955,7 +4052,7 @@
     }
     if (wantEvidence && !state.droppedAsset && !evidenceUrl()
         && !state.ancestryViewer && !state.ancRecord && !state.ancPhoto && !state.fsRecord && !state.fsImage
-        && !state.fagRecord && !state.wvImage && !state.wtPage && !state.iaPage && !state.iiif && !npActive()) {
+        && !state.fagRecord && !state.wvImage && !state.wtPage && !state.fsCollab && !state.iaPage && !state.iiif && !npActive()) {
       if (state.npPage) {
         return refuse('Newspapers.com: ' + npUnavailableReason(), null, npUnavailableCause());
       }
@@ -3966,7 +4063,7 @@
     const recordUrl = state.prefilledUrl;
     const recordCapture = wantEvidence && !evidenceUrl() &&
       ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImagePage ||
-        state.fagRecord || state.wvImage || state.wtPage || state.iaPage);
+        state.fagRecord || state.wvImage || state.wtPage || state.fsCollab || state.iaPage);
     // A batch saves a record page's own files only, never a file dropped
     // into the panel meanwhile or a page that is not a record.
     if (opts.batch && state.droppedAsset) {
@@ -4074,6 +4171,14 @@
         const got = await captureWvcultureImage(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
         resetForNext();
         outcome = Object.assign({ ok: true, site: 'wvculture' }, got);
+        return outcome;
+      }
+
+      // A FamilySearch person's Collaborate page: its notes and discussions.
+      if (wantEvidence && state.fsCollab && !evidenceUrl()) {
+        const got = await captureCollaborate(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
+        resetForNext();
+        outcome = Object.assign({ ok: true, site: null }, got);
         return outcome;
       }
 
