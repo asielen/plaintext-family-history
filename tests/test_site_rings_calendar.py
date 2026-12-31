@@ -395,13 +395,13 @@ class CalendarTests(_Base):
         self.assertNotIn('data-cal-noscript', self.page('index.html'))
         self.assertIn('fha-home.js', self.page('index.html'))
 
-    def test_the_calendar_page_has_an_anchor_for_each_month(self):
+    def test_an_old_bookmark_into_the_year_still_finds_its_month(self):
         self.seed_year()
         self.config(BOTH_ON)
         self.build()
         page = self.page('calendar.html')
         for month in range(1, 13):
-            self.assertIn(f'<h2 id="m-{month}">', page)
+            self.assertIn(f'<li id="m-{month}"><a href="calendar/{month:02d}.html">', page)
 
     def test_with_no_dated_event_the_panel_is_the_link_alone(self):
         self.person(ME, 'Ada Example')

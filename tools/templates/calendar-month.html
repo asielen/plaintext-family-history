@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% block title %}{{ name }} {{ year }}, family calendar - {{ site_title }}{% endblock %}
+{% block content %}
+{#- One month of the family calendar (calendar/06.html; TOOLING §12). The
+    grid is laid out by the same code as the private printed calendar
+    (`fha calendar --format html`); the site passes in only the events its own
+    privacy rules allow. The links between months need no script. -#}
+<article class="wall-calendar">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} {{ year }}</h1>
+  <div class="wall-nav">
+    <nav class="wall-steps" aria-label="Previous and next month">
+      <a href="{{ previous.href }}" rel="prev">Previous month: {{ previous.label }}</a>
+      <a href="{{ next.href }}" rel="next">Next month: {{ next.label }}</a>
+      <a href="../calendar.html">The whole year {{ year }}</a>
+    </nav>
+    {{ parts.page_links(months, 'Months of ' ~ year) }}
+  </div>
+  {{ body }}
+</article>
+{% endblock %}
