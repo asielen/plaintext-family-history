@@ -37769,6 +37769,59 @@ def match_repository(name: str, rows: list[dict] | None) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Where the catalog's rows for one host do not give the name to write. None
+# keeps the address.
+_REPOSITORY_HOST_NAMES = {
+    # One website, spelled two ways.
+    'data.matricula-online.eu': 'Matricula Online',
+    'geni.com': 'Geni',
+    'ancestry.co.uk': 'Ancestry',
+    'yvng.yadvashem.org': "Yad Vashem Central Database of Shoah Victims' Names",
+    # Its one row names a single data set of the National Archives' whole catalog.
+    'catalog.archives.gov': None,
+}
+
+
+def url_site_host(url: str | None) -> str:
+    """The host of a web address, lower case and without a leading `www.`, or
+    '' when there is none. The browser add-on names a site it has no reader for
+    by exactly this."""
+    try:
+        host = urllib.parse.urlsplit(str(url or '').strip()).hostname or ''
+    except ValueError:
+        return ''
+    return host[4:] if host.startswith('www.') else host
+
+
+def repository_name_for_url(url: str | None, rows: list[dict] | None = None) -> str | None:
+    """The website's name for a captured page's address, from the catalog
+    (`repositories.json`), or None so that the caller keeps the address.
+
+    A leading `www.` is ignored; every other subdomain is its own site. Where a
+    row's address is one section of a site (`gob.mx/agn`), only pages in that
+    section are named, so another office's page on the same site is not. A
+    trailing "(…)" is dropped from a name, and rows that still give one host
+    different names name nothing."""
+    host = url_site_host(url)
+    if not host:
+        return None
+    path = urllib.parse.urlsplit(str(url).strip()).path
+    names: set[str] = set()
+    covered = False
+    for row in (load_repositories() if rows is None else rows) or []:
+        address = str(row.get('url') or '')
+        if url_site_host(address) != host:
+            continue
+        names.add(re.sub(r'\s*\([^()]*\)\s*$', '', str(row.get('name') or '')).strip())
+        section = urllib.parse.urlsplit(address).path.rstrip('/')
+        covered = covered or f'{path}/'.startswith(f'{section}/')
+    if not covered:
+        return None
+    if host in _REPOSITORY_HOST_NAMES:
+        return _REPOSITORY_HOST_NAMES[host]
+    return (names.pop() or None) if len(names) == 1 else None
+
+
 def _census_left_out_note(country: str) -> str:
     """A country name as written, with the reason it has no table when it is
     left out on purpose ("United Kingdom (names several census countries; ...)")."""
