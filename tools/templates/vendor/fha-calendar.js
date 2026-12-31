@@ -1,0 +1,386 @@
+/* fha-calendar.js: finding a name in the family calendar, and one month on
+ * paper (TOOLING 12, "The calendar pages").
+ *
+ * The year's page (calendar.html): the card of the month it is today comes
+ * first and says "This month". The box finds a name in the whole year, in
+ * the file the home page's "This week in the family" reads
+ * (data/calendar-data.js, window.FHA_CALENDAR; its shape is told in
+ * vendor/fha-home.js). That file is fetched the first time the reader goes
+ * to the box, never before. It holds the events dated to the day.
+ *
+ * A month's page (calendar/06.html): the box, the kinds and the years choose
+ * which lines of the day-by-day list show. The rows are the <li>s already in
+ * the page, each with its data-kind and data-year; nothing is fetched and
+ * nothing is kept for the next visit. A click on a day's square goes to that
+ * day in the list. Before printing, the grid's type is set as large as one
+ * sheet lying on its side allows.
+ *
+ * Without it both pages show everything, with no controls. Names are read as
+ * every box on the site reads them (vendor/fha-fold.js). Text is set with
+ * textContent, never as HTML. Also loadable from node (module.exports). */
+(function (root) {
+  'use strict';
+
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+                'August', 'September', 'October', 'November', 'December'];
+  var WORDS = { birth: 'Born', baptism: 'Baptised', marriage: 'Married',
+                death: 'Died', burial: 'Buried', immigration: 'Arrived' };
+  var STEP = 50;          // results of the year's search shown at a time
+  var WAIT_MS = 120;      // after the last letter typed, as in fha-index.js
+
+  function folding() {
+    return typeof window !== 'undefined' && window.FhaFold ? window.FhaFold : require('./fha-fold.js');
+  }
+
+  function number(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /* The names in a line of the list, "b. Ada Hartley (29 February) (1852)":
+   * the short form before them and the brackets that hold a date after them
+   * are not names, so typing "b" does not find every birth. */
+  function namesOf(line) {
+    return String(line).trim().replace(/^[a-z]+\.\s+/, '')
+      .replace(/(?:\s*\((?:\d+|29 February)\))+\s*$/, '');
+  }
+
+  /* Does an event ({names, kind, year}) pass the choices ({q, kind, period})?
+   * `since` is the first year of "Last 150 years". `but` names a choice to
+   * leave out, so a kind's own button can count what it would show. */
+  function passes(row, state, since, but) {
+    if (state.kind && but !== 'kind' && row.kind !== state.kind) return false;
+    if (state.period === 'near' && row.year < since) return false;
+    if (state.period === 'before' && row.year >= since) return false;
+    return !state.q || folding().starts(row.names, state.q);
+  }
+
+  /* How many events each kind's button would show, '' being All. */
+  function kindCounts(rows, state, since) {
+    var counts = { '': 0 };
+    rows.forEach(function (row) {
+      if (!passes(row, state, since, 'kind')) return;
+      counts['']++;
+      counts[row.kind] = (counts[row.kind] || 0) + 1;
+    });
+    return counts;
+  }
+
+  function isChosen(state) { return !!(state.q || state.kind || state.period); }
+
+  function countWords(shown, total, chosen) {
+    return (chosen ? number(shown) + ' of ' : '') + number(total) + (total === 1 ? ' event' : ' events');
+  }
+
+  function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+
+  /* The place in the calendar of an event on `md` ("06-14"). In a year with
+   * no 29 February the calendar has that day's events on the 28th. */
+  function dayHref(md, year) {
+    var parts = String(md).split('-');
+    var day = Number(parts[1]);
+    if (md === '02-29' && !isLeap(year)) day = 28;
+    return 'calendar/' + parts[0] + '.html#d-' + day;
+  }
+
+  /* The events of the year's file whose names hold every word of `query`,
+   * by name and then year: [{names, when, href}]. Each word is looked up once
+   * for each person, not once for each event. */
+  function findInYear(data, query, year) {
+    var words = String(query).split(/\s+/).filter(function (w) { return folding().fold(w); });
+    if (!words.length) return [];
+    var people = data.people || [];
+    var hits = words.map(function (w) {
+      return people.map(function (p) { return folding().starts(p[0], w); });
+    });
+    return (data.events || []).filter(function (e) {
+      return hits.every(function (hit) { return e[3].some(function (i) { return hit[i]; }); });
+    }).map(function (e) {
+      var md = e[0].split('-');
+      var names = e[3].map(function (i) { return people[i] ? people[i][0] : ''; }).filter(Boolean).join(' and ');
+      return { names: names, key: folding().fold(names), year: e[2], md: e[0], href: dayHref(e[0], year),
+               when: (WORDS[e[1]] || '') + ' ' + Number(md[1]) + ' ' + MONTHS[Number(md[0]) - 1] + ' ' + e[2] };
+    }).sort(function (a, b) {
+      return (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.year - b.year ||
+        (a.md < b.md ? -1 : a.md > b.md ? 1 : 0);
+    });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { namesOf: namesOf, passes: passes, kindCounts: kindCounts, countWords: countWords,
+                       dayHref: dayHref, findInYear: findInYear };
+  }
+  if (typeof document === 'undefined') return;
+
+  function each(list, fn) { Array.prototype.forEach.call(list, fn); }
+
+  /* Runs `fn` a moment after the reader stops typing in `box`. */
+  function onTyping(box, fn) {
+    var timer = null;
+    box.value = '';       // a browser may put back what was typed before a reload
+    box.addEventListener('input', function () {
+      root.clearTimeout(timer);
+      timer = root.setTimeout(fn, WAIT_MS);
+    });
+  }
+
+  // - the year's page -
+
+  /* The card of today's month, first and named. */
+  function thisMonth(list, today) {
+    var card = list.querySelector('#m-' + (today.getMonth() + 1));
+    var link = card && card.querySelector('a');
+    if (!link) return;
+    var label = document.createElement('em');
+    label.className = 'wall-now';
+    label.textContent = 'This month';
+    link.insertBefore(label, link.firstChild);
+    link.setAttribute('aria-current', 'date');
+    list.insertBefore(card, list.firstElementChild);
+  }
+
+  function yearSearch(page) {
+    var bar = page.querySelector('[data-fbar]');
+    var box = page.querySelector('[data-index-q]');
+    var list = page.querySelector('[data-index-list]');
+    if (!bar || !box || !list) return;
+    var count = page.querySelector('[data-index-count]');
+    var clear = page.querySelector('[data-index-clear]');
+    var empty = page.querySelector('[data-index-empty]');
+    var more = page.querySelector('[data-index-more]');
+    var year = Number(page.getAttribute('data-year'));
+    var asked = false, failed = false, found = [];
+
+    function fetchFile() {
+      if (asked) return;
+      asked = true;
+      failed = false;
+      var s = document.createElement('script');
+      s.src = 'data/calendar-data.js';
+      s.onload = search;
+      s.onerror = function () { asked = false; failed = true; s.remove(); search(); };
+      document.body.appendChild(s);
+    }
+
+    function draw(upTo) {
+      found.slice(list.children.length, upTo).forEach(function (e) {
+        var li = document.createElement('li');
+        var a = document.createElement('a');
+        a.setAttribute('href', e.href);
+        a.textContent = e.names;
+        var when = document.createElement('span');
+        when.textContent = e.when;
+        li.appendChild(a);
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(when);
+        list.appendChild(li);
+      });
+      if (more) more.hidden = list.children.length >= found.length;
+    }
+
+    function search() {
+      var q = box.value.trim();
+      var data = root.FHA_CALENDAR;
+      found = q && data ? findInYear(data, q, year) : [];
+      list.textContent = '';
+      draw(STEP);
+      list.hidden = !found.length;
+      clear.hidden = !q;
+      empty.hidden = !q || !data || !!found.length;
+      count.textContent = !q ? '' : failed ? 'The list of names did not arrive.' : !data ? 'Getting the list…'
+        : number(found.length) + (found.length === 1 ? ' event' : ' events') + ' dated to the day';
+    }
+
+    onTyping(box, function () { fetchFile(); search(); });
+    box.addEventListener('focus', fetchFile);
+    clear.addEventListener('click', function () { box.value = ''; search(); box.focus(); });
+    if (more) more.addEventListener('click', function () {
+      var at = list.children.length;
+      draw(at + STEP);
+      // The button may have gone, so the keyboard goes on at the first new row.
+      if (more.hidden && list.children[at]) list.children[at].querySelector('a').focus();
+    });
+    bar.hidden = false;
+    page.setAttribute('data-drawn', '');
+  }
+
+  // - a month's page -
+
+  function monthList(page) {
+    var bar = page.querySelector('[data-fbar]');
+    var box = page.querySelector('[data-index-q]');
+    if (!bar || !box) return;
+    var count = page.querySelector('[data-index-count]');
+    var clear = page.querySelector('[data-index-clear]');
+    var empty = page.querySelector('[data-index-empty]');
+    var toggle = page.querySelector('[data-fbar-toggle]');
+    var done = page.querySelector('[data-fbar-done]');
+    var since = Number(page.getAttribute('data-since')) || 0;
+    var groups = page.querySelectorAll('.wall-day, .wall-undated');
+    var state = { q: '', kind: '', period: '' };
+    var rows = Array.prototype.map.call(page.querySelectorAll('.wall-days li[data-kind]'), function (li) {
+      return { el: li, names: namesOf(li.textContent), kind: li.getAttribute('data-kind'),
+               year: Number(li.getAttribute('data-year')) };
+    });
+
+    function press(key, value) {
+      each(page.querySelectorAll('[data-filter="' + key + '"] [data-value], [data-switch="' + key + '"] [data-value]'),
+        function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-value') === value ? 'true' : 'false'); });
+    }
+
+    function apply() {
+      var shown = 0;
+      rows.forEach(function (row) {
+        var on = passes(row, state, since);
+        row.el.hidden = !on;
+        if (on) shown++;
+      });
+      each(groups, function (g) { g.hidden = !g.querySelector('li:not([hidden])'); });
+      var chosen = isChosen(state);
+      count.textContent = countWords(shown, rows.length, chosen);
+      clear.hidden = !chosen;
+      empty.hidden = !!shown;
+      press('kind', state.kind);
+      press('period', state.period);
+      var counts = kindCounts(rows, state, since);
+      each(page.querySelectorAll('[data-filter="kind"] [data-value]'), function (b) {
+        var kind = b.getAttribute('data-value');
+        var n = b.querySelector('[data-count]');
+        if (n) n.textContent = number(counts[kind] || 0);
+        b.classList.toggle('is-empty', !counts[kind] && state.kind !== kind);
+      });
+      var set = (state.q ? 1 : 0) + (state.kind ? 1 : 0) + (state.period ? 1 : 0);
+      each(page.querySelectorAll('[data-fbar-set]'), function (n) { n.textContent = set ? ' (' + set + ')' : ''; });
+      if (done) done.textContent = 'Show ' + countWords(shown, shown, false);
+      room();
+    }
+
+    function wholeMonth() {
+      state = { q: '', kind: '', period: '' };
+      box.value = '';
+      apply();
+    }
+
+    function openSheet(open) {
+      bar.classList.toggle('is-open', open);
+      if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    each(page.querySelectorAll('[data-filter], [data-switch]'), function (group) {
+      var key = group.getAttribute('data-filter') || group.getAttribute('data-switch');
+      group.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-value]');
+        if (!b) return;
+        state[key] = b.getAttribute('data-value');
+        apply();
+      });
+    });
+    onTyping(box, function () { state.q = box.value.trim(); apply(); });
+    // The button goes as it is pressed: the keyboard goes back to the box.
+    clear.addEventListener('click', function () { wholeMonth(); box.focus(); });
+    if (toggle) toggle.addEventListener('click', function () { openSheet(!bar.classList.contains('is-open')); });
+    if (done) done.addEventListener('click', function () {
+      openSheet(false);
+      if (toggle) toggle.focus();
+      page.querySelector('.wall-days').scrollIntoView();
+    });
+    bar.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && bar.classList.contains('is-open')) { openSheet(false); toggle.focus(); }
+    });
+
+    /* A day asked for (a square, its "2 more on this day", an address that
+     * ends in #d-14) is always there to go to: a day the choices left out
+     * brings back the whole month. */
+    function uncover(id) {
+      var day = /^d-\d+$/.test(id) && document.getElementById(id);
+      if (!day || !day.hidden) return false;
+      wholeMonth();
+      return true;
+    }
+    // On the way down to the square, so the day is back before it is gone to.
+    page.addEventListener('click', function (ev) {
+      var a = ev.target.closest('a');
+      var td = ev.target.closest('td[data-day]');
+      if (td && (!a || /^#d-/.test(a.getAttribute('href')))) uncover(td.getAttribute('data-day'));
+    }, true);
+    root.addEventListener('hashchange', function () {
+      var id = root.location.hash.slice(1);
+      if (uncover(id)) document.getElementById(id).scrollIntoView();
+    });
+
+    // The bar stays at the top of the screen, so a day stops below it.
+    function room() {
+      var stays = root.getComputedStyle(bar).position === 'sticky' && !bar.classList.contains('is-open');
+      page.style.setProperty('--wall-bar', (stays ? bar.offsetHeight + 8 : 0) + 'px');
+    }
+    bar.hidden = false;
+    apply();
+    root.addEventListener('resize', room);
+    page.setAttribute('data-drawn', '');
+    // The bar has just pushed the list down.
+    var here = /^#d-\d+$/.test(root.location.hash) && document.getElementById(root.location.hash.slice(1));
+    if (here) here.scrollIntoView();
+  }
+
+  /* A click anywhere in a day's square goes to the day in the list. A name in
+   * it is still a link to the person, and words being selected are left be. */
+  function squares(page) {
+    each(page.querySelectorAll('.wall-month td'), function (td) {
+      var num = td.querySelector('.day-num');
+      var id = num && 'd-' + num.textContent;
+      if (!id || !document.getElementById(id)) return;
+      td.setAttribute('data-day', id);
+      td.addEventListener('click', function (ev) {
+        if (ev.target.closest('a') || String(root.getSelection())) return;
+        if (root.location.hash === '#' + id) document.getElementById(id).scrollIntoView();
+        else root.location.hash = id;
+      });
+    });
+  }
+
+  /* One month on one sheet. The browser says when it is about to print; the
+   * grid is laid out for a moment as wide as the paper (`.for-paper`) and
+   * takes the first of these sizes at which it is no taller than the sheet
+   * leaves it: [letters in points, a square's least height in inches, faces].
+   * The type never goes under 6 points; a month too full even then runs on
+   * to a second sheet between two weeks. */
+  var SIZES = [[10, 1.12, true], [9, 0.92, true], [8, 0.8, true], [8, 0.6, false],
+               [7.5, 0.5, false], [7, 0.4, false], [6.5, 0.3, false], [6, 0.2, false]];
+  var SHEET_ROOM = 6.2 * 96;   // CSS pixels: what A4, the shorter sheet, leaves under the title
+
+  function paper(page) {
+    var grid = page.querySelector('.wall-month');
+    var whole = page.querySelector('[data-print-list]');
+    if (whole) {
+      whole.checked = false;
+      whole.addEventListener('change', function () { page.classList.toggle('prints-list', whole.checked); });
+    }
+    if (!grid) return;
+    root.addEventListener('beforeprint', function () {
+      grid.classList.add('for-paper');
+      SIZES.some(function (size) {
+        grid.style.setProperty('--wall-pt', size[0] + 'pt');
+        grid.style.setProperty('--wall-row', size[1] + 'in');
+        grid.classList.toggle('no-faces', !size[2]);
+        return grid.offsetHeight <= SHEET_ROOM;
+      });
+    });
+    root.addEventListener('afterprint', function () {
+      grid.classList.remove('for-paper', 'no-faces');
+      grid.removeAttribute('style');
+    });
+  }
+
+  function start() {
+    var cards = document.querySelector('.wall-year');
+    var page = document.querySelector('.wall-calendar');
+    if (!page) return;
+    if (cards) {
+      thisMonth(cards, new Date());
+      yearSearch(page);
+    } else {
+      squares(page);
+      monthList(page);
+      paper(page);
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})(typeof window !== 'undefined' ? window : this);

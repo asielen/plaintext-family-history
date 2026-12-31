@@ -1,12 +1,15 @@
 {% extends "base.html" %}
 {% import "_parts.html" as parts %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ name }} {{ year }}, family calendar - {{ site_title }}{% endblock %}
 {% block content %}
 {#- One month of the family calendar (calendar/06.html; TOOLING §12). The
     grid is laid out by the same code as the private printed calendar
     (`fha calendar --format html`); the site passes in only the events its own
-    privacy rules allow. The links between months need no script. -#}
-<article class="wall-calendar">
+    privacy rules allow. The links between months need no script. Finding a
+    name, choosing kinds and years, and the print button do
+    (vendor/fha-calendar.js), so they are hidden until it runs. -#}
+<article class="wall-calendar"{% if bar %} data-index="calendar-month"{% endif %}{% if since %} data-since="{{ since }}"{% endif %}>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} {{ year }}</h1>
   <div class="wall-nav">
     <nav class="wall-steps" aria-label="Previous and next month">
@@ -16,6 +19,27 @@
     </nav>
     {{ parts.page_links(months, 'Months of ' ~ year) }}
   </div>
-  {{ body }}
+  <p class="print-page wall-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this month</button>
+    {%- if days %} <label><input type="checkbox" data-print-list autocomplete="off"> Also print the full list</label>{% endif %}</p>
+  {{ squares }}
+  {% if days %}<div class="wall-days">
+    {% if dated %}<h2>{{ name }}, day by day</h2>{% endif %}
+    {% if bar %}
+    {% set search = {'label': 'Find a name in ' ~ name, 'placeholder': 'Find a name'} %}
+    {% set pills = {'key': 'kind', 'label': 'Kind of event', 'options': kinds, 'all_count': count} if kinds | length > 1 else none %}
+    {% set said = '{:,} events'.format(count) %}
+    {% if since %}
+    {% call parts.filter_bar('Choose which events to show', search=search, pills=pills, count=said, clear='Show the whole month') %}
+      {{ parts.switch('period', 'Years', [{'value': '', 'label': 'All years'}, {'value': 'near', 'label': 'Last ' ~ box_years ~ ' years'},
+                                          {'value': 'before', 'label': 'Before that'}], '') }}
+    {% endcall %}
+    {% else %}
+    {{ parts.filter_bar('Choose which events to show', search=search, pills=pills, count=said, clear='Show the whole month') }}
+    {% endif %}
+    {% endif %}
+    {{ days }}
+    {% if bar %}<div class="list-empty" data-index-empty hidden><p>No event in {{ name }} matches these choices.</p></div>{% endif %}
+  </div>{% endif %}
 </article>
+<script src="{{ root_prefix }}/vendor/fha-calendar.js" defer></script>
 {% endblock %}

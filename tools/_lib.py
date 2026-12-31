@@ -41207,13 +41207,14 @@ def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]
     return out + ['</tbody>', '</table>']
 
 
-def _wall_undated_html(entry: dict, person=None) -> list[str]:
+def _wall_undated_html(entry: dict, item=lambda ev: f'<li>{wall_line_html(ev)}</li>') -> list[str]:
     """The lines under a month's grid that no day square can hold: the events
-    known only to the month, or that nothing is on file for it."""
+    known only to the month, or that nothing is on file for it. `item` turns
+    one event into its list item."""
     name = calendar.month_name[entry['month']]
     if entry['month_only']:
         return [f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>',
-                *(f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']),
+                *(item(ev) for ev in entry['month_only']),
                 '</ul>']
     if not entry['days']:
         return [f'<p class="wall-more">Nothing on file for {name} yet.</p>']
@@ -41223,7 +41224,7 @@ def _wall_undated_html(entry: dict, person=None) -> list[str]:
 def wall_month_html(year: int, entry: dict) -> str:
     """One month of the private printed calendar: its grid, the legend and,
     when a square could not hold its day, every event of the month in a list.
-    The family site's month page is `wall_month_page_html`."""
+    The family site's month page is `wall_month_squares_html` and `wall_month_days_html`."""
     month = entry['month']
     name = calendar.month_name[month]
     out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
@@ -41240,11 +41241,11 @@ def wall_month_html(year: int, entry: dict) -> str:
     return '\n'.join(out)
 
 
-def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
-                         box_years: int = WALL_BOX_YEARS) -> str:
-    """One month as the family site shows it, on a page of its own (the page
-    has the heading): the grid, the legend, every dated event once in a list
-    grouped by day, then the events known only to the month. The legend comes
+def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
+                            box_years: int = WALL_BOX_YEARS) -> str:
+    """The first part of a month's page on the family site: the grid and the
+    legend, or that nothing is on file. The page puts its heading, its
+    controls and the list (`wall_month_days_html`) around it. The legend comes
     before the list because a busy month's list runs for many screens.
 
     A square shows the birthdays and wedding anniversaries of the last
@@ -41274,16 +41275,40 @@ def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
         marks = ''
         if any(wall_box_events(year, evs, box_years) for evs in days.values()):
             marks = _wall_marks_legend_html(year, mark, box_years)
-        out.append(f'<p class="wall-legend">{marks}{WALL_LEGEND}</p>')
+        short = WALL_LEGEND
+        if marks:
+            short = ('<span class="wall-legend-list"><span class="wall-legend-marks">In the list: </span>'
+                     f'{WALL_LEGEND}</span>')
+        out.append(f'<p class="wall-legend">{marks}{short}</p>')
+    else:
+        out += _wall_undated_html(entry)
+    out.append('</div>')
+    return '\n'.join(out)
+
+
+def _wall_item_html(ev: dict, person=None) -> str:
+    """One line of the list on the family site. Its kind and year, which the
+    line also says, are there for the page's own script to choose by
+    (vendor/fha-calendar.js)."""
+    return (f'<li data-kind="{html.escape(ev["type"])}" data-year="{ev["year"]}">'
+            f'{wall_line_html(ev, person)}</li>')
+
+
+def wall_month_days_html(entry: dict, person=None) -> str:
+    """The second part of a month's page on the family site: every dated event
+    once in a list grouped by day, then the events known only to the month.
+    Empty for a month with nothing on file."""
+    days, name, out = entry['days'], calendar.month_name[entry['month']], []
     if days:
-        out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
+        out.append('<div class="wall-list">')
         for day in sorted(days):
             out += [f'<section class="wall-day" id="d-{day}">', f'<h3>{day} {name}</h3>', '<ul>',
-                    *(f'<li>{wall_line_html(ev, person)}</li>' for ev in days[day]),
+                    *(_wall_item_html(ev, person) for ev in days[day]),
                     '</ul>', '</section>']
         out.append('</div>')
-    out += _wall_undated_html(entry, person)
-    out.append('</div>')
+    if entry['month_only']:
+        out += ['<div class="wall-undated">',
+                *_wall_undated_html(entry, lambda ev: _wall_item_html(ev, person)), '</div>']
     return '\n'.join(out)
 
 
@@ -41299,8 +41324,7 @@ def _wall_marks_legend_html(year: int, mark, box_years: int) -> str:
         picture = (f'<img class="icon-mark wall-mark" src="{html.escape(href)}" alt="" '
                    'aria-hidden="true" width="16" height="16"> ') if href else ''
         marks.append(picture + CALENDAR_EVENT_WORDS[kind].lower())
-    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. '
-            'In the list: </span>')
+    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. </span>')
 
 
 def calendar_years_ago_phrase(years_ago: int) -> str:
