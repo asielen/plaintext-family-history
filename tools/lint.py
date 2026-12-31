@@ -7032,7 +7032,7 @@ def _own_pages_guard(registry: Registry) -> site_own_pages.Guard:
     return site_own_pages.Guard(ids, names, _site_pages(registry))
 
 
-# ── W206: a `site:` setting the site build does not read (SPEC §12.4) ───────
+# ── W206: a `site:` setting the site build does not read (TOOLING §12) ──────
 
 # What fha.yaml settings hold (SPEC §12.4): settings under them, a list, or
 # one value. A `site:` part that takes several forms (`hero:`) is not here.
