@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "8cedf4ccca7a41d08df4f69e9be7219289a031e37d9371d2093c16f31d02c683",
+      "sha256": "b9063b9815fe874fefd6c6c97ef0df5652d14f9d83563e34b56bafba2464b739",
       "spec_version": "2.104",
       "src": "tools/README.md"
     },
@@ -2341,7 +2341,7 @@
     {
       "path": ".fha/tools/scaffold.py",
       "category": "operating",
-      "sha256": "4375f4504913c263f932cba1099f71e6d53e3b098b22b62f3b60020ddf4bc22a",
+      "sha256": "f54b3108d8cb671c924d7f34117e3a0c876d023629383820834bd45bbbcfaa39",
       "spec_version": "2.104",
       "src": "tools/scaffold.py"
     },
@@ -2460,7 +2460,7 @@
     {
       "path": ".fha/tools/site_optional.py",
       "category": "operating",
-      "sha256": "565328769a40f60744aca2908f47609882a976d2155a68c186153dd186f23c9d",
+      "sha256": "ca3cd309af76334fca1cc568bbdafbf89b45cebb2bfd57a45ab418be57b88768",
       "spec_version": "2.104",
       "src": "tools/site_optional.py"
     },
@@ -3427,7 +3427,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "1f87e8f4a7f27d2becd390b8fcf993beb8ce61ef0f028e886139d687666b01a3",
+      "sha256": "e6e1cf56ec21b5986d66a901ff6e7feed7ee5767c8f2e27cf760ce74e8c4e116",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
@@ -3440,7 +3440,7 @@
     {
       "path": "docs/UPDATING.md",
       "category": "operating",
-      "sha256": "db5c2228e9371b63d316939807202fde916ba8d5e3701c8824463f22145dd2d1",
+      "sha256": "57ae0a1a0db061d46e5583a35751f71e70790ab477d3bd39578fd3465241ba81",
       "spec_version": "2.104"
     },
     {
