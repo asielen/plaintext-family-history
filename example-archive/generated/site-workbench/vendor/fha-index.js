@@ -1821,7 +1821,19 @@
       (closed || []).forEach(function (d) { d.open = false; });
       closed = null;
     });
-    return domPage(root, function (state) {
+    // A place's page links a level's own spot in the tree. A browser that
+    // does not open the levels around it for the link has them opened here.
+    function toSpot() {
+      var id = addressAnchor();
+      var at = id && document.getElementById(id);
+      if (!at || !tree.contains(at)) return;
+      for (var up = at.parentNode; up !== tree; up = up.parentNode) {
+        if (up.tagName === 'DETAILS') up.open = true;
+      }
+      if (at.scrollIntoView) at.scrollIntoView();
+    }
+    window.addEventListener('hashchange', toSpot);
+    var view = domPage(root, function (state) {
       var byArea = !chosenKeys(state).length && (!state.sort || state.sort === 'area');
       tree.hidden = !byArea;
       if (!byArea) return;
@@ -1830,6 +1842,8 @@
       root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = true; });
       if (countEl) countEl.textContent = number(total) + (total === 1 ? ' place' : ' places');
     });
+    toSpot();
+    return view;
   }
 
   /* What runs each list root (`.index-page[data-index=kind]`): a page with

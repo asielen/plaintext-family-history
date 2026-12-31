@@ -2317,7 +2317,18 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
 .heat-box { max-width: 100%; }
 .heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-@media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart { min-width: 36rem; } }
+@media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart, .heat-box .stats-plot { min-width: 36rem; } }
+/* The family through time, and parents' ages: the first line is solid with
+   round points, the second grey and dashed with square ones, so they differ
+   without colour. A word on a chart has a rim of the page's own colour, so a
+   line passing behind it does not strike it through. */
+.stats-grid { stroke: var(--rule); stroke-width: 1; }
+.stats-area { fill: var(--heat); fill-opacity: 0.25; }
+.stats-line, .stats-line-2 { fill: none; stroke: var(--heat); stroke-width: 2; }
+.stats-line-2 { stroke: var(--muted); }
+.stats-dot { fill: var(--heat); }
+.stats-dot-2 { fill: var(--paper); stroke: var(--muted); stroke-width: 2; }
+.stats-label { paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
 .stats-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 var(--space-6); }
 .stats-pair > div { min-width: 0; }
 @media print { .stats-chart { break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
@@ -3332,6 +3343,8 @@ a.ctl:hover { border-color: var(--ink); }
 .plevel-name a { display: inline-block; min-height: 2.75rem; padding: .6rem .25rem; margin: calc(-1 * var(--space-1)) -.25rem; box-sizing: border-box; }
 .plevel-n { color: var(--muted); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums lining-nums; }
 .plevel > details > ul { padding-left: var(--space-5); }
+/* Where a place's page links a level: its name stays in view above. */
+.plevel-at { display: block; scroll-margin-top: 10rem; }
 @media (max-width: 40rem) {
   .plevel summary { grid-template-columns: 1.25rem minmax(0, 1fr); }
   .plevel-n { grid-column: 2; text-align: left; margin-top: calc(-1 * var(--space-1)); padding-bottom: var(--space-1); }

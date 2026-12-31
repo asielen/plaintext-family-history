@@ -5,12 +5,12 @@
     number is worked out in Python from the people this site already shows;
     each chart is plain inline SVG with the same numbers in a table below it,
     so a screen reader or a printout loses nothing. No script. -#}
-{% macro age_table(rows, caption) %}
+{% macro age_table(rows, caption, one='person', many='people') %}
 <table class="claims stats-table">
   <caption class="note">{{ caption }}</caption>
-  <thead><tr><th scope="col">Born in</th><th scope="col">Median</th><th scope="col">People</th></tr></thead>
+  <thead><tr><th scope="col">Half-century</th><th scope="col">Median</th><th scope="col">{{ many|capitalize }}</th></tr></thead>
   <tbody>
-  {% for r in rows %}<tr><th scope="row">{{ r.label }}</th><td>{% if r.text %}{{ r.text }}{% else %}Too few to say.{% endif %}</td><td>{{ r.count }} {{ 'person' if r.count == 1 else 'people' }}</td></tr>
+  {% for r in rows %}<tr><th scope="row">{{ r.label }}</th><td>{% if r.text %}{{ r.text }}{% else %}Too few to say.{% endif %}</td><td>{{ r.count }} {{ one if r.count == 1 else many }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -82,11 +82,37 @@
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
 
+  {{ section_open('through-time') }}
+  <h2 class="section-heading">The family through time</h2>
+  {% if alive %}
+  <div class="heat-box" tabindex="0" role="region" aria-label="How many were alive in each year">{{ alive_svg }}</div>
+  <table class="claims stats-table">
+    <caption class="note">How many were alive, by year</caption>
+    <thead><tr><th scope="col">Year</th><th scope="col">People</th></tr></thead>
+    <tbody>{% for r in alive %}<tr><th scope="row">{{ r.year }}</th><td>{{ r.count }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <p class="note">Counts people who have died and whose birth and death years are both known.</p>
+  {% else %}<p class="empty">Too few to say.</p>{% endif %}
+  </section>
+
   {{ section_open('how-long-they-lived') }}
   <h2 class="section-heading">How long they lived</h2>
   {% if lived %}
   {% if lived_svg %}{{ lived_svg }}{% endif %}
-  {{ age_table(lived, 'Median age at death, by century of birth') }}
+  {{ age_table(lived, 'Median age at death, by half-century of birth') }}
+  {% if died_young_svg %}
+  <div class="stats-pair">
+    <div><h3>Died before age 5</h3>{{ died_young_svg }}</div>
+    <div><h3>Reached 80</h3>{{ grew_old_svg }}</div>
+  </div>
+  <table class="claims stats-table">
+    <caption class="note">How many died before age 5, and how many reached 80</caption>
+    <thead><tr><th scope="col">Half-century</th><th scope="col">Died before 5</th><th scope="col">Reached 80</th></tr></thead>
+    <tbody>{% for r in life_ends %}<tr><th scope="row">{{ r.label }}</th>{% if r.texts %}<td>{{ r.texts[0] }}</td><td>{{ r.texts[1] }}</td>{% else %}<td colspan="2">Too few to say.</td>{% endif %}</tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
 
@@ -107,17 +133,26 @@
   {% if no_sex %}<p class="note">{{ no_sex }} {{ 'person with no recorded sex is' if no_sex == 1 else 'people with no recorded sex are' }} not counted here.</p>{% endif %}
   </section>
 
-  {{ section_open('children-per-family') }}
-  <h2 class="section-heading">Children per family</h2>
-  {% if enough_children %}
-  {% if children_svg %}{{ children_svg }}{% endif %}
+  {{ section_open('parents-ages') }}
+  <h2 class="section-heading">Parents' ages</h2>
+  {% if parent_ages_svg %}
+  <div class="heat-box" tabindex="0" role="region" aria-label="Ages of mothers and fathers when their children were born">{{ parent_ages_svg }}</div>
   <table class="claims stats-table">
-    <caption class="note">Families, by how many children they had</caption>
-    <tbody>{% for r in children %}<tr><th scope="row">{{ r.label }} {{ 'child' if r.label == '1' else 'children' }}</th><td>{{ r.count }} {{ 'family' if r.count == 1 else 'families' }}</td></tr>
+    <caption class="note">Median age of mothers and fathers when their children were born</caption>
+    <thead><tr><th scope="col">Children</th><th scope="col">Mothers</th><th scope="col">Fathers</th></tr></thead>
+    <tbody>{% for r in parent_ages %}<tr><th scope="row">{{ r.label }}</th>{% for value, count in r.cells %}<td>{% if value is not none %}{{ value }} years ({{ count }} children){% else %}Too few to say.{% endif %}</td>{% endfor %}</tr>
     {% endfor %}</tbody>
   </table>
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
-  <p class="note">Counts only the children shown on this site.</p>
+  </section>
+
+  {{ section_open('children-per-family') }}
+  <h2 class="section-heading">Children per family</h2>
+  {% if children %}
+  {% if children_svg %}{{ children_svg }}{% endif %}
+  {{ age_table(children, "Median children per family, by half-century of the first child's birth", 'family', 'families') }}
+  {% else %}<p class="empty">Too few to say.</p>{% endif %}
+  <p class="note">Counts families with two or more children shown on this site.</p>
   </section>
 
   {{ section_open('common-names') }}
@@ -129,17 +164,5 @@
   <h3>Surnames</h3>
   {{ name_table(surnames, 'The ten most common surnames') }}
   </section>
-
-  {% if generations %}
-  {{ section_open('generations') }}
-  <h2 class="section-heading">Generation by generation</h2>
-  <table class="claims stats-table">
-    <caption class="note">The direct line from the starting person, as far as it is known</caption>
-    <thead><tr><th scope="col">Generation</th><th scope="col">Known</th><th scope="col">Median birth year</th><th scope="col">Median age at death</th></tr></thead>
-    <tbody>{% for g in generations %}<tr><th scope="row">{{ g.label }}</th><td>known {{ g.known }}</td><td>{% if g.born %}{{ g.born }}{% else %}Too few to say.{% endif %}</td><td>{% if g.age %}{{ g.age }} years{% else %}Too few to say.{% endif %}</td></tr>
-    {% endfor %}</tbody>
-  </table>
-  </section>
-  {% endif %}
 </article>
 {% endblock %}
