@@ -3626,6 +3626,8 @@ class WhoIsWhoOnThePageTests(_ServeCase):
                 self.assertEqual([(t['tie'], t['record']) for t in ties], [('none', 'unchanged')])
                 self.assertTrue(ties[0]['text'].startswith(
                     'No tie is made, because the other side is not named: '), ties)
+                # Accepting it would make none either, so a suggested one does not say to wait.
+                self.assertEqual(self._tie_list('claim.new', {**args, 'status': 'suggested'}), ties)
                 self._done('claim.new', args)
 
     def test_a_kind_and_parts_that_do_not_agree_are_never_saved(self):
@@ -3655,6 +3657,17 @@ class WhoIsWhoOnThePageTests(_ServeCase):
                     self.assertIn('this page cannot give a kind to a claim that is already here',
                                   self._error(payload))
                     self.assertIn('Add a claim', self._error(payload))
+
+    def test_a_suggested_tie_with_a_name_in_it_waits_to_be_accepted(self):
+        cid = self._mint('relationship', subtype='step', roles={'child': [self.ADA], 'parent': [self.WARREN]})
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        text = path.read_bytes().decode('utf-8')
+        at = text.lower().index(cid.lower())
+        said = re.sub(rf'(child: ).*?{self.ADA}[^\r\n]*', r'\1"[[Ada Jane Hartley]]"', text[at:], count=1)
+        self.assertNotEqual(said, text[at:])
+        path.write_bytes((text[:at] + said).encode('utf-8'))
+        self.assertEqual([t['text'] for t in self._tie_list('claim.review', {'claim_id': cid, 'date': '1901'})],
+                         ['No tie is made until this claim is accepted.'])
 
     def test_accepting_a_friend_claim_with_a_parent_on_it(self):
         cid = self._mint('relationship', subtype='friend',

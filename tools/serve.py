@@ -2296,8 +2296,10 @@ def _say_no_tie(root: Path, result: Result, said: dict) -> None:
     had no ties to look at: a claim left suggested, or one with a date put right."""
     if not result.ok or result.data.get('ties'):
         return
-    if str(said.get('status') or '').lower() == 'accepted' and claim._names_with_a_part(said):
-        return      # given by name: the engine finds who that is when it writes
+    # Somebody given by name is on the claim as much as one given by p-id.
+    roles = claim._written_roles(said, claim._name_finder(root))
+    said = {**said, 'roles': roles,
+            'persons': list(dict.fromkeys([*claim_person_pids(said), *claim._role_people(roles)]))}
     names = record_display_names(root, claim_person_pids(said))
     text = relationship_no_tie(said, lambda pid: names.get(normalize_id(pid)) or fmt_id_display(pid))
     if text:

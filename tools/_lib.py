@@ -22480,16 +22480,15 @@ def relationship_no_tie(claim: dict, name: Callable[[str], str],
     somebody who meant to record a tie must see that there is none."""
     if str(claim.get('type') or '') != 'relationship':
         return None
-    status = str(claim.get('status') or '').strip().lower()
-    if status != 'accepted':
-        return ('No tie is made until this claim is accepted.' if status in ('', 'suggested') else
-                'No tie is made, because this claim is not accepted.')
     if claim.get('negated') in (True, 'true'):
         return 'No tie is made: this claim records that there was no such relationship.'
     if (relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map),
                                        relationship_nature_word(claim.get('subtype')))
             or len(claim_pids_in_role(claim, 'sibling', alias_map)) > 1):
-        return None
+        status = str(claim.get('status') or '').strip().lower()
+        return (None if status == 'accepted' else
+                'No tie is made until this claim is accepted.' if status in ('', 'suggested') else
+                'No tie is made, because this claim is not accepted.')
     for part, said, other in (
             ('enslaver', 'the enslaver', 'nobody as the person enslaved'),
             ('enslaved', 'the person enslaved', 'nobody as the enslaver'),
