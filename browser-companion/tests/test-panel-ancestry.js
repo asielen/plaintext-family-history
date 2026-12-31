@@ -1111,6 +1111,89 @@ test('PR #258 review: no photo, no capture - a refused photo stages nothing, and
   assert.strictEqual(p.capJson(p.written[0]).assets[0].mode, 'manual');
 });
 
+// ── a picture too small to be the whole thing (#956) ────────────────────────
+
+const photoData = async (p) =>
+  JSON.parse(await p.written[0].assets.find((a) => a.filename === 'photo-data.json').blob.text());
+const SMALL = 'This is a small preview (400 by 312 pixels), not the full ';
+const AT_NEWSPAPERS = ' Open it on Newspapers.com to save it at full size.';
+const ELSEWHERE_LOOK = ' Look for the original where it was first published.';
+
+test('#956: a clipping 400 pixels on its longer side is called a small preview, in the panel, the notes and photo-data.json',
+  async () => {
+    const p = await openPhoto(CLIP_PAGE, { edit: clipHtml, picture: { width: 400, height: 312 } });
+    await p.capture();
+    assert.strictEqual(p.written.length, 1, p.result());
+    const say = SMALL + 'clipping.' + AT_NEWSPAPERS;
+    assert.ok(p.result().includes('\n' + say), p.result());
+    assert.match(p.resultClass(), /warn/);
+    assert.ok(p.capJson(p.written[0]).notes.endsWith('\n\n' + say), p.capJson(p.written[0]).notes);
+    const data = await photoData(p);
+    assert.strictEqual(data.media.width, 400);
+    assert.strictEqual(data.media.height, 312);
+    assert.strictEqual(data.media.smallPreview, true);
+    assert.strictEqual(data.media.photoSaved, true);
+    assert.match(data.note, /"width" and "height" are the saved picture's size in pixels; "smallPreview" is true when its longer side is 400 pixels or less/);
+  });
+
+test('#956: a tall picture counts its height; 401 pixels is not called small', async () => {
+  const tall = await openPhoto(PHOTO_OPEN, { picture: { width: 300, height: 400 } });
+  await tall.capture();
+  assert.strictEqual((await photoData(tall)).media.smallPreview, true);
+  for (const picture of [{ width: 401, height: 312 }, { width: 312, height: 401 }]) {
+    const p = await openPhoto(PHOTO_OPEN, { picture });
+    await p.capture();
+    const data = await photoData(p);
+    assert.strictEqual(data.media.width, picture.width);
+    assert.strictEqual(data.media.height, picture.height);
+    assert.ok(!('smallPreview' in data.media));
+    assert.doesNotMatch(p.result() + p.capJson(p.written[0]).notes, /small preview/);
+    assert.doesNotMatch(p.resultClass(), /warn/);
+  }
+});
+
+test('#956: a small family photo is "not the full picture"; without a known clipping, no Newspapers.com is named', async () => {
+  const p = await openPhoto(PHOTO_OPEN, { picture: { width: 400, height: 312 } });
+  await p.capture();
+  const notes = p.capJson(p.written[0]).notes;
+  assert.ok(notes.endsWith('\n\n' + SMALL + 'picture.' + ELSEWHERE_LOOK), notes);
+  assert.ok(p.result().includes(SMALL + 'picture.' + ELSEWHERE_LOOK), p.result());
+  assert.doesNotMatch(notes + p.result(), /Newspapers\.com/);
+  // A newspaper item whose card links no clipping.
+  const q = await openPhoto(CLIP_PAGE, { picture: { width: 400, height: 312 },
+    edit: () => clipHtml().replace('class="mediaOriginallyShared"', 'class="mediaComment"') });
+  await q.capture();
+  assert.ok(q.capJson(q.written[0]).notes.endsWith(SMALL + 'clipping.' + ELSEWHERE_LOOK), q.capJson(q.written[0]).notes);
+});
+
+test('#956: a picture the browser cannot open is saved as before, with no size and no warning', async () => {
+  const p = await openPhoto(PHOTO_OPEN);
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.strictEqual(p.decoded.length, 1, 'the picture was not measured');
+  const data = await photoData(p);
+  for (const key of ['width', 'height', 'smallPreview']) assert.ok(!(key in data.media), key);
+  assert.doesNotMatch(p.result() + p.capJson(p.written[0]).notes, /small preview/);
+  assert.match(p.result(), /^Staged to /);
+});
+
+test('#956: a PDF is not measured', async () => {
+  const p = await openPanel({ url: PDF_PAGE, respond: pdfSite(), picture: { width: 100, height: 100 } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.strictEqual(p.decoded.length, 0);
+  assert.ok(!('smallPreview' in (await photoData(p)).media));
+  assert.doesNotMatch(p.result() + p.capJson(p.written[0]).notes, /small preview/);
+});
+
+test('#956: a small file she drops in is called a small preview too', async () => {
+  const p = await openPhoto(PHOTO_OPEN, { picture: { width: 312, height: 200 } });
+  dropFile(p, 'downloaded.jpg');
+  await p.capture();
+  assert.strictEqual((await photoData(p)).media.smallPreview, true);
+  assert.match(p.result(), /This is a small preview \(312 by 200 pixels\), not the full picture\./);
+});
+
 // An undated photo, from the page to the inbox: the panel sends no date, and
 // ingestion must not take one from the page - "Thomas Hartley 1840–1910" is
 // a linked relative's life, not the photo's day (Codex PRRT_kwDOS6vm6c61wZYE).
@@ -1217,7 +1300,7 @@ test('round 4: from the page to the archive, no member who saved the photo is na
         for (const m of MEMBERS) assert.ok(!text.includes(m), name + ' names a member: ' + m);
         assert.ok(!/Saved by 2 members/.test(text), name);
       }
-      assert.ok(Object.keys(got.files).some((n) => /photos[\\/]ancestry-.*-photo\.jpg$/.test(n)), 'the photo is filed');
+      assert.ok(Object.keys(got.files).some((n) => /^photos[\\/]_from-archive[\\/]ancestry-.*-photo\.jpg$/.test(n)), 'the photo is filed');
       assert.match(got.record, /Saved by Aunt Ethel from the 1938 farmhouse fire\./);
       assert.match(got.record, /Hartley farm, 1925/);
     } finally {
