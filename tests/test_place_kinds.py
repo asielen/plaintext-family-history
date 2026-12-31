@@ -353,9 +353,11 @@ class SiteKindTests(unittest.TestCase):
                                                     m.group(1), re.S)]
         self.assertEqual(pills, ['All 6', 'Cemeteries 2', 'Churches 1', 'CCC Camp 1', 'Other places 2'])
         kinds = {}
-        for kind, row in re.findall(r'<li class="prow" data-f-kind="([^"]*)"[^>]*>(.*?)</li>',
-                                    self.index_page, re.S):
-            kinds.setdefault(kind, []).append(self._text(row))
+        # A place is a row, or a level of the tree when places sit in it.
+        for tag, kind, line, rest in re.findall(
+                r'<(li|a)\b[^>]*? data-f-kind="([^"]*)"[^>]*? data-line="([^"]*)"[^>]*>(.*?)</\1>',
+                self.index_page, re.S):
+            kinds.setdefault(kind, []).append(self._text(rest) + ' ' + line)
         self.assertEqual(sorted(kinds), ['_none', 'ccc camp', 'cemetery', 'church'])
         self.assertTrue(any('Fairview Cemetery' in r for r in kinds['cemetery']))
         self.assertTrue(any('Family Cemetery' in r and 'Fairview, Breton County' in r
