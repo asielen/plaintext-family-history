@@ -38,10 +38,12 @@
  * that tells two people of one name apart. Up, Down, Enter and Escape work,
  * and there is no drop-down of everyone.
  *
- * Nothing is fetched or stored: the lists are the <script> files the page
- * loads (data/search-data.js, data/sources-data.js), written by fha site
- * from what the site already shows. Rows are built with text nodes only,
- * never as HTML. Also loadable from node (module.exports) for the tests. */
+ * Nothing is fetched: the lists are the <script> files the page loads
+ * (data/search-data.js, data/sources-data.js), written by fha site from what
+ * the site already shows. The one thing kept is which levels of the Places
+ * tree are open (their anchor ids, in this tab's sessionStorage). Rows are
+ * built with text nodes only, never as HTML. Also loadable from node
+ * (module.exports) for the tests. */
 (function () {
   'use strict';
 
@@ -1821,6 +1823,46 @@
       (closed || []).forEach(function (d) { d.open = false; });
       closed = null;
     });
+    // Which levels are open is kept for this tab, so Back from a place's page
+    // (or a reload) finds the tree as she left it. Only the levels' own spot
+    // ids are stored. Where the browser gives a page no storage (some do for
+    // a file opened from disk, or in a private window) nothing is kept and
+    // nothing else changes.
+    var openKey = 'fha-places-open:' + window.location.pathname;
+    function spotsOf(details) {
+      return Array.prototype.filter.call(details.children, function (c) {
+        return c.classList.contains('plevel-at');
+      }).map(function (c) { return c.id; });
+    }
+    function keepOpen() {
+      if (closed) return;   // printing has opened every level for the paper
+      var ids = [];
+      tree.querySelectorAll('details[open]').forEach(function (d) { ids = ids.concat(spotsOf(d)); });
+      try { window.sessionStorage.setItem(openKey, JSON.stringify(ids)); } catch (e) { /* not kept */ }
+    }
+    function reopen() {
+      var ids;
+      try { ids = JSON.parse(window.sessionStorage.getItem(openKey)); } catch (e) { return; }
+      if (!Array.isArray(ids)) return;
+      tree.querySelectorAll('details').forEach(function (d) {
+        if (spotsOf(d).some(function (id) { return ids.indexOf(id) >= 0; })) d.open = true;
+      });
+    }
+    reopen();
+    tree.addEventListener('toggle', keepOpen, true);   // "toggle" does not bubble
+    window.addEventListener('pagehide', keepOpen);
+    var tools = root.querySelector('[data-tree-tools]');
+    if (tools) {
+      tools.querySelectorAll('[data-tree-all]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var open = b.getAttribute('data-tree-all') === 'open';
+          tree.querySelectorAll('details').forEach(function (d) { d.open = open; });
+          keepOpen();
+        });
+      });
+    }
+    var sortBox = root.querySelector('select[data-select="sort"]');
+    var areaSort = sortBox && sortBox.querySelector('option[value="area"]');
     // A place's page links a level's own spot in the tree. A browser that
     // does not open the levels around it for the link has them opened here,
     // and the level's name comes to rest just below the bar, which is one
@@ -1841,8 +1883,16 @@
     }
     window.addEventListener('hashchange', toSpot);
     var view = domPage(root, function (state) {
-      var byArea = !chosenKeys(state).length && (!state.sort || state.sort === 'area');
+      var narrowed = chosenKeys(state).length > 0;
+      var byArea = !narrowed && (!state.sort || state.sort === 'area');
       tree.hidden = !byArea;
+      if (tools) tools.hidden = !byArea;
+      // Words or a kind always give a flat list, so "By area" cannot be had
+      // then: the menu names the order the list is really in.
+      if (areaSort) {
+        areaSort.disabled = narrowed;
+        if (narrowed && (!state.sort || state.sort === 'area')) sortBox.value = 'name';
+      }
       if (!byArea) return;
       listEl.hidden = true;
       if (pagerEl) pagerEl.hidden = true;
