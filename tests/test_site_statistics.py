@@ -4,8 +4,8 @@ test_site_statistics.py: the optional "Family statistics" page (TOOLING 12,
 
 What a relative sees when the owner turns `site: statistics: true` on: one page
 that says how long the family lived, how old they were when they married and
-how many children they had, by half-century, plus the commonest names. Off unless asked for. The page counts only people the site already
-shows, and never a living, unknown, restricted or by-request person, so a
+how many children they had, by half-century, plus the commonest names. Off
+unless asked for. The page counts only people the site already shows, and never a living, unknown, restricted or by-request person, so a
 visitor cannot work out who was left out from a count.
 
 Builds a synthetic .cache/index.sqlite from index.py's DDL, the way
@@ -1147,6 +1147,35 @@ class HalfCenturyTests(_HalfCentury):
         self.build()
         self.assertEqual(self.ends('Born 1800 to 1849'), '25% (1 of 4) 25% (1 of 4)')
 
+    def test_a_half_century_waits_until_everyone_born_in_it_would_be_90(self):
+        # Only the dead are counted, so a recent half-century holds only
+        # those who died young. Marriages and parents are not so skewed.
+        dad = self.person('Paul Hale', 'M', born='1920', died='1990')
+        for born, age in ((1955, 2), (1960, 3), (1965, 25), (1970, 40), (1980, 30)):
+            kid = self.person('Mary Hale', born=str(born), died=str(born + age),
+                              married=str(born + 20) if age > 20 else None)
+            self.parent_of(kid, dad)
+        self.lives(1800, [50, 60, 85])
+        for today, shown in (('2026-06-15', False), ('2088-12-31', False), ('2089-01-01', True)):
+            with self.subTest(today):
+                self.build(today=today)
+                words = self.words('how-long-they-lived')
+                self.assertIn('Born 1800 to 1849 60 years 3 people', words)
+                self.assertEqual('1950 to 1999' in words, shown)
+                self.assertEqual('40% (2 of 5)' in words, shown)
+                self.assertEqual(self.row('age-at-marriage', 'Born 1950 to 1999'), '20 years 3 people')
+                self.assertIn('(5 children)', self.row('parents-ages', 'Born 1950 to 1999'))
+                self.assertTrue(self.alive(1960))       # still in the family through time
+
+    def test_a_family_all_born_lately_is_still_in_the_family_through_time(self):
+        for born in ('1955', '1960', '1965'):
+            self.person('Mary Hale', born=born, died='1990')
+        self.build()
+        self.assertEqual(self.words('how-long-they-lived'), 'How long they lived Too few to say.')
+        self.assertEqual(self.alive(1965), '3')
+        self.assertIn('Counts people who have died and whose birth and death years are both known.',
+                      self.words('through-time'))
+
     # - the family through time -
 
     def alive(self, year: int) -> str:
@@ -1177,6 +1206,15 @@ class HalfCenturyTests(_HalfCentury):
         self.build()
         self.assertEqual(self.card('Most alive in one year'),
                          'Most alive in one year 1820 and 1850 3 people each year')
+
+    def test_the_table_gives_the_start_of_every_run_the_card_names(self):
+        for start in (1803, 1863, 1913):
+            for _ in range(3):
+                self.person('Mary Hale', born=str(start), died=str(start + 4))
+        self.build()
+        self.assertEqual(self.card('Most alive in one year'), 'Most alive in one year '
+                         '1803 to 1807, 1863 to 1867 and 1913 to 1917 3 people each year')
+        self.assertEqual([self.alive(y) for y in (1803, 1863, 1913)], ['3', '3', '3'])
 
     def test_too_few_lives_to_draw(self):
         self.lives(1800, [50, 60])
@@ -1236,6 +1274,41 @@ class HalfCenturyTests(_HalfCentury):
         self.assertIn('(4 children)', self.row('parents-ages', 'Born 1800 to 1849'))
         self.assertEqual(self.card("Oldest parent at a child's birth"),
                          "Oldest parent at a child's birth 59 or 60 years Late Hale")
+
+    def test_a_mother_past_55_or_already_dead_is_a_wrong_link(self):
+        young = self.parent('Paul', 'M', '1800')
+        for y in ('1826', '1830', '1840'):
+            self.child(y, young)
+        self.child('1840', self.parent('Anna', 'F', '1762'))                            # 77 or 78
+        self.child('1840-12-31', self.parent('Bea', 'F', '1786', '1839-01-01'))         # long dead
+        self.child('1840-12-31', self.parent('Cleo', 'F', '1786', '1840-12-30'))        # dead a day
+        self.child('1840', self.parent('Dora', 'F', '1784'))                            # 55 or 56
+        self.build()
+        self.assertEqual(self.card("Oldest parent at a child's birth"),
+                         "Oldest parent at a child's birth 39 or 40 years Paul Hale")
+        self.assertIn('Too few to say. 30 years (3 children)',
+                      self.row('parents-ages', 'Born 1800 to 1849'))
+        # She may have died giving birth, and 55 itself is allowed.
+        self.child('1840-12-31', self.parent('Edna', 'F', '1785-01-01', '1840-12-31'))
+        self.build()
+        self.assertEqual(self.card("Oldest parent at a child's birth"),
+                         "Oldest parent at a child's birth 55 years Edna Hale")
+        for name in ('Flora', 'Greta'):
+            self.child('1840', self.parent(name, 'F', '1785'))                          # 55 by years
+        self.build()
+        self.assertIn('55 years (3 children)', self.row('parents-ages', 'Born 1800 to 1849'))
+
+    def test_a_father_may_have_died_in_the_year_before_the_birth(self):
+        young = self.parent('Paul', 'M', '1800')
+        for y in ('1826', '1830', '1840'):
+            self.child(y, young)
+        self.child('1840-12-31', self.parent('Gone', 'M', '1770', '1839-01-01'))
+        self.child('1840-12-31', self.parent('Year', 'M', '1771', '1839-12-31'))        # a full year
+        self.build()
+        self.assertIn('39 or 40 years Paul Hale', self.card("Oldest parent at a child's birth"))
+        self.child('1840-09-01', self.parent('Late', 'M', '1772-01-01', '1840-01-01'))
+        self.build()
+        self.assertIn('68 years Late Hale', self.card("Oldest parent at a child's birth"))
 
     def test_the_oldest_parent_goes_by_dates_known_to_the_year(self):
         dad = self.parent('Paul', 'M', '1800-06-01')
@@ -1317,6 +1390,20 @@ class LineChartTests(unittest.TestCase):
             ys = [float(t.get('y')) for t in root.iter(self.NS + 'text')
                   if t.text in ('Mothers', 'Fathers')]
             self.assertGreaterEqual(abs(ys[0] - ys[1]), 15.9)
+
+    def test_names_of_lines_that_end_apart_do_not_overlap_either(self):
+        for columns in range(2, 15):
+            for gap in range(1, columns):
+                for low, high in ((26, 26), (26, 27), (12, 12), (80, 80)):
+                    mothers = [40] * (columns - 1) + [low]
+                    fathers = [40] * (columns - 1 - gap) + [high] + [None] * gap
+                    at = {t.text: (float(t.get('x')), float(t.get('y')))
+                          for t in self.draw(mothers, fathers).iter(self.NS + 'text')
+                          if t.text in ('Mothers', 'Fathers')}
+                    (mx, my), (fx, fy) = at['Mothers'], at['Fathers']
+                    # Seven letters at 13px are under 52px wide.
+                    self.assertTrue(abs(mx - fx) >= 52 or abs(my - fy) >= 15.9, (columns, gap, at))
+                    self.assertLessEqual(max(my, fy), 229)      # clear of the axis words
 
     def test_everything_is_inside_the_drawing(self):
         drawings = [self.draw(m, f) for m, f in (

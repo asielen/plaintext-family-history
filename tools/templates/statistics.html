@@ -92,7 +92,7 @@
     <tbody>{% for r in alive %}<tr><th scope="row">{{ r.year }}</th><td>{{ r.count }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  <p class="note">Counts people whose birth and death years are both known.</p>
+  <p class="note">Counts people who have died and whose birth and death years are both known.</p>
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
   </section>
 

@@ -9484,9 +9484,14 @@ _STATS_WEEKDAY_FROM = 1752
 # The oldest age the page takes from two dates; past it a date is wrong.
 _STATS_MAX_AGE = 120
 
-# A parent younger or older than this at a child's birth is a wrong date or a
-# wrong link, not a parent's age.
-_STATS_PARENT_AGES = (12, 80)
+# A mother (F) or father (M) younger or older than this at a child's birth is
+# a wrong date or a wrong link, not a parent's age.
+_STATS_PARENT_AGES = {'F': (12, 55), 'M': (12, 80)}
+
+# "How long they lived" shows a half-century once everyone born in it would be
+# this old. Only the dead are counted, so an earlier look would find mostly
+# those who died young.
+_STATS_LIVED_OUT = 90
 
 # Sunday first, as the calendar page's months start.
 _STATS_WEEKDAYS = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
@@ -9804,11 +9809,14 @@ def _stats_lines_svg(columns: list[str], lines: list[tuple[str, list[int | None]
         if points:
             names.append([x(points[-1][0]) + 10, y(points[-1][1]) + 4, name])
     parts += marks
-    if len(names) == 2 and names[0][0] == names[1][0] and abs(names[0][1] - names[1][1]) < 16:
-        # Two lines that end together: their names stand one above the other.
-        upper, lower = sorted(names, key=lambda n: n[1])
-        middle = (upper[1] + lower[1]) / 2
-        upper[1], lower[1] = middle - 8, middle + 8
+    if len(names) == 2:
+        # Names that would touch stand one above the other, clear of the words
+        # under the axis. A letter is at most 8 wide.
+        first, second = sorted(names, key=lambda n: n[0])
+        if first[0] + 8 * len(first[2]) > second[0] and abs(first[1] - second[1]) < 16:
+            upper, lower = sorted(names, key=lambda n: n[1])
+            lower[1] = min((upper[1] + lower[1]) / 2 + 8, height - foot + 4)
+            upper[1] = lower[1] - 16
     for nx, ny, name in names:
         parts.append(f'<text class="stats-label" x="{nx:.1f}" y="{ny:.1f}" fill="currentColor" '
                      f'font-size="13">{_escape(name)}</text>')
@@ -38049,17 +38057,18 @@ class _SiteBuilder:
 
         One entry a child, so twins are two. A child with two counted mothers
         or two counted fathers has records that disagree, and gives no age for
-        them. A parent who died two or more years before the year of the
-        birth, or whose age is outside `_STATS_PARENT_AGES`, is a wrong link
-        or a wrong date, and would otherwise always be the oldest."""
+        them. A mother who had surely died before the birth, a father who had
+        surely died a full year before it, or an age outside
+        `_STATS_PARENT_AGES` is a wrong link or a wrong date, and would
+        otherwise always be the oldest."""
         ages: dict[str, list[tuple[int, int]]] = {'F': [], 'M': []}
         sure: list[tuple[int, int, str]] = []
-        youngest, oldest = _STATS_PARENT_AGES
         for child in pids:
             if child not in born:
                 continue
             birth = self._vitals_cached(child).get('birth')
-            for sex in ('F', 'M'):
+            born_from = edtf_bounds_strict(str(birth))[0]
+            for sex, (youngest, oldest) in _STATS_PARENT_AGES.items():
                 named = [p for p in parents[child]
                          if (self.person_meta[p]['sex'] or '').strip().upper() == sex]
                 if len(named) != 1 or named[0] not in born:
@@ -38067,10 +38076,11 @@ class _SiteBuilder:
                 parent = named[0]
                 vitals = self._vitals_cached(parent)
                 try:
-                    dead_by = int(edtf_bounds_strict(str(vitals.get('death') or ''))[1][:4])
+                    dead_by = edtf_bounds_strict(str(vitals.get('death') or ''))[1]
                 except ValueError:
-                    dead_by = 9999
-                if dead_by < int(edtf_bounds_strict(str(birth))[0][:4]) - 1:
+                    dead_by = '9999-12-31'
+                if (dead_by < born_from if sex == 'F'
+                        else _whole_years_between(dead_by, born_from) >= 1):
                     continue
                 age = born[child] - born[parent]
                 if youngest <= age <= oldest:
@@ -38242,7 +38252,9 @@ class _SiteBuilder:
                 spell[surname] = spell.get(surname, 0) + 1
 
         return {
-            'lived': by_half_century([(y, a) for _sex, y, a in lifespans], 'Born'),
+            'lived': [r for r in by_half_century([(y, a) for _sex, y, a in lifespans], 'Born')
+                      if r['start'] + 49 + _STATS_LIVED_OUT <= int(_today()[:4])],
+            'lives': len(lifespans),
             'life_ends': life_ends,
             'married_women': by_half_century([(y, a) for sex, y, a in wedded if sex == 'F'], 'Born'),
             'married_men': by_half_century([(y, a) for sex, y, a in wedded if sex == 'M'], 'Born'),
@@ -38320,11 +38332,13 @@ class _SiteBuilder:
 
         alive = ctx['alive']
         alive_rows, alive_svg = [], ''
-        if sum(r['count'] for r in ctx['lived']) >= _STATS_MIN_PEOPLE:
+        if ctx['lives'] >= _STATS_MIN_PEOPLE:
             runs, _top = _stats_peak(alive)
             first, last = min(alive), max(alive)
             every = _stats_step(last - first, 20)
-            years = {first, last, runs[0][0], *range(-(-first // every) * every, last + 1, every)}
+            # Every run the card names, or the one the chart marks.
+            named = runs if len(runs) <= _STATS_CARD_NAMES else runs[:1]
+            years = {first, last, *(run[0] for run in named), *range(-(-first // every) * every, last + 1, every)}
             alive_rows = [{'year': y, 'count': alive[y]} for y in sorted(years)]
             alive_svg = self._markup(_stats_area_svg(
                 alive, 'How many of the family were alive in each year', runs[0]))
