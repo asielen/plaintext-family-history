@@ -2777,6 +2777,62 @@ test('a record that failed joins the list when the run ends, the end line says s
   assert.deepStrictEqual((await leadsFile(p)).links, []);
 });
 
+// The FamilySearch button on Ethel, whose sources are these source descriptions.
+async function addFsDescriptions(sourceDescriptions, host) {
+  const fetch = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.endsWith('/sources')
+    ? { sourceDescriptions } : { persons: [{ display: { name: 'Ethel Hartley' } }] }) });
+  const p = await openPanel({ url: FS_TREE_CALVIN, storage: ON, host, respond: (msg, tab) => (msg.action === 'familysearchPersonSources'
+    ? BS.batchFsPersonSources(tab.url, { fetch, base: tab.url, token: TOKEN }) : { ok: false, error: 'unexpected' }) });
+  const press = async () => {
+    await p.batchEl('fs-page').fire('click');
+    await settle();
+    return p.batchEl('fs-status').textContent;
+  };
+  return { p, press };
+}
+
+test('a citation with no link is named and kept in the tree\'s words; other members\' trees are only counted', async () => {
+  const { p, press } = await addFsDescriptions([
+    { titles: [{ value: 'Hartley family Bible' }], citations: [{ value: 'In the hands of Margaret Cole,\n Fairview' }] },
+    { citations: [{ value: 'Personal knowledge of Ethel Hartley' }] },
+    { titles: [{ value: 'Ancestry Family Trees' }], citations: [{ value: 'Online publication' }] },
+    { titles: [{ value: 'Public Member Trees' }] },
+    { about: 'https://example.org/hartleys', titles: [{ value: 'county history' }] },
+    {},
+  ], {});
+  const said = await press();
+  assert.strictEqual(said, 'Ethel Hartley has no FamilySearch records to queue (links to example.org, 2 citations to check, ' +
+    '2 family tree citations with nothing to capture, 1 source with no details). 1 link the batch cannot save and 2 citations ' +
+    'to check are kept in ' + LEADS + '. To check: “Hartley family Bible”, “Personal knowledge of Ethel Hartley”.');
+  const cited = { person: 'Ethel Hartley', personPage: FS_TREE_CALVIN, link: '', why: 'the tree gives no link for it', day: today() };
+  const want = [Object.assign({}, cited, { title: 'Hartley family Bible', citation: 'In the hands of Margaret Cole, Fairview' }),
+    Object.assign({}, cited, { title: '', citation: 'Personal knowledge of Ethel Hartley' })];
+  assert.deepStrictEqual((await leadsFile(p)).links.filter((x) => !x.link), want);
+  await press();
+  assert.strictEqual((await leadsFile(p)).count, 3, 'read again, nothing is listed twice');
+  await p.worker.deliver({ type: 'fha-batch-leads', remove: want[0] });
+  assert.match(await press(), /and 1 citation to check are kept in .* To check: “Personal knowledge of Ethel Hartley”\.$/);
+  assert.strictEqual((await leadsFile(p)).count, 2, 'one taken off stays off');
+  assert.deepStrictEqual(p.listCalls.filter((c) => c.action === 'checkUrl').map((c) => c.url),
+    [1, 2, 3].map(() => 'https://example.org/hartleys'), 'the archive is asked about addresses only');
+});
+
+test('only other members\' trees: counted, and no list is written', async () => {
+  const { p, press } = await addFsDescriptions([1, 2, 3, 4].map(() => ({ titles: [{ value: 'Ancestry Family Trees' }] })));
+  assert.strictEqual(await press(), 'Ethel Hartley has no FamilySearch records to queue (4 family tree citations with nothing to capture).');
+  assert.strictEqual(await leadsFile(p), null);
+});
+
+test('a long run of citations is cut short in the message and whole in the list, with no sign-in in it', async () => {
+  const { p, press } = await addFsDescriptions([1, 2, 3, 4, 5, 6, 7].map((n) => ({ titles: [{ value: 'Fairview church book ' + n }],
+    citations: [{ value: 'seen at https://example.org/b?sessionid=AB12CD34EF56GH78IJ&page=' + n }] })));
+  assert.ok((await press()).endsWith('“Fairview church book 5” and 2 more.'));
+  const file = await leadsFile(p);
+  assert.strictEqual(file.count, 7);
+  assert.strictEqual(file.links[6].citation, 'seen at https://example.org/b?page=7');
+  assert.doesNotMatch(JSON.stringify(p.storage.treeLeads), /AB12CD34/);
+});
+
 test('a run with nothing left over says nothing of a list and writes none', async () => {
   const p = await openFilm(filmLedger([DEED]), []);
   quick(p);

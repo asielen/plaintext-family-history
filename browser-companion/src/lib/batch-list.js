@@ -35,8 +35,8 @@
 //   siteList      one site's ledger, grouped; done ones apart
 //   totals        the counts over every site
 //   render        the page, built with createElement and textContent only
-//   renderLeads   the links on her tree's people that no batch can save
-//                 (lib/tree-leads.js), listed after the four sites
+//   renderLeads   the links on her tree's people that no batch can save, and
+//                 the citations with no link (lib/tree-leads.js), after the four sites
 
 (function (root) {
   // `waiting` holds the ledger's `queued` and `retry` (tried once, tried
@@ -191,21 +191,23 @@
   const LEADS_KEY = 'treeLeads';
   function renderLeads(doc, rootEl, stored, onRemove) {
     const links = ((stored && Array.isArray(stored.links) && stored.links) || []).filter(
-      (x) => x && /^https?:\/\//i.test(text(x.link)));
+      (x) => x && (text(x.link) ? /^https?:\/\//i.test(text(x.link)) : text(x.title) || text(x.citation)));
     if (!links.length) return;
     const sec = el(doc, 'section', { className: 'site' }, rootEl);
-    el(doc, 'h2', { textContent: 'Other links on your tree’s people' }, sec);
-    el(doc, 'p', { className: 'counts', textContent: plural(links.length, 'link', 'links') + ' the batch cannot save. ' +
-      'Open one and press Capture there to save it; it then leaves this list.' }, sec);
+    el(doc, 'h2', { textContent: 'Other sources of your tree’s people' }, sec);
+    el(doc, 'p', { className: 'counts', textContent: plural(links.length, 'source', 'sources') + ' the batch cannot save. ' +
+      'Open a link and press Capture there to save it; it then leaves this list. One with no link is a citation to look up yourself.' }, sec);
     const ul = el(doc, 'ul', { className: 'rows leads' }, sec);
     for (const x of links) {
       const li = el(doc, 'li', { className: 'row' }, ul);
-      el(doc, 'a', { href: x.link, target: '_blank', rel: 'noopener noreferrer', textContent: text(x.title) || x.link },
-        el(doc, 'div', { className: 'title' }, li));
+      const head = el(doc, 'div', { className: 'title' }, li);
+      if (text(x.link)) el(doc, 'a', { href: x.link, target: '_blank', rel: 'noopener noreferrer', textContent: text(x.title) || x.link }, head);
+      else el(doc, 'span', { textContent: text(x.title) || text(x.citation) }, head);
+      if (text(x.title) && text(x.citation)) el(doc, 'div', { className: 'detail', textContent: text(x.citation) }, li);
       if (text(x.person)) el(doc, 'div', { className: 'detail', textContent: 'On: ' + x.person }, li);
       el(doc, 'div', { className: 'detail', textContent: 'Why: ' + text(x.why) + ' (' + text(x.day) + ')' }, li);
       const btn = el(doc, 'button', { type: 'button', textContent: 'Remove',
-        ariaLabel: 'Remove ' + (text(x.title) || x.link) + ' from this list' }, li);
+        ariaLabel: 'Remove ' + (text(x.title) || text(x.citation) || x.link) + ' from this list' }, li);
       btn.addEventListener('click', () => onRemove(x, () => {
         el(doc, 'div', { className: 'detail why', textContent: 'Could not remove it. Close this tab, open the list again and ' +
           'press Remove again.' }, li);

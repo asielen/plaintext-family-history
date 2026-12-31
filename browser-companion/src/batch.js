@@ -110,9 +110,10 @@
 // stored, so no window's change can be lost to another's. A copy for reading
 // is written beside the bundles, `_{site}-batch-ledger.json`.
 //
-// The links among a tree person's sources that no batch can save, and the
-// set-aside records that name a person, are kept in one list she can come back
-// to, `_tree-leads-{day it was started}.json` beside the bundles (lib/tree-leads.js). It is written
+// The links among a tree person's sources that no batch can save, the
+// citations with no link (a book, a family Bible), and the set-aside records
+// that name a person, are kept in one list she can come back to,
+// `_tree-leads-{day it was started}.json` beside the bundles (lib/tree-leads.js). It is written
 // when a page is read, when a run ends, and when anything joins or leaves the list. A
 // link the archive already has is left out, when the archive connection is on.
 //
@@ -1346,7 +1347,7 @@
       const held = new Set();
       const until = Date.now() + CB().PACING.archiveLookMs;
       if (nh && nh.checkUrl && (await answerBy(until, nh.isAvailable()))) {
-        for (const x of leads) {
+        for (const x of leads.filter((y) => y.link)) {
           // The archive knows a page by its site and path only. It cannot
           // answer for an address whose `?` or `#` part says which page it is,
           // nor for one address the tree gives under two titles.
@@ -1362,12 +1363,29 @@
       try {
         const { links, file, error } = await treeLeads({ add, drop: [...held] }, true);
         // One she took off the list before is not put back, or said to be.
-        const n = add.filter((x) => links.some((y) => TL.same(x, y))).length;
-        return [n && file ? plural(n, 'link', 'links') + ' the batch cannot save ' + (n === 1 ? 'is' : 'are') +
-          ' kept in ' + file + '.' : '', n ? leadsFailed(error) : '', inArchive].filter(Boolean).join(' ');
+        const now = add.filter((x) => links.some((y) => TL.same(x, y)));
+        const cited = now.filter((x) => !x.link);
+        const n = now.length - cited.length;
+        const what = [n ? plural(n, 'link', 'links') + ' the batch cannot save' : '',
+          cited.length ? plural(cited.length, 'citation', 'citations') + ' to check' : ''].filter(Boolean).join(' and ');
+        return [what && file ? what + (now.length === 1 ? ' is' : ' are') + ' kept in ' + file + '.' : '',
+          citedLine(cited), now.length ? leadsFailed(error) : '', inArchive].filter(Boolean).join(' ');
       } catch (e) {
         return 'The links the batch cannot save were not kept: ' + e.message + '.';
       }
+    }
+
+    // The citations with no link, in the tree's words: the first few, each cut
+    // short here and whole in the list.
+    const CITED_SHOWN = 5;
+    function citedLine(cited) {
+      if (!cited.length) return '';
+      const words = cited.slice(0, CITED_SHOWN).map((x) => {
+        const t = x.title || x.citation;
+        return '“' + (t.length > 80 ? t.slice(0, 79).trim() + '…' : t) + '”';
+      });
+      return 'To check: ' + words.join(', ') +
+        (cited.length > CITED_SHOWN ? ' and ' + (cited.length - CITED_SHOWN) + ' more' : '') + '.';
     }
 
     // A page she saved by hand leaves the list, and so does a set-aside record.

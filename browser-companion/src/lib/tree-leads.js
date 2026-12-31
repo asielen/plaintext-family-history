@@ -5,7 +5,8 @@
 // county history site, a record page it cannot open, a record that failed). They
 // used to be counted and forgotten. They are kept in one list instead, with the
 // person, the title the tree shows, the reason and the day, so she can come back,
-// open one and save it herself.
+// open one and save it herself. A citation with no link (a book, a family
+// Bible) is kept too, in the tree's own words, for her to look up.
 //
 // The list is two things put together each time it is written:
 //   - the links a page read could not queue, kept in the add-on's storage under
@@ -40,7 +41,7 @@
   const STORAGE_KEY = 'treeLeads';
   const FILE_RE = /^_tree-leads-\d{4}-\d{2}-\d{2}\.json$/;
   // What tells one entry from another.
-  const FIELDS = ['person', 'personPage', 'link', 'title'];
+  const FIELDS = ['person', 'personPage', 'link', 'title', 'citation'];
   const SITE_NAMES = [
     [/(^|\.)ancestry\.[a-z.]+$/i, 'Ancestry'],
     [/(^|\.)familysearch\.org$/i, 'FamilySearch'],
@@ -106,8 +107,8 @@
 
   const fileName = (now) => '_tree-leads-' + dayOf(now) + '.json';
 
-  // `r` is a page reader's answer (its `unsaved`: [{ link, title }]), read on
-  // `href`.
+  // `r` is a page reader's answer (its `unsaved`: [{ link, title }], and its
+  // `citations`: [{ title, citation }]), read on `href`.
   function leadsFromPage(r, href, strip) {
     const out = [];
     for (const x of (r && r.unsaved) || []) {
@@ -118,6 +119,11 @@
       const had = out.find((y) => same(lead, y));
       if (!had) out.push(lead);
       else if (!had.title) had.title = lead.title;
+    }
+    for (const x of (r && r.citations) || []) {
+      const lead = { person: strip(text(r.person)), personPage: personPage(href), link: '', title: strip(text(x.title)),
+        citation: strip(text(x.citation)), why: 'the tree gives no link for it' };
+      if (!out.some((y) => same(lead, y))) out.push(lead);
     }
     return out;
   }
@@ -138,10 +144,12 @@
 
   // The same link for the same person is one entry. Two sources may share an
   // address and differ in title (two pages of one register), so the title
-  // counts too, unless one of them has none.
+  // counts too, unless one of them has none. A citation with no link is the same
+  // only when all its words are.
   function same(a, b) {
     return pageKey(a.link) === pageKey(b.link) && (a.personPage || a.person) === (b.personPage || b.person) &&
-      (a.title === b.title || !a.title || !b.title);
+      (a.link ? a.title === b.title || !a.title || !b.title
+        : a.title === b.title && text(a.citation) === text(b.citation));
   }
 
   function add(S, leads, now) {
@@ -203,7 +211,8 @@
   function fileBody(links, now) {
     return {
       note: 'Links on the people in your tree that a batch download could not save, each with the reason. To save one, ' +
-        'open it and press Capture. The capture add-on writes this file again when the list changes, so anything you ' +
+        'open it and press Capture. An entry with no link is a citation to look up yourself. ' +
+        'The capture add-on writes this file again when the list changes, so anything you ' +
         'type here is lost.',
       written: new Date(now || Date.now()).toISOString(),
       count: links.length,

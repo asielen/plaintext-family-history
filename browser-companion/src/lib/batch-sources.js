@@ -51,8 +51,22 @@ const BATCH_NP_HOST_RE = /(^|\.)newspapers\.com$/i;
 // or the older /clip/{id}/{slug}/.
 const BATCH_NP_CLIP_PATH_RE = /^\/article\/[^/]+\/(\d+)\/?$|^\/(?:article|clip)\/(\d+)(?:\/[^/]*)?\/?$/;
 
+// A citation that only says another member's tree said so. There is nothing
+// behind it to look up, so it is counted and never listed. The words are the
+// tree sites' own names for their trees, and a citation starts with them:
+// "Hartley family tree, drawn by Margaret Cole" is a paper somebody has, and an
+// obituary "attached to an Ancestry family tree" is an obituary. Both stay
+// citations to check.
+const BATCH_TREE_CITATION_RE = /^(?:(?:ancestry|myheritage|geni|findmypast)(?:\.com)?[.,:]? (?:(?:public|private) )?(?:(?:world|family|member) )*trees?|(?:ancestry(?:\.com)?[.,:]? )?(?:(?:public|private) member (?:family )?trees?|one ?world ?tree)|ancestral file|pedigree resource file)\b/i;
+
+// Kept whole: a citation's page number is often its last words, and two citations
+// are told apart by them. The limit only keeps a page from filling the storage.
+function batchWords(v) {
+  return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 5000);
+}
+
 // What a person's other sources are, counted: "links to example.org (2),
-// a note (1)". Labels only, for the panel to say what it did not queue.
+// links to example.net". Labels only, for the panel to say what it did not queue.
 function batchDescribeOthers(list) {
   const n = {};
   for (const x of list) n[x] = (n[x] || 0) + 1;
@@ -270,8 +284,11 @@ function batchFsItem(about) {
 // title }; the film images with no index entry (`filmImages`, { imageId, title });
 // the links the other batches can save (`memorials`, `ancestry` records and
 // Newspapers.com `clippings`); the web links no batch can save (`unsaved`,
-// { link, title }); and a count of the rest. Two requests, one after the
-// other, and no link is followed.
+// { link, title }); the citations with no link, in the tree's own words
+// (`citations`, { title, citation }), such as a book or a family Bible; and a
+// count of the rest (`other`, and `otherWhat` in words), in which citations of
+// other members' trees are only counted. Two requests, one after the other,
+// and no link is followed.
 async function batchFsPersonSources(href, d) {
   const pid = batchFsPersonPid(href);
   if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
@@ -288,6 +305,9 @@ async function batchFsPersonSources(href, d) {
   const ancestry = [];
   const clippings = [];
   const unsaved = [];
+  const citations = [];
+  let trees = 0;
+  let empty = 0;
   const seen = new Set();
   const all = Array.isArray(j && j.sourceDescriptions) ? j.sourceDescriptions : [];
   for (const s of all) {
@@ -303,8 +323,16 @@ async function batchFsPersonSources(href, d) {
       if (u && /^https?:$/.test(u.protocol) && (batchAddMemorial(memorials, u.href, title) ||
           batchAddAncRecord(ancestry, u, title) || batchAddClipping(clippings, u, title))) continue;
       const host = u ? u.hostname.replace(/^www\./, '') : null;
-      others.push(host ? 'links to ' + host : 'a note or citation with no link');
-      if (u && /^https?:$/.test(u.protocol)) unsaved.push({ link: u.href, title });
+      if (host) {
+        others.push('links to ' + host);
+        if (/^https?:$/.test(u.protocol)) unsaved.push({ link: u.href, title });
+        continue;
+      }
+      const first = (list, key) => batchWords(Array.isArray(list) && list[0] && list[0][key]);
+      const cited = { title: batchWords(title), citation: first(s && s.citations, 'value') || first(s && s.notes, 'text') };
+      if (!cited.title && !cited.citation) empty++;
+      else if (BATCH_TREE_CITATION_RE.test(cited.title || cited.citation)) trees++;
+      else citations.push(cited);
       continue;
     }
     const key = item.fsId || 'fsimg:' + item.imageId;
@@ -322,8 +350,13 @@ async function batchFsPersonSources(href, d) {
     // The name is a label only - but a "slow down" is still said.
     slowDown = !!e.slowDown;
   }
-  return { ok: true, person, pid, sources, filmImages, memorials, ancestry, clippings, unsaved, total: all.length, other: others.length,
-    otherWhat: batchDescribeOthers(others), slowDown };
+  return { ok: true, person, pid, sources, filmImages, memorials, ancestry, clippings, unsaved, citations, total: all.length,
+    other: others.length + citations.length + trees + empty,
+    otherWhat: [batchDescribeOthers(others),
+      citations.length ? citations.length + (citations.length === 1 ? ' citation' : ' citations') + ' to check' : '',
+      trees ? trees + (trees === 1 ? ' family tree citation' : ' family tree citations') + ' with nothing to capture' : '',
+      empty ? empty + (empty === 1 ? ' source' : ' sources') + ' with no details' : ''].filter(Boolean).join(', '),
+    slowDown };
 }
 
 // The Find a Grave memorials a page names, each only from where it means

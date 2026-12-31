@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "44181cbd7daff188a6cb62032db586d294c7bbd9c38606fa77bf8d57507662b1",
+      "sha256": "e8c6d4d1651c117cb3d72918aadd056c2c0eded712e83d1084647d674810e46c",
       "spec_version": "2.108",
       "src": "browser-companion/manifest.json"
     },
@@ -745,14 +745,14 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "be48e89bbaa78ced2b7cd0deeed2b600278bcdac51578dd61f719616fb9ec7ae",
+      "sha256": "f6dbb1dd799c5b3b646b9ff4660f9e90ab6071da32aa15dd6e05ed5d34625f9b",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "0fe3ca2f6d9b00a4c17d5991c3491c463f2cc818ca329795b5b17a3352b0df51",
+      "sha256": "5f3efbe1fdd37ccaadae79d47805e02d9539fe269e43e69bd38817a19cff82e6",
       "spec_version": "2.108",
       "src": "browser-companion/src/content.js"
     },
@@ -773,14 +773,14 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-list.js",
       "category": "operating",
-      "sha256": "d2ca3e722b8d42fff74f20add28e2bd2a3682ebeeb66c3a95b25dda7dec39df9",
+      "sha256": "ddcbd386dcc866884786f195f8c3044f082dae56f18612aa252186b313c7e053",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
-      "sha256": "88606cf5e855f50a9eda2ae97aa73212bc22d8fc81b93a633697ddfaaa5c4475",
+      "sha256": "a2c84df35a31953025c8fbcf63a2bfefa0be9f8caadfda9a63a4ed5707fd8a80",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-sources.js"
     },
@@ -899,7 +899,7 @@
     {
       "path": ".fha/browser-companion/src/lib/tree-leads.js",
       "category": "operating",
-      "sha256": "79a1c38e8ff47cddaf3a042e89f4d38b7454e4cb6a8c576b45bfba5844e76666",
+      "sha256": "53e6673d0cb54610d3c945a9cf8f74bf50cb8df4a35c0c75bf192ec1294800dd",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/tree-leads.js"
     },
