@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.105",
-  "generated": "2026-12-30",
+  "generated": "2026-12-31",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1249,7 +1249,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "fc75c5075375abec915d2ca3bf75396ee51e3a16cac0767c797c1904dd97c549",
+      "sha256": "ddf3ac1806b30e738845d75bf6a253244ef20847b4a20923210db57f1558847e",
       "spec_version": "2.105",
       "src": "design/styles.css"
     },
@@ -1732,7 +1732,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "01e388f72e5b65418cfb1376a021fc9a0334d7bf4d4e8822c9f89884a08202fa",
+      "sha256": "85396eb1c0bfe65b0b4bbe533f09d28f4f6517f62842a11979d77cba03517390",
       "spec_version": "2.105",
       "src": "docs/DESIGN.md"
     },
@@ -2369,7 +2369,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "6ff65bbeaef5ad53a1151c76beb34598ef8689fe9ec997b50091f49f09adef4a",
+      "sha256": "765c20bc7bd3481c43dd472d4322333215be62f8842e4814bef958cf9b0489e8",
       "spec_version": "2.105",
       "src": "tools/site.py"
     },
@@ -2894,7 +2894,7 @@
     {
       "path": ".fha/tools/templates/places.html",
       "category": "operating",
-      "sha256": "ee4b0d58c093ec0902268f0c60d24222054c8a68954deda09fae0751b3ce48c7",
+      "sha256": "79c5bb7c9aa82e0f2df971747ee551ca5406de2cdd1a217c1056d2b54a294f87",
       "spec_version": "2.105",
       "src": "tools/templates/places.html"
     },
@@ -3055,7 +3055,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "14917473d94a5b505c8506b182a9b9be8666c00933055d7b25abebc4baa4897c",
+      "sha256": "6456eb6200d741bc3c057469c8ac0ab995e800d7498d87ec01a7631d247b4b96",
       "spec_version": "2.105",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -3434,7 +3434,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "750dfadac2c67cd318fea98d56f806a42fdc392ba60699eed38dd1dcacdf3f01",
+      "sha256": "394bd5e24ee7c7ac4b2b88a364f6df66917701586860d241efedf360863f28f7",
       "spec_version": "2.105",
       "src": "TOOLING.md"
     },

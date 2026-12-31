@@ -3323,6 +3323,10 @@ a.ctl:hover { border-color: var(--ink); }
   .place-rows .prow-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
+/* "Open all" and "Close all", just above the Places tree. */
+.tree-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+@media print { .tree-tools { display: none; } }
+
 /* The Places tree: a level is a <details>, its line the whole width to
    press, with the People list's chevron, its name (a link when the place has
    a page) and what is inside it; what it holds is set in under the name.
