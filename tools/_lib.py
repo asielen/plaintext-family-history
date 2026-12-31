@@ -334,6 +334,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _find_claims_block        - locate the ## Claims ```yaml fence (line indices)
 #    guard_claims_rewrite      - claims_edit_problem wrapped as a raise-on-problem guard
 #    append_claim_to_source    - append a whole new claim item to a source's ## Claims block
+#    relink_claims_in_source   - repoint claims' persons:/roles: from one person to another, all of
+#                                 them or only the named ones (_claim_spans, _split_inline_comment,
+#                                 _person_token_re, _split_flow_items, _unquote, _resolve_person_item,
+#                                 _rewrite_ref_item, _rewrite_person_list_value,
+#                                 _rewrite_span_person_fields, _claim_resolved_persons are its parts)
 #    is_merged_meta            - normalized SPEC §9 tombstone test (status: merged)
 #    frontmatter_fence_span    - the ONE `---` fence grammar (exact, FRONT_RE-matched)
 #    parse_frontmatter_strict  - frontmatter mapping via plain yaml.safe_load (no coercion)
@@ -11013,6 +11018,487 @@ def append_claim_to_source(text: str, item_lines: list[str]) -> tuple[str, bool]
             new_cid = m.group(1)
             break
     return guard_claims_rewrite('\n'.join(new) + trailing, new_cid), True
+
+
+def _claim_spans(lines: list[str], open_fence: int, close_fence: int) -> tuple[str, list[tuple[int, int]]]:
+    """Split a claims block into (base_indent, [(start, end), …]) per claim item."""
+    content_start, content_end = open_fence + 1, close_fence
+    dash_lines = [
+        i for i in range(content_start, content_end)
+        if re.match(r'^(\s*)-\s', lines[i])
+    ]
+    if not dash_lines:
+        return '', []
+    base_indent = re.match(r'^(\s*)-', lines[dash_lines[0]]).group(1)
+    item_starts = [
+        i for i in dash_lines
+        if re.match(r'^' + re.escape(base_indent) + r'-\s', lines[i])
+    ]
+    bounds = item_starts + [content_end]
+    return base_indent, [(s, bounds[k + 1]) for k, s in enumerate(item_starts)]
+
+
+def _split_inline_comment(raw: str) -> tuple[str, str]:
+    """Split `value  # comment` into (value, '# comment').
+
+    Per YAML, a comment begins at a `#` preceded by whitespace (a `#` flush
+    against a token is part of the scalar). Returns an empty comment when there
+    is none. Used to carry a hand-written trailing comment through a rewrite of
+    an inline link list instead of folding it into the list.
+    """
+    m = re.search(r'\s#', raw)
+    if not m:
+        return raw, ''
+    return raw[:m.start()], raw[m.start():].strip()
+
+
+_TOMBSTONE_KIN_TYPES = ('relationship', 'marriage')
+
+
+def _person_token_re(person_id: str) -> re.Pattern:
+    """A finder for one P-id used as a reference token in record text.
+
+    The lookarounds keep the match honest at both ends: no alphabet character
+    (or hyphen) may precede - so the survivor id inside an existing
+    `MERGED-INTO-P-…__` filename never reads as a reference to it - and no
+    alphabet character may follow, so a 10-char id never matches inside a
+    longer id-shaped string. Case-insensitive because display form uppercases
+    the type prefix.
+    """
+    return re.compile(
+        r'(?<![0-9a-hjkmnp-tv-z-])' + re.escape(person_id) + r'(?![0-9a-hjkmnp-tv-z])',
+        re.I,
+    )
+
+
+def _split_flow_items(inner: str) -> list[str]:
+    """Split the inside of a YAML flow list on top-level commas.
+
+    Bracket- and quote-aware so `[[P-x|Smith, John]]` and nested flow forms
+    stay one item; each returned item keeps its own quoting verbatim, which is
+    what lets a rewrite preserve untouched siblings byte-for-byte.
+    """
+    items: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for ch in inner:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch in '[{':
+            depth += 1
+        elif ch in ']}':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            items.append(''.join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = ''.join(buf).strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _unquote(text: str) -> str:
+    """Strip one layer of surrounding YAML quotes from a flow-list item."""
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        return text[1:-1]
+    return text
+
+
+def _resolve_person_item(item: str, alias_map: dict[str, str] | None) -> str | None:
+    """Resolve one raw persons/roles/to item (with its quoting) to a P-id."""
+    return resolve_typed_ref(_unquote(item.strip()), alias_map, want='P')
+
+
+# Pulls target and optional |display out of a wikilink, so a name link being
+# pinned to the survivor keeps the human-readable display text.
+_WIKI_PARTS_RE = re.compile(r'^\[\[(?P<target>[^\]|#]+)(?:#[^\]|]*)?(?:\|(?P<display>[^\]]+))?\]\]$')
+
+
+def _rewrite_ref_item(item: str, token_re: re.Pattern, survivor_disp: str) -> str:
+    """Rewrite ONE list item that resolves to the merged person.
+
+    Two shapes arrive here. An item carrying the merged P-id as a token (bare,
+    `[[P-id]]`, `[[P-id|Name]]`, quoted or not) keeps its exact wrapper and
+    display - only the id substring changes, so the edit is minimal. An item
+    that resolved through a NAME alias carries no id token to substitute; it
+    is pinned to the survivor as `"[[P-survivor|<display>]]"` - the standard
+    clash-pinning form (SPEC §9/§7) - keeping the name the human wrote as the
+    display half.
+    """
+    if token_re.search(item):
+        return token_re.sub(survivor_disp, item)
+    core = _unquote(item.strip()).strip()
+    m = _WIKI_PARTS_RE.match(core)
+    if m:
+        target, display = link_parts(m.group('target'), m.group('display'))
+        display = display or target
+    else:
+        display = core
+    # `display` came from the item's OWN existing text (a hand-typed alias
+    # name, not something this merge validated) - escape it for the
+    # double-quoted YAML scalar it lands in rather than splice it in raw
+    # (PR #30 review sweep; same class as person.py's relationship-mirror fix).
+    escaped_display = display.replace('\\', '\\\\').replace('"', '\\"')
+    return f'"[[{survivor_disp}|{escaped_display}]]"'
+
+
+def _rewrite_person_list_value(
+    stripped: str, merged_id: str, survivor_id: str,
+    alias_map: dict[str, str] | None, token_re: re.Pattern,
+) -> tuple[str, bool]:
+    """Rewrite an inline persons/roles/people value (`[a, b]`, `{…}`, or scalar).
+
+    Items resolving to the merged person are rewritten to the survivor; items
+    whose post-rewrite id duplicates one already in the same list are dropped
+    (the survivor-already-listed dedupe). Unresolvable items are never touched
+    and never dropped. A flow MAPPING (`roles: {head: P-x}`) gets plain token
+    substitution only - good enough for id forms; a name-alias hiding inside
+    one is caught by the caller's whole-block re-parse guard and becomes a
+    refusal rather than a miss.
+
+    Raises `ClaimEditRefused` for a block scalar, which this line-level rewrite
+    cannot safely restructure.
+    """
+    survivor_disp = fmt_id_display(survivor_id)
+    if stripped[:1] in ('>', '|'):
+        raise ClaimEditRefused(
+            'the person list is written as a block scalar this tool cannot '
+            'rewrite; update it by hand'
+        )
+    if stripped.startswith('[') and stripped.endswith(']'):
+        items = _split_flow_items(stripped[1:-1])
+        out: list[str] = []
+        seen: set[str] = set()
+        changed = False
+        for item in items:
+            rid = _resolve_person_item(item, alias_map)
+            if rid == merged_id:
+                item = _rewrite_ref_item(item, token_re, survivor_disp)
+                rid = survivor_id
+                changed = True
+            if rid is not None:
+                if rid in seen:
+                    changed = True
+                    continue
+                seen.add(rid)
+            out.append(item)
+        return '[' + ', '.join(out) + ']', changed
+    if stripped.startswith('{'):
+        new = token_re.sub(survivor_disp, stripped)
+        return new, new != stripped
+    rid = _resolve_person_item(stripped, alias_map)
+    if rid == merged_id:
+        return _rewrite_ref_item(stripped, token_re, survivor_disp), True
+    return stripped, False
+
+
+def _rewrite_span_person_fields(
+    span_lines: list[str], base_indent: str, merged_id: str, survivor_id: str,
+    alias_map: dict[str, str] | None, token_re: re.Pattern,
+) -> tuple[list[str], bool]:
+    """Rewrite persons:/roles: person references inside ONE claim item's lines.
+
+    Only the item's OWN `persons:` and `roles:` keys are touched (the same
+    ownership discipline as `_own_id_key_line`: the key must sit on the dash
+    line or at the item's key column, so a look-alike line quoted inside a
+    block scalar is never edited). Handles inline values, block-list items,
+    and role sub-keys; a block-list item whose post-rewrite id duplicates one
+    already present in the same list is dropped. Every other line - `value:`,
+    `notes:`, comments, sibling keys - passes through byte-identical.
+    """
+    key_indent = claim_item_key_indent(span_lines, base_indent)
+    field_re = re.compile(
+        r'^(?:' + re.escape(base_indent) + r'-\s+|' + re.escape(key_indent) + r')'
+        r'(persons|roles)(\s*):(\s*)(.*)$'
+    )
+    item_re = re.compile(r'^(\s*-\s+)(.*)$')
+    out: list[str] = []
+    changed = False
+    i = 0
+    n = len(span_lines)
+
+    def rewrite_inline(line: str, m: re.Match) -> tuple[str, bool]:
+        raw = m.group(4)
+        value, comment = _split_inline_comment(raw)
+        stripped = value.strip()
+        if not stripped:
+            return line, False
+        new_val, ch = _rewrite_person_list_value(
+            stripped, merged_id, survivor_id, alias_map, token_re)
+        if not ch:
+            return line, False
+        suffix = f'  {comment}' if comment else ''
+        return line[:m.start(4)] + new_val + suffix, True
+
+    def rewrite_block_items(j: int, parent_col: int, seen: set[str]) -> int:
+        """Consume `- item` lines deeper than parent_col; rewrite/drop them."""
+        nonlocal changed
+        while j < n:
+            nxt = span_lines[j]
+            if not nxt.strip():
+                out.append(nxt)
+                j += 1
+                continue
+            ind = len(nxt) - len(nxt.lstrip())
+            if ind <= parent_col:
+                break
+            mi = item_re.match(nxt)
+            if not mi:
+                out.append(nxt)
+                j += 1
+                continue
+            ival, icom = _split_inline_comment(mi.group(2))
+            istr = ival.strip()
+            rid = _resolve_person_item(istr, alias_map)
+            new_item = istr
+            if rid == merged_id:
+                new_item = _rewrite_ref_item(istr, token_re, fmt_id_display(survivor_id))
+                rid = survivor_id
+                changed = True
+            if rid is not None and rid in seen:
+                changed = True
+                j += 1
+                continue          # duplicate of an id already listed: drop the line
+            if rid is not None:
+                seen.add(rid)
+            suffix = f'  {icom}' if icom else ''
+            out.append(mi.group(1) + new_item + suffix)
+            j += 1
+        return j
+
+    while i < n:
+        ln = span_lines[i]
+        m = field_re.match(ln)
+        if not m:
+            out.append(ln)
+            i += 1
+            continue
+        field = m.group(1)
+        key_col = m.start(1)
+        raw = m.group(4)
+        if raw.strip():
+            new_line, ch = rewrite_inline(ln, m)
+            out.append(new_line)
+            changed = changed or ch
+            i += 1
+            continue
+        out.append(ln)
+        if field == 'persons':
+            i = rewrite_block_items(i + 1, key_col, set())
+            continue
+        # roles: nested role keys, each with a scalar/flow value or its own
+        # block list. Track a seen-set per role so dedupe stays per-list.
+        j = i + 1
+        role_re = re.compile(r'^(\s+)([^\s#-][^:]*)(\s*):(\s*)(.*)$')
+        while j < n:
+            nxt = span_lines[j]
+            if not nxt.strip():
+                out.append(nxt)
+                j += 1
+                continue
+            ind = len(nxt) - len(nxt.lstrip())
+            if ind <= key_col:
+                break
+            mr = role_re.match(nxt)
+            if mr:
+                rraw = mr.group(5)
+                rval, rcom = _split_inline_comment(rraw)
+                rstr = rval.strip()
+                if rstr:
+                    new_val, ch = _rewrite_person_list_value(
+                        rstr, merged_id, survivor_id, alias_map, token_re)
+                    if ch:
+                        suffix = f'  {rcom}' if rcom else ''
+                        nxt = nxt[:mr.start(5)] + new_val + suffix
+                        changed = True
+                    out.append(nxt)
+                    j += 1
+                else:
+                    out.append(nxt)
+                    j = rewrite_block_items(j + 1, len(mr.group(1)), set())
+                continue
+            out.append(nxt)
+            j += 1
+        i = j
+    return out, changed
+
+
+def _claim_person_refs(claim: dict) -> list[str]:
+    """Every raw person reference a claim carries: `persons:` plus role values."""
+    refs = list(link_field_refs(claim.get('persons')))
+    roles = claim.get('roles')
+    if isinstance(roles, dict):
+        for value in roles.values():
+            refs.extend(link_field_refs(value))
+    return refs
+
+
+def _claim_resolved_persons(claim: dict, alias_map: dict[str, str] | None) -> set[str]:
+    """The set of P-ids a claim's persons/roles resolve to (names via aliases)."""
+    out: set[str] = set()
+    for ref in _claim_person_refs(claim):
+        rid = resolve_typed_ref(ref, alias_map, want='P')
+        if rid:
+            out.add(rid)
+    return out
+
+
+def _claims_not_here(ids: Collection[str]) -> str:
+    """The refusal for claims asked for by id that a source does not hold."""
+    named = ', '.join(fmt_id_display(c) for c in sorted(ids))
+    return (f'its ## Claims block does not hold {named}. Run `fha find <claim id>` to see '
+            'which record does')
+
+
+def relink_claims_in_source(
+    text: str, merged_id: str, survivor_id: str,
+    alias_map: dict[str, str] | None, token_re: re.Pattern,
+    *, only: Collection[str] | None = None,
+) -> tuple[str, list[str], list[str]]:
+    """Relink the claims in one source's ## Claims block, ALL statuses.
+
+    Repoints each claim's `persons:` and `roles:` from `merged_id` to
+    `survivor_id`. `fha confirm merge` moves every claim, so it leaves `only`
+    out. `only` names the claim ids to move (in any case) when some of the
+    facts belong to the other person and the rest stay. An id in it that this
+    block does not hold is refused by name, since passing over it would leave
+    a fact on the wrong person with no sign of it. A blank id, and an id that
+    two claims share, are refused for the same reason. A named claim that does not
+    name `merged_id` is left as it is and is not in the returned list.
+
+    Returns (new_text, edited_claim_ids, both_named_relationship_claim_ids).
+    W107 fires on ANY claim referencing a merged person - suggested, accepted,
+    disputed, rejected, superseded alike - so no status is
+    skipped. Spans are rewritten bottom-up so earlier spans' line indexes stay
+    valid when a duplicate list item is dropped.
+
+    Safety is layered: the block must parse and align with the text spans
+    before any span is touched (a file that does not read back cleanly AND
+    mentions the merged id is a refusal, never a guess); afterwards the whole
+    rewritten block is re-parsed and must show the same claim count, the same
+    id in every position, and NO remaining reference resolving to the merged
+    person - so a form the line-level rewriter missed becomes a refusal
+    naming the file instead of a silent leftover W107. With `only`, that last
+    check covers the named claims, and every other claim must read back as it
+    did (one can borrow a named claim's list through a YAML anchor).
+
+    Raises `ClaimEditRefused` on any of those failures; the caller refuses the
+    whole operation with nothing written.
+    """
+    if isinstance(only, str):
+        raise TypeError(f'only= takes a list or set of claim ids, not the text {only!r}')
+    wanted = None if only is None else {normalize_id(c) for c in only}
+    if wanted and any(not c.strip() for c in wanted):
+        raise ClaimEditRefused('one of the claim ids to move is blank. Name each claim by its id')
+    lines = text.splitlines()
+    block = _find_claims_block(lines)
+    if block is None:
+        if wanted:
+            raise ClaimEditRefused(_claims_not_here(wanted))
+        return text, [], []
+    open_fence, close_fence = block
+    base_indent, spans = _claim_spans(lines, open_fence, close_fence)
+    block_text = '\n'.join(lines[open_fence + 1:close_fence])
+    try:
+        parsed = safe_load_yaml(block_text)
+    except yaml.YAMLError:
+        parsed = None
+    if parsed is None:
+        parsed = []
+    if not isinstance(parsed, list) or len(parsed) != len(spans):
+        if wanted or token_re.search(block_text):
+            raise ClaimEditRefused(
+                'its ## Claims block does not read back cleanly, so the claim '
+                'relink has no safe landing place. Run `fha lint`, repair this '
+                'file by hand, then re-run the merge'
+            )
+        return text, [], []
+    ids = [normalize_id(str(c.get('id') or '')) if isinstance(c, dict) else '' for c in parsed]
+    if wanted and not wanted <= set(ids):
+        raise ClaimEditRefused(_claims_not_here(wanted - set(ids)))
+    shared = sorted(c for c in wanted or () if ids.count(c) > 1)
+    if shared:
+        raise ClaimEditRefused(
+            f'{", ".join(fmt_id_display(c) for c in shared)} is the id of more than one claim in '
+            'its ## Claims block, so which one to move is not clear. Give each claim its own id '
+            '(`fha id mint c` makes one), then re-run')
+
+    edited: list[str] = []
+    both_named: list[str] = []
+    changed_any = False
+    for k in range(len(spans) - 1, -1, -1):
+        claim = parsed[k]
+        if not isinstance(claim, dict) or (wanted is not None and ids[k] not in wanted):
+            continue
+        resolved = _claim_resolved_persons(claim, alias_map)
+        if merged_id not in resolved:
+            continue
+        label = str(claim.get('id') or f'claim {k + 1}')
+        if survivor_id in resolved and \
+                str(claim.get('type') or '').strip().lower() in _TOMBSTONE_KIN_TYPES:
+            both_named.append(label)
+        start, end = spans[k]
+        new_span, ch = _rewrite_span_person_fields(
+            lines[start:end], base_indent, merged_id, survivor_id, alias_map, token_re)
+        if ch:
+            lines[start:end] = new_span
+            changed_any = True
+        edited.append(label)
+    edited.reverse()
+    both_named.reverse()
+    if not changed_any:
+        if edited:
+            # The parse says these claims name the merged person, yet the
+            # line-level rewrite found nothing to change - an exotic form.
+            raise ClaimEditRefused(
+                f'claim(s) {", ".join(edited)} reference the merged person in a '
+                'form this tool cannot rewrite; update them by hand, then re-run'
+            )
+        return text, [], both_named
+
+    new_text = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+    problem = claims_edit_problem(new_text, None)
+    if problem is not None:
+        raise ClaimEditRefused(f'{problem} after the relink, so the edit was abandoned')
+    new_lines = new_text.splitlines()
+    new_block = _find_claims_block(new_lines)
+    reparsed = None
+    if new_block is not None:
+        try:
+            reparsed = safe_load_yaml('\n'.join(new_lines[new_block[0] + 1:new_block[1]]))
+        except yaml.YAMLError:
+            reparsed = None
+    if not isinstance(reparsed, list) or len(reparsed) != len(parsed):
+        raise ClaimEditRefused('the relink would change the number of claims in the block')
+    for cid, old, new in zip(ids, parsed, reparsed):
+        if wanted is not None and cid not in wanted:
+            if new != old:
+                raise ClaimEditRefused(
+                    f'moving the named claims would also change {fmt_id_display(cid) or "a claim with no id"}, '
+                    'which was not named; update them by hand')
+            continue
+        if not isinstance(old, dict):
+            continue
+        if not isinstance(new, dict) or \
+                normalize_id(str(old.get('id') or '')) != normalize_id(str(new.get('id') or '')):
+            raise ClaimEditRefused('the relink would disturb a claim id in the block')
+        if merged_id in _claim_resolved_persons(new, alias_map):
+            raise ClaimEditRefused(
+                f'claim {new.get("id", "?")} still references the merged person '
+                'after the rewrite (a form this tool cannot rewrite); update it '
+                'by hand, then re-run'
+            )
+    return new_text, edited, both_named
 
 
 def _claims_list_at(lines: list[str], block: tuple[int, int]) -> list | None:
@@ -41386,13 +41872,14 @@ def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]
     return out + ['</tbody>', '</table>']
 
 
-def _wall_undated_html(entry: dict, person=None) -> list[str]:
+def _wall_undated_html(entry: dict, item=lambda ev: f'<li>{wall_line_html(ev)}</li>') -> list[str]:
     """The lines under a month's grid that no day square can hold: the events
-    known only to the month, or that nothing is on file for it."""
+    known only to the month, or that nothing is on file for it. `item` turns
+    one event into its list item."""
     name = calendar.month_name[entry['month']]
     if entry['month_only']:
         return [f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>',
-                *(f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']),
+                *(item(ev) for ev in entry['month_only']),
                 '</ul>']
     if not entry['days']:
         return [f'<p class="wall-more">Nothing on file for {name} yet.</p>']
@@ -41402,7 +41889,7 @@ def _wall_undated_html(entry: dict, person=None) -> list[str]:
 def wall_month_html(year: int, entry: dict) -> str:
     """One month of the private printed calendar: its grid, the legend and,
     when a square could not hold its day, every event of the month in a list.
-    The family site's month page is `wall_month_page_html`."""
+    The family site's month page is `wall_month_squares_html` and `wall_month_days_html`."""
     month = entry['month']
     name = calendar.month_name[month]
     out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
@@ -41419,11 +41906,11 @@ def wall_month_html(year: int, entry: dict) -> str:
     return '\n'.join(out)
 
 
-def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
-                         box_years: int = WALL_BOX_YEARS) -> str:
-    """One month as the family site shows it, on a page of its own (the page
-    has the heading): the grid, the legend, every dated event once in a list
-    grouped by day, then the events known only to the month. The legend comes
+def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
+                            box_years: int = WALL_BOX_YEARS) -> str:
+    """The first part of a month's page on the family site: the grid and the
+    legend, or that nothing is on file. The page puts its heading, its
+    controls and the list (`wall_month_days_html`) around it. The legend comes
     before the list because a busy month's list runs for many screens.
 
     A square shows the birthdays and wedding anniversaries of the last
@@ -41453,16 +41940,40 @@ def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
         marks = ''
         if any(wall_box_events(year, evs, box_years) for evs in days.values()):
             marks = _wall_marks_legend_html(year, mark, box_years)
-        out.append(f'<p class="wall-legend">{marks}{WALL_LEGEND}</p>')
+        short = WALL_LEGEND
+        if marks:
+            short = ('<span class="wall-legend-list"><span class="wall-legend-marks">In the list: </span>'
+                     f'{WALL_LEGEND}</span>')
+        out.append(f'<p class="wall-legend">{marks}{short}</p>')
+    else:
+        out += _wall_undated_html(entry)
+    out.append('</div>')
+    return '\n'.join(out)
+
+
+def _wall_item_html(ev: dict, person=None) -> str:
+    """One line of the list on the family site. Its kind and year, which the
+    line also says, are there for the page's own script to choose by
+    (vendor/fha-calendar.js)."""
+    return (f'<li data-kind="{html.escape(ev["type"])}" data-year="{ev["year"]}">'
+            f'{wall_line_html(ev, person)}</li>')
+
+
+def wall_month_days_html(entry: dict, person=None) -> str:
+    """The second part of a month's page on the family site: every dated event
+    once in a list grouped by day, then the events known only to the month.
+    Empty for a month with nothing on file."""
+    days, name, out = entry['days'], calendar.month_name[entry['month']], []
     if days:
-        out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
+        out.append('<div class="wall-list">')
         for day in sorted(days):
             out += [f'<section class="wall-day" id="d-{day}">', f'<h3>{day} {name}</h3>', '<ul>',
-                    *(f'<li>{wall_line_html(ev, person)}</li>' for ev in days[day]),
+                    *(_wall_item_html(ev, person) for ev in days[day]),
                     '</ul>', '</section>']
         out.append('</div>')
-    out += _wall_undated_html(entry, person)
-    out.append('</div>')
+    if entry['month_only']:
+        out += ['<div class="wall-undated">',
+                *_wall_undated_html(entry, lambda ev: _wall_item_html(ev, person)), '</div>']
     return '\n'.join(out)
 
 
@@ -41478,8 +41989,7 @@ def _wall_marks_legend_html(year: int, mark, box_years: int) -> str:
         picture = (f'<img class="icon-mark wall-mark" src="{html.escape(href)}" alt="" '
                    'aria-hidden="true" width="16" height="16"> ') if href else ''
         marks.append(picture + CALENDAR_EVENT_WORDS[kind].lower())
-    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. '
-            'In the list: </span>')
+    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. </span>')
 
 
 def calendar_years_ago_phrase(years_ago: int) -> str:
