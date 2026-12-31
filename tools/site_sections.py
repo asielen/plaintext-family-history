@@ -156,6 +156,9 @@ SECTIONS: dict[str, dict[str, str]] = {
         'own-pages': 'Cards for pages of your own',
     },
     'statistics': {
+        'record-holders': 'The longest life, the largest family and other records',
+        'birthdays': 'Birthdays on each day of the year',
+        'when-they-married': 'Weddings by day of the week and by month',
         'how-long-they-lived': 'Age at death',
         'age-at-marriage': 'Age at first marriage',
         'children-per-family': 'Children per family',

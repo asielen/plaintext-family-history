@@ -96,6 +96,10 @@
   --swarm-immediate: var(--accent);  --swarm-close: var(--ochre);
   --swarm-family:    var(--sage);    --swarm-other: var(--navy);
 
+  /* The squares of the statistics page's birthday chart, one colour at
+     five strengths */
+  --heat: var(--navy);
+
   /* — Family tree boxes: pale blue for a man, lilac for a woman, on every
        family chart. Trees only. — */
   --tree-blue:  #e3ecf6;
@@ -185,6 +189,7 @@
        the dark sheet. */
     --swarm-immediate: #e0695f;  --swarm-close: #d1ad62;
     --swarm-family:    #93a37c;  --swarm-other: #8b9bb6;
+    --heat: #8b9bb6;
     --tree-blue:  #22303f;
     --tree-lilac: #33283d;
   }
@@ -207,6 +212,7 @@ html:root[data-fha-light] {
   --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
   --swarm-immediate: #b3261e; --swarm-close: var(--ochre);
   --swarm-family: var(--sage); --swarm-other: var(--navy);
+  --heat: var(--navy);
   color-scheme: light;
 }
 
@@ -2294,6 +2300,27 @@ table.claims .date-cell .date-words { white-space: normal; }
    kept for links and conflict marks. */
 table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .stats-chart .stats-bar { fill: var(--muted); fill-opacity: 1; }
+/* The record holders: a short label, a big figure, and whose it is. */
+.stat-cards { list-style: none; margin: var(--space-4) 0; padding: 0; max-width: none; display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--space-5); }
+.stat-card { margin: 0; padding: var(--space-3) 0 0; border-top: var(--rule-heavy); break-inside: avoid; }
+.stat-card > span { display: block; }
+.stat-label { font-size: var(--text-sm); color: var(--muted); }
+.stat-figure { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-xl);
+               line-height: var(--leading-tight); margin: var(--space-1) 0 var(--space-2); }
+/* A day of the year: the outline alone is no birthday, and the deeper the
+   fill the more there are. On a phone the chart keeps squares large enough
+   to tell apart and scrolls in its own box. */
+.heat-day { fill: var(--heat); stroke: var(--heat); stroke-width: 1; }
+.heat-0 { fill: none; stroke: var(--rule-strong); }
+.heat-1 { fill-opacity: 0.18; } .heat-2 { fill-opacity: 0.38; } .heat-3 { fill-opacity: 0.58; }
+.heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
+.heat-box { max-width: 100%; }
+.heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart { min-width: 36rem; } }
+.stats-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 var(--space-6); }
+.stats-pair > div { min-width: 0; }
+@media print { .stats-chart { break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
 /* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
    beside it always works). */
@@ -3822,6 +3849,7 @@ table.family-children th:nth-child(2) { width: 38%; }
     --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
     --swarm-immediate: #b3261e; --swarm-close: var(--ochre);
     --swarm-family: var(--sage); --swarm-other: var(--navy);
+    --heat: var(--navy);
     color-scheme: light;
   }
   html, body { background: #fff; color: #000; }
