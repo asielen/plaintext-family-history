@@ -15439,7 +15439,11 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
     SiteSetting('completeness_rings', 'bool', 'off',
             'The "how well documented" ring (shown in the workbench, never on the shared site).'),
     SiteSetting('calendar', 'bool', 'off',
-            '"This week in the family" on the home page.'),
+            '"This week in the family" on the home page, and the family calendar: a page for '
+            'each month of the year.'),
+    SiteSetting('calendar_box_years', 'whole', '150',
+            'How many years back the day squares of the family calendar show birthdays and '
+            'wedding anniversaries (0 for no limit). The list under them has every event.', low=0),
     SiteSetting('search', 'bool', 'on',
             'A search box on every page.'),
     SiteSetting('whats_new', 'bool', 'off',
@@ -18746,6 +18750,15 @@ def identified_by_near_miss(word: Any) -> str | None:
         if w in (listed + 's', listed.rstrip('s')):
             return listed
     return None
+
+
+# A source's header fields that name a person outside `people:` (SPEC §14,
+# Appendix A.8, A.10): lists of ids, lists of entries as (field, its person
+# key), and fields that hold one id. `fha set-aside` takes a person out of
+# them, and `fha confirm unmerge` checks the names in them.
+SOURCE_PERSON_ID_LISTS = ('speakers',)
+SOURCE_PERSON_ENTRY_LISTS = (('named_as', 'person'), ('quotes', 'speaker'))
+SOURCE_PERSON_SCALARS = ('tested_person',)
 
 
 def source_named_as(meta: dict) -> tuple[list[dict], list[str]]:
@@ -41125,6 +41138,11 @@ WALL_ABBREV = {'birth': 'b.', 'baptism': 'bap.', 'marriage': 'm.', 'death': 'd.'
                 'burial': 'bur.', 'immigration': 'arr.'}
 WALL_LEGEND = 'b. born, bap. baptised, m. married, d. died, bur. buried, arr. arrived'
 WALL_LINES_PER_DAY = 3
+# The family site's squares show whose birthday or wedding anniversary it is,
+# not everything that ever happened that day (`wall_box_events`).
+WALL_BOX_TYPES = ('birth', 'marriage')
+WALL_BOX_LINES = 4
+WALL_BOX_YEARS = 150
 
 
 def wall_names_html(ev: dict, person=None) -> str:
@@ -41145,13 +41163,36 @@ def wall_line_html(ev: dict, person=None) -> str:
             f"{moved} ({ev['year']}){review}")
 
 
-def _wall_grid_html(year: int, month: int, days: dict, person=None,
-                    link_days: bool = False) -> list[str]:
+def wall_box_events(year: int, events: list, box_years: int = WALL_BOX_YEARS) -> list:
+    """The events of one day that its square on the family site shows: births
+    and marriages from `box_years` before `year` (the calendar's own) up to
+    it, newest first, at most `WALL_BOX_LINES`. In a large tree the oldest
+    events of a day are from the 1600s, and they pushed the grandmother's
+    birthday out of the square. 0 years is no limit. A date after `year` is a
+    slip in the record and stays in the day's list. `events` is not changed."""
+    near = [ev for ev in events if ev['type'] in WALL_BOX_TYPES and ev['year'] <= year
+            and (not box_years or ev['year'] >= year - box_years)]
+    return sorted(near, key=lambda ev: -ev['year'])[:WALL_BOX_LINES]
+
+
+def _wall_box_line_html(ev: dict, person, mark) -> str:
+    """One line of a square on the family site: the drawn mark of a birth or
+    a marriage in place of its short form, with the word ("Born") for a screen
+    reader. Without the drawing the short form stays."""
+    line = wall_line_html(ev, person)
+    href = mark(ev['type']) if mark else None
+    if not href:
+        return line
+    word = CALENDAR_EVENT_WORDS[ev['type']]
+    return (f'<img class="icon-mark wall-mark" src="{html.escape(href)}" alt="{word}" '
+            f'width="16" height="16"> {line.removeprefix(WALL_ABBREV[ev["type"]] + " ")}')
+
+
+def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]:
     """One month as a table of day squares, Sunday first, as lines of HTML.
-    A square shows its first `WALL_LINES_PER_DAY` events, then "and 2 more";
-    `link_days` makes that a link to the day's group in the list on the same
-    page (`#d-14`), which paper has no use for. The link's name for a screen
-    reader adds the day ("and 2 more on 14 June")."""
+    A square shows its first `WALL_LINES_PER_DAY` events, then "and 2 more".
+    `square(day, events)`, the family site's, gives the lines of a square
+    instead; without it the grid is the private printed calendar's."""
     out = ['<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']
@@ -41162,16 +41203,15 @@ def _wall_grid_html(year: int, month: int, days: dict, person=None,
                 out.append('<td></td>')
                 continue
             events = days.get(day, [])
-            cell = [f'<span class="day-num">{day}</span>']
-            for ev in events[:WALL_LINES_PER_DAY]:
-                cell.append(f'<span class="wall-line">{wall_line_html(ev, person)}</span>')
-            if len(events) > WALL_LINES_PER_DAY:
-                more = f'and {len(events) - WALL_LINES_PER_DAY} more'
-                if link_days:
-                    more = (f'<a href="#d-{day}" aria-label="{more} on {day} '
-                            f'{calendar.month_name[month]}">{more}</a>')
-                cell.append(f'<span class="wall-line">{more}</span>')
-            out.append('<td>' + ''.join(cell) + '</td>')
+            if square:
+                lines = square(day, events)
+            else:
+                lines = [wall_line_html(ev) for ev in events[:WALL_LINES_PER_DAY]]
+                if len(events) > WALL_LINES_PER_DAY:
+                    lines.append(f'and {len(events) - WALL_LINES_PER_DAY} more')
+            out.append(f'<td><span class="day-num">{day}</span>'
+                       + ''.join(f'<span class="wall-line">{line}</span>' for line in lines)
+                       + '</td>')
         out.append('</tr>')
     return out + ['</tbody>', '</table>']
 
@@ -41209,23 +41249,41 @@ def wall_month_html(year: int, entry: dict) -> str:
     return '\n'.join(out)
 
 
-def wall_month_page_html(year: int, entry: dict, person=None) -> str:
+def wall_month_page_html(year: int, entry: dict, person=None, mark=None,
+                         box_years: int = WALL_BOX_YEARS) -> str:
     """One month as the family site shows it, on a page of its own (the page
     has the heading): the grid, the legend, every dated event once in a list
     grouped by day, then the events known only to the month. The legend comes
     before the list because a busy month's list runs for many screens.
 
-    Each day's group has the id `d-14`, so the grid's "and 2 more" can link
-    to it. A phone shows the list in place of the grid, whose squares are too
-    narrow to read a name in. A month with no dated day is marked
-    `wall-no-days`, so the screen shows no empty grid; paper keeps it, as a
-    wall calendar should."""
+    A square shows the birthdays and wedding anniversaries of the last
+    `box_years` years (`wall_box_events`), each with its drawn mark
+    (`mark(event type)` gives the picture's address). "2 more on this day"
+    links the day's group in the list (id `d-14`) and counts every event of
+    the day the square leaves out, so a day with only an old burial still
+    leads to it. The count is of `entry`'s events, which the caller has held
+    to its privacy rules. A phone shows the list in place of the grid, whose
+    squares are too narrow to read a name in. A month with no dated day is
+    marked `wall-no-days`, so the screen shows no empty grid; paper keeps it,
+    as a wall calendar should."""
     month, days = entry['month'], entry['days']
     name = calendar.month_name[month]
+
+    def square(day: int, events: list) -> list[str]:
+        shown = wall_box_events(year, events, box_years)
+        lines = [_wall_box_line_html(ev, person, mark) for ev in shown]
+        if len(events) > len(shown):
+            more = f'{len(events) - len(shown)} more on this day'
+            lines.append(f'<a href="#d-{day}" aria-label="{more}, {day} {name}">{more}</a>')
+        return lines
+
     out = [f'<div class="wall-month-block{"" if days else " wall-no-days"}">',
-           *_wall_grid_html(year, month, days, person, link_days=True)]
+           *_wall_grid_html(year, month, days, square)]
     if days or entry['month_only']:
-        out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
+        marks = ''
+        if any(wall_box_events(year, evs, box_years) for evs in days.values()):
+            marks = _wall_marks_legend_html(year, mark, box_years)
+        out.append(f'<p class="wall-legend">{marks}{WALL_LEGEND}</p>')
     if days:
         out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
         for day in sorted(days):
@@ -41236,6 +41294,22 @@ def wall_month_page_html(year: int, entry: dict, person=None) -> str:
     out += _wall_undated_html(entry, person)
     out.append('</div>')
     return '\n'.join(out)
+
+
+def _wall_marks_legend_html(year: int, mark, box_years: int) -> str:
+    """The first half of a month page's legend: what the marks in the squares
+    mean, and the first year the squares go back to. A phone, which hides the
+    squares, hides it too (`.wall-legend-marks`). The word stands beside each
+    drawing here, so the drawing itself is not read aloud."""
+    since = f', since {year - box_years}' if 0 < box_years < year else ''
+    marks = []
+    for kind in WALL_BOX_TYPES:
+        href = mark(kind) if mark else None
+        picture = (f'<img class="icon-mark wall-mark" src="{html.escape(href)}" alt="" '
+                   'aria-hidden="true" width="16" height="16"> ') if href else ''
+        marks.append(picture + CALENDAR_EVENT_WORDS[kind].lower())
+    return (f'<span class="wall-legend-marks">In the squares{since}: {", ".join(marks)}. '
+            'In the list: </span>')
 
 
 def calendar_years_ago_phrase(years_ago: int) -> str:

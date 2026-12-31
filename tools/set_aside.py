@@ -120,6 +120,9 @@ from _lib import (  # noqa: E402
     PlaceReader,
     Result,
     SAID_ANYWAY_WORDS,
+    SOURCE_PERSON_ENTRY_LISTS,
+    SOURCE_PERSON_ID_LISTS,
+    SOURCE_PERSON_SCALARS,
     build_ahnentafel_map,
     build_alias_map,
     catalog_photo_named,
@@ -577,14 +580,6 @@ class _Archive:
         return list(dict.fromkeys(out))
 
 
-# A source's header fields that name a person outside `people:` (SPEC §14,
-# Appendix A.8, A.10): a list of ids, a list of entries with a person key,
-# or one id.
-_HEADER_ID_LISTS = ('speakers',)
-_HEADER_ENTRY_LISTS = (('named_as', 'person'), ('quotes', 'speaker'))
-_HEADER_SCALARS = ('tested_person',)
-
-
 def _entry_starts(lines: list[str], key: str, count: int) -> list[int]:
     """The line index where each entry of the top-level list `key` starts:
     each `- ` line at the list's own indent, or the key's line for every
@@ -620,11 +615,11 @@ def header_people(arch: '_Archive', sid: str) -> list[tuple[str, int | None, str
     meta, lines = src['meta'], src['lines']
     out: list[tuple[str, int | None, str]] = []
     for i, key, item in _frontmatter_items(lines):
-        if key in _HEADER_ID_LISTS:
+        if key in SOURCE_PERSON_ID_LISTS:
             pid = arch.person(item)
             if pid:
                 out.append((key, i + 1, pid))
-    for key, inner in _HEADER_ENTRY_LISTS:
+    for key, inner in SOURCE_PERSON_ENTRY_LISTS:
         entries = meta.get(key)
         entries = [entries] if isinstance(entries, dict) else entries
         if not isinstance(entries, list):
@@ -637,7 +632,7 @@ def header_people(arch: '_Archive', sid: str) -> list[tuple[str, int | None, str
             if pid:
                 out.append((key, starts[k] + 1 if k < len(starts) else None, pid))
     for i, key, value in sorted(_frontmatter_scalars(lines) + _frontmatter_items(lines)):
-        if key in _HEADER_SCALARS:
+        if key in SOURCE_PERSON_SCALARS:
             pid = arch.person(value)
             if pid:
                 out.append((key, i + 1, pid))
@@ -1757,7 +1752,7 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
         # A value folded onto the lines under its key (`summary: >-`) is read
         # with them. A record's and an event's own lists are planned with it.
         header = []
-        skip = {'id', 'aliases', *_HEADER_SCALARS, *_RECORD_FIELDS}
+        skip = {'id', 'aliases', *SOURCE_PERSON_SCALARS, *_RECORD_FIELDS}
         if rel.startswith(('sources/', 'events/')):
             skip |= _LIST_FIELDS
         for i, key, _v in (_frontmatter_scalars(lines) if span else ()):
@@ -3085,7 +3080,7 @@ def _check_edit(arch: _Archive, before: str, after: str, touched: dict, dropped:
                 continue
             if not rids:
                 continue        # a header line whose link became a plain name
-            inner = dict(_HEADER_ENTRY_LISTS).get(key)
+            inner = dict(SOURCE_PERSON_ENTRY_LISTS).get(key)
 
             def names_it(value) -> bool:
                 """Is an entry that is left a reference to what goes? A
@@ -3155,8 +3150,8 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
                                'could not be found line by line, so it cannot be taken off. '
                                'Take it off by hand, then run the same command again. '
                                'Nothing was written.', 'cannot-edit')
-            kind = ('item' if r['field'] in _HEADER_ID_LISTS else
-                    'scalar' if r['field'] in _HEADER_SCALARS else 'entry')
+            kind = ('item' if r['field'] in SOURCE_PERSON_ID_LISTS else
+                    'scalar' if r['field'] in SOURCE_PERSON_SCALARS else 'entry')
             add(rel, {'kind': kind, 'line': r['line'], 'id': r['id'], 'field': r['field']},
                 r['field'], r['id'])
         files[rel]['leaving'] |= {c['id'] for c in src['claims_leaving'] if c['id']}
