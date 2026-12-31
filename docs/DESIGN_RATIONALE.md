@@ -1109,3 +1109,16 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 - **Changing the printed calendar too.** Paper has no link to follow, and the owner prints his own with living relatives on it.
 
 ---
+
+## 58. A printed month of the family calendar is one sheet, and its list is asked for
+
+**The rule.** Printing a month gives the grid alone on one sheet on its side, its type as large as fits. The day-by-day list follows only when the reader ticks "Also print the full list". A square's "2 more on this day" prints only without the list. A month with nothing in its squares prints its list unless the reader says otherwise, and a list narrowed by choices says which.
+
+**Why.** The sheet goes on a wall or a refrigerator. A busy month's list runs to many sheets that nobody asked for. Without it, "2 more on this day" is the only sign that the day has more; beside the list it says nothing new, and beside a narrowed list its number is wrong. A month whose events are all from before the squares' first year would print as an empty calendar, and some of a list would pass for all of it once it is on paper.
+
+**Rejected.**
+
+- **One size of small type for every month.** A quiet month would be hard to read across a room for the sake of a full one.
+- **Cutting off what does not fit a square.** A birthday would be missing with nothing to say so.
+
+---
