@@ -6,8 +6,8 @@ line of the file where it was, and says in words what changed and how to put
 it back. A misspelt name is refused with the name he probably meant, and
 `fha lint` (W206) warns about one already in the file.
 
-Expected answers come from the rules (TOOLING §12, SPEC §12.4), not from the
-code's output. `tools/site.py` is read as text to make sure the list of
+Expected answers come from the rules (TOOLING §12, docs/CUSTOMIZING_SITE.md),
+not from the code's output. `tools/site.py` is read as text to make sure the list of
 settings here is the list the build reads.
 
 Run: py -3.14 -m pytest tests/test_site_settings.py -q -n 1
