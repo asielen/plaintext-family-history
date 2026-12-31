@@ -858,6 +858,12 @@ def _keys_from_site_data(data, image_saved=None, file_saved=None):
         if image.get('imageId') and image_ok(image, ('record',), False):
             keys.append('fsimg:%s' % str(image['imageId']).upper())
 
+    # An item of FamilySearch Memories, known by its number and only with its
+    # own file saved: a screen capture or its details alone do not count.
+    memory = data.get('memory')
+    if isinstance(memory, dict) and memory.get('memoryId') and memory.get('imageSaved') is True:
+        keys.append('fsmem:%s' % memory['memoryId'])
+
     clip = data.get('clipping')
     if isinstance(clip, dict) and clip.get('id'):
         keys.append('clip:%s' % clip['id'])

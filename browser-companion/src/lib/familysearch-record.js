@@ -2,7 +2,8 @@
 // FamilySearch record: which record a page is, FamilySearch's own data for it
 // (GEDCOM X, through its data service, with the signed-in session), its image,
 // and what the record says about itself for filing. It also reads a tree
-// person's Collaborate page (notes and discussions), from the open page alone.
+// person's Collaborate page (notes and discussions), from the open page alone,
+// and one item of FamilySearch Memories.
 //
 // The browser-side content.js DOES NOT import this file (it is an injected
 // classic script that cannot use ES imports); it carries a copy of the block
@@ -779,9 +780,244 @@ function fsCollaborateText(info, accessed) {
   });
   return out.filter(Boolean).join('\n\n').replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;') + '\n';
 }
+
+// ── one item of FamilySearch Memories ─────────────────────────────────────
+// A photo, document or other item someone shared: its file, title and
+// description, where and when it is from, who added it and who is tagged.
+// Opened from a person's Memories tab it lies over the list and the address
+// does not change, so its number is taken from the requests the page has just
+// made, and trusted only when FamilySearch's answer for that number names the
+// very file the page is showing. At the item's own address the number is there.
+
+// The item an address is: { memoryId, url }, or null.
+function fsParseMemoryPage(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch (e) {
+    return null;
+  }
+  if (!FS_HOST_RE.test(u.hostname)) return null;
+  const m = /^\/(?:[a-z]{2}\/)?memories\/memory\/(\d+)\/?$/i.exec(u.pathname);
+  return m ? { memoryId: m[1], url: 'https://www.familysearch.org/memories/memory/' + m[1] } : null;
+}
+
+// A tree person's Memories tab, where items open over the list.
+function fsIsMemoriesList(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch (e) {
+    return false;
+  }
+  return FS_HOST_RE.test(u.hostname) &&
+    /^\/(?:[a-z]{2}\/)?tree\/person\/memories\/[A-Z0-9]{4}-[A-Z0-9]{2,4}\/?$/i.test(u.pathname);
+}
+
+// The number of the item the page last asked about, from the browser's list of
+// the page's own requests ([{ name, startTime }]), or null. That list stops
+// growing when it is full, so this can be an earlier item: check it.
+function fsLastMemoryAsked(entries) {
+  let last = null;
+  for (const e of entries || []) {
+    const m = /^https:\/\/[^/]*familysearch\.org\/service\/memories\/manager\/artifacts\/(\d+)\/(?:tags|comments|albums|visits)(?:\?|$)/i
+      .exec(String(e.name || ''));
+    if (m && (!last || e.startTime >= last.at)) last = { id: m[1], at: e.startTime };
+  }
+  return last ? last.id : null;
+}
+
+// What the open item's panel shows: { title, description, place, date,
+// contributor, fileName, stored }, null when no item is open. `stored` is
+// FamilySearch's storage name for the picture, from the addresses of the
+// pieces it is drawn in. A field the page marks as empty is null.
+function fsMemoryDrawn(doc) {
+  const tile = /\/deepzoomcloud\/dzpatron\/v1\/([^/?]+)\/image_files\//;
+  const isPanel = (e) => String(e.tagName).toUpperCase() === 'ASIDE' && e.getAttribute('aria-label') === 'Details';
+  const tiles = (root) => fsByTag(root, 'IMG').map((i) => tile.exec(i.getAttribute('src') || '')).filter(Boolean).map((m) => m[1]);
+  const root = fsAll(doc, (e) => e.getAttribute('role') === 'dialog').find((e) => fsAll(e, isPanel).length || tiles(e).length) ||
+    (fsAll(doc, isPanel).length ? doc : null);
+  if (!root) return null;
+  const all = fsAll(fsAll(root, isPanel)[0], () => true);
+  const at = (label) => all.findIndex((e) => String(e.tagName).toUpperCase() === 'STRONG' && fsWords(e) === label);
+  // A labelled field: the words of its box without the label.
+  const field = (label) => {
+    const strong = all[at(label)];
+    if (!strong || fsByTag(strong.parentNode, 'EM').length) return null;
+    return fsWords(strong.parentNode, (e) => e === strong || String(e.tagName).toUpperCase() === 'BUTTON') || null;
+  };
+  const after = (label, pred) => {
+    const i = at(label);
+    const el = i < 0 ? null : all.slice(i + 1).find(pred);
+    return el || null;
+  };
+  const chip = after('Contributed By', (e) => e.getAttribute('data-gray-chip') !== null);
+  const file = after('Upload File Name', (e) => String(e.tagName).toUpperCase() === 'P');
+  const stored = Array.from(new Set(tiles(root)));
+  return {
+    title: field('Title'), description: field('Description'), place: field('Place'), date: field('Date'),
+    contributor: fsWords(chip, (e) => e.getAttribute('data-position') === 'start') || null,
+    fileName: fsWords(file) || null,
+    // Pieces of two pictures: the page is changing from one item to the next.
+    stored: stored.length === 1 ? stored[0] : null,
+    changing: stored.length > 1,
+  };
+}
+
+// Is the item drawn the one FamilySearch describes? true, false, or null when
+// the page shows nothing to tell by.
+function fsMemoryIsDrawn(drawn, artifact) {
+  if (!drawn || !artifact) return null;
+  if (drawn.changing) return false;
+  if (drawn.stored) return drawn.stored === artifact.apid;
+  if (drawn.fileName) return drawn.fileName === fsWords({ nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: String(artifact.originalFilename || '') }] });
+  return null;
+}
+
+// At most this many tagged people are looked up (20 to a question, as the page asks).
+const FS_MEMORY_TAGS = 100;
+
+// The item open on the page at `href`: { ok, memory, tagged, people, missing,
+// file, shown } or { ok:false, error }. It asks FamilySearch the questions its own
+// page asks when an item opens: who is tagged, the item those tags are on, and
+// whether each tagged tree person is living. `entries` as fsLastMemoryAsked.
+async function fsMemoryInfo(doc, href, entries, d) {
+  const page = fsParseMemoryPage(href);
+  const drawn = fsMemoryDrawn(doc);
+  const byAddress = '. Press Share on the item, copy its link, open that link in this tab, then press Capture there';
+  if (!page && !fsIsMemoriesList(href)) return { ok: false, error: 'this is not a FamilySearch Memories page' };
+  if (!page && !drawn) {
+    return { ok: false, error: 'no item is open. Open the photo, document or story to save, then press Capture. To save ' +
+      'the list itself, choose “No, the page copy is the record”' };
+  }
+  const memoryId = page ? page.memoryId : fsLastMemoryAsked(entries);
+  if (!memoryId) return { ok: false, error: 'the page does not say which item this is' + byAddress };
+
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const path = '/memories/orchestration/personTags/';
+  const inTwenties = async (kind, ids) => {
+    const got = [];
+    for (let i = 0; i < ids.length; i += 20) {
+      const j = await fsJson(path + kind + '/' + ids.slice(i, i + 20).join(','), 'application/json', d);
+      got.push(...list(j && j.fulfilled));
+    }
+    return got;
+  };
+  let tags;
+  let personas;
+  let tree;
+  const unique = (a) => Array.from(new Set(a.filter(Boolean)));
+  const pidOf = (p) => ((list(p && p.treePersonInfo)[0] || {}).treePersonId) || null;
+  try {
+    const j = await fsJson('/service/memories/manager/artifacts/' + memoryId + '/tags', 'application/json', d);
+    tags = list(j && j.photoTag).filter((t) => String(t.artifactId) === memoryId);
+    personas = await inTwenties('personas', unique(tags.map((t) => t.personaId)).slice(0, FS_MEMORY_TAGS));
+    tree = await inTwenties('treePersons', unique(personas.map(pidOf)));
+  } catch (e) {
+    return { ok: false, error: e.message, transient: !!e.transient, slowDown: !!e.slowDown };
+  }
+  const a = personas.map((p) => p.memoryArtifact).find((x) => x && String(x.id) === memoryId) || null;
+  const same = fsMemoryIsDrawn(drawn, a);
+  // Pressing Next can draw another item than the address names.
+  if (page && same === false) {
+    return { ok: false, error: 'the page shows another item than the one in its address. Reload the page, check it is ' +
+      'the item you mean, then press Capture again' };
+  }
+  if (!page && same !== true) {
+    return { ok: false, error: (drawn.changing ? 'the page is still changing to this item'
+      : 'could not make sure which item is open, so nothing was saved') + byAddress };
+  }
+  // With no tag there is no description to check the page by: its words are
+  // used only when the item it last asked about is the one in the address.
+  const use = drawn && (same === true || (!a && !drawn.changing && fsLastMemoryAsked(entries) === memoryId)) ? drawn : null;
+  if (!a && !use) {
+    return { ok: false, error: 'FamilySearch gave no details for this item, and the page does not show them yet. ' +
+      'Wait until it does, then press Capture again' };
+  }
+  const missing = [];
+  if (!use) missing.push('the place, the date and who added it (the page did not show them)');
+  const living = new Map(tree.map((p) => [p.id, typeof p.living === 'boolean' ? p.living : null]));
+  const byPersona = new Map(personas.map((p) => [p.id, p]));
+  const tagged = unique(tags.map((t) => t.personaId || t.title)).map((id) => {
+    const t = tags.find((x) => (x.personaId || x.title) === id);
+    const pid = pidOf(byPersona.get(t.personaId));
+    return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
+  }).filter((t) => t.name);
+  const words = (v) => String(v || '').trim() || null;
+  const memory = {
+    memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
+    title: a ? words(a.title) : use.title,
+    description: a ? words(a.description) : use.description,
+    place: use ? use.place : null,
+    date: use ? use.date : null,
+    contributor: use ? use.contributor : null,
+    fileName: a ? words(a.originalFilename) : use.fileName,
+    mimeType: a ? words(a.mimeType) : null,
+    category: a ? words(a.contentCategory) || words(a.category) : null,
+  };
+  return {
+    ok: true, memory, tagged, missing,
+    // Only someone FamilySearch says has died is offered as a name.
+    people: unique(tagged.filter((t) => t.living === false).map((t) => t.name)),
+    sourceDate: ancDateToEdtf(memory.date) || '',
+    file: a && /^(image\/|application\/pdf$)/.test(a.mimeType || '') && a.originalUrl
+      ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null,
+    // What the page showed, to check before saving that it still does.
+    shown: drawn ? { stored: drawn.stored, fileName: drawn.fileName } : null,
+  };
+}
+
+function fsMemoryCitation(memory, accessed) {
+  return (memory.title ? '"' + memory.title + '," ' : 'Untitled item, ') + 'FamilySearch Memories' +
+    (memory.contributor ? ', contributed by ' + memory.contributor : '') + ' (' + memory.url + ' : accessed ' + accessed + ').';
+}
+
+// The item's file as it was uploaded: { ok, base64, ext, contentType } or
+// { ok:false, error }. `file` is fsMemoryInfo's. Only https on familysearch.org.
+async function fsMemoryFile(file, d) {
+  let u;
+  try {
+    u = new URL(file.url);
+  } catch (e) {
+    return { ok: false, error: 'FamilySearch gave no address for the file' };
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || !FS_HOST_RE.test(u.hostname)) {
+    return { ok: false, error: 'the file is not at a FamilySearch address, so it was not fetched' };
+  }
+  let r;
+  try {
+    r = await d.fetch(u.href, { headers: fsAuthHeaders(u.href, d.base, d.token) });
+  } catch (e) {
+    return { ok: false, transient: true, error: 'could not reach FamilySearch for the file - check your internet connection' };
+  }
+  if (!r.ok) {
+    const f = fsFailure(fsStatusMessage(r.status, 'image', !!d.token), r.status);
+    return { ok: false, error: f.message, transient: f.transient, slowDown: f.slowDown };
+  }
+  try {
+    const blob = await r.blob();
+    const type = String(blob.type || '').split(';')[0].toLowerCase();
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/tiff': 'tif', 'image/gif': 'gif', 'image/bmp': 'bmp',
+      'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' }[type];
+    if (!ext) return { ok: false, error: 'FamilySearch sent something other than a picture or a PDF' };
+    if (blob.size < 30 * 1024 && blob.size !== file.size) {
+      return { ok: false, error: 'the file came back too small to be the original (' + Math.round(blob.size / 1024) + ' KB)' };
+    }
+    return { ok: true, base64: await d.toBase64(blob), ext, contentType: type };
+  } catch (e) {
+    return { ok: false, transient: true, error: 'the file broke off while it was coming down from FamilySearch' };
+  }
+}
 // FHA-SYNC-END familysearch
 
 module.exports = {
+  fsParseMemoryPage,
+  fsIsMemoriesList,
+  fsLastMemoryAsked,
+  fsMemoryDrawn,
+  fsMemoryInfo,
+  fsMemoryCitation,
+  fsMemoryFile,
   fsParseCollaboratePage,
   fsCollaborateFrom,
   fsCollaborateCitation,

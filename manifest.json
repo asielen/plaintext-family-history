@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "fe6546b456380b72b99efe9b6a73f9fc0548d506b690df7bea62961d9317cc8e",
+      "sha256": "309fb72273350fb8ef6d486aa89ad0682622bac0397966b7e6ac5dc047f1541a",
       "spec_version": "2.105",
       "src": "browser-companion/manifest.json"
     },
@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "3aecdf997e02363ab44723480b2ad4df4a8398638cd2627c4726b65bdc677aa3",
+      "sha256": "75ee1d96dbb737cf1cdd4396084481981b4140815c28c2e3bcf0128dd44dceab",
       "spec_version": "2.105",
       "src": "browser-companion/src/content.js"
     },
@@ -829,7 +829,7 @@
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
-      "sha256": "d9fde8124534d08e0a08c5f3fe6e445e2dfbe34b5ae4d0192965db1d6269c655",
+      "sha256": "e24acf44343bbc23ec989c7942f6ae04f62df03c19b531abdba36e25bc30ee4b",
       "spec_version": "2.105",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },
@@ -927,7 +927,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "da53ec5c1410f430af3a20e4f4cfe1d0cf19539de92cce13c52edc881eacc85a",
+      "sha256": "385a151f06f6ae21e55ec18a89403f0ac668734b2e6021193e3f9d638b76b78d",
       "spec_version": "2.105",
       "src": "browser-companion/src/panel.js"
     },
@@ -1809,7 +1809,7 @@
     {
       "path": ".fha/tools/capture_recipes/familysearch.py",
       "category": "operating",
-      "sha256": "f85095ee8d21e1584e2855816d79cfd7b5b327ef180bc452d8c5b8e293bda127",
+      "sha256": "f72f8f2c2e7fc0a1f6b0bafded7d355f778c522ef65c2561585581d3c1ccaf8e",
       "spec_version": "2.105",
       "src": "tools/capture_recipes/familysearch.py"
     },

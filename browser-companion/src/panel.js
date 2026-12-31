@@ -136,6 +136,10 @@
     // null, and where the archive holds it already (checkCollaborate).
     fsCollab: null,
     fsCollabHeld: null,
+    // A FamilySearch Memories page: { memoryId } (null over a person's list),
+    // and the item he was just told the archive holds (Capture again saves it).
+    fsMemory: null,
+    fsMemoryTold: null,
     // Internet Archive: a page of a book (Capture saves the page image, its
     // OCR text, the book's details and a citation).
     iaPage: false,
@@ -805,14 +809,14 @@
   const FILE_PREFILL_KEYS = ['imageUrl', 'pdfUrl', 'ancestryImageViewer', 'ancestryRecord', 'ancestryPhoto',
     'ancestryMediaId', 'ancestryPhotoShown', 'ancestryPhotoNotReady',
     'familysearchRecord', 'familysearchImageViewer', 'familysearchImagePage', 'familysearchImageId', 'findagraveMemorial',
-    'familysearchCollaborate', 'wvcultureImagePage', 'wikitreePage', 'archiveorgPage', 'newspapers', 'iiif'];
+    'familysearchCollaborate', 'familysearchMemory', 'wvcultureImagePage', 'wikitreePage', 'archiveorgPage', 'newspapers', 'iiif'];
 
   // Pages whose record file is fetched without her: there the "File address
   // on the page" box has no job, and is hidden (the drop zone stays).
   function autoFilePage(prefill) {
     return !!(prefill.ancestryImageViewer || prefill.ancestryRecord || prefill.ancestryPhoto || prefill.familysearchRecord ||
       prefill.familysearchImageViewer || prefill.findagraveMemorial || prefill.wvcultureImagePage || prefill.archiveorgPage ||
-      prefill.wikitreePage || prefill.familysearchCollaborate ||
+      prefill.wikitreePage || prefill.familysearchCollaborate || prefill.familysearchMemory ||
       prefill.iiif ||
       prefill.newspapers);
   }
@@ -858,6 +862,8 @@
     state.wvImage = !!prefill.wvcultureImagePage;
     state.wtPage = !!prefill.wikitreePage;
     state.fsCollab = prefill.familysearchCollaborate || null;
+    state.fsMemory = prefill.familysearchMemory || null;
+    state.fsMemoryTold = null;
     state.iaPage = !!prefill.archiveorgPage;
     if ($('ia-note')) $('ia-note').style.display = state.iaPage ? 'block' : 'none';
     // Pre-fill the evidence url box with the best-guess image/PDF the page
@@ -2935,6 +2941,109 @@
     return { bundle: st.bundle, where: st.where, note: saved + ' saved' };
   }
 
+  // ── one item of FamilySearch Memories ───────────────────────────────────────
+  // A photo or document someone shared, one bundle for the item: record.{ext}
+  // (the file as it was uploaded, role record), record-data.json (its title,
+  // description, place, date, who added it, who is tagged; role site-data) and
+  // the page copy when she ticked it, or when no file could be saved. A tagged
+  // person is a name hint only when FamilySearch says they have died; whoever
+  // added the item is never one.
+  async function captureMemory(pageHtml, wantPageCopy, form, recordUrl, opts = {}) {
+    const accessed = captureJson.accessedDate();
+    const info = await autoFetch('FamilySearch item details', { action: 'familysearchMemoryInfo', accessed }, { recordUrl });
+    if (!info || !info.ok) throw new Error((info && info.error) || 'could not read this item');
+    const mem = info.memory;
+    await checkTabStillOn(recordUrl);
+    const held = await seenItImage('fsmem:' + mem.memoryId);
+    if (held && state.fsMemoryTold !== mem.memoryId) {
+      state.fsMemoryTold = mem.memoryId;
+      throw new Error('the archive already has this item' + src(held) + ', so nothing was saved. To save it again as a ' +
+        'separate source, press Capture again');
+    }
+    let pageCopy = await recordPageCopy('early', !!wantPageCopy, recordUrl);
+    const dropped = form.dropped;
+    const provisional = !!dropped && form.provisional;
+    const assets = [];
+    let fileWarning = null;
+    if (dropped) {
+      assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record',
+        mode: 'manual', provisional, primary: true });
+    } else {
+      let why = 'FamilySearch gave no picture or PDF for it. A story’s words are in the page copy only';
+      if (info.file) {
+        setStageResult('Fetching the file from FamilySearch…', '');
+        const got = await autoFetch('FamilySearch file', { action: 'familysearchMemoryFile', memoryId: mem.memoryId }, { recordUrl });
+        if (got && got.ok) {
+          assets.push({ filename: 'record.' + got.ext, blob: bundle.base64ToBlob(got.base64, got.contentType),
+            role: 'record', mode: 'familysearch-memory', primary: true });
+        } else why = (got && got.error) || 'no answer from the page';
+      }
+      if (!assets.length) {
+        fileWarning = 'The item’s file was not saved: ' + why + '. To add it, download it on FamilySearch, drop it into ' +
+          'the panel and press Capture again: that capture holds both.';
+      }
+    }
+    const hasFile = assets.length > 0;
+    if (!hasFile && !pageCopy) pageCopy = await recordPageCopy('late', true, recordUrl);
+    // The next item opens over the same list without a new address.
+    if (info.shown) {
+      const now = await askTab({ action: 'familysearchMemoryShown' }, recordUrl);
+      const s = now && now.shown;
+      if (!s || s.stored !== info.shown.stored || s.fileName !== info.shown.fileName) {
+        throw new Error('another item was opened while this one was being saved, so nothing was saved. Open the item ' +
+          'to save and press Capture again');
+      }
+    }
+    if (pageCopy) assets.unshift({ filename: pageCopy.filename, blob: pageCopy.blob, role: 'webpage', mode: 'singlefile' });
+    const unsure = info.tagged.length - info.tagged.filter((t) => t.living === false).length;
+    const data = {
+      note: 'Captured from FamilySearch Memories by the archive capture extension: one item, as FamilySearch describes ' +
+        'it. A value not found is null, never guessed. "living" is FamilySearch\'s own word on a tagged person: true, ' +
+        'false, or null when it does not say.',
+      // Whether this capture holds the item's own file: Seen It goes by it.
+      memory: Object.assign({}, mem, { accessed, imageSaved: hasFile && !provisional }),
+      tagged: info.tagged,
+      citation: info.citation,
+      missing: info.missing,
+    };
+    assets.push({ filename: 'record-data.json', role: 'site-data', mode: 'familysearch-memory-data',
+      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }) });
+    const warning = [
+      fileWarning,
+      info.missing.length ? 'Not saved: ' + info.missing.join('; ') + '.' : '',
+      unsure ? unsure + (unsure === 1 ? ' tagged person is' : ' tagged people are') + ' living, or FamilySearch does not ' +
+        'say, so ' + (unsure === 1 ? 'the name is' : 'their names are') + ' in record-data.json only.' : '',
+    ].filter(Boolean).join('\n');
+    const title = (form.edited.has('f-title') && form.title) || mem.title || mem.fileName || 'FamilySearch memory ' + mem.memoryId;
+    const picture = /^image\//.test(mem.mimeType || '') && mem.category !== 'DOCUMENT';
+    const cap = captureJson.build({
+      url: mem.url,
+      title,
+      accessed,
+      sourceDate: form.date || info.sourceDate || '',
+      sourceType: (form.edited.has('f-type') && form.type) || (picture ? 'photo' : 'other'),
+      repository: form.edited.has('f-repo') && form.repo ? form.repo : 'FamilySearch',
+      people: Array.from(new Set(form.people.concat(info.people))),
+      citation: info.citation,
+      notes: [
+        gatherNotes(provisional, form.notes),
+        mem.description ? 'Description on FamilySearch: ' + mem.description : '',
+        mem.place ? 'Place on FamilySearch: ' + mem.place : '',
+        mem.date ? 'Date on FamilySearch: ' + mem.date : '',
+        mem.contributor ? 'Added to FamilySearch by ' + mem.contributor + '.' : '',
+        warning,
+      ].filter((t) => t && t.trim()).join('\n\n'),
+      recipeHint: 'familysearch',
+      assets: assets.map((a) => ({
+        file: a.filename, role: a.role, mode: a.mode, provisional: !!a.provisional, primary: !!a.primary,
+      })),
+    });
+    const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
+    reportStaged(st.where, st.viaHost, fileWarning, [warning.replace(fileWarning || '', '').trim(), st.hostWarning]
+      .filter(Boolean).join('\n') || null);
+    return { bundle: st.bundle, where: st.where, note: fileWarning ? 'file not saved' : null };
+  }
+
   // Whether the archive holds this person's notes and discussions already, as
   // Seen It knows them (fscollab:{person id}), for the status line. People go
   // on writing there, so a held page can still be captured again.
@@ -3547,7 +3656,7 @@
     // full record on Capture, so "Yes" is satisfied with no dropped file or URL.
     // A dropped file or a typed URL still takes precedence (manual override).
     if (state.ancestryViewer || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImage || state.fagRecord ||
-        state.wvImage || state.wtPage || state.fsCollab || state.iaPage || state.iiif) return true;
+        state.wvImage || state.wtPage || state.fsCollab || state.fsMemory || state.iaPage || state.iiif) return true;
     if (npActive() && !state.droppedAsset) return state.npSelected.size > 0;
     return !!(state.droppedAsset || evidenceUrl());
   }
@@ -3607,6 +3716,10 @@
         parts.push('Record files: the notes and discussions on this page as text, with who wrote each and when ' +
           '(FamilySearch, auto)' + (state.fsCollabHeld ? '. The archive already has this page' + src(state.fsCollabHeld) +
           '. Capture it again only if something new was written: a later capture is filed as a separate source' : ''));
+      } else if (state.fsMemory) {
+        parts.push(state.fsMemory.memoryId
+          ? 'Record file: the photo or document on this page, with its details (FamilySearch, auto)'
+          : 'Record file: the photo or document you have open over the list, with its details (FamilySearch, auto)');
       } else if (state.wtPage) {
         parts.push('Record files: the page’s text, its cited sources as a list + the files WikiTree holds for them ' +
           '(WikiTree, auto)');
@@ -4031,7 +4144,7 @@
     }
     if (wantEvidence && !state.droppedAsset && !evidenceUrl()
         && !state.ancestryViewer && !state.ancRecord && !state.ancPhoto && !state.fsRecord && !state.fsImage
-        && !state.fagRecord && !state.wvImage && !state.wtPage && !state.fsCollab && !state.iaPage && !state.iiif && !npActive()) {
+        && !state.fagRecord && !state.wvImage && !state.wtPage && !state.fsCollab && !state.fsMemory && !state.iaPage && !state.iiif && !npActive()) {
       if (state.npPage) {
         return refuse('Newspapers.com: ' + npUnavailableReason(), null, npUnavailableCause());
       }
@@ -4042,7 +4155,7 @@
     const recordUrl = state.prefilledUrl;
     const recordCapture = wantEvidence && !evidenceUrl() &&
       ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImagePage ||
-        state.fagRecord || state.wvImage || state.wtPage || state.fsCollab || state.iaPage);
+        state.fagRecord || state.wvImage || state.wtPage || state.fsCollab || state.fsMemory || state.iaPage);
     // A batch saves a record page's own files only, never a file dropped
     // into the panel meanwhile or a page that is not a record.
     if (opts.batch && state.droppedAsset) {
@@ -4156,6 +4269,14 @@
       // A FamilySearch person's Collaborate page: its notes and discussions.
       if (wantEvidence && state.fsCollab && !evidenceUrl()) {
         const got = await captureCollaborate(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
+        resetForNext();
+        outcome = Object.assign({ ok: true, site: null }, got);
+        return outcome;
+      }
+
+      // The item open on a FamilySearch Memories page.
+      if (wantEvidence && state.fsMemory && !evidenceUrl()) {
+        const got = await captureMemory(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
         resetForNext();
         outcome = Object.assign({ ok: true, site: null }, got);
         return outcome;
