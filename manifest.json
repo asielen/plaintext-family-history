@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "3f02bc921c6a748db3bfae5fc15348e15e80fdd31ff1bd63cff4323896c36943",
+      "sha256": "fe6546b456380b72b99efe9b6a73f9fc0548d506b690df7bea62961d9317cc8e",
       "spec_version": "2.107",
       "src": "browser-companion/manifest.json"
     },
@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "44ed3879d2c719c4d86c87606782f2af7ed17f423aaf8b20daa6cd15717ffc1a",
+      "sha256": "bb2e2fa10446297654b649bb1fd948415b09c551e25078a181060aa0241c8da8",
       "spec_version": "2.107",
       "src": "browser-companion/src/content.js"
     },
@@ -855,6 +855,13 @@
       "src": "browser-companion/src/lib/iiif.js"
     },
     {
+      "path": ".fha/browser-companion/src/lib/login-values.js",
+      "category": "operating",
+      "sha256": "597637d04d050e7f18c2c80e1cadf1935ada38d2980987c66d4154b155a45dff",
+      "spec_version": "2.107",
+      "src": "browser-companion/src/lib/login-values.js"
+    },
+    {
       "path": ".fha/browser-companion/src/lib/native-host.js",
       "category": "operating",
       "sha256": "b6b962f9643b26b78f6a3e09b8dfd66b738e6281205a63887c183531ba6acd8d",
@@ -920,14 +927,14 @@
     {
       "path": ".fha/browser-companion/src/panel.html",
       "category": "operating",
-      "sha256": "7aaa6270b88d4370ae8f7d6c92e00fcd7e59bb0a5febf5318d291f906991f080",
+      "sha256": "c12580fc624843e97d974dba3de7210d7373c975179fd4a47d0f2a92a6dded3c",
       "spec_version": "2.107",
       "src": "browser-companion/src/panel.html"
     },
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "43b9c44b429015dced0722da6ad68d717e010ae381c15d51596a352748eacc85",
+      "sha256": "bbc2c30cb3c0a6e1bb91ab1f264e734b64236002e30d689df5b13574b93fca81",
       "spec_version": "2.107",
       "src": "browser-companion/src/panel.js"
     },

@@ -318,7 +318,7 @@ async function settle() { for (let i = 0; i < 20; i++) await tick(); }
 // milliseconds later. `reloads` lists every tabs.reload.
 // `sharedStore` is a chrome.storage.local two panels (two windows) share, used
 // as it is - with its one service worker (`p.worker`).
-async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage, beforePanel, titleFor, loadFor,
+async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetch, storage, beforePanel, titleFor, loadFor,
   sharedStore, picture, waitReady = true }) {
   const getHolds = new Map(); // tab id -> promise the next tabs.get answer waits on
   const doc = makeDocument();
@@ -534,6 +534,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
     },
   };
   new Function('window', read('lib/capture-json.js'))(window);
+  new Function('window', 'module', read('lib/login-values.js'))(window, undefined);
   new Function('window', read('lib/findagrave.js'))(window);
   window.FHA.findagrave.pauseMs = () => 0;
   new Function('window', read('lib/wvculture.js'))(window);
@@ -550,7 +551,8 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
       rateHits: (said && said.rateHits) || 0 };
   };
   window.FHA.bundle = {
-    base64ToBlob: (b, t) => new Blob([b], { type: t }),
+    // Left as its base64 text, unless a test asks for the real bytes.
+    base64ToBlob: (b, t) => new Blob([realBytes ? Buffer.from(b, 'base64') : b], { type: t }),
     async writeBundle(spec) {
       if (writeFails.has(written.length + filed.length)) {
         writeFails.delete(written.length + filed.length);

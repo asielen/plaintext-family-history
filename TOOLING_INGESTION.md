@@ -318,7 +318,7 @@ The Python recipe still runs on the saved `page.html` at ingest, and the human's
 | (a) file by URL | `fetch` in the page's own session | a cross-origin or protected image may refuse; the panel says so and offers a dropped file |
 | (a) dropped file | the human's own download, *Save as PDF*, or screenshot dropped on the panel | a screenshot is marked provisional |
 | (a) site reader | the record image, photos or page tiles fetched by the site's reader (§5.5) | per site; see the companion's README |
-| (b) single-file snapshot | the page cloned after load, images and stylesheets inlined as `data:` URIs, executable scripts dropped, JSON-LD kept | bounded in size; fonts and nested CSS resources are not inlined |
+| (b) single-file snapshot | the page cloned after load, images and stylesheets inlined as `data:` URIs, executable scripts dropped, JSON-LD kept, and any value tied to the reader's sign-in taken out of every address, as in every file the add-on writes itself (a fetched or dropped original is saved byte for byte) | bounded in size; fonts and nested CSS resources are not inlined |
 | (c) none | citation + `external_links` only | ingest writes `asset_elsewhere: true` |
 
 The companion labels every asset for what it is: a screenshot is labelled provisional, a pointer-only capture is labelled asset-elsewhere, and a snapshot is a copy of the page, not the record.
