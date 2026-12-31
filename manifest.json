@@ -6,7 +6,7 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "d6ddfa493d011114ca8046bd78ae3e6cd698bf9ce3a079fe336a04b4af43c7e3",
+      "sha256": "856a416a08fd337061abc852c9bf07af101de89a4fff28eb3d26f4a880779193",
       "spec_version": "2.108",
       "src": ".claude/skills/README.md"
     },
@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "05249fa8ae3dbb86946693d049ca8929d18efc16b18b5fc751cea61fd3a3c31e",
+      "sha256": "8769d957ffce7a2474cabbd03b684957af16e3dff190ca3b981f2bed48a76fdd",
       "spec_version": "2.108",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -370,7 +370,7 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "d6ddfa493d011114ca8046bd78ae3e6cd698bf9ce3a079fe336a04b4af43c7e3",
+      "sha256": "856a416a08fd337061abc852c9bf07af101de89a4fff28eb3d26f4a880779193",
       "spec_version": "2.108"
     },
     {
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "05249fa8ae3dbb86946693d049ca8929d18efc16b18b5fc751cea61fd3a3c31e",
+      "sha256": "8769d957ffce7a2474cabbd03b684957af16e3dff190ca3b981f2bed48a76fdd",
       "spec_version": "2.108"
     },
     {
@@ -3455,7 +3455,7 @@
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "1795fab782e7aa70e76252b4b886f8a64170b41e61f21b79b3a9ff018fac785f",
+      "sha256": "ff72690da92ea5a674be20e6050d72c1a9d481ed18eebf388fe9a8dbe019ca74",
       "spec_version": "2.108"
     },
     {
