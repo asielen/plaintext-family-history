@@ -23712,6 +23712,15 @@ class LinkWriter:
         self._follows_claims = any(id_type_of(i) in ('S', 'C') for i in only)
         self._follow_only = follow_only
 
+    def expect_new(self, rid: str, stem: str, name: str) -> None:
+        """Tell the writer of a record a verb is about to make, so the links
+        it writes to it have the name its file will have."""
+        if self.obsidian:
+            if self._stems is None:
+                self._stems = self._scan_stems()
+            self._stems[normalize_id(rid)] = stem
+            self._names[normalize_id(rid)] = _usable_link_name(name)
+
     def _is_expected(self, tid: str, kind: str, written: str) -> bool:
         """True when a link is one `expect_renamed` asked for (always true
         when it was not called): its target is one of the IDs, or, for a
@@ -29280,6 +29289,25 @@ SUMMARY_NOTICE = (
 )
 # The labels of a summary line, hand-written or generated (SPEC §16).
 SUMMARY_LABEL_RE = re.compile(r'\*\*(Born|Died|Married|Parents|Children):\*\*')
+
+
+def hand_summary_parts(text: str) -> Iterator[tuple[int, str, str]]:
+    """The summary lines a person wrote at the top of a page (SPEC §16), part
+    by part: (line from 0, the label it stands under, its words). They end at
+    the first `##` heading; a region the tools write is left out. A part runs
+    on over the next lines until another label begins, and words before the
+    first label are given with an empty one."""
+    lines = text.splitlines()
+    span = frontmatter_fence_span(lines)
+    in_region, label = generated_region_line_mask(lines), ''
+    for i in range(span[1] + 1 if span else 0, len(lines)):
+        if lines[i].startswith('## '):
+            return
+        at = 0
+        for m in () if in_region[i] else (*SUMMARY_LABEL_RE.finditer(lines[i]), None):
+            yield i, label, lines[i][at:m.start() if m else None]
+            if m:
+                label, at = m.group(1), m.end()
 
 
 def _region_marker_res(region_name: str) -> tuple[re.Pattern, re.Pattern]:

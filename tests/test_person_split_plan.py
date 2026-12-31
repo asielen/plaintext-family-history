@@ -1115,8 +1115,8 @@ class TestRefusals(PlanCase):
     def test_the_same_person_on_both_sides(self):
         self.refused('same person', to=THOMAS, claims=[BIRTH])
 
-    def test_apply_is_not_there_yet(self):
-        self.refused('plan', '--apply', claims=[BIRTH], apply=True)
+    def test_giving_facts_to_somebody_with_a_record_is_only_planned_so_far(self):
+        self.refused('--to', '--apply', to=THOMAS_JR, claims=[BIRTH], apply=True)
 
     def test_mistyped(self):
         for asked in ({}, {'claims': [BIRTH], 'reason': ' '}, {'claims': ['birth']}, {'claims': [CENSUS]}):
@@ -1131,9 +1131,9 @@ class TestTheCommand(PlanCase):
         data = json.loads(out)['data']
         self.assertEqual(sorted(data), ['counts', 'dates', 'lives', 'look_first', 'moves', 'names', 'not_same_person', 'person',
                                         'reason', 'second', 'status', 'stays'])
-        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'ties'])
+        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'restricted', 'ties'])
         self.assertEqual(sorted(data['stays']), ['events', 'links', 'notes', 'own_fields', 'photos',
-                                                 'photos_known', 'ties'])
+                                                 'photos_known', 'summary_lines', 'ties'])
         self.assertEqual((data['status'], data['person']['id'], data['second']['new']), ('planned', THOMAS, True))
         self.assertNotIn(person_split.NEW_PERSON, out)
 
@@ -1146,6 +1146,15 @@ class TestTheCommand(PlanCase):
         out, _err = self.shown('--claims', f'{BIRTH},{WORK}', '--as', 'Tom Hartley', '--reason', 'x')
         self.assertIn('2 facts in 2 records', out)
         self.assertIn('Nothing has been changed', out)
+
+    def test_a_folder_named_after_a_child_who_goes(self):
+        old = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'
+        self.write('people/040 Thomas Hartley [Ethel]/hartley__thomas_p-aaaaaaaaaa.md', (self.root / old).read_text(encoding='utf-8'))
+        (self.root / old).unlink()
+        self.index()
+        about = lambda **asked: [x['command'] for x in self.plan(**asked)['look_first'] if x['about'] == 'folder']  # noqa: E731
+        self.assertEqual(about(claims=[CHILD]), ['fha views brackets --fix'])
+        self.assertEqual(about(claims=[WORK]), [])
 
     def test_a_clean_plan(self):
         dora = 'p-hhhhhhhhhh'

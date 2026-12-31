@@ -1746,14 +1746,14 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "2437d8c82392eb11e50b0ac97a6dd9836ddbfe7d22d34289fbfdb2fb30a9752e",
+      "sha256": "37117fb91e08677d57d8e8fb321e98ad66a8e33cb1cbd5b2e1b667fe49ae9ad1",
       "spec_version": "2.107",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "fff53868a2bf3340f9fa63d556b5c4d70274c6e0cce5585614b3158d7313b430",
+      "sha256": "a3ea33d16bf0556fe8afa484f2895796d4e0c37dd424e5be2b773cc51bfd8079",
       "spec_version": "2.107",
       "src": "tools/_lib.py"
     },
@@ -2033,7 +2033,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "733dbb6527777ca041f6cc154460a1a9edc28645aac9c320040cc8aee5f8528a",
+      "sha256": "3e98dd1bebe4a21b172568d7f9efa863aa6cb0557166d85a3ff6ba59e67d5036",
       "spec_version": "2.107",
       "src": "tools/index_code.json"
     },
@@ -2089,14 +2089,14 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "6526f8bf8397ef4c4b0eb169fa5e61909a055d29851f9b8255b8d56f5fa7c931",
+      "sha256": "9eb2149ccd51eb76dba5af31209be09f5a676b3f09713d59451aa583867e3828",
       "spec_version": "2.107",
       "src": "tools/person.py"
     },
     {
       "path": ".fha/tools/person_split.py",
       "category": "operating",
-      "sha256": "de0b0b2a0586a54397268eb1bd81e445231444da43be0b1c0a3f2bc26f09db44",
+      "sha256": "35accfcfee849d6d688ef0a183c38d406f3c99241a3246641e098e706cb763d4",
       "spec_version": "2.107",
       "src": "tools/person_split.py"
     },
@@ -2369,7 +2369,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "d8e1f40a7fd00c4d1abaed8dddfc933aa339db5d01ffda8464f534aea2f83485",
+      "sha256": "b52d4bb1ca1f7d8172db6fa81ec921464d3fb66497fcd4d5f5fda2ec334f0855",
       "spec_version": "2.107",
       "src": "tools/set_aside.py"
     },
@@ -3279,7 +3279,7 @@
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "e404bf01078a47c8f88ede217e4545310d975932dcfc70aa9b9a845432b99015",
+      "sha256": "36dd834446b8c3969aa04165e2728d47b81a5b2693514180c36c8a3d387e9e61",
       "spec_version": "2.107",
       "src": "tools/turns.py"
     },
@@ -3381,7 +3381,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "49263c28dfe42812e3a2597cd27c7f59a2ac395689bcb9df760b6b9a05677a15",
+      "sha256": "0ecffdc0a5782419c034a408ab5a8ec4954c30fc8a6a8dd36a811a3ceffc9d17",
       "spec_version": "2.107"
     },
     {
@@ -3448,7 +3448,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ea0636ddc16893483ca0f9b4004291764c7b81c14bcf9d016491a15c7f7c46fb",
+      "sha256": "3c4fbd289d9f115c2c299d1efe328354b8795db97887f7bb1ae62b1175ed17b0",
       "spec_version": "2.107",
       "src": "TOOLING.md"
     },

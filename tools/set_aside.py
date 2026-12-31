@@ -155,6 +155,7 @@ from _lib import (  # noqa: E402
     fold_accents,
     frontmatter_fence_span,
     generated_region_line_mask,
+    hand_summary_parts,
     id_mentions,
     id_type_of,
     ids_re,
@@ -213,7 +214,6 @@ from _lib import (  # noqa: E402
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
     PHOTOINDEX_SCANNED_KEY,
-    SUMMARY_LABEL_RE,
     SET_ASIDE_DIR,
     SET_ASIDE_JOURNAL,
     SET_ASIDE_MANIFEST,
@@ -3309,25 +3309,17 @@ def _tie_lines(arch: _Archive, ties: list[dict], edited: list[dict]) -> list[dic
             continue
         rel = _rel(arch.people[pid]['path'], arch.root)
         edit = changed.get(rel)
-        lines = (edit['after'] if edit else arch.text(arch.people[pid]['path']) or '').splitlines()
-        span = frontmatter_fence_span(lines)
-        in_region, line_now, label = generated_region_line_mask(lines), _line_now(edit), ''
-        for i in range(span[1] + 1 if span else 0, len(lines)):
-            if lines[i].startswith('## '):
-                break
-            at, listed = 0, collections.defaultdict(list)
-            for m in () if in_region[i] else (*SUMMARY_LABEL_RE.finditer(lines[i]), None):
-                part = lines[i][at:m.start() if m else None]
-                for tid, _display, _span in arch.line_links(part) \
-                        if label in ('Parents', 'Children') else ():
-                    other = arch.survivor(tid)
-                    if ((pid, other) if label == 'Parents' else (other, pid)) in lost:
-                        listed[label].append(other)
-                if m:
-                    label, at = m.group(1), m.end()
-            for word, others in listed.items():
-                out.append({'path': rel, 'line': line_now(i + 1), 'line_after': i + 1,
-                            'text': f'{word}: {_and([arch.label(p) for p in others])}'})
+        text = edit['after'] if edit else arch.text(arch.people[pid]['path']) or ''
+        line_now, listed = _line_now(edit), {}
+        for i, label, part in hand_summary_parts(text):
+            for tid, _display, _span in arch.line_links(part) \
+                    if label in ('Parents', 'Children') else ():
+                other = arch.survivor(tid)
+                if ((pid, other) if label == 'Parents' else (other, pid)) in lost:
+                    listed.setdefault((i, label), []).append(other)
+        for (i, word), others in listed.items():
+            out.append({'path': rel, 'line': line_now(i + 1), 'line_after': i + 1,
+                        'text': f'{word}: {_and([arch.label(p) for p in others])}'})
     return out
 
 
