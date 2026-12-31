@@ -818,22 +818,23 @@ function fsIsMemoriesList(href) {
 // The number of the item the page last asked about, from the browser's list of
 // the page's own requests ([{ name, startTime }]), or null. That list stops
 // growing when it is full, so this can be an earlier item: check it.
-function fsLastMemoryAsked(entries) {
+function fsNewestMemory(entries) {
   let last = null;
   for (const e of entries || []) {
     const m = /^https:\/\/[^/]*familysearch\.org\/service\/memories\/manager\/artifacts\/(\d+)\/(?:tags|comments|albums|visits)(?:\?|$)/i
       .exec(String(e.name || ''));
     if (m && (!last || e.startTime >= last.at)) last = { id: m[1], at: e.startTime };
   }
-  return last ? last.id : null;
+  return last;
 }
+const fsLastMemoryAsked = (entries) => (fsNewestMemory(entries) || { id: null }).id;
 
 // What the open item's panel shows: { title, description, place, date,
 // contributor, fileName, stored }, null when no item is open. `stored` is
 // FamilySearch's storage name for the picture, from the addresses of the
 // pieces it is drawn in. A field the page marks as empty is null; `unread` names
 // the ones it does not show, and `info` is false when its Info tab is not open.
-// `words` is the text beside the panel (a story's own), as fsLetters.
+// `said` is the text beside the panel (a story's own), piece by piece (fsSaid).
 function fsMemoryDrawn(doc) {
   const tile = /\/deepzoomcloud\/dzpatron\/v1\/([^/?]+)\/image_files\//;
   const isPanel = (e) => String(e.tagName).toUpperCase() === 'ASIDE' && e.getAttribute('aria-label') === 'Details';
@@ -867,7 +868,7 @@ function fsMemoryDrawn(doc) {
     unread: [!place && !markedEmpty('Place') && 'the place', !date && !markedEmpty('Date') && 'the date',
       !contributor && 'who added it'].filter(Boolean),
     fileName: fsWords(file) || null,
-    words: fsLetters(fsWords(root, (e) => isPanel(e) || /^(?:SCRIPT|STYLE)$/i.test(e.tagName))),
+    said: fsSaid(root, isPanel),
     // Pieces of two pictures: the page is changing from one item to the next.
     stored: stored.length === 1 ? stored[0] : null,
     changing: stored.length > 1,
@@ -888,17 +889,90 @@ function fsLetters(text) {
   return String(text || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-// The part of a story that proves it is the one on the page, or null. All its
-// words must be there. When the page shows only the start, or the story is a few
-// words that could be on any page, `agrees` must hold too: FamilySearch's own
-// title for this number is the one shown. The file name is no help: every story
-// is called story.txt.
+// The pieces of text under `root`, in order: [{ node, letters }]. Left out:
+// `skip`, the pop-up's own header (the title is there, twice), headings, buttons.
+function fsSaid(root, skip) {
+  const out = [];
+  const walk = (n) => {
+    if (n.nodeType === 3) {
+      const letters = fsLetters(n.nodeValue);
+      if (letters) out.push({ node: n, letters });
+    } else if (n.nodeType === 1 && !skip(n) && !/^(?:SCRIPT|STYLE|HEADER|NAV|BUTTON|H[1-6])$/i.test(n.tagName) &&
+      n.getAttribute('role') !== 'button') {
+      for (const c of Array.from(n.childNodes || [])) walk(c);
+    }
+  };
+  for (const c of Array.from(root.childNodes || [])) walk(c);
+  return out;
+}
+
+// Is the text `story` (as fsLetters) the story on the page, whole? 'whole', or
+// 'start' when the page shows its first 200 letters or more and no other words,
+// or null. A longer story can hold this one, so what is drawn must also begin
+// and end where it does: no words before or after it in the same block, nor in a
+// block drawn the same way beside it (the next paragraph). Words the page draws
+// in another way, such as a caption, do not count, and neither do links.
+function fsStoryOnPage(story, said) {
+  const shown = said.map((s) => s.letters).join('');
+  const holds = new Set();
+  for (const s of said) {
+    const line = [];
+    let n = s.node;
+    for (; n && String(n.tagName).toUpperCase() !== 'A'; n = n.parentNode) line.push(n);
+    if (!n) line.forEach((x) => holds.add(x));
+  }
+  const ownWords = (e) => Array.from(e.childNodes || []).some((c) => c.nodeType === 3 && holds.has(c));
+  const alike = (a, b) => a.nodeType === 1 && a.tagName === b.tagName &&
+    (a.getAttribute('class') || '') === (b.getAttribute('class') || '') &&
+    (!!a.getAttribute('class') || String(a.tagName).toUpperCase() === 'P' || (ownWords(a) && ownWords(b)));
+  // Do words go on beside the piece `node`, after it or before it?
+  const goesOn = (node, after) => {
+    for (let n = node; n && n.parentNode; n = n.parentNode) {
+      const all = Array.from(n.parentNode.childNodes);
+      const i = all.indexOf(n);
+      if ((after ? all.slice(i + 1) : all.slice(0, i)).some((s) => holds.has(s) && (s.nodeType === 3 || alike(n, s)))) return true;
+    }
+    return false;
+  };
+  // The piece holding letter `at`, and whether `at` is its first or last.
+  const pieceAt = (at) => {
+    let from = 0;
+    for (const s of said) {
+      if (at < from + s.letters.length) return { node: s.node, first: at === from, last: at === from + s.letters.length - 1 };
+      from += s.letters.length;
+    }
+    return null;
+  };
+  const lead = story.slice(0, 200);
+  for (let i = shown.indexOf(lead); lead && i >= 0; i = shown.indexOf(lead, i + 1)) {
+    const begin = pieceAt(i);
+    if (!begin.first || goesOn(begin.node, false)) continue;
+    let n = lead.length;
+    while (n < story.length && shown[i + n] === story[n]) n++;
+    const end = pieceAt(i + n - 1);
+    if (end.last && !goesOn(end.node, true)) return n === story.length ? 'whole' : 'start';
+  }
+  return null;
+}
+
+// Do a story's words prove it is the one on the page? When the page shows only
+// the start, or the story is a few words that could be on any page, `agrees` must
+// hold too: FamilySearch's own title for this number is the one shown. The file
+// name is no help: every story is called story.txt.
 function fsStoryShown(text, drawn, agrees) {
-  const all = fsLetters(text);
-  if (!all) return null;
-  if (drawn.words.includes(all)) return all.length >= 40 || agrees ? all : null;
-  const start = all.slice(0, 200);
-  return agrees && all.length > 200 && drawn.words.includes(start) ? start : null;
+  const story = fsLetters(text);
+  const how = fsStoryOnPage(story, drawn.said);
+  return how === 'whole' ? story.length >= 40 || !!agrees : how === 'start' && !!agrees;
+}
+
+// Is the newest item number in the list surely the last one the page asked about?
+// Not when the browser's list was full: later items then left no trace. Since
+// `d.requestsFrom` it has kept everything again (content.js keepMoreRequests).
+function fsNewestIsSure(entries, d) {
+  const list = Array.from(entries || []);
+  if (list.length < (d.requestLimit || 250)) return true;
+  const newest = fsNewestMemory(list);
+  return !!newest && d.requestsFrom > 0 && list.length < 10000 && newest.at >= d.requestsFrom;
 }
 
 // Are the words in the panel about the item FamilySearch describes? Going from
@@ -932,7 +1006,9 @@ function fsMemoryStill(doc, entries, memoryId, was) {
   if (!was) return !now || !fsAskedOther(entries, memoryId);
   if (!now || now.changing || now.stored !== was.stored) return false;
   // A story read over a list: other items may have been opened before it.
-  if (was.story) return now.title === was.title && now.words.includes(was.story) && fsLastMemoryAsked(entries) === memoryId;
+  if (was.story) {
+    return now.title === was.title && fsStoryShown(was.story.text, now, was.story.agrees) && fsLastMemoryAsked(entries) === memoryId;
+  }
   return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
 }
 
@@ -943,7 +1019,8 @@ const FS_MEMORY_TAGS = 100;
 // file, shown } or { ok:false, error }. It asks FamilySearch the questions its own
 // page asks when an item opens: who is tagged, the item those tags are on, and
 // whether each tagged tree person is living. `entries` as fsLastMemoryAsked,
-// `d.requestLimit` how many of them the browser keeps.
+// `d.requestLimit` how many of them the browser keeps; `d.requestsFrom`, when its
+// list was full, the time since when it has kept them all (fsNewestIsSure).
 async function fsMemoryInfo(doc, href, entries, d) {
   const page = fsParseMemoryPage(href);
   const drawn = fsMemoryDrawn(doc);
@@ -1005,12 +1082,16 @@ async function fsMemoryInfo(doc, href, entries, d) {
   let story = null;
   let proven = same === true || !!(page && fsAskedOnly(entries, memoryId, d.requestLimit));
   if (!proven && same === null && file && file.story && !drawn.stored && (!a || agrees)) {
+    if (!fsNewestIsSure(entries, d)) {
+      return { ok: false, error: 'could not make sure which item is open: the page has asked for more than the browser ' +
+        'keeps track of, so nothing was saved' + reopen };
+    }
     const got = await fsMemoryStory(file, d);
     if (!got.ok) {
       return { ok: false, transient: !!got.transient, slowDown: !!got.slowDown,
         error: 'could not read this story’s words from FamilySearch, so nothing was saved: ' + got.error };
     }
-    story = fsStoryShown(got.text, drawn, agrees);
+    if (fsStoryShown(got.text, drawn, agrees)) story = { text: got.text, agrees };
     if (!story) {
       return { ok: false, error: 'could not make sure which item is open: the words on the page are not the ones ' +
         'FamilySearch gives for this story, so nothing was saved' + reopen };

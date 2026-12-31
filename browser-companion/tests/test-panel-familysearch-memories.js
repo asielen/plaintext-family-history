@@ -243,13 +243,13 @@ function contentScript(url, page) {
   const listeners = [];
   const document = { cookie: '', doctype: null, body: { innerText: '', textContent: '' },
     documentElement: { cloneNode: () => ({ querySelector: () => null, getAttributeNames: () => [], outerHTML: page.html,
-      querySelectorAll: (sel) => (sel === 'img' ? page.pictures || [] : []) }) },
+      querySelectorAll: (sel) => (sel === 'img' ? page.pictures || [] : /stylesheet/.test(sel) ? page.sheets || [] : []) }) },
     baseURI: url,
     scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
     get title() { return parse(page.html).title; }, get childNodes() { return parse(page.html).childNodes; } };
   const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout,
     clearTimeout, console, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), fetch: (u, init) => page.site.fetch(u, init),
-    performance: { getEntriesByType: () => page.entries, setResourceTimingBufferSize: (n) => { page.keeps = n; } },
+    performance: { now: () => page.now || 0, getEntriesByType: () => page.entries, setResourceTimingBufferSize: (n) => { page.keeps = n; } },
     FileReader: class { readAsDataURL(blob) {
       blob.arrayBuffer().then((b) => { this.result = 'data:x/x;base64,' + Buffer.from(b).toString('base64'); this.onload(); });
     } },
@@ -489,6 +489,18 @@ test('the page copy asks for at most 120 pictures, whether they come or not', as
   assert.strictEqual(s.calls.filter((c) => /picture-\d/.test(c.url)).length, 120);
 });
 
+test('pictures that do not come leave the page copy its style sheets, at most 40 of them', async () => {
+  const s = site();
+  const answer = s.fetch;
+  s.fetch = async (u, init) => (/sheet-\d/.test(u) ? (s.calls.push({ url: u }), { ok: false, status: 404 }) : answer(u, init));
+  const sheet = (n) => ({ getAttribute: () => 'https://www.familysearch.org/sheet-' + n + '.css' });
+  const p = await open({ site: s, pictures: Array.from({ length: 300 }, (x, i) => picture(i + 1)),
+    page: { sheets: Array.from({ length: 60 }, (x, i) => sheet(i + 1)) } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.strictEqual(s.calls.filter((c) => /sheet-\d/.test(c.url)).length, 40);
+});
+
 test('after he reloads the item\'s page as told, the panel reaches the new page and keeps his words', async () => {
   const p = await open({ url: ITEM });
   await type(p, 'f-notes', 'Told by Aunt Rose');
@@ -654,4 +666,73 @@ test('when the file cannot be had, the headline says so and what to do, not that
   s.fetch = site().fetch;
   await p.capture();
   assert.match(p.$('handoff-title').textContent, /Saved\. Nothing is lost/);
+});
+
+// The number the page last named can be out of date: another story's, or this one's
+// before it was added to. What is on the page must end where the saved words end.
+const OPENING = STORY + 'The beams had come from the old mill on the Fairview road, and Ethel kept the date cut in one of them.\n';
+test('a story that goes on otherwise than the fetched one is refused, however alike they start', async () => {
+  assert.ok(OPENING.replace(/\W/g, '').length > 200);
+  const shown = OPENING + 'He kept the beams for a shed, and it stands yet.\n';
+  const stale = {
+    'the same first 200 letters, another ending': OPENING + 'He sold the beams to a man from Millbrook.\n',
+    'only the opening of the one shown': OPENING,
+    'its first paragraph alone': STORY.split('\n\n').slice(0, 2).join('\n\n'),
+    'its last paragraphs alone': shown.slice(shown.indexOf('It stood')),
+    'a middle line': 'It stood until the storm of 1911 took the roof, and he would not hear of another being built in its place.',
+    'one word of it': 'Fairview',
+  };
+  const asText = (tag, cls, sep) => (text) => HTML.replace(VIEWER, () => '<div class="viewer"><div class="body">' + (sep
+    ? text.trim().replace(/"/g, '&quot;').replace(/\n+/g, sep)
+    : text.split('\n').filter(Boolean).map((l) => '<' + tag + cls + '>' + l.replace(/"/g, '&quot;') + '</' + tag + '>').join('')) +
+    '</div><div class="pictures"><p class="caption">The barn in 1880</p></div></div>').replace('hartley-1901.jpg', 'story.txt');
+  const ways = { paragraphs: asText('p', ''), 'paragraphs with a class': asText('p', ' class="css-1"'), lines: asText('div', ''),
+    'line breaks': asText('', '', '<br>'), 'one piece of text': asText('', '', '\n') };
+  for (const [way, page] of Object.entries(ways)) {
+    for (const tags of [true, false]) {
+      for (const [why, text] of Object.entries(stale)) {
+        const r = await read({ site: site(storyItem, { tags, stories: { 5550001: text } }), html: page(shown) });
+        assert.strictEqual(r.ok, false, [way, why, tags].join(', '));
+        assert.match(r.error, /the words on the page are not the ones.*Close the item, open it again/);
+      }
+      const right = await read({ site: site(storyItem, { tags, stories: { 5550001: shown } }), html: page(shown) });
+      assert.strictEqual(right.ok, true, [way, tags, right.error].join(', '));
+    }
+  }
+});
+
+test('a story whose words are the title above it is not proven by that title', async () => {
+  const html = storyPage(STORY).replace(/Calvin and Ethel at Fairview/g, 'Fairview');
+  const s = site(Object.assign({}, storyItem, { title: 'Fairview' }), { stories: { 5550001: 'Fairview' } });
+  assert.strictEqual((await read({ site: s, html })).ok, false);
+});
+
+test('a page showing only the start of a story is compared in all it shows', async () => {
+  const start = OPENING + 'He kept the beams.';
+  const long = (end) => start + end + ' And so on.'.repeat(40);
+  const html = storyPage(start + ' For a shed');
+  assert.strictEqual((await read({ site: site(storyItem, { stories: { 5550001: long(' For a shed') } }), html })).ok, true);
+  assert.strictEqual((await read({ site: site(storyItem, { stories: { 5550001: long(' To sell') } }), html })).ok, false);
+});
+
+test('with the browser\'s list full before the panel opened, a story is saved only once it is opened again', async () => {
+  const many = Array.from({ length: 250 }, (x, i) => ({ name: 'https://www.familysearch.org/a' + i, startTime: 20 + i }));
+  const s = site(storyItem);
+  const p = await open({ site: s, html: storyPage(), entries: asked(5550001, 10).concat(many), page: { now: 1000 } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /could not make sure which item is open.*Close the item, open it again, then press Capture/);
+  assert.strictEqual(downloads(s), 0);
+  p.page.entries = p.page.entries.concat(asked(5550001, 2000));
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+});
+
+test('a story changed to a longer one of the same title while it is saved is not saved', async () => {
+  const p = await open({ site: site(storyItem), html: storyPage(), after: (msg, page) => {
+    if (msg.action === 'familysearchMemoryFile') page.html = storyPage(STORY + 'He kept the beams.\n');
+  } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /another item was opened/);
 });
