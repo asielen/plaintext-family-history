@@ -932,7 +932,7 @@ A single `places/places.yaml` holds all places and every structured fact about t
 
 **One record per physical location.** Names and jurisdictions change over time; the physical location does not. `coords` anchor a place's identity (one l-id per physical place, forever), and a dated `history:` (Appendix A.9) carries what it was called and governed by over time. Claims always reference the single l-id (recording the source's wording in the claim's own `place_text`); the claim's date lets tools render the period-correct jurisdiction.
 
-**Where it is now.** `hierarchy:` is the place's modern location, written from the place itself up to its country, each level spelled the same way in every place that names it. A place needs either a hierarchy that reaches a country or `coords`, from which the rest can be looked up; a place `within:` another is where that one is and needs neither. Earlier jurisdictions belong in `history:`, never in `hierarchy:`.
+**Where it is now.** `hierarchy:` is the place's modern location, written from the place itself up to its country, each level spelled the same way in every place that names it. A place needs either a hierarchy that reaches a country or `coords`, from which the rest can be looked up; a place `within:` another is where that one is and needs neither, and neither does a place at sea. Earlier jurisdictions belong in `history:`, never in `hierarchy:`.
 
 ```yaml
 - id: l-baba9801fa

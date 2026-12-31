@@ -37420,9 +37420,13 @@ prussia | bohemia | moravia | silesia | austria-hungary | austro-hungarian empir
 austrian empire | russian empire | ottoman empire | german empire | holy roman empire
 czechoslovakia | yugoslavia | soviet union | ussr | persia | siam | ceylon | burma
 east germany | west germany | east prussia | west prussia | kingdom of prussia
+kingdom of hungary | kingdom of bohemia | irish free state
 """
-PLACE_COUNTRIES = frozenset(''.join(fold_place_words(n))
-                            for n in re.split(r'[|\n]', _WRITTEN_COUNTRIES) if n.strip())
+# Each country with its spaces gone -> its folded name as GeoNames keys it
+# ("newzealand" -> "new zealand").
+_COUNTRY_NAMES = {''.join(fold_place_words(n)): ' '.join(fold_place_words(n))
+                  for n in re.split(r'[|\n]', _WRITTEN_COUNTRIES) if n.strip()}
+PLACE_COUNTRIES = frozenset(_COUNTRY_NAMES)
 # Other names records use for a country or a part of the United Kingdom,
 # keyed with spaces gone. Only names a record's place commonly ends in.
 _PLACE_ALIASES = {
@@ -37433,9 +37437,13 @@ _PLACE_ALIASES = {
 }
 # Long forms, and names in the country's own words or letters.
 _PLACE_ALIASES.update({''.join(fold_place_words(name)): country for name, country in {
-    'Czechia': 'czechrepublic', 'Česko': 'czechrepublic', 'Česká republika': 'czechrepublic',
+    'Czechia': 'czech republic', 'Česko': 'czech republic', 'Česká republika': 'czech republic',
+    'N. Ireland': 'northern ireland',
     'Republic of Ireland': 'ireland', 'Irish Republic': 'ireland',
     'Republic of Poland': 'poland', 'Federal Republic of Germany': 'germany',
+    'Bundesrepublik Deutschland': 'germany', 'Rzeczpospolita Polska': 'poland',
+    'Republik Österreich': 'austria', 'Belgique': 'belgium', 'België': 'belgium',
+    'République française': 'france', 'Nederland': 'netherlands', 'Ísland': 'iceland',
     'French Republic': 'france', 'Kingdom of the Netherlands': 'netherlands',
     'Kingdom of Sweden': 'sweden', 'Kingdom of Norway': 'norway',
     'Kingdom of Denmark': 'denmark', 'Kingdom of Belgium': 'belgium',
@@ -37444,7 +37452,7 @@ _PLACE_ALIASES.update({''.join(fold_place_words(name)): country for name, countr
     'Россия': 'russia', 'Российская Федерация': 'russia', 'Russian Federation': 'russia',
     'Україна': 'ukraine', 'Украина': 'ukraine', 'Беларусь': 'belarus', 'България': 'bulgaria',
     'Србија': 'serbia', 'Ελλάδα': 'greece', 'Ελλάς': 'greece', 'Hellas': 'greece',
-    'Austro-Hungary': 'austriahungary', 'Austro-Hungarian Monarchy': 'austriahungary',
+    'Austro-Hungary': 'austria hungary', 'Austro-Hungarian Monarchy': 'austria hungary',
 }.items()})
 # The two countries whose states and provinces are known by name, by every way
 # of writing them.
@@ -37492,7 +37500,7 @@ def _written_country(part: str) -> str:
     words = fold_place_words(_without_the(part))
     key = ''.join(words)
     name = PLACE_STATE_COUNTRY_KEYS.get(key) or _PLACE_ALIASES.get(key) or (
-        key if key in PLACE_COUNTRIES else '')
+        _COUNTRY_NAMES.get(key, ''))
     return '' if name in _PLACE_STATES or ' '.join(words) in _PLACE_STATES else name
 
 
@@ -37551,6 +37559,10 @@ _UNIT_WORDS = PLACE_DIVISION_WORDS | frozenset("""
     guberniya volost parroquia provincia freguesia concelho paroisse arrondissement
 """.split())
 _UNIT_SHORT = {'co': 'county', 'twp': 'township'}
+# Those that say no more than that a name just under a country is its state,
+# so "Jihomoravský kraj" and "South Moravia" can be one.
+PLACE_STATE_UNITS = frozenset(('state', 'province', 'provincia', 'region', 'territory', 'canton',
+                               'kraj', 'oblast', 'wojewodztwo', 'voivodeship', 'lan', 'fylke'))
 
 
 def _level_words(text: str) -> tuple[str, str]:
@@ -37655,7 +37667,7 @@ class PlaceLevels:
                 country = fold
             elif depth == 1 and _PLACE_STATES.get(_written_state(text)) == country:
                 fold, unit = _written_state(text), ''
-            elif depth == 1 and unit in ('state', 'province'):
+            elif depth == 1 and unit in PLACE_STATE_UNITS:
                 unit = ''   # "New York State": the level itself says that much
             if not fold:
                 return
