@@ -211,7 +211,10 @@
       const key = site && site.keyOf(out.record);
       if (!key) return;
       CB.addRecords(out.site, L, [Object.assign({ title: out.record.name || '' }, out.record)], 'by hand');
-      if (out.partial) {
+      if (out.noPicture) {
+        // A film image saved by hand as its link alone: never "already saved".
+        CB.markSetAside(L, key, out.noPicture);
+      } else if (out.partial) {
         // Saved in part by hand, after a save in full: it stays done.
         if (CB.isDone(L.items[key])) return;
         CB.markPartial(L, key, out.bundle, 'saved by hand' + (out.note ? ', ' + out.note : ''));

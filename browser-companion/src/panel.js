@@ -2418,6 +2418,15 @@
     };
   }
 
+  // Why a film image's picture did not come, in the words the queue shows
+  // beside it: the cause, without advice about this page or this panel.
+  function filmImageWhy(error) {
+    if (/restricted to a FamilySearch center/i.test(error)) {
+      return 'restricted to a FamilySearch center; it can be saved from a computer there';
+    }
+    return error.replace(/ - (?:check the page is|use FamilySearch)[\s\S]*$/, '');
+  }
+
   // A bare film image (ark 3:1, no record behind it): a deed or will found by
   // paging an unindexed film. What changes for the researcher: the bundle
   // carries the film, DGS and image number and a citation that leads back to
@@ -2432,6 +2441,10 @@
     const info = got.info;
     const imageId = info.imageId;
     notQueued(opts, 'fsimg:' + imageId, 'FamilySearch image ' + imageId);
+    // A batch asks FamilySearch nothing more once it says slow down, so his
+    // account is not put at risk: the image stays queued for after the break.
+    // By hand, the picture and its link are still saved (his one press).
+    if (opts.expectKey && got.slowDown) throw new Error(got.warning || 'FamilySearch asked us to slow down');
     // The next image of a deed he already holds: ask him, before anything
     // is fetched, whether it belongs with that source. A batch never stops
     // to ask, so it files a new source as before.
@@ -2444,6 +2457,7 @@
     let pageCopy = await recordPageCopy('early', wantPageCopy, recordUrl, ['3:1:' + imageId]);
     let imageWarning = null;
     let imageFlags = { transient: false, slowDown: false };
+    let noPicture = null; // why it can never be saved from here
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record', mode: 'manual', provisional });
     } else {
@@ -2458,6 +2472,11 @@
         });
       } else {
         imageFlags = { transient: !img || !!img.transient, slowDown: !!(img && img.slowDown) };
+        const why = filmImageWhy((img && img.error) || 'no answer from the page');
+        // The picture is all a film image has: a batch that could not get it
+        // has saved nothing, and the queue says why instead of "done".
+        if (opts.expectKey) throw new Error(why);
+        if (!missingPasses(why, imageFlags.transient)) noPicture = why;
         imageWarning = ((img && img.error) || 'no answer from the page') +
           '. The image’s link and citation are saved. To add the image, use FamilySearch’s ' +
           'Download button, drop the file into the panel and press Capture again: that capture holds both.';
@@ -2527,7 +2546,8 @@
       imageKey: hasImage ? 'fsimg:' + imageId : null,
       partial: !!imageWarning && missingPasses(imageWarning, imageFlags.transient),
       slowDown: imageFlags.slowDown || !!got.slowDown || SLOW_DOWN_RE.test(imageWarning || ''),
-      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0] : null,
+      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0] : got.warning || null,
+      noPicture,
     };
   }
 

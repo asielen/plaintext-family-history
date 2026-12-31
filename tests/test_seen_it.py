@@ -1271,7 +1271,13 @@ class FilmImagesKnownByPlace(_TempHome):
         _json(bundle / 'record-data.json', {'image': dict(self.IMAGE, imageId='HRT1-FLM2', imageNumber=12)})
         _json(bundle / 'capture.json', {'assets': [{'file': 'record.jpg', 'role': 'record'}]})
         _write(bundle / 'record.jpg', 'jpg')
+        # Restricted or gone (403, 404): Capture kept the page copy and link only.
+        link = archive / 'inbox' / 'deed-13'
+        _json(link / 'record-data.json', {'image': dict(self.IMAGE, imageId='HRT1-FLM3', imageNumber=13, imageSaved=False)})
+        _json(link / 'capture.json', {'assets': [{'file': 'page-snapshot.html', 'role': 'webpage'}]})
+        _write(link / 'page-snapshot.html', '<html></html>')
         items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertNotIn('fsimg:HRT1-FLM3', items)
         self.assertEqual(items['fsimg:HRT1-FLM1'], {'state': 'filed', 'where': 'deeds', 'sid': SID_A})
         self.assertEqual(items['fsimg:HRT1-FLM2']['state'], 'captured')
 

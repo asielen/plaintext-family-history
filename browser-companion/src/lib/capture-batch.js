@@ -728,6 +728,7 @@
     'HTTP 404', 'HTTP 410', 'no memorial at this address', 'no record at this address', 'not the one queued',
     'is not a record page', 'is not a photo or document page', 'is not a film image page', 'not one the batch can save', 'marks no area',
     'tick at least one of your clippings', 'none of the clippings on this page are yours', 'restricted to a FamilySearch center',
+    'too small to be the full record',
   ].join('|'), 'i');
   const RUN_RE = new RegExp([
     'sign in', 'signed in', 'security check', 'HTTP 401', 'could not reach', 'internet connection', 'broke off',

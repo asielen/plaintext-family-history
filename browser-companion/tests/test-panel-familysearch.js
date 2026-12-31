@@ -664,7 +664,7 @@ test('FamilySearch saying slow down at Capture still saves the file she dropped 
 
 test('with batch downloads on, a bare film image saved by hand joins the queue as an image, never as a record (Codex 4660023408)', async () => {
   // An image id queued as a record would be retried as a 1:1 address that does not exist.
-  for (const [over, state] of [[{}, 'done'], [{ 'dist.jpg': 503 }, 'partial']]) {
+  for (const [over, state] of [[{}, 'done'], [{ 'dist.jpg': 503 }, 'partial'], [{ 'dist.jpg': 403 }, 'failed']]) {
     const p = await open(FILM_IMAGE, { over, storage: { batchDownloads: true } });
     await p.capture();
     await settle();

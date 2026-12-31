@@ -2783,7 +2783,7 @@ function filmSite(calls, { over, sendsOn } = {}) {
         const film = await fsr.fsFilmData(page.imageId, deps);
         const info = fsr.fsImageInfoFrom(page.imageId, film, {});
         return { ok: true, info, title: fsr.fsImageTitle(info), citation: fsr.fsImageCitation(info, msg.accessed),
-          warning: film.error, slowDown: film.slowDown };
+          warning: film.error ? 'the film and image number were not saved: ' + film.error : null, slowDown: film.slowDown };
       }
       case 'familysearchImage': return fsr.fsImage(msg.imageId, deps, cache);
       default: return base(msg, tab);
@@ -2869,8 +2869,70 @@ test('a "slow down" on a film image stops the run and takes the long break; the 
   assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
   const L = p.storage.fsBatchLedger;
   assert.strictEqual(L.items['fsimg:' + TAX].state, 'queued');
-  assert.notStrictEqual(L.items['fsimg:' + DEED].state, 'done');
+  assert.strictEqual(L.items['fsimg:' + DEED].state, 'queued');
+  assert.strictEqual(p.written.length, 0, 'the link alone was saved');
   assert.ok(L.pacing.resumeAt > Date.now() + 25 * 60 * 1000);
+});
+
+test('a "slow down" on a film image\'s film details: nothing more is asked, and the image stays queued', async () => {
+  for (const [part, status] of [['image-data', 429], ['film-data', 429], ['film-data', 503]]) {
+    const calls = [];
+    const p = await openFilm(filmLedger([DEED, TAX]), calls, { over: (u) => (u.endsWith('/filmdatainfo/' + part) ? status : null) });
+    quick(p);
+    calls.length = 0;
+    await start(p, 'fs');
+    assert.match(calls[calls.length - 1].url, new RegExp('/filmdatainfo/' + part + '$'), 'FamilySearch was asked again after it said slow down');
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+    assert.strictEqual(p.written.length, 0);
+    const L = p.storage.fsBatchLedger;
+    assert.deepStrictEqual(L.order.map((k) => L.items[k].state), ['queued', 'queued']);
+    assert.ok(L.pacing.resumeAt > Date.now() + 25 * 60 * 1000);
+    assert.match(p.batchEl('fs-status').textContent, /^Stopped: FamilySearch asked us to slow down/);
+  }
+});
+
+const RESTRICTED_WORDS = 'restricted to a FamilySearch center; it can be saved from a computer there';
+test('a film image whose picture cannot be saved is set aside with the reason, never counted as saved', async () => {
+  const small = { ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(1024)], { type: 'image/jpeg' }) };
+  const isDeed = (u) => u.includes(DEED) && /dist\.jpg$/.test(u);
+  const noLink = { ok: true, status: 200, text: async () => '{}' };
+  for (const [over, why] of [
+    [(u) => (isDeed(u) ? 403 : null), RESTRICTED_WORDS],
+    [(u) => (u.endsWith('/ark:/61903/3:1:' + DEED) ? noLink : null), RESTRICTED_WORDS],
+    [(u) => (isDeed(u) ? 404 : null), 'FamilySearch has no image at this address (HTTP 404)'],
+    [(u) => (isDeed(u) ? small : null), 'the image came back too small to be the full record (1 KB)'],
+  ]) {
+    const p = await openFilm(filmLedger([DEED, TAX]), [], { over });
+    quick(p);
+    await start(p, 'fs');
+    const L = p.storage.fsBatchLedger;
+    assert.deepStrictEqual([L.items['fsimg:' + DEED].state, L.items['fsimg:' + DEED].lastError], ['failed', why]);
+    assert.strictEqual(L.items['fsimg:' + TAX].state, 'done', 'the run goes on');
+    assert.strictEqual(p.written.length, 1);
+    assert.match(p.batchEl('fs-status').textContent, /1 done, 0 to go, 1 set aside/);
+    const again = await addFsSources([filmArk(DEED)], JSON.parse(JSON.stringify(L)));
+    assert.strictEqual(again.said, NO_FS_RECORDS + '1 FamilySearch film image found, set aside in the FamilySearch queue.');
+  }
+});
+
+test('FamilySearch in trouble or out of reach at a film image\'s picture stops the run with the image still queued', async () => {
+  for (const status of [500, 401]) {
+    const p = await openFilm(filmLedger([DEED, TAX]), [], { over: (u) => (/dist\.jpg$/.test(u) ? status : null) });
+    quick(p);
+    await start(p, 'fs');
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+    assert.strictEqual(p.written.length, 0);
+    assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'queued');
+  }
+});
+
+test('a film image saved without its film details says so in the queue', async () => {
+  const p = await openFilm(filmLedger([DEED]), [], { over: (u) => (/film-data$/.test(u) ? 500 : null) });
+  quick(p);
+  await start(p, 'fs');
+  const it = p.storage.fsBatchLedger.items['fsimg:' + DEED];
+  assert.strictEqual(it.state, 'done');
+  assert.match(it.note, /the film and image number were not saved/);
 });
 
 test('an image address FamilySearch sends on to another image or to a record saves nothing and is set aside', async () => {
