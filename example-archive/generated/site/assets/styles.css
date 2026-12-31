@@ -1617,11 +1617,14 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .heat-0 { fill: none; stroke: var(--rule-strong); }
 .heat-1 { fill-opacity: 0.18; } .heat-2 { fill-opacity: 0.38; } .heat-3 { fill-opacity: 0.58; }
 .heat-4 { fill-opacity: 0.8; }  .heat-5 { fill-opacity: 1; }
+.heat-chart a:hover .heat-day, .heat-chart a:focus-visible .heat-day { stroke: var(--focus-ring); stroke-width: 3; }
+.heat-skip { position: relative; }
 .heat-box { max-width: 100%; }
 .heat-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media screen and (max-width: 40rem) { .heat-box { overflow-x: auto; } .heat-chart, .heat-box .stats-plot { min-width: 36rem; } }
 .stats-grid { stroke: var(--rule); stroke-width: 1; }
 .stats-area { fill: var(--heat); fill-opacity: 0.25; }
+.stats-col { fill: var(--heat); }
 .stats-line, .stats-line-2 { fill: none; stroke: var(--heat); stroke-width: 2; }
 .stats-line-2 { stroke: var(--muted); }
 .stats-dot { fill: var(--heat); }
