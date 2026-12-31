@@ -1267,7 +1267,7 @@ class IngestTestCase(unittest.TestCase):
         # list beside the captures. It is his to come back to: a sweep neither
         # files it nor ends in a warning because it is there.
         self._two_clean_bundles()
-        names = ['_tree-leads.json', '_tree-leads (1).json']
+        names = ['_tree-leads-2026-12-31.json', '_tree-leads-2026-12-31 (1).json']
         for name in names:
             (self.staging / name).write_text('{"links": []}', encoding='utf-8')
         res = self._ingest()

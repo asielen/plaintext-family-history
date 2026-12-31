@@ -1638,11 +1638,11 @@
 
   // The result line for an entry on a page already saved: where the page is,
   // and what filing does with the entry (tools/process.py _same_page_target).
-  // One census sheet is one source; two baptisms on a register page are two.
+  // One census sheet is normally one source; two baptisms on a register page are two.
   function samePageNote(same, sourceType) {
     return 'The page image was not downloaded again: it is already saved in ' + describeSameImage(same) +
       '. When you file this entry, it ' + (sourceType === 'census'
-      ? 'is added to the source that has the page.' : 'gets a source of its own.');
+      ? 'normally joins the source that has the page.' : 'gets a source of its own.');
   }
 
   // A site's "slow down" or "busy" answer, in any capture's words (the same
@@ -4326,7 +4326,7 @@
       if (!opts.batch && state.batch && outcome && outcome.ok && outcome.site) {
         state.batch.recordManual(outcome).catch(() => {});
       }
-      if (!opts.batch && state.batch && outcome && outcome.ok) state.batch.leadSaved(recordUrl).catch(() => {});
+      if (!opts.batch && state.batch && outcome && outcome.ok) state.batch.leadSaved(recordUrl, form.title).catch(() => {});
       // A Capture by hand that met a "slow down", saved or not, holds back
       // the batch of the site whose host said it - and no other (PR #224
       // audit F3, second audit N4).

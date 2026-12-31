@@ -23,8 +23,9 @@
 // The run lease ({ type: 'fha-batch-lease', action, owner, site }) is kept
 // here too: one batch at a time across every panel window. So is the stored
 // half of the list of links no batch could save (lib/tree-leads.js), changed
-// by { type: 'fha-batch-leads', add, drop, listed } and answered { ok, links,
-// listed }; the same change sent twice changes nothing the second time.
+// by { type: 'fha-batch-leads', add, drop, remove, listed, start } (`start` gives
+// the list its file name) and answered { ok, links, listed, file }; the same
+// change sent twice changes nothing the second time.
 //
 // Classic script (self.FHA.batchStore in the service worker) and CommonJS
 // module (tests/test-capture-batch.js).
@@ -330,7 +331,9 @@
       }
       const was = JSON.stringify(S);
       TL.drop(S, msg.drop);
+      TL.remove(S, msg.remove);
       TL.add(S, msg.add, now());
+      if (msg.start && !S.file) S.file = TL.fileName(now());
       if (typeof msg.listed === 'number') S.listed = msg.listed;
       try {
         if (JSON.stringify(S) !== was) await deps.set({ [TL.STORAGE_KEY]: S });

@@ -53,9 +53,11 @@ const BATCH_NP_CLIP_PATH_RE = /^\/article\/[^/]+\/(\d+)\/?$|^\/(?:article|clip)\
 
 // A citation that only says another member's tree said so. There is nothing
 // behind it to look up, so it is counted and never listed. The words are the
-// tree sites' own names for their trees: "Hartley family tree, drawn by
-// Margaret Cole" is a paper somebody has, and stays a citation to check.
-const BATCH_TREE_CITATION_RE = /\b(?:(?:ancestry|public|private)(?: (?:family|member))+ trees?|(?:ancestry|myheritage|geni|findmypast)(?:\.com)? (?:world )?(?:family )?trees?|one ?world ?tree|ancestral file|pedigree resource file)\b/i;
+// tree sites' own names for their trees, and a citation starts with them:
+// "Hartley family tree, drawn by Margaret Cole" is a paper somebody has, and an
+// obituary "attached to an Ancestry family tree" is an obituary. Both stay
+// citations to check.
+const BATCH_TREE_CITATION_RE = /^(?:(?:ancestry|myheritage|geni|findmypast)(?:\.com)?[.,:]? (?:(?:public|private) )?(?:(?:world|family|member) )*trees?|(?:ancestry(?:\.com)?[.,:]? )?(?:(?:public|private) member (?:family )?trees?|one ?world ?tree)|ancestral file|pedigree resource file)\b/i;
 
 function batchWords(v) {
   return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -327,7 +329,7 @@ async function batchFsPersonSources(href, d) {
       const first = (list, key) => batchWords(Array.isArray(list) && list[0] && list[0][key]);
       const cited = { title: batchWords(title), citation: first(s && s.citations, 'value') || first(s && s.notes, 'text') };
       if (!cited.title && !cited.citation) empty++;
-      else if (BATCH_TREE_CITATION_RE.test(cited.title + '\n' + cited.citation)) trees++;
+      else if (BATCH_TREE_CITATION_RE.test(cited.title || cited.citation)) trees++;
       else citations.push(cited);
       continue;
     }

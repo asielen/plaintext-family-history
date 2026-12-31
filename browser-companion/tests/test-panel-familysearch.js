@@ -381,7 +381,7 @@ test('an image the archive holds (Seen It knows it, with its source) is not down
   assert.ok(!p.files(p.written[0]).includes('record.jpg'));
   assert.deepStrictEqual((await recordData(p.written[0])).record.same_image_as, { where: 'archive', source: 'S-a1b2c3d4e5' });
   assert.deepStrictEqual(p.external.map((e) => e.msg), [{ type: 'knownKeys', keys: ['fsimg:HRT1-IMG1'] }]);
-  assert.match(p.result(), /already saved in the archive, source S-a1b2c3d4e5\. When you file this entry, it is added to the source that has the page\./);
+  assert.match(p.result(), /already saved in the archive, source S-a1b2c3d4e5\. When you file this entry, it normally joins the source that has the page\./);
 });
 
 test('a screen capture dropped in is flagged, and never stands in for the image for the next person', async () => {

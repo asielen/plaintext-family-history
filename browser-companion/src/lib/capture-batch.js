@@ -97,6 +97,9 @@
     // A panel whose service worker did not answer (stopped by the browser
     // between two messages) asks again after this long, a few times.
     askRetryMs: 250,
+    // How long the archive may take to say which of a person's links it
+    // already has. The links it has not answered for by then are kept.
+    archiveLookMs: 15 * SEC,
   };
 
   // At most this many list pages are read in one go (24 clippings each):

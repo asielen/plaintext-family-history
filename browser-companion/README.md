@@ -17,27 +17,6 @@ Developing the extension is a workshop-repo activity like any other tool-buildin
 
 ---
 
-## The list of links a batch could not save
-
-With batch downloads switched on (`src/batch.js` says how; they are off in every ordinary install and `README-ARCHIVE.md` does not mention them), "Add the sources of the person in front of you" also reads the links no batch can save. Those links, and the set-aside records that name a person, are kept in `Downloads/<folder>/_tree-leads.json`:
-
-```json
-{
-  "person": "Calvin Hartley",
-  "personPage": "https://www.ancestry.com/family-tree/person/tree/90000001/person/90000002/facts",
-  "link": "https://example.org/hartleys",
-  "title": "county history",
-  "why": "the batch cannot save pages from example.org",
-  "day": "2026-12-31"
-}
-```
-
-A FamilySearch citation with no link (a book, a family Bible, "personal knowledge") is listed as well, with an empty `link` and the tree's own text in `citation`, and the panel names the first few. A citation of another member's tree ("Ancestry Family Trees") is only counted. On an Ancestry person, sources with no link are not read.
-
-The same entries are on the page "Open the list of records still to save" opens, where each link can be clicked. A link leaves the list once its page is captured by hand, or once its set-aside record is saved or queued again. A citation with no link stays. The working copy is in the add-on's storage (`lib/tree-leads.js`), so removing the add-on from the browser loses it, and the next batch starts a new file. Every address goes through `lib/login-values.js` first.
-
----
-
 ## What it produces
 
 Every capture writes one **staged bundle** to `Downloads/<folder>/<slug>-<timestamp>-<token>/` (folder defaults to `fha-inbox`). The trailing `<token>` is six random characters. The slug and the timestamp make the folder read well and sort chronologically, but two captures can share both (two side panels, or a clock adjustment). The browser resolves a folder clash by renaming the FILES inside it rather than the folder, which would leave one merged folder whose `capture.json` names assets belonging to the other capture. The token keeps each folder unique.
@@ -146,7 +125,7 @@ Any page gets the generic pre-fill: `<title>`/`og:title`, the canonical URL, `ar
 - **Image viewer.** Capture calls Ancestry's own image-download endpoint in your session (the same single request its Download button makes) and saves the image as `record.jpg` (role `record`). The hand-test plan is [`ANCESTRY-AUTOFETCH-TEST.md`](ANCESTRY-AUTOFETCH-TEST.md).
 - **Record pages** (`/search/collections/{dbId}/records/{recordId}`). The reader (`lib/ancestry-record.js`) reads the record as the page shows it (its labelled index fields, the household table, the "Source Citation" sections) into `record-data.json` (role `site-data`: the site's index, never a transcript). It fetches the linked scan (`/imageviewer/…`, or an image-only collection's `/interactive/…` link) through the same download call, as `record.jpg`. A record with no scan, or one Ancestry will not hand over, still stages its index with a note saying so. A bundle that would hold only `record-data.json` keeps the page copy even when it was unticked, so filing keeps the index's role.
 - **Record hints.** Where you left the form blank, `capture.json` carries the record's own `source_type` and `source_date` and, for an index, `source_class: derivative`. Type comes from the collection and date from the record's own event-date field, so a death index dates by the death, never by the index's first year. The rule is `recordHints`, shared with the Python recipe's `record_hints` through one case table (`tests/fixtures/capture-samples/ancestry-hints.json`) that both test suites run.
-- **Shared census pages.** Household members share one census page. A page saved earlier in the sitting, or one the Seen It add-on reports the archive holds, is not downloaded again; the panel says so, and says what filing does with the entry (a census entry is added to the source that has the page; an entry on any other shared page gets a source of its own, TOOLING_INGESTION §1). The bundle records `same_image_as` (the record that holds the page, by `rec:` key and address, or the archive source's s-id). `record.imageSaved` says whether the bundle itself holds the scan (`imageId` is only the image the record links to); Seen It counts a page as saved only on it. If the Seen It add-on is installed, the panel asks it one question before that download ("does the archive already hold this census page?") and nothing else. Seen It's own injected badges are never read or saved.
+- **Shared census pages.** Household members share one census page. A page saved earlier in the sitting, or one the Seen It add-on reports the archive holds, is not downloaded again; the panel says so, and says what filing does with the entry (a census entry normally joins the source that has the page; an entry on any other shared page gets a source of its own, TOOLING_INGESTION §1). The bundle records `same_image_as` (the record that holds the page, by `rec:` key and address, or the archive source's s-id). `record.imageSaved` says whether the bundle itself holds the scan (`imageId` is only the image the record links to); Seen It counts a page as saved only on it. If the Seen It add-on is installed, the panel asks it one question before that download ("does the archive already hold this census page?") and nothing else. Seen It's own injected badges are never read or saved.
 - **Photos shared to a tree** (the media viewer, `/mediaui-viewer/…/media/{mediaId}`). Capture reads the photo's Details as the page shows them and fetches the one image the viewer shows, from the page's own site in your session (`ancMediaImageUrl` builds an address on the page's origin only, and `content.js` checks it again before the fetch), keeping the bytes exactly as sent. The bundle files as a `photo` source whose `external_links` keep the viewer's address without its query, which is the address Seen It knows the photo by (`med:{mediaId}`). The rules:
   - It reads only the photo's own Details box: Ancestry's own panel (`#mediaViewerDetailsPanel`, read by its structure alone, `ancMediaPanelDetails`), else the element whose own heading or aria-label is "Details" (`ancMediaDetailsBoxes`), whole, each field by its own label. From Ancestry's panel it never reads the AI-estimated date or suggested description Ancestry shows in place of an empty field, the "Saved by" members or the comments. Nothing outside the box is read; with no box found, only the photo, its address and the tab's own title are kept.
   - No copy of the page is kept (the page lists other members): the archive keeps the photo and `photo-data.json`, whose fields are only what the Details reader extracts, and the Python recipe reads no people or text from that page. `fha capture --ingest` leaves out a page copy an older add-on made of such a page (it stays parked in the staging folder) and says so in the notes.

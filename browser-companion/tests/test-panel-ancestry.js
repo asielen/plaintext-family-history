@@ -246,7 +246,7 @@ test('an entry on a page already saved says where filing puts it: a census entry
   const seenIt = { 'img:90001:4000123_00045': { state: 'filed', sid: 'S-a1b2c3d4e5' } };
   const census = await open(CALVIN, { seenIt });
   await census.capture();
-  assert.match(census.result(), /The page image was not downloaded again: it is already saved in the archive, source S-a1b2c3d4e5\. When you file this entry, it is added to the source that has the page\./);
+  assert.match(census.result(), /The page image was not downloaded again: it is already saved in the archive, source S-a1b2c3d4e5\. When you file this entry, it normally joins the source that has the page\./);
   // Two baptisms on one register page are two records, and it is no census page.
   const register = await open(CALVIN, { seenIt });
   register.$('f-type').value = 'vital-record';

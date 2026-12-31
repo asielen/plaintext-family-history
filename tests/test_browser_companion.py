@@ -1655,8 +1655,11 @@ class BatchListPageTestCase(unittest.TestCase):
         for rel in ('batch-list.js', 'lib/batch-list.js', 'batch-list.html'):
             text = (COMPANION / 'src' / rel).read_text(encoding='utf-8')
             for absent in ('innerHTML', 'insertAdjacentHTML', 'document.write', 'fetch(',
-                           'XMLHttpRequest', 'sendMessage'):
+                           'XMLHttpRequest', 'storage.local.set'):
                 self.assertNotIn(absent, text, f'{rel}: {absent}')
+            # One message only, to the add-on's own service worker: a link he
+            # takes off the kept list.
+            self.assertEqual(text.count('sendMessage'), 1 if rel == 'batch-list.js' else 0, rel)
         lib = (COMPANION / 'src' / 'lib' / 'batch-list.js').read_text(encoding='utf-8')
         self.assertIn("target: '_blank', rel: 'noopener noreferrer'", lib)
 
