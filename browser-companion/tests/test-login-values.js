@@ -41,6 +41,16 @@ test('a login value is taken out of an address, and the rest of the address stay
     ['p.jpg?X-Amz-Algorithm=A&X-Amz-Credential=k%2F1&X-Amz-Date=1&X-Amz-Security-Token=t%2Fa%3D&X-Amz-Signature=0f', 'p.jpg?X-Amz-Algorithm=A&X-Amz-Date=1'],
     ['p.jpg?X-Goog-Credential=k&X-Goog-Signature=0f&w=1', 'p.jpg?w=1'],
     ['p.jpg?sig=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA%3D%3D&w=1', 'p.jpg?w=1'],
+    // Escaped twice (a page inside a page), or more.
+    ['a?session=' + X + '&amp;amp;page=2', 'a?page=2'],
+    ['a?page=2&amp;amp;session=' + X, 'a?page=2'],
+    ['a?page=2&amp;amp;session=' + X + '&amp;amp;id=7', 'a?page=2&amp;amp;id=7'],
+    ['a?page=2&amp;amp;amp;session=' + X + '&amp;amp;amp;id=7', 'a?page=2&amp;amp;amp;id=7'],
+    ['a?page=2&amp;#38;session=' + X + '&amp;#38;id=7', 'a?page=2&amp;#38;id=7'],
+    ['src=&amp;quot;a?w=1&amp;amp;session=' + X + '&amp;quot; id=&amp;quot;b&amp;quot;', 'src=&amp;quot;a?w=1&amp;quot; id=&amp;quot;b&amp;quot;'],
+    ['{\\"u\\":\\"a?w=1\\\\u0026session=' + X + '\\\\u0026id=7\\"}', '{\\"u\\":\\"a?w=1\\\\u0026id=7\\"}'],
+    ['go?to=a%253Fw%253D1%2526session%253D' + X + '%2526p%253D2&b=1', 'go?to=a%253Fw%253D1%2526p%253D2&b=1'],
+    ['go?to=a%253Fsession%253D' + X + '%2526p%253D2', 'go?to=a%253Fp%253D2'],
     ['tile?id=5&iat=eyJhbGci.eyJzdWIi.c2ln&w=1', 'tile?id=5&w=1'],
   ]) assert.strictEqual(stripLoginValues(from), to, from);
 });
@@ -52,6 +62,7 @@ test('an address a citation needs is left exactly as it is', () => {
     'https://example.org/laws?session=1881&page=3', 'https://example.org/laws?session=1881-1882', 'https://example.org/a?auth=1&token=12',
     'https://example.org/find?signature=HO%20107%2F1234&sig=B-12', 'https://example.org/r?key=HRT1-REC1&sid=44&page_token=2&policy=open',
     'https://example.org/q?q=session&obsession=yes&mysession=abc', 'A letter: the session = long; token=none was said', '', 'a?b&c',
+    'a?page=2&amp;amp;session=1881&amp;amp;id=7', 'go?to=a%253Fw%253D1%2526p%253D2', 'R&amp;amp;D a?x=1&amp;amp;y=2',
   ]) assert.strictEqual(stripLoginValues(s), s);
   assert.strictEqual(stripLoginValues(null), '');
 });
@@ -77,7 +88,9 @@ const PAGES = {
 function withLogin(html) {
   const a = 'https://sg30p0.familysearch.org/service/records/storage/deepzoomcloud/dz/v1/3:1:HRT1-IMG1/image_files/12/0_0.jpg?ctx=A';
   const extra = '<img src="' + a + '&amp;session=' + X + '" srcset="' + a + '&amp;session=' + X + ' 2x"><div style="background:url(' + a +
-    '&amp;session=' + X + ')"></div><script type="application/json">{"u":"' + a + '\\u0026session=' + X + '"}</script>';
+    '&amp;session=' + X + ')"></div><script type="application/json">{"u":"' + a + '\\u0026session=' + X + '"}</script>' +
+    // A page inside the page: its addresses are escaped twice.
+    '<iframe srcdoc="<img src=&quot;' + a + '&amp;amp;session=' + X + '&amp;amp;page=2&quot;><img src=&quot;https://x.example.org/i?session=' + X + '&amp;amp;page=3&quot;>"></iframe>';
   return html.includes('</body>') ? html.replace('</body>', () => extra + '</body>') : html + extra;
 }
 
@@ -124,6 +137,7 @@ for (const [what, [url, file]] of Object.entries(PAGES)) {
       const r = await ask({ action });
       assert.ok(r.ok && !r.html.includes(X), action);
       assert.strictEqual(r.html.split('0_0.jpg?ctx=A').length, html.split('0_0.jpg?ctx=A').length, 'the pictures keep the rest of their addresses');
+      assert.ok(r.html.includes('0_0.jpg?ctx=A&amp;amp;page=2&quot;') && r.html.includes('/i?page=3&quot;'), 'so do those of a page inside it');
     }
     const p = await openPanel({ url, respond: (msg) => ask(msg) });
     if (/any other|tree person|Memories/.test(what)) p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
@@ -150,4 +164,40 @@ test('a login in the page\'s own address, or in anything a reader hands over, is
   const files = await filesOf(p.written[0]);
   for (const [name, text] of Object.entries(files)) assert.ok(!text.toLowerCase().includes(X.toLowerCase()), name + ': ' + text);
   assert.strictEqual(JSON.parse(files['capture.json']).url, 'https://records.example.org/view?id=7');
+});
+
+// A record fetched from a page, in the encoding its archive wrote it in. Every
+// one names an address with a login in it, which is the record's own text.
+const ORIGINALS = {
+  'Latin-1': ['text/plain; charset=ISO-8859-1', Buffer.from('Nom: Andr\u00e9 Hartley, n\u00e9 \u00e0 Orl\u00e9ans a?session=' + X, 'latin1')],
+  // Windows-1250: "Żółkiewski, Łódź; Dvořák, Plzeň, Šárka", then an address.
+  'Windows-1250': ['text/html; charset=windows-1250', Buffer.concat([
+    Buffer.from('af f3 b3 6b 69 65 77 73 6b 69 2c 20 a3 f3 64 9f 3b 20 44 76 6f f8 e1 6b 2c 20 50 6c 7a 65 f2 2c 20 8a e1 72 6b 61'.replace(/ /g, ''), 'hex'),
+    Buffer.from(' <a href="a?id=7&amp;session=' + X + '">x</a>', 'latin1')])],
+  'UTF-8 with a byte-order mark': ['text/csv', Buffer.from('\ufeffname\r\nAndr\u00e9 a?session=' + X, 'utf8')],
+  'JSON': ['application/json', Buffer.from('{"nom":"Andr\u00e9","u":"a?session=' + X + '"}', 'latin1')],
+};
+for (const [what, [contentType, bytes]] of Object.entries(ORIGINALS)) {
+  test('a fetched original in ' + what + ' is saved byte for byte', async () => {
+    const url = 'https://records.example.org/view?id=7';
+    const p = await openPanel({ url, realBytes: true, respond: async (msg) => {
+      if (msg.action === 'prefill') return { ok: true, prefill: { url, title: 'A record', people: [], repository: 'records.example.org' } };
+      if (msg.action === 'pagehtml' || msg.action === 'singlefile') return { ok: true, html: '<p>x</p>' };
+      if (msg.action === 'fetchAsset') return { ok: true, base64: bytes.toString('base64'), ext: 'txt', contentType };
+      return undefined;
+    } });
+    p.doc.radios.forEach((r) => { r.checked = r.value !== 'none'; });
+    p.$('f-asset-url').value = 'https://records.example.org/file/7';
+    await p.capture();
+    assert.strictEqual(p.written.length, 1, p.result());
+    const record = p.written[0].assets.find((a) => /^record\./.test(a.filename));
+    assert.ok(record, 'the original is saved');
+    assert.strictEqual(Buffer.from(await record.blob.arrayBuffer()).toString('hex'), bytes.toString('hex'));
+  });
+}
+
+test('every file the panel writes itself is marked as its own, so its addresses are cleaned', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel.js'), 'utf8');
+  // One in the helper that marks them, one where the cleaned copy is made.
+  assert.strictEqual(src.split('new Blob(').length - 1, 2, 'use writtenFile() for a file made here');
 });
