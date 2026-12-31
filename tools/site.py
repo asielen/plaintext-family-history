@@ -2066,6 +2066,13 @@ def _research_known(word: str) -> str:
     return '' if not core or core in _RESEARCH_UNKNOWN_NAME else word
 
 
+def _stats_known(word: str) -> str:
+    """`word` as the statistics page counts a name, or '' for a stand-in
+    (`_research_known`). Null and None are counted: they are real family
+    names, and a family of that name belongs in its own lists."""
+    return word if word.strip('[]().').casefold() in ('null', 'none') else _research_known(word)
+
+
 # ── Prose / HTML ────────────────────────────────────────────────────────────
 
 def _escape(text: str) -> str:
@@ -38584,12 +38591,12 @@ class _SiteBuilder:
         """A person's first given name as the page counts it, or '' when the
         record gives none: the first word after any title, never "Mrs. Doe",
         whose own name is not known, and never a stand-in like the "Unknown"
-        of "Unknown Hale" (`_research_known`)."""
+        of "Unknown Hale" (`_stats_known`)."""
         name = (self.person_meta[pid]['name'] or '').strip()
         if not name or is_placeholder_name(name):
             return ''
         first = bracket_given_name(name)
-        return '' if ' ' in first else _research_known(first)
+        return '' if ' ' in first else _stats_known(first)
 
     def _stats_named_for(self, pids: list[str], parents: dict[str, list[str]],
                          born: dict[str, int]) -> dict[str, dict[int, list[int]]]:
@@ -38942,7 +38949,7 @@ class _SiteBuilder:
                 spell[first] = spell.get(first, 0) + 1
                 if pid in born:
                     named[sex].append((born[pid], first))
-            surname = _research_known(person_surname(name, meta['surname']) or '')
+            surname = _stats_known(person_surname(name, meta['surname']) or '')
             if surname:
                 spell = surnames.setdefault(fold_accents(surname).lower(), {})
                 spell[surname] = spell.get(surname, 0) + 1

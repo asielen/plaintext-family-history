@@ -1849,6 +1849,12 @@ class NamesOverTimeTests(_HalfCentury):
         for word in ('Unknown', 'Infant'):
             self.assertNotIn(word, self.words('common-names'))
 
+    def test_a_family_named_null_is_in_the_common_names(self):
+        for first in ('Mary', 'Ada', 'Ruth', 'Clara'):
+            self.person(f'{first} Null', born='1810', died='1880')
+        self.build()
+        self.assertIn('Null', self.words('common-names'))
+
     def test_the_chart_draws_ten_names_at_most(self):
         for i, names in enumerate((('Ada', 'Bea', 'Cora'), ('Dora', 'Edna', 'Fay'),
                                    ('Gail', 'Hope', 'Ida'), ('June', 'Kate', 'Lena'))):
