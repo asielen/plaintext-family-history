@@ -9580,6 +9580,23 @@ def _stats_in_one_year(edtf) -> bool:
     return lo[:4] == hi[:4]
 
 
+def _stats_years_apart(first, second) -> tuple[int, int] | None:
+    """`_stats_age_span` for two dates each known to the year or better, the
+    earlier first. Two dates in one year are 0 whole years apart, though
+    nothing says which came first."""
+    if _stat_year(first) is not None and _stat_year(first) == _stat_year(second):
+        return 0, 0
+    return _stats_age_span(first, second)
+
+
+def _stats_only_initials(name: str) -> bool:
+    """Whether a first name is only initials: "J", "J.", "J.B." or "JB".
+    "Jo" and "Wm." are names."""
+    letters = name.replace('.', '')
+    return (all(len(part) < 2 for part in name.split('.'))
+            or len(letters) < 3 and letters.isupper())
+
+
 def _stats_percent(n: int, of: int) -> int:
     """`n` of `of` as a whole percentage, halves up."""
     return (200 * n + of) // (2 * of)
@@ -12269,7 +12286,7 @@ class _SiteBuilder:
         # (month, day) -> the address of that day on the calendar's month page,
         # for each day that has one (`build_wall_calendar_pages`).
         self._calendar_day_links: dict[tuple[int, int], str] = {}
-        self._marriage_shown_cache: dict[str, bool] = {}   # `_stats_marriage_shown`
+        self._marriage_shown_cache: dict[str, frozenset] = {}   # `_stats_record_names`
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
         # p-id -> the occupations that person's page prints, for the search
         # file (`_printed_work`): claim id -> the words as printed (HTML).
@@ -38308,23 +38325,26 @@ class _SiteBuilder:
                 for kind, events in (('birth', births), ('marriage', marriages.values()))}
 
     def _stats_marriage_event(self, cid: str) -> dict | None:
-        """One marriage record as `_calendar_event_is_shown` reads an event,
-        or None when it names nobody the site knows."""
+        """One marriage or divorce record as `_calendar_event_is_shown` reads
+        an event, or None when it names nobody the site knows."""
         pairs = claim_role_pairs(
             (normalize_id(str(p['person_id'])), p['role']) for p in self.conn.execute(
                 'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                 'ORDER BY position', (cid,)))
-        subjects = vital_subjects('marriage', pairs)
+        subjects = vital_subjects('marriage', pairs)        # a divorce is read alike
         if subjects is None:
             subjects = [p for p, _role in pairs][:1]
         people = sorted({p for p in subjects if p in self.person_meta})
-        if not people:
-            return None
-        restricted = self.conn.execute(
-            'SELECT 1 FROM claims c JOIN sources s ON s.id = c.source_id '
-            'WHERE c.id = ? AND COALESCE(s.restricted, 0) <> 0', (cid,)).fetchone()
-        return {'type': 'marriage', 'people': [{'id': p} for p in people],
-                'claims': [cid], 'source_restricted': restricted is not None}
+        return self._stats_claim_event(cid, people) if people else None
+
+    def _stats_claim_event(self, cid: str, people: list[str]) -> dict:
+        """What record `cid` says of `people`, as `_calendar_event_is_shown`
+        reads an event."""
+        row = self.conn.execute(
+            'SELECT c.type, s.restricted FROM claims c LEFT JOIN sources s ON s.id = c.source_id '
+            'WHERE c.id = ?', (cid,)).fetchone()
+        return {'type': str(row['type'] or '').strip().lower(), 'people': [{'id': p} for p in people],
+                'claims': [cid], 'source_restricted': bool(row['restricted'])}
 
     def _stats_birthdays(self, births: list[dict]) -> dict[tuple[int, int], int]:
         """How many people were born on each (month, day). Each person counts
@@ -38400,13 +38420,33 @@ class _SiteBuilder:
         return [*((c, couples[c]) for c in sorted(couples, key=sorted)),
                 *self._stats_join_couples(singles, set(couples))]
 
-    def _stats_marriage_shown(self, cid: str) -> bool:
-        """May this build's figures use this marriage record? The calendar
-        page's rule, whatever the record's date."""
+    def _stats_record_names(self, cid: str) -> frozenset:
+        """Whom a marriage or divorce record is about, or nobody when this
+        build's figures may not use it: the calendar page's rule, whatever
+        the record's date."""
         if cid not in self._marriage_shown_cache:
             ev = self._stats_marriage_event(cid)
-            self._marriage_shown_cache[cid] = ev is not None and self._calendar_event_is_shown(ev)
+            self._marriage_shown_cache[cid] = (
+                frozenset(p['id'] for p in ev['people'])
+                if ev is not None and self._calendar_event_is_shown(ev) else frozenset())
         return self._marriage_shown_cache[cid]
+
+    def _stats_marriage_shown(self, cid: str) -> bool:
+        """May this build's figures use this marriage or divorce record?"""
+        return bool(self._stats_record_names(cid))
+
+    def _stats_couple_shown(self, a: str, b: str, found: dict) -> bool:
+        """Whether something this build may show says these two married each
+        other: a marriage record that names both, or a spouse tie. An open
+        record that names one of them does not open the private one that
+        says to whom, in the preview either, where a private tie is drawn."""
+        both = {a, b}
+        if any(both <= self._stats_record_names(cid) for cid in found):
+            return True
+        return any(self._calendar_event_is_shown(self._stats_claim_event(r['claim_id'], [a, b]))
+                   if r['status'] is not None
+                   else not self._withholds(lambda: not self._tie_row_shown(a, b, r))
+                   for r in self._tree_relationship_rows(a, 'spouse') if r['other_id'] == b)
 
     def _stats_wedding_rows(self, found: dict, usable) -> list:
         """The records of one marriage that are `usable` for its date, the
@@ -38431,7 +38471,8 @@ class _SiteBuilder:
 
         A marriage lasts from the wedding to the first of the two deaths, so
         both deaths are needed, and a couple with a divorce on record gives
-        no length. Dates that cannot be right (`_STATS_WED_AGES`, a wedding
+        no length. A divorce record this build may not show is passed over,
+        so no visitor can tell from the figures that there is one. Dates that cannot be right (`_STATS_WED_AGES`, a wedding
         after a death, `_STATS_MAX_MARRIAGE`) leave the couple out of all
         but `spouses`."""
         out: dict = {'gaps': [], 'lasted': [], 'sure_gaps': [], 'sure_lasted': [], 'spouses': {}}
@@ -38440,7 +38481,7 @@ class _SiteBuilder:
             "WHERE LOWER(c.type) = 'marriage' AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0")}
         couples: dict[tuple[str, str], dict] = {}
         for who, found in self._stats_marriages(wed & eligible):
-            if len(who) == 2 and who <= eligible and any(map(self._stats_marriage_shown, found)):
+            if len(who) == 2 and who <= eligible and self._stats_couple_shown(*sorted(who), found):
                 couples.setdefault(tuple(sorted(who)), {}).update(found)
         divorced = self._stats_divorces()
         for pair, found in sorted(couples.items()):
@@ -38459,19 +38500,20 @@ class _SiteBuilder:
             if all(p in born for p in pair):
                 out['gaps'].append((year, abs(born[pair[0]] - born[pair[1]])))
                 if all(map(_stats_in_one_year, births)):
-                    first, second = sorted(births, key=lambda b: edtf_bounds_strict(str(b)))
-                    span = _stats_age_span(first, second)
+                    span = _stats_years_apart(*sorted(births, key=lambda b: edtf_bounds_strict(str(b))))
                     if span is not None:
                         out['sure_gaps'].append((*span, pair))
             exact = self._stats_wedding_rows(found, lambda r: _stats_in_one_year(r['date_edtf']))
-            if not exact or not all(map(_stats_in_one_year, deaths)) or any(d <= set(pair) for d in divorced):
+            if (not exact or not all(map(_stats_in_one_year, deaths))
+                    or any(who <= set(pair) and self._stats_marriage_shown(cid)
+                           for pid in pair for cid, who in divorced.get(pid, ()))):
                 continue
             year = _stat_year(exact[0]['date_edtf'])
             lasted = min(map(_stat_year, deaths)) - year
             if not 0 <= lasted <= _STATS_MAX_MARRIAGE:
                 continue
             out['lasted'].append((year, lasted))
-            spans = [_stats_age_span(exact[0]['date_edtf'], d) for d in deaths]
+            spans = [_stats_years_apart(exact[0]['date_edtf'], d) for d in deaths]
             if None not in spans:
                 out['sure_lasted'].append((min(s[0] for s in spans), min(s[1] for s in spans), pair))
         return out
@@ -38485,10 +38527,12 @@ class _SiteBuilder:
         except ValueError:
             return '9999-12-31'
 
-    def _stats_divorces(self) -> list[set[str]]:
-        """Who each accepted divorce record says parted: the couple, or the
-        one spouse it names, whose marriages then all give no length because
-        nothing says which of them ended."""
+    def _stats_divorces(self) -> dict[str, list[tuple[str, set[str]]]]:
+        """The accepted divorce records of each person: (the record's claim
+        id, who it says parted). That is the couple, or the one spouse it
+        names, whose marriages then all give no length because nothing says
+        which of them ended. The caller asks whether this build may show the
+        record (`_stats_marriage_shown`)."""
         parties: dict[str, list] = {}
         for r in self.conn.execute(
                 "SELECT cp.claim_id, cp.person_id, cp.role FROM claims c "
@@ -38496,18 +38540,23 @@ class _SiteBuilder:
                 "WHERE LOWER(c.type) = 'divorce' AND c.status = 'accepted' "
                 "AND COALESCE(c.negated, 0) = 0 ORDER BY cp.claim_id, cp.position"):
             parties.setdefault(r['claim_id'], []).append((normalize_id(str(r['person_id'])), r['role']))
-        return [who for pairs in parties.values()
-                if (who := set(spouse_parties(pairs)) or {p for p, _role in pairs[:1]})]
+        divorces: dict[str, list[tuple[str, set[str]]]] = {}
+        for cid, pairs in parties.items():
+            who = set(vital_subjects('divorce', pairs) or [pairs[0][0]])
+            for pid in who:
+                divorces.setdefault(pid, []).append((cid, who))
+        return divorces
 
     def _stats_first_name(self, pid: str) -> str:
         """A person's first given name as the page counts it, or '' when the
         record gives none: the first word after any title, never "Mrs. Doe",
-        whose own name is not known."""
+        whose own name is not known, and never a stand-in like the "Unknown"
+        of "Unknown Hale" (`_research_known`)."""
         name = (self.person_meta[pid]['name'] or '').strip()
         if not name or is_placeholder_name(name):
             return ''
         first = bracket_given_name(name)
-        return '' if ' ' in first else first
+        return '' if ' ' in first else _research_known(first)
 
     def _stats_named_for(self, pids: list[str], parents: dict[str, list[str]],
                          born: dict[str, int]) -> dict[str, dict[int, list[int]]]:
@@ -38516,13 +38565,13 @@ class _SiteBuilder:
         {1800: [how many do, of how many]}}.
 
         A child counts when both first names are known and exactly one
-        counted parent of that sex is on record. An initial is no name:
-        "J." and "J." may be James and John."""
+        counted parent of that sex is on record. Initials are no name: "J."
+        and "J." may be James and John (`_stats_only_initials`)."""
         out: dict[str, dict[int, list[int]]] = {'M': {}, 'F': {}}
 
         def key(pid: str) -> str:
-            name = fold_accents(self._stats_first_name(pid)).lower()
-            return name if len(name.strip('.')) > 1 else ''
+            name = fold_accents(self._stats_first_name(pid))
+            return '' if _stats_only_initials(name) else name.lower()
 
         def sex_of(pid: str) -> str:
             return (self.person_meta[pid]['sex'] or '').strip().upper()
@@ -38860,7 +38909,7 @@ class _SiteBuilder:
                 spell[first] = spell.get(first, 0) + 1
                 if pid in born:
                     named[sex].append((born[pid], first))
-            surname = person_surname(name, meta['surname']) or ''
+            surname = _research_known(person_surname(name, meta['surname']) or '')
             if surname:
                 spell = surnames.setdefault(fold_accents(surname).lower(), {})
                 spell[surname] = spell.get(surname, 0) + 1
@@ -39044,6 +39093,8 @@ class _SiteBuilder:
             'birthdays': birthday_rows,
             'birthdays_svg': (self._markup(_birthday_heat_svg(births, self._calendar_day_links))
                               if sum(births.values()) >= _STATS_MIN_PEOPLE else ''),
+            # A linked square is a stop for the Tab key, up to 366 of them.
+            'birthdays_linked': bool(births.keys() & self._calendar_day_links.keys()),
             'wed_days': wedding_chart(ctx['weekdays'], dict(enumerate(_STATS_WEEKDAYS)),
                                       'Weddings by day of the week'),
             'wed_months': wedding_chart(ctx['months'], dict(enumerate(_MONTH_NAMES, 1)),
