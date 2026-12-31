@@ -208,6 +208,7 @@ class RefusalTests(_Base):
             ('calendar', 'maybe'), ('fan_degrees', '90'), ('fan_generations', '7'),
             ('home_pedigree_generations', '9'), ('home_pedigree_generations', '0'),
             ('featured_article_min_words', '0'), ('featured_article_min_words', 'many'),
+            ('calendar_box_years', '-1'), ('calendar_box_years', 'many'),
             ('picture_workers', '0'), ('photos', 'everything'), ('hero.portrait_size', 'huge'),
             ('hero.focus', 'somewhere nice'), ('hero.focus', '10px 20px'),
             ('contact_email', 'not an address'), ('ancestry_tree', 'abc'),
@@ -220,6 +221,7 @@ class RefusalTests(_Base):
         for name, value, expected in (
             ('fan_degrees', '360', 360), ('fan_generations', '6', 6),
             ('home_pedigree_generations', '8', 8), ('picture_workers', 'AUTO', 'auto'),
+            ('calendar_box_years', '0', 0), ('calendar_box_years', '100', 100),
             ('picture_workers', '3', 3), ('photos', 'All', 'all'),
             ('hero.portrait_size', 'Large', 'large'), ('ancestry_tree', '382013742308', '382013742308'),
             ('contact_email', 'family@example.com', 'family@example.com'),

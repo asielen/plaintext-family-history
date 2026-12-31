@@ -1672,7 +1672,7 @@ date. It reads the search index, opens no record and changes nothing. Answer wit
 
 ## `fha confirm`
 
-Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge)
+Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge/unmerge)
 
 ```text
 Write down a suggestion you've decided to accept.
@@ -1687,10 +1687,11 @@ Write down a suggestion you've decided to accept.
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
   fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
+  fha confirm unmerge <p-merged>
 
 Each verb writes one kind of decision you have made into the records: a
-link, a connection, a place, an event, a note, a draft, or an identity merge. Every verb
-previews with --dry-run first.
+link, a connection, a place, an event, a note, a draft, or an identity merge (and
+unmerge takes a wrong merge apart). Every verb previews with --dry-run first.
 ```
 
 | Argument | What it does |
@@ -1832,6 +1833,17 @@ Make two records of one person into one
 | `--into` `p-survivor` | The record that keeps the canonical home. |
 | `--reason` `TEXT` | Why these are one person; stored as merge_reason: on the tombstone. |
 | `--dry-run` | Preview every edit and the rename without writing. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
+### `fha confirm unmerge`
+
+Take a wrong merge apart: both people get their own facts and records back
+
+| Argument | What it does |
+|---|---|
+| `p-merged` | The old record, the one whose file name starts with MERGED-INTO-. |
+| `--dry-run` | Preview every line that would go back, without writing. |
+| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file. Without it the preview only counts them. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha person`

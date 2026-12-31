@@ -2405,6 +2405,7 @@ a.ctl:hover { border-color: var(--ink); }
                  font-size: var(--text-xs); padding: 2px 4px; overflow: hidden; }
 .wall-month .day-num { font-weight: 700; }
 .wall-month .wall-line { display: block; line-height: 1.25; }
+.wall-mark { width: 1rem; height: 1rem; vertical-align: -0.2em; }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
@@ -2416,6 +2417,7 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-day li { margin: 0; padding: var(--space-1) 0; }
 @media screen and (max-width: 40rem) {
   .wall-calendar .wall-month { display: none; }
+  .wall-legend-marks { display: none; }
 }
 @media screen {
   .wall-calendar .wall-no-days .wall-month { display: none; }
@@ -2764,6 +2766,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .sgroup-rest, .sgroup-page { display: none; }
   main .prow-face img, main .who-face img, main .wall-face { width: 100% !important; height: 100% !important; max-height: none !important; object-fit: cover; }
   main .wall-face { width: 28px !important; height: 28px !important; }
+  main .wall-mark { width: 1rem !important; height: 1rem !important; }
   main .prow-face.is-charm img { object-fit: contain; }
   main img.combo-face { width: 1.75rem !important; height: 1.75rem !important; max-height: none !important; }
   .period-bar.is-switch button[aria-pressed="true"] { background: none; color: var(--ink); border: 3px solid var(--ink); font-weight: 700; }
