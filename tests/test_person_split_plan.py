@@ -211,7 +211,7 @@ class TestWhatMoves(PlanCase):
     def test_otherwise_the_second_person_joins_and_the_rest_is_listed(self):
         record = self.record(self.plan(claims=[BIRTH]), CENSUS)
         self.assertFalse(record['follows'])
-        self.assertEqual(record['stay_facts'], [HOME])
+        self.assertEqual([f['id'] for f in record['stay_facts']], [HOME])
         self.assertEqual([f['field'] for f in record['fields']], ['named_as', 'household'])
 
     def test_a_rejected_fact_left_behind_counts(self):
@@ -227,7 +227,7 @@ class TestWhatMoves(PlanCase):
     def test_an_event_follows_its_own_facts(self):
         joins = self.plan(claims=[WED])['moves']['events']
         follows = self.plan(claims=[WED, WORK])['moves']['events']
-        self.assertEqual([(e['id'], e['follows'], e['stay_facts']) for e in joins + follows],
+        self.assertEqual([(e['id'], e['follows'], [f['id'] for f in e['stay_facts']]) for e in joins + follows],
                          [(EVENT, False, [WORK]), (EVENT, True, [])])
 
     def test_a_tie_an_accepted_fact_makes_follows(self):
@@ -272,9 +272,58 @@ class TestWhatStays(PlanCase):
         self.assertIn(f'person relate {THOMAS} --remove {CALEB}', stay[0]['commands'][1])
         self.assertIn(f'--sibling {SUSAN}', stay[1]['commands'][0])
 
+    def test_a_tie_typed_only_on_somebody_elses_record(self):
+        """Dora's birth moves and gives her the second Thomas; the first one she
+        lists herself has to go by hand, or she would have two fathers."""
+        dora, birth = 'p-hhhhhhhhhh', 'c-c000000000'
+        self.write('people/stubs/hartley__dora_p-hhhhhhhhhh.md', person_file(
+            dora, 'Dora Hartley', f'living: false\nrelationships:\n  - to: "[[{THOMAS}|Thomas Hartley]]"\n    type: parent\n'))
+        self.write('sources/vital/dora_s-ffffffffff.md', source(
+            's-ffffffffff', 'Birth of Dora', [dora, THOMAS],
+            [claim(birth, 'birth', 'Dora, daughter of Thomas', [dora, THOMAS],
+                   extra=f'  roles: {{child: {dora}, parent: {THOMAS}}}\n')], 'vital-record'))
+        self.index()
+        tie = next(t for t in self.plan(claims=[birth], to=THOMAS_JR)['stays']['ties'] if t['person'] == dora)
+        self.assertEqual(tie['commands'], [f'fha person relate {dora} --remove {THOMAS}'])
+        self.assertNotIn(dora, [t['person'] for t in self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties']],
+                         'the birth stays and makes that tie, so there is nothing to do')
+        # The command does what the plan says, once the fact has moved.
+        self.change('sources/vital/dora_s-ffffffffff.md', THOMAS, THOMAS_JR)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(person._standalone_main(
+                ['relate', dora, '--remove', THOMAS, '--root', str(self.root)]), 0)
+        self.assertNotIn(THOMAS, (self.root / 'people/stubs/hartley__dora_p-hhhhhhhhhh.md').read_text('utf-8'))
+
+    def test_a_guess_on_somebody_elses_record(self):
+        self.change('people/stubs/cole__susan_p-ffffffffff.md', 'living: false\n',
+                    f'living: false\nrelationships:\n  - to: "[[{THOMAS}]]"\n    type: parent\n    status: hypothesis\n')
+        ties = [t for t in self.plan(claims=[WORK], to=THOMAS_JR)['stays']['ties'] if t['person'] == SUSAN]
+        self.assertEqual([t['type'] for t in ties], ['sibling', 'parent'])
+        self.assertEqual(ties[1]['commands'], [f'fha person relate {SUSAN} --parent {THOMAS_JR}',
+                                               f'fha person relate {SUSAN} --remove {THOMAS}'])
+
+    def test_facts_are_said_in_words(self):
+        """An id alone tells him nothing."""
+        out, _err = self.shown('--claims', f'{WORK},{BIRTH}', '--as', 'Tom Hartley', '--reason', 'x')
+        self.assertIn(f'residence: Hartley household in Fairview (June 1880) [{HOME}]', out)
+        out, _err = self.shown('--claims', f'{WED},{DEATH},{CHILD}', '--to', THOMAS_JR, '--reason', 'x')
+        for line in out.splitlines():
+            if 'c-' in line and '--' not in line:
+                self.assertRegex(line, r'[a-z]+: .+ \[c-', line)
+
+    def test_the_summary_and_tags_that_match_a_moved_fact(self):
+        rel = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'
+        self.change(rel, 'living: false\n', 'living: false\nsummary: Bookkeeper with three children.\n'
+                                            'tags: [Bookkeepers, Freemason]\n')
+        fields = [(f['field'], f['value']) for f in self.plan(claims=[WORK])['stays']['own_fields']]
+        self.assertIn(('summary', 'Bookkeeper with three children.'), fields)
+        self.assertIn(('tags', 'Bookkeepers'), fields)
+        self.assertNotIn(('tags', 'Freemason'), fields)
+        self.assertFalse({'summary', 'tags'} & {f['field'] for f in self.plan(claims=[BIRTH])['stays']['own_fields']})
+
     def test_a_link_between_two_facts_that_would_cross(self):
         crossing = self.plan(claims=[WORK])['stays']['links']
-        self.assertEqual([(x['from'], x['rel'], x['to']) for x in crossing], [(WORK, 'corroborates', HOME)])
+        self.assertEqual([(x['from']['id'], x['rel'], x['to']['id']) for x in crossing], [(WORK, 'corroborates', HOME)])
         self.assertEqual(self.plan(claims=[WORK, HOME])['stays']['links'], [])
 
     def test_his_own_fields(self):
@@ -355,6 +404,29 @@ class TestOneNameForBoth(PlanCase):
         self.assertIn('Both have the same name', out)
 
 
+class TestOneNameForTwoRecords(PlanCase):
+    """Both have a record and a name in common, so a bare link says neither."""
+
+    def test_every_field_that_can_hold_the_name(self):
+        rel = 'people/stubs/hartley__thomas_p-bbbbbbbbbb.md'
+        self.write('people/stubs/hartley__ethel_p-eeeeeeeeee.md', person_file(
+            ETHEL, 'Ethel Hartley', 'living: false\nrelationships:\n  - to: "[[Thomas Hartley]]"\n    type: parent\n',
+            '\nShe lived with [[Thomas Hartley]].\n'))
+        plain = f'---\nid: {THOMAS_JR}\n{{}}living: unknown\ntier: stub\n---\n'
+        for fields in ('name: Thomas Hartley\n', f'aliases: [{THOMAS_JR}, Thomas Hartley]\nname: Thomas Hartley\n',
+                       f'aliases: [{THOMAS_JR}, Thomas Hartley]\nname: Tom\n',
+                       *(f'name: Tom\n{key}: {value}\n' for key, value in (
+                           ('name_variants', '[Thomas Hartley]'), ('also_known_as', '[Thomas Hartley]'),
+                           ('name_at_birth', 'Thomas Hartley'), ('married_name', 'Thomas Hartley')))):
+            with self.subTest(fields):
+                self.write(rel, plain.format(fields))
+                self.index()
+                names = self.plan(claims=[BIRTH], to=THOMAS_JR)['names']
+                self.assertEqual(names['name'], 'Thomas Hartley')
+                self.assertEqual([(u['path'], u['line']) for u in names['unclear']],
+                                 [('people/stubs/hartley__ethel_p-eeeeeeeeee.md', n) for n in (7, 14)])
+
+
 class TestLookFirst(PlanCase):
     def about(self, result):
         return [x['about'] for x in result['look_first']]
@@ -414,7 +486,20 @@ class TestAlreadyThere(PlanCase):
 
     def test_a_list_the_receiver_is_on_already(self):
         out, _err = self.shown('--sources', ROSTER, '--to', THOMAS_JR, '--reason', 'x')
-        self.assertIn('Thomas Hartley comes off it: the list of people', out)
+        self.assertIn('Thomas Hartley comes off the list of people', out)
+        self.assertIn('Thomas Hartley Jr is on already', out)
+
+    def test_only_the_lists_the_receiver_is_on_lose_a_name(self):
+        """The quote and the printed name are the first person's until they pass on."""
+        self.change('sources/other/roster_s-eeeeeeeeee.md', 'created:',
+                    f'speakers: [{THOMAS}]\nquotes:\n  - speaker: {THOMAS}\n    text: I kept the books.\n'
+                    f'named_as:\n  - person: {THOMAS}\n    as_written: T. Hartley\ncreated:')
+        out, _err = self.shown('--sources', ROSTER, '--to', THOMAS_JR, '--reason', 'x')
+        off = next(line for line in out.splitlines() if 'comes off' in line)
+        passes = next(line for line in out.splitlines() if 'takes the place of' in line)
+        for words in ('the speakers', 'a quote', 'the name as the record writes it'):
+            self.assertNotIn(words, off)
+            self.assertIn(words, passes)
 
     def test_a_death_record_marks_a_receiver_nobody_knew_had_died(self):
         self.assertEqual(len(self.plan(claims=[DEATH], to=THOMAS_JR)['moves']['living']), 1)
@@ -437,6 +522,23 @@ class TestAlreadyThere(PlanCase):
         twin = self.twin(MEMBER, claims=[MEMBER])
         self.assertEqual((twin['match'], twin['result']), ('same', 'moves'))
         self.assertIn(f'claim {JR_MEMBER} --status superseded', twin['command'])
+
+    def test_with_no_date_and_no_place_it_is_only_a_maybe(self):
+        self.change('sources/census/1880-census_s-aaaaaaaaaa.md', '- value: Hartley household',
+                    claim('c-c000000000', 'residence', 'Lived at 214 North 5th Street', [THOMAS])
+                    + claim('c-d000000000', 'residence', 'Boarded at the Oak Street hotel', [THOMAS_JR])
+                    + '- value: Hartley household')
+        twin = self.twin('c-c000000000', claims=['c-c000000000'])
+        self.assertEqual((twin['match'], twin['result']), ('maybe', 'moves'))
+
+    def test_both_wordings_are_shown(self):
+        for cid, words in ((WORK, ('Bookkeeper', 'Clerk')),
+                           (MEMBER, ('Member of the Fairview lodge', 'Member of the Fairview Lodge.'))):
+            out, _err = self.shown('--claims', cid, '--to', THOMAS_JR, '--reason', 'x')
+            lines = out.splitlines()
+            at = next(i for i, line in enumerate(lines) if 'This one:' in line)
+            self.assertIn(words[0], lines[at])
+            self.assertIn(words[1], lines[at + 1])
 
     def test_a_rejected_one_does_not_count(self):
         self.change('sources/other/roster_s-eeeeeeeeee.md',
@@ -533,15 +635,14 @@ class TestTheCommand(PlanCase):
         self.assertIn('Nothing has been changed', out)
 
     def test_a_clean_plan(self):
-        rel = 'people/stubs/hartley__ethel_p-eeeeeeeeee.md'
+        dora = 'p-hhhhhhhhhh'
+        self.write('people/stubs/hartley__dora_p-hhhhhhhhhh.md', person_file(dora, 'Dora Hartley'))
         self.write('sources/other/school_s-ffffffffff.md', source(
-            's-ffffffffff', 'School list', [SUSAN], [claim('c-c000000000', 'event', 'At school', [SUSAN]),
-                                                     ], 'other'))
+            's-ffffffffff', 'School list', [dora], [claim('c-c000000000', 'event', 'At school', [dora])], 'other'))
         self.write('sources/other/school2_s-gggggggggg.md', source(
-            's-gggggggggg', 'School list 2', [SUSAN], [claim('c-d000000000', 'event', 'Again', [SUSAN])], 'other'))
+            's-gggggggggg', 'School list 2', [dora], [claim('c-d000000000', 'event', 'Again', [dora])], 'other'))
         self.index()
-        self.assertTrue((self.root / rel).exists())
-        self.plan(EXIT_CLEAN, pid=SUSAN, as_name='Susan Hartley', claims=['c-c000000000'])
+        self.plan(EXIT_CLEAN, pid=dora, as_name='Dora Cole', claims=['c-c000000000'])
 
     def test_only_the_files_it_needs_are_opened(self):
         """A large archive has tens of thousands of records."""
