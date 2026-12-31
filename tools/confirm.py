@@ -5497,6 +5497,9 @@ def _check_ties(
     return unproved
 
 
+_ROLES_SHOWN = 20     # a live unmerge lists the roles that went back, up to this many
+
+
 class _UnmergePlan(NamedTuple):
     """A merge that can come apart."""
     files: dict[Path, tuple[str, str]]     # {path now: (text now, text before the merge)}
@@ -5504,6 +5507,7 @@ class _UnmergePlan(NamedTuple):
     names: dict[str, str]                  # what each name means to the index afterwards
     check: list[str]                       # what goes back with no proof, for him to look at
     parts: list[tuple[str, str, str]]      # (claim, part, file) that went back by a bare ID
+    whole: dict[Path, set[str]]            # {path: claims and fields that go back whole}
 
 
 def _check_parts(rel: str, text: str, entry: dict, survivor_id: str,
@@ -5541,6 +5545,9 @@ def _check_parts(rel: str, text: str, entry: dict, survivor_id: str,
     for cid, parts in places:
         found = {str(part): whose(value) for part, value in parts.items()}
         for part, words in found.items():
+            if len(words) > 1 and set(words) != {'his'}:    # the merge leaves one of each
+                raise _cannot_tell(rel, f'{part}: {"of " + fmt_id_display(cid) + " " if cid else ""}'
+                                        f'names {kept_disp} more than once')
             if 'kept' in words:
                 raise _cannot_tell(rel, f'{part}: {"of " + fmt_id_display(cid) + " " if cid else ""}'
                                         f'shows the name of {kept_disp}, the person who was kept')
@@ -5614,13 +5621,24 @@ def _check_names_since(
         after = _people_facts(text, plan.names, {})
         # Entry by entry: a name beside the survivor's own ID changes too. Only
         # a second mention that comes to mean nobody is nothing lost, on a
-        # claim or a list that still names the survivor; a row of its own words
+        # claim or a list that names the survivor once the IDs are back; a row
+        # of its own words
         # (`named_as:`, a quote) or a tie is lost with its person.
+        left = _people_facts(plan.files[path][1], plan.names, {}) if path in plan.files else after
         moved = {str(was[0]) for was, then in zip(_people_facts(text, now_map, {}), after)
                  if was != then and not (
-                     was in after and id_type_of(then[-1]) != 'P'
+                     was in left and id_type_of(then[-1]) != 'P'
                      and (id_type_of(was[0]) == 'C' or was[0] in ('people', 'subjects')))}
         names = list(dict.fromkeys(m.group() for m in name_re.finditer(text)))
+        if moved & plan.whole.get(path, set()) and path in strict:
+            # An ID written there would go back to the old person with the rest.
+            raise _UnmergeRefused(
+                'changed-since',
+                f'{rel}: {", ".join(sorted(moved))} names somebody by a name that would not mean '
+                f'the same person once the merge is apart ({", ".join(f"[[{n}]]" for n in names)}), '
+                f'beside an ID that goes back to {old}. If you wrote it since, take the name out, '
+                'run this again, and write it again afterwards with the ID of the person you mean. '
+                f'Otherwise, {_BY_HAND}.')
         if moved and path in strict:
             raise _UnmergeRefused(
                 'changed-since',
@@ -5713,6 +5731,8 @@ def _plan_unmerge(
 
     check: list[str] = []
     parts: list[tuple[str, str, str]] = []
+    whole = {path: {*entry.get('claims', []), *entry.get('fields', [])}
+             - {*entry.get('named_both', [])} for path, entry in zip(planned, note)}
     name = str(metas[merged_id].get('name') or fmt_id_display(merged_id))
     for entry in note:
         path = record if entry is note[-1] else archive_root / entry['file']
@@ -5757,7 +5777,7 @@ def _plan_unmerge(
                     f'{fmt_id_display(source_id)} --add-person {kept_disp}')
     check += _check_ties(metas, paths, archive_root, note, merged_id, survivor_id, alias_map,
                          his, kept)
-    return _UnmergePlan(planned, home, _index_name_map(metas), check, parts)
+    return _UnmergePlan(planned, home, _index_name_map(metas), check, parts, whole)
 
 
 def _merge_to_take_apart_first(
@@ -5922,21 +5942,27 @@ def run_confirm_unmerge(
     result.data['renamed_to'] = str(home)
     result.data['check'] = plan.check
     result.data['parts'] = plan.parts
-    stays = (f'What was written about {ps_disp} since the merge {{}} with them, apart from '
-             'anything listed under "Please check".') if plan.check else \
-        f'What was written about {ps_disp} since the merge {{}} with them.'
+    stays = (f'{"Everything else" if plan.parts else "What was"} written about {ps_disp} since the '
+             'merge {} with them' + (', apart from anything listed under "Please check".'
+                                     if plan.check else '.'))
 
     def say_parts() -> None:
-        """The parts that go back by a bare ID: a count, or all of them."""
+        """The roles that go back by a bare ID: a count, or all of them. A
+        live run lists a few itself: there is no preview left to list them."""
         n = len(plan.parts)
         if not n:
             return
         tag, go = ('[dry-run] ', 'would go') if dry_run else ('', 'went')
-        result.add('info', f'{tag}{n} part{"s" * (n != 1)} on the claims that move (roles:) {go} '
-                           f'back with them. A part added to one of those claims since the merge '
-                           f'{go} back too.' + ('' if list_parts else ' To see them, add '
-                                                '--list-parts to the preview (--dry-run).'))
-        for cid, part, rel in plan.parts if list_parts else ():
+        old, kept = (str(profiles[pid][1].get('name') or fmt_id_display(pid)) for pid in (pm, ps))
+        shown = list_parts or (not dry_run and n <= _ROLES_SHOWN)
+        see = f'fha confirm unmerge {pm_disp} --dry-run --list-parts'
+        result.add('info', f'{tag}{n} role{"s" * (n != 1)} (such as spouse or witness) {go} back '
+                           f'with {old}\'s facts. If you added one for {kept} since the merge, it '
+                           f'{go} back too.' + (
+                               '' if shown else
+                               f' To see them: {see}' if dry_run else
+                               f' To see them, take this back with `fha undo` and run: {see}'))
+        for cid, part, rel in plan.parts if shown else ():
             result.add('info', f'{tag}  {part} of {cid} in {rel}')
 
     if dry_run:
@@ -5954,8 +5980,8 @@ def run_confirm_unmerge(
         result.add('info', '[dry-run] Would take the note of what moved (merge_moved:) off the '
                            'old record.')
         result.add('info', f'[dry-run] Would rename {record.name} -> {home.name}')
-        result.add('info', '[dry-run] ' + stays.format('would stay'))
         say_parts()
+        result.add('info', '[dry-run] ' + stays.format('would stay'))
         for line in plan.check:
             result.add('warning', f'[dry-run] Please check: {line}')
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
@@ -6002,9 +6028,9 @@ def run_confirm_unmerge(
     result.add('info', f'Took the merge of {pm_disp} into {ps_disp} apart. {len(planned)} '
                        f'record(s) have back what it changed, and the old record has its name '
                        f'back: {home.name}.', path=home)
+    say_parts()
     result.add('info', stays.format('stays') + f' If a fact of it belongs to {pm_disp}, move it '
                        'with `fha claim <c-id> --persons`.')
-    say_parts()
     for line in plan.check:
         result.add('warning', f'Please check: {line}')
     if plan.check:
@@ -6368,8 +6394,8 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     um_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview every line that would go back, without writing.')
     um_p.add_argument('--list-parts', action='store_true', dest='list_parts',
-                      help='List each part (roles:) that goes back with the claims, by claim and '
-                           'file. Without it they are counted.')
+                      help='List each role (spouse, witness) that goes back with the claims, by '
+                           'claim and file. Without it the preview only counts them.')
     root_arg(um_p)
     um_p.set_defaults(func=_cmd_unmerge)
 

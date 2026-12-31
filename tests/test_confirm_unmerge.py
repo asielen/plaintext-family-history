@@ -450,8 +450,8 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                     self.assert_apart(result)
                     self.assertIn(('c-ff0000000d', 'subject', rel), result.data['parts'])
                     self.assertNotIn('c-ff0000000d', '\n'.join(result.data['check']))
-                    self.assertRegex(said(result), r'\d+ parts on the claims')
-                    self.assertEqual(f'subject of c-ff0000000d in {rel}' in said(result), dry_run)
+                    self.assertRegex(said(result), r'3 roles \(such as spouse or witness\)')
+                    self.assertIn(f'subject of c-ff0000000d in {rel}', said(result))
 
     def test_a_part_that_shows_his_own_name_is_not_named(self) -> None:
         root = build(self.tmp / 'arc')
@@ -550,6 +550,26 @@ class ItRefusesRatherThanGuesses(_TempArchive):
             encoding='utf-8')
         self.assert_refused(root, 'changed-since', rel, 'subjects')
 
+    def test_a_shared_name_beside_an_id_that_goes_back(self) -> None:
+        # Thomas's ID on these lines becomes Thos.'s, so the name was his only mention.
+        notes = 'sources/other/family-notes_s-gggggggggg.md'
+        for number, (was, now, where) in enumerate((
+                ('people: ["[[p-aaaaaaaaaa|Thos. Hartley]]"',
+                 'people: ["[[p-aaaaaaaaaa|Thos. Hartley]]", {}', 'people'),
+                ('- persons: [p-aaaaaaaaaa', '- persons: [p-aaaaaaaaaa, {}', 'c-ff00000008'))):
+            with self.subTest(where=where):
+                root = self.shared_name(f'arc-{number}')
+                clean = (root / notes).read_text(encoding='utf-8')
+                edit(root, notes, was, now.format('Thomas Edward Hartley'))
+                text = self.assert_refused(root, 'changed-since', notes, where, 'take the name out')
+                # An ID written there would go back with the rest, so it does not say to.
+                self.assertNotIn('in place of the name', text)
+                (root / notes).write_text(clean, encoding='utf-8', newline='\n')
+                edit(root, notes, was, now.format(THOMAS))
+                self.assert_refused(root, 'cannot-tell', notes)
+                (root / notes).write_text(clean, encoding='utf-8', newline='\n')
+                self.assert_apart(unmerge(root))
+
     def test_an_untouched_merge_does_not_look_like_trouble(self) -> None:
         root = build(self.tmp / 'arc')
         edit(root, 'sources/other/family-notes_s-gggggggggg.md',
@@ -561,8 +581,23 @@ class ItRefusesRatherThanGuesses(_TempArchive):
             self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN),
                              said(result))
             self.assertNotIn('Please check', said(result))
-            self.assertIn('2 parts on the claims', said(result))
-            self.assertIn('--list-parts', said(result))
+            # One line, which agrees with the one after it about what stays.
+            self.assertRegex(said(result), r'2 roles \(such as spouse or witness\) '
+                             r"(would go|went) back with Thos\. Hartley's facts\. If you added one "
+                             r'for Thomas Edward Hartley since the merge, it (would go|went) back '
+                             r'too\.')
+            self.assertIn('Everything else written about', said(result))
+            # The preview says how to see them; afterwards there is no preview, so it shows them.
+            self.assertEqual('--list-parts' in said(result), dry_run)
+            self.assertEqual('witness of c-ff00000008' in said(result), not dry_run)
+
+    def test_many_roles_can_still_be_seen_afterwards(self) -> None:
+        root, _before = self.merged()
+        with mock.patch.object(confirm, '_ROLES_SHOWN', 1):
+            text = said(unmerge(root))
+        self.assertNotIn('witness of c-ff00000008', text)
+        self.assertIn('fha undo', text)
+        self.assertIn(f'fha confirm unmerge {THOS} --dry-run --list-parts', text)
 
     def test_a_link_by_name_anywhere_the_index_reads(self) -> None:
         root, _before = self.merged()

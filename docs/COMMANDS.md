@@ -1843,7 +1843,7 @@ Take a wrong merge apart: both people get their own facts and records back
 |---|---|
 | `p-merged` | The old record, the one whose file name starts with MERGED-INTO-. |
 | `--dry-run` | Preview every line that would go back, without writing. |
-| `--list-parts` | List each part (roles:) that goes back with the claims, by claim and file. Without it they are counted. |
+| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file. Without it the preview only counts them. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha person`

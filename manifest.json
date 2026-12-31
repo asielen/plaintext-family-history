@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "7826a026feb07c351bb468a5691de943e61c1c0f4527cb8506b0eb886654b48a",
+      "sha256": "c9e0e2fe236d316e64b9d8ab4e3ab173783c667a9f121899b260173ac0aa39bf",
       "spec_version": "2.104",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "7826a026feb07c351bb468a5691de943e61c1c0f4527cb8506b0eb886654b48a",
+      "sha256": "c9e0e2fe236d316e64b9d8ab4e3ab173783c667a9f121899b260173ac0aa39bf",
       "spec_version": "2.104"
     },
     {
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "c1232a3775231c26ee06296e4656e88fd8e989f897ad2cfbb5122a4d09f614c5",
+      "sha256": "1a84d37ec7fad729e89e84a097b376bb3f337290e767c2b52b40192fc37d18c4",
       "spec_version": "2.104",
       "src": "tools/confirm.py"
     },
@@ -3353,7 +3353,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "04802c8c010d55b151483afbe6273664bc0e4169dedc833408e0888db8bdaf8d",
+      "sha256": "457a42448d5918bdc0176257eef3448f5bf73e5922fc69532cc6afd256360e26",
       "spec_version": "2.104"
     },
     {
@@ -3420,7 +3420,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "fc1c28689f8c5b42c1e771dec1db0cf58f4146fd39c8f844a3c756d77ef1328a",
+      "sha256": "947acffef3909b670ebd146a4ad6157f59e2d8291a77bf925ff6af429368177c",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },
