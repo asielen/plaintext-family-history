@@ -259,7 +259,92 @@ class OtherSite(BatchBase):
         self.records()[0].unlink()
         self.silent(self.capture('new', 'ancestry'))
 
+    # ── it never stops a filing ──
+
+    def files_all_the_same(self, folder):
+        """Previewed and filed with no error: what both printed."""
+        count = len(self.records())
+        out = self.file_it(folder, '--dry-run'), self.file_it(folder)
+        self.assertEqual(len(self.records()), count + 1)
+        return out
+
+    def test_a_held_record_that_cannot_be_read_is_named_and_passed_over(self):
+        def windows(path):
+            path.write_bytes(path.read_text(encoding='utf-8').replace('Mine.', 'Zoë wrote it.').encode('cp1252'))
+
+        def damaged(path):
+            path.write_text('---\nid: [\n---\n', encoding='utf-8')
+
+        for n, spoil in enumerate((windows, damaged)):
+            with self.subTest(spoil.__name__):
+                self.held(record=1001 + n)
+                [record] = self.records()
+                spoil(record)
+                for out in self.files_all_the_same(self.capture(f'new{n}', 'ancestry')):
+                    self.assertEqual(out.count(f'Could not read {record.relative_to(self.archive).as_posix()}, so'), 1)
+                    self.assertNotIn('looks like', out)
+                for path in self.records():
+                    path.unlink()
+
+    def test_a_batch_says_which_record_it_could_not_read(self):
+        self.held()
+        [record] = self.records()
+        record.write_bytes(record.read_bytes().replace(b'Mine.', b'Zo\xeb'))
+        self.capture('a', 'ancestry')
+        self.capture('b', 'ancestry', name='Ethel Hartley', record=1002)
+        preview, _, result = self.file_it('inbox/*').partition('1 of 2')
+        self.assertEqual((preview.count('Could not read'), result.count('Could not read')), (1, 1))
+
+    def test_a_locked_record_does_not_stop_it(self):
+        self.held()
+        [record] = self.records()
+        real = Path.read_text
+
+        def locked(path, *args, **kwargs):
+            if path == record:
+                raise PermissionError(13, 'in use', str(path))
+            return real(path, *args, **kwargs)
+        with mock.patch.object(Path, 'read_text', locked):
+            for out in self.files_all_the_same(self.capture('new', 'ancestry')):
+                self.assertIn('Could not read sources/census/', out)
+
+    def test_site_data_that_is_damaged_locked_or_gone_does_not_stop_it(self):
+        self.held()
+        [data] = (self.archive / 'documents').rglob('*site-data*.json')
+        good = data.read_bytes()
+        for n, spoiled in enumerate((b'{"record": ', b'[1]', b'{"record": 7}', b'\xff\xfe\x00', b'[' * 200000, None)):
+            with self.subTest(spoiled and spoiled[:12]):
+                data.write_bytes(spoiled) if spoiled is not None else data.unlink()
+                for out in self.files_all_the_same(self.capture(f'new{n}', 'ancestry', record=2000 + n)):
+                    self.assertNotIn('looks like', out)
+        data.write_bytes(good)
+        real = Path.read_bytes
+
+        def locked(path):
+            if path == data:
+                raise PermissionError(13, 'in use', str(path))
+            return real(path)
+        with mock.patch.object(Path, 'read_bytes', locked):
+            self.files_all_the_same(self.capture('locked', 'ancestry', record=2100))
+
+    def test_no_failure_in_the_lookup_stops_it(self):
+        self.held()
+        for n, name in enumerate(('held_from_other_site', 'source_site_record')):
+            for error in (RuntimeError('odd'), KeyError('odd'), RecursionError()):
+                with self.subTest(name, error=error), mock.patch.object(process, name, side_effect=error):
+                    self.files_all_the_same(self.capture(f'new{n}{type(error).__name__}', 'ancestry'))
+
     # ── several at once ──
+
+    def test_an_entry_that_joins_the_sheet_is_not_a_second_match(self):
+        self.capture('a', 'fs', image='sheet_1')
+        self.capture('b', 'fs', name='Ethel Hartley', record=1002, image='sheet_1', same=True)
+        self.capture('c', 'ancestry', image='sheet_9', same=True, record=1003)
+        preview, _, result = self.file_it('inbox/*').partition('1 of 3')
+        self.assertIn('This looks like inbox/a, saved from FamilySearch', preview)
+        self.assertIn('source merge ', preview)
+        self.assertRegex(result, r'looks like s-\w{10}, saved from FamilySearch.*source merge ')
+        self.assertNotIn('looks like one of', preview + result)
 
     def test_a_batch_says_it_for_the_item_it_is_true_of(self):
         held = self.held()
@@ -288,7 +373,7 @@ class OtherSite(BatchBase):
         self.capture('b', 'ancestry', name='Ethel Hartley', record=1002, image='sheet_1', same=True)
         self.capture('c', 'fs', name='Ethel Hartley', record=1003, image='sheet_9', same=True)
         out = self.file_it('inbox/*')
-        self.assertIn('This looks like inbox/', out)
+        self.assertIn('This looks like inbox/a, ', out)
         self.assertRegex(out.partition('1 of 3')[2], r'looks like s-\w{10}, saved from Ancestry')
 
     # ── cost, and lint ──

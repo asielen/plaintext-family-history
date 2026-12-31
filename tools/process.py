@@ -4759,7 +4759,7 @@ def _mark_shown(mark: str | None) -> str:
 
 
 def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str, title: str, *,
-                          dry_run: bool) -> dict | None:
+                          dry_run: bool, unread: list[str]) -> dict | None:
     """The source that looks like this capture's record saved from another
     website, with the line that says so, or None.
 
@@ -4773,16 +4773,21 @@ def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str
     A `restricted:` source is passed over: `fha source merge` refuses two
     records with different marks. When several match (two men of one name and
     age) it names them and gives no command, since a guess could join him to
-    the wrong man.
+    the wrong man. `unread` takes the records it could not read.
     """
     matches = {sid: (fmt_id_display(sid), '', str(meta.get('title') or ''), str(meta.get('source_date') or ''))
                for sid, meta in held_from_other_site(archive_root, fha_config, record,
-                                                     None if _RUN is None else _RUN.site_subjects)}
-    for one in [] if _RUN is None else [*_RUN.planned.values()] if dry_run else _RUN.filed:
+                                                     None if _RUN is None else _RUN.site_subjects, unread)}
+    run = [] if _RUN is None else [*_RUN.planned.values()] if dry_run else _RUN.filed
+    for one in run:
         if one.get('site_record') and one_record_two_sites(record, one['site_record']):
             new = dry_run and (not one.get('joins') or one.get('joins_new'))
             its_id, its_folder = (None, one['folder']) if new else (fmt_id_display(one['source_id']), '')
-            matches.setdefault(its_folder or normalize_id(its_id),
+            key = normalize_id(one['source_id'])
+            if new:         # an entry that joins a sheet of this batch is in the source the sheet's folder becomes
+                its_folder = next((r['folder'] for r in run if not r.get('joins') and r.get('folder')
+                                   and normalize_id(r['source_id']) == key), its_folder)
+            matches.setdefault(key,
                                (its_id, its_folder, str(one['title']), one['site_record'].date))
     if not matches:
         return None
@@ -5522,22 +5527,30 @@ def process_bundle(
                 'bundle again. Nothing was changed.')
 
     # The record as it will read once filed, so that this and lint W162 see the same.
+    # It only advises, so nothing that goes wrong in it may stop the filing.
     looks_like = record = None
+    unread: list[str] = []
     files_at = {item['entry']['file']: item['src'] for item in plan}
     if (attach is None or _RUN is not None) and any(a.suffix.lower() == '.json' for a in assets):
         before = {} if _RUN is None or not dry_run else {
             alias: src for planned in _RUN.planned.values() for alias, src in planned.get('files_at', {}).items()}
-        filed_as = parse_frontmatter_strict(text) or {}
-        if _restricted_type_of(filed_as.get('restricted')) is None:
-            record = source_site_record(filed_as, site_data_reader(
-                archive_root, fha_config, files_at={**before, **files_at}))
-    if record is not None and attach is None and not _own_source_asked(sidecar_meta):
-        looks_like = _held_from_other_site(archive_root, fha_config, record, sid,
-                                           str(filed_as.get('title') or ''), dry_run=dry_run)
+        with contextlib.suppress(Exception):
+            filed_as = parse_frontmatter_strict(text) or {}
+            if _restricted_type_of(filed_as.get('restricted')) is None:
+                record = source_site_record(filed_as, site_data_reader(
+                    archive_root, fha_config, files_at={**before, **files_at}))
+            if record is not None and attach is None and not _own_source_asked(sidecar_meta):
+                looks_like = _held_from_other_site(archive_root, fha_config, record, sid,
+                                                   str(filed_as.get('title') or ''), dry_run=dry_run, unread=unread)
+    not_compared = '' if not unread else (
+        f'Could not read {", ".join(unread)}, so this was not compared with {"it" if len(unread) == 1 else "them"}. '
+        f'Open {"it" if len(unread) == 1 else "each"} in a text editor and save it as UTF-8; if that does not help, '
+        f'`{_fha("lint")}` says what is wrong.')
 
     if report is not None:
         report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None,
-                      site_record=record, files_at=files_at, folder=_rel(folder, archive_root), looks_like=looks_like)
+                      site_record=record, files_at=files_at, folder=_rel(folder, archive_root), looks_like=looks_like,
+                      not_compared=not_compared)
     into = ''
     if attach is not None:
         its_title = (parse_frontmatter_strict(attach['old_text']) or {}).get('title')
@@ -5598,6 +5611,8 @@ def process_bundle(
         print(f'[dry-run] Would remove the emptied bundle folder {folder.name}')
         if looks_like is not None:
             print(f'[dry-run] {looks_like["said"]}')
+        if not_compared:
+            print(f'[dry-run] {not_compared}')
         return EXIT_CLEAN
 
     # Only when the bundle holds a file to keyword (a photo, or a document in
@@ -5753,6 +5768,8 @@ def process_bundle(
     print(f'Removed the emptied bundle folder {folder.name}')
     if looks_like is not None:
         print(looks_like['said'])
+    if not_compared:
+        print(not_compared)
     return EXIT_CLEAN
 
 
@@ -9264,7 +9281,8 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     elif not item.moves_to:
         print('       stays where it is')
     like = report.get('looks_like') or {}
-    for said in (*report.get('replaced', ()), *filter(None, [report.get('apart'), like.get('said')])):
+    for said in (*report.get('replaced', ()), *filter(None, [report.get('apart'), like.get('said'),
+                                                                report.get('not_compared')])):
         print(f'       {said}')
 
 
@@ -9775,6 +9793,8 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
                 print(f'{number:>3} of {len(ready)}  {item.name} -> {where or item.report["source_id"]}')
                 if like := item.report.get('looks_like'):
                     print(f'       {like["said"]}')
+                if item.report.get('not_compared'):
+                    print(f'       {item.report["not_compared"]}')
                 continue
             worst = max(worst, rc)
             failed.append((item.name, item.why))
