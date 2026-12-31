@@ -327,6 +327,27 @@ class EachPartOfTheKeyTests(_NoopCase):
             self.assert_carries_on()
             self.assert_stops()
 
+    def test_10_a_new_year_reaches_the_statistics_page(self):
+        """"How long they lived" shows a half-century once everyone born in it
+        would be 90, so the page changes on a 1 January with no record edited."""
+        yaml = self.root / 'fha.yaml'
+        yaml.write_text(yaml.read_text(encoding='utf-8').replace(
+            'site:\n', 'site:\n  statistics: true\n', 1), encoding='utf-8')
+
+        def lived() -> str:
+            page = (self.out / 'statistics.html').read_text(encoding='utf-8')
+            return page.split('id="how-long-they-lived"')[1].split('</section>')[0]
+        with unittest.mock.patch.object(site, '_today', lambda: '2038-12-31'):
+            _quiet(index_mod.update_index, self.root, {}, changed=True)
+            _quiet(site.run_site, self.root, self.out, linked=self.linked)
+            self.assertNotIn('Born 1900 to 1949', lived())
+            self.assert_stops()
+        with unittest.mock.patch.object(site, '_today', lambda: '2039-01-01'):
+            result = self.quick()
+            self.assertFalse(result.get('up_to_date'))
+            self.assertIsNotNone(result['rebuilt'], 'a quick build, not a full one')
+            self.assertIn('Born 1900 to 1949', lived())
+
     def test_11_ffmpeg_found_or_lost(self):
         found = types.SimpleNamespace(which=lambda name: f'C:/tools/{name}.exe')
         with unittest.mock.patch.object(site_noop, 'shutil', found):
