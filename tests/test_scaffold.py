@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import hashlib
 import importlib
+import importlib.util
 import io
 import json
 import os
@@ -2155,6 +2156,136 @@ class UpdateToolsTest(unittest.TestCase):
         backups = list((self.archive / '.plaintext-backup').rglob('atool.py'))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(encoding='utf-8'), 'print("HAND EDIT")\n')
+
+
+class UpdateToolsNewPagesTest(unittest.TestCase):
+    """`fha update-tools` names each optional site page an update brings in
+    and says whether it is on in this archive (TOOLING §13c)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.repo = _make_fake_repo(self.tmp / 'repo')
+        for name in ('_lib.py', 'site_optional.py'):
+            shutil.copy(ROOT / 'tools' / name, self.repo / 'tools' / name)
+        scaffold._write_manifest(self.repo)
+        self.archive = self.tmp / 'archive'
+        with contextlib.redirect_stdout(io.StringIO()):
+            scaffold.run_install(self.archive, self.repo)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _ship(self, *names):
+        for name in names:
+            _write(self.repo / 'tools' / 'templates' / name, '<p>page</p>\n')
+        scaffold._write_manifest(self.repo)
+
+    def _site(self, text):
+        with open(self.archive / 'fha.yaml', 'a', encoding='utf-8') as f:
+            f.write('site:\n' + text)
+
+    def _update(self, dry_run=False):
+        out = io.StringIO()
+        args = argparse.Namespace(repo=str(self.repo), root=str(self.archive),
+                                  dry_run=dry_run, verbose=False)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = scaffold._cmd_update_tools(args)
+        self.assertEqual(code, EXIT_CLEAN)
+        return out.getvalue()
+
+    def _named(self, out):
+        return [line for line in out.splitlines() if 'optional page' in line]
+
+    def test_a_new_page_that_is_off_is_named_once_after_the_report(self):
+        self._ship('statistics.html')
+        out = self._update()
+        self.assertEqual(self._named(out), [
+            'New optional page: Family statistics. It is off in this archive. Turn it on '
+            'with `fha site set statistics true`, then run `fha index` and `fha site`.'])
+        self.assertLess(out.index('Done: '), out.index('New optional page'))
+        # The next update brings nothing new, so it says nothing.
+        self.assertEqual(self._named(self._update()), [])
+
+    def test_a_new_page_that_is_already_on(self):
+        self._site('  calendar: yes\n')
+        self._ship('calendar.html')
+        self.assertEqual(self._named(self._update()), [
+            'New optional page: Family calendar. It is on in this archive and will be '
+            'built the next time you run `fha site`.'])
+
+    def test_the_family_map_has_no_switch(self):
+        self._ship('map.html')
+        self.assertEqual(self._named(self._update()), [
+            'New optional page: Family map. It is built once an accepted fact is at a '
+            'place with a map position.'])
+
+    def test_dry_run_says_would_and_writes_nothing(self):
+        self._site('  whats_new: true\n')
+        self._ship('map.html', 'statistics.html', 'whats-new.html')
+        out = self._update(dry_run=True)
+        self.assertEqual(self._named(out), [
+            'Would add a new optional page: Family map. It would be built once an accepted '
+            'fact is at a place with a map position.',
+            'Would add a new optional page: Family statistics. It would be off in this '
+            'archive. After the update, turn it on with `fha site set statistics true`, '
+            'then run `fha index` and `fha site`.',
+            "Would add a new optional page: What's new. It would be on in this archive and "
+            'would be built the next time you run `fha site`.'])
+        self.assertLess(out.index('Nothing was written'), out.index('optional page'))
+        self.assertFalse((self.archive / '.fha' / 'tools' / 'templates').exists())
+        self.assertEqual(list(self.repo.rglob('__pycache__/*lib*')), [])
+
+    def test_a_page_template_put_back_is_not_called_new(self):
+        self._ship('statistics.html')
+        self._update()
+        (self.archive / '.fha' / 'tools' / 'templates' / 'statistics.html').unlink()
+        out = self._update()
+        self.assertIn('Added .fha/tools/templates/statistics.html', out)
+        self.assertEqual(self._named(out), [])
+
+    def test_an_update_with_no_optional_page_says_nothing(self):
+        self._ship('person.html')
+        self.assertEqual(self._named(self._update()), [])
+
+    def test_a_missing_or_failing_helper_does_not_fail_the_update(self):
+        self._ship('statistics.html')
+        helper = self.repo / 'tools' / 'site_optional.py'
+        for text in ('raise SystemExit("broken")\n', 'print("half"); raise ValueError\n', None):
+            with self.subTest(helper=text):
+                if text is None:
+                    helper.unlink()
+                else:
+                    _write(helper, text)
+                scaffold._write_manifest(self.repo)
+                for dry_run in (True, False):
+                    out = self._update(dry_run=dry_run)
+                    self.assertEqual(self._named(out), [])
+                    self.assertNotIn('half', out)
+                template = self.archive / '.fha' / 'tools' / 'templates' / 'statistics.html'
+                self.assertTrue(template.is_file())
+                # Deliver it as new again for the next case.
+                template.unlink()
+                stamp_path = self.archive / '.plaintext-version'
+                stamp = json.loads(stamp_path.read_text(encoding='utf-8'))
+                del stamp['files']['.fha/tools/templates/statistics.html']
+                _write(stamp_path, json.dumps(stamp))
+
+    def test_every_optional_page_is_known_by_its_template(self):
+        import site_optional
+        for page in site_optional.PAGES:
+            self.assertTrue((ROOT / 'tools' / 'templates' / page.file).is_file(), page.file)
+
+    def test_on_and_off_are_read_as_the_site_build_reads_them(self):
+        import site_optional
+        spec = importlib.util.spec_from_file_location('fha_site_new_pages_tests',
+                                                      ROOT / 'tools' / 'site.py')
+        site = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = site
+        spec.loader.exec_module(site)
+        for raw in (True, False, None, 'yes', ' On ', 'TRUE', 'no', '', 1, 'maybe'):
+            with self.subTest(raw=raw):
+                self.assertEqual(site_optional.is_on(raw), site._site_switch({'k': raw}, 'k')[0])
 
 
 class ExternalRootScaffoldingTest(unittest.TestCase):
