@@ -2546,10 +2546,12 @@
       // it as an image, never as a 1:1 record (PR #427 Codex 4660023408).
       record: { imageId, name: title },
       bundle: st.bundle, where: st.where,
-      imageKey: hasImage ? 'fsimg:' + imageId : null,
-      partial: !!imageWarning && missingPasses(imageWarning, imageFlags.transient),
+      imageKey: hasImage && !provisional ? 'fsimg:' + imageId : null,
+      // A screen capture stands in for the picture: the batch still gets it.
+      partial: provisional || (!!imageWarning && missingPasses(imageWarning, imageFlags.transient)),
       slowDown: imageFlags.slowDown || !!got.slowDown || SLOW_DOWN_RE.test(imageWarning || ''),
-      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0] : got.warning || null,
+      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0]
+        : provisional ? 'a screen capture, not the image itself' : got.warning || null,
       noPicture,
     };
   }

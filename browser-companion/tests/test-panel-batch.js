@@ -2939,6 +2939,34 @@ test('a film image whose picture breaks off every time never holds up the queue:
   assert.deepStrictEqual([it.state, it.lastError], ['failed', 'the picture did not finish downloading from FamilySearch']);
 });
 
+test('a film image saved by hand without its picture, however often, is still downloaded by the next Start', async () => {
+  for (const how of ['screen capture', 'the site in trouble']) {
+    let trouble = how !== 'screen capture';
+    const p = await openPanel({ url: filmArk(DEED), storage: Object.assign({}, ON),
+      respond: filmSite([], { over: (u) => (trouble && /dist\.jpg$/.test(u) ? 500 : null) }) });
+    for (let i = 0; i < 4; i++) {
+      if (how === 'screen capture') {
+        const shot = Object.assign(new Blob(['shot'], { type: 'image/png' }), { name: 'shot.png' });
+        p.$('dropzone').listeners.drop[0]({ preventDefault() {}, dataTransfer: { files: [shot] } });
+        p.$('f-provisional').checked = true;
+      }
+      await p.capture();
+      await settle();
+      const last = p.written[p.written.length - 1];
+      const data = JSON.parse(await last.assets.find((f) => f.filename === 'record-data.json').blob.text());
+      assert.strictEqual(data.image.imageSaved, false);
+      assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'partial', how + ', capture ' + (i + 1));
+    }
+    assert.strictEqual(p.written.length, 4, p.result());
+    trouble = false;
+    quick(p);
+    await start(p, 'fs');
+    assert.strictEqual(p.written.length, 5, p.batchEl('fs-status').textContent);
+    assert.ok(p.files(p.written[4]).includes('record.jpg'));
+    assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'done');
+  }
+});
+
 test('a film image saved without its film details says so in the queue', async () => {
   const p = await openFilm(filmLedger([DEED]), [], { over: (u) => (/film-data$/.test(u) ? 500 : null) });
   quick(p);

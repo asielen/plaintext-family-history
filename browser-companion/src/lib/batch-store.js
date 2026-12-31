@@ -217,6 +217,9 @@
       } else if (out.partial) {
         // Saved in part by hand, after a save in full: it stays done.
         if (CB.isDone(L.items[key])) return;
+        // A film image without its picture is never done, however many times
+        // she saves its link or a screen capture by hand.
+        if (L.items[key].imageId) L.items[key].partialTries = 0;
         CB.markPartial(L, key, out.bundle, 'saved by hand' + (out.note ? ', ' + out.note : ''));
         if (out.imageKey && L.items[key]) L.items[key].imageKey = out.imageKey;
       } else {
