@@ -683,6 +683,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
 from _lib import ancestry_id_parts, site_person_ids  # noqa: E402 - whose page on another site a link opens
+from _lib import _written_country  # noqa: E402 - one country however it is written (`_place_tree`)
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
@@ -1150,7 +1151,8 @@ _READING_WORDS_A_MINUTE = 200
 
 _DM_MAX_PINS = 60
 # The Places list: the kind pill and filter value of a place with no
-# `kind:`, and the group of a place with nothing above it.
+# `kind:`, and the last level of its tree, for a place with nothing above
+# or inside it.
 _NO_KIND = '_none'
 _OTHER_PLACES = 'Other places'
 # The map is laid out twice, for a narrow and a wide box, because the words
@@ -9990,6 +9992,11 @@ def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:
     return f'Showing {shown:,} of {total:,} {word}'
 
 
+def _count_words(n: int, noun: tuple[str, str]) -> str:
+    """"1 person", "2,310 people": a count with its word."""
+    return f'{n:,} {noun[0] if n == 1 else noun[1]}'
+
+
 def _people_words(entry: dict, people: list[dict]) -> str:
     """The people a record in the Sources index names, for its row's second
     line: up to three names, then how many more ("Thomas Edward Hartley,
@@ -12103,8 +12110,12 @@ class _SiteBuilder:
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         # place id -> what the Places list shows of its page beside the
         # counts: {'years' (the family's years there, in words), 'first'
-        # (the first of them), 'pic' (its first photo, from the site's top)}.
+        # and 'last' (the first and last of them), 'pic' (its first photo, from
+        # the site's top)}.
         self._place_glance: dict[str, dict] = {}
+        # Each word that names a place or a level above one, as the pages
+        # compare it, with the places that give it (`_place_cite_name`).
+        self._place_areas: dict[str, set[str]] | None = None
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
         # The place boxes beside each person's timeline, by p-id
@@ -30553,6 +30564,35 @@ class _SiteBuilder:
                            'href': href})
         return crumbs
 
+    def _place_cite_name(self, row, name: str) -> str:
+        """The words "Cite this page" names the place by: its hierarchy as
+        this build may print it, with the place's name in front when the
+        hierarchy opens with a place above it (Riverton written `Ash County,
+        Kansas, USA`). The first part is taken for a place above only when
+        it is another place's name or a later part of some place's
+        hierarchy: a place whose own name is spelled another way there
+        (St. Louis written `Saint Louis, Missouri, USA`) is not named
+        twice."""
+        text = self._shared_hierarchy_text(row['hierarchy'])
+        first = _index_plain(text.split(',')[0]).strip()
+        names = [name, name.split(',')[0], *(r['alt_name'] or '' for r in self.conn.execute(
+            'SELECT alt_name FROM place_names WHERE place_id = ?', (row['id'],)))]
+        if (not text or first in {_index_plain(n).strip() for n in names}
+                or (',' not in text and _written_country(name) == _written_country(text) != '')):
+            return text or name
+        if self._place_areas is None:
+            areas: dict[str, set[str]] = {}
+            for r in self.conn.execute('SELECT id, name, hierarchy FROM places'):
+                words = [r['name'] or '', *str(r['hierarchy'] or '').split(',')[1:]]
+                for word in words:
+                    areas.setdefault(_index_plain(word).strip(), set()).add(r['id'])
+            for r in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+                areas.setdefault(_index_plain(r['alt_name'] or '').strip(), set()).add(r['place_id'])
+            self._place_areas = areas
+        if not self._place_areas.get(first, set()) - {row['id']}:
+            return text
+        return f'{name}, {text}'
+
     def _place_where(self, lid: str) -> list[str]:
         """The places above a place, nearest first, as its trail names them
         (`_place_crumbs`): the registered places it sits `within:`, then the
@@ -31378,7 +31418,7 @@ class _SiteBuilder:
             # The first year and the last: the page's chart draws the gaps.
             'years': ('' if lo is None else f'{int(lo)}' if int(lo) == int(hi)
                       else f'{int(lo)} to {int(hi)}'),
-            'first': lo, 'pic': first_photo}
+            'first': lo, 'last': hi, 'pic': first_photo}
 
         # A restricted place inside this one is left off the list, so the
         # town's page never points at a private address (SPEC §15).
@@ -31445,7 +31485,7 @@ class _SiteBuilder:
         ctx = {
             'display_id': fmt_id_display(lid), 'name': name,
             'kind_line': self._place_kind_line(lid),
-            'cite_name': self._shared_hierarchy_text(row['hierarchy']) or name,
+            'cite_name': self._place_cite_name(row, name),
             'crumbs': self._place_crumbs(lid, page_dir),
             'summary_html': summary_html,
             'restricted_note': (place_restriction_words(
@@ -37612,72 +37652,270 @@ class _SiteBuilder:
         return ', '.join([parts[0]] + above)
 
     def _place_rows(self) -> list[dict]:
-        """The Places list's rows (plan W1): every place with a page, as a
-        person row with the place's first photo (else the place charm), its
-        kind and the two places nearest above it, the years the family was
-        there, and the people and records its page lists (`_place_tally`,
-        counting only people and records the indexes show), grouped by
-        country and state: the two largest places above it, as its trail
-        names them (`_place_where`, which leaves out a place a shared build
-        holds back). A country or a state with nothing above it heads its own
-        group when places sit under it, else it goes under "Other places",
-        which comes last. Each row carries what the filter bar reads: its
-        kind (`_NO_KIND` for none), its group and that group's place in the
-        order, and a number for each sort."""
+        """The Places list's rows (plan W1), A to Z: every place with a page,
+        as a person row with the place's first photo (else the place charm),
+        its kind and the years the family was there, and the people and
+        records its page lists (`_place_tally`, counting only people and
+        records the indexes show). `line` leaves out where the place is,
+        which the tree over it says (`_place_tree`); `attrs['data-line']`
+        says it too, for the flat list a search or a sort shows. `attrs` is
+        what the filter bar reads: the kind (`_NO_KIND` for none), the words
+        a search looks in and a number for each sort. `pids`, `first` and
+        `last` are what a level of the tree adds up."""
         entries = self._search_entries()
         shown_people = {_href_id(e['href']) for e in entries['people']}
         shown_sources = {_href_id(e['href']) for e in entries['sources']}
         charm = self._symbol_href('page-place', self.out_dir) or ''
-        where_of = {lid: self._place_where(lid) for lid in self.place_pages}
-        tops = {w[-1] for w in where_of.values() if w}
         rows = []
         for lid in self.place_pages:
             meta = self.place_meta[lid]
             name = str(meta['name'] or fmt_id_display(lid))
-            above = list(reversed(where_of[lid]))
-            if above:
-                group = ' › '.join(above[:2])
-            else:
-                group = name if name in tops else _OTHER_PLACES
+            where = self._place_where(lid)
             kind_text = str(meta['kind'] or '').strip()
             pids, sids = self._place_tally.get(lid, (set(), set()))
             # Copies of one record (`copy_of:`) count once, as on its page.
-            people, records = len(pids & shown_people), self._record_count(sids & shown_sources)
+            shown, records = pids & shown_people, self._record_count(sids & shown_sources)
             glance = self._place_glance.get(lid) or {}
-            line = [kind_text[:1].upper() + kind_text[1:]] if kind_text else []
-            if where_of[lid]:
-                line.append(', '.join(where_of[lid][:2]))
-            if glance.get('years'):
-                line.append(f"family here {glance['years']}")
+            kind_words = [kind_text[:1].upper() + kind_text[1:]] if kind_text else []
+            years = [f"family here {glance['years']}"] if glance.get('years') else []
             counts = []
-            if people:
-                counts.append(f'{people:,} {"person" if people == 1 else "people"}')
+            if shown:
+                counts.append(_count_words(len(shown), ('person', 'people')))
             if records:
-                counts.append(f'{records:,} {"record" if records == 1 else "records"}')
-            first = glance.get('first')
+                counts.append(_count_words(records, ('record', 'records')))
+            first, last = glance.get('first'), glance.get('last')
             rows.append({
-                'href': f'places/{_page_filename(lid)}', 'name': name,
+                'lid': lid, 'href': f'places/{_page_filename(lid)}', 'name': name,
                 # A cemetery wears the grave charm, not the compass every
                 # other place does.
                 'pic': glance.get('pic') or '',
                 'charm': ((self._symbol_href('page-graves', self.out_dir) or charm)
                           if place_kind_key(kind_text) == 'cemetery' else charm),
-                'line': ' · '.join(line), 'years': ' · '.join(counts),
-                'group': group, 'kind': place_kind_key(kind_text) or _NO_KIND,
-                'people': people, 'records': records,
+                'line': ' · '.join(kind_words + years), 'years': ' · '.join(counts),
+                'people': len(shown), 'pids': shown,
                 'first': int(first) if isinstance(first, (int, float)) else None,
-                'text': ' '.join([name, kind_text, *where_of[lid]]),
+                'last': int(last) if isinstance(last, (int, float)) else None,
+                'attrs': {
+                    'data-f-kind': place_kind_key(kind_text) or _NO_KIND, 'data-place': '',
+                    'data-s-people': len(shown), 'data-s-records': records,
+                    'data-line': ' · '.join(
+                        kind_words + ([', '.join(where[:2])] if where else []) + years),
+                    'data-text': ' '.join([name, kind_text, *where])},
             })
         rows.sort(key=lambda r: (_index_plain(r['name']), r['href']))
         for rank, r in enumerate(rows):
-            r['rank'] = rank
-        groups = sorted({r['group'] for r in rows},
-                        key=lambda g: (g == _OTHER_PLACES, _index_plain(g), g))
-        order = {g: i for i, g in enumerate(groups)}
-        for r in rows:
-            r['group_order'] = order[r['group']]
-        rows.sort(key=lambda r: (r['group_order'], r['rank']))
+            r['attrs']['data-s-name'] = rank
+            if r['first'] is not None:
+                r['attrs']['data-s-year'] = r['first']
         return rows
+
+    def _place_tree_steps(self, rows: list[dict]) -> dict[str, list[tuple[str, str | None]]]:
+        """The levels each place of the Places tree sits in and then the
+        place itself, outermost first, as (key, the name to show): places
+        with one key at one level are one level. The name of the last step,
+        the place's own, is None: its row says it.
+
+        Every level's name is a word `_place_where` gives for a place with a
+        page, so what a shared build leaves out is decided there and nowhere
+        here. A key only groups levels: it is never asked whether a place may
+        be shown.
+
+        `_place_where` takes the first part of a `hierarchy:` for the place
+        itself. That holds when the part is its name, one of its other
+        names, or its name up to a comma ("Fairview, Kansas" for a hierarchy
+        that opens "Fairview"). Otherwise the part is a place above it:
+        Fairview written `Breton County, Kansas, USA` is in Breton County. It
+        then sits in that level when another place's trail gives the level or
+        a place with a page is there, and else in the level above, so such a
+        part never puts a name of its own on the page."""
+        def fold(word: str) -> str:
+            return ' '.join(_index_plain(word).split())
+
+        alts: dict[str, list[str]] = {}
+        for lid, alt in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+            alts.setdefault(lid, []).append(str(alt or ''))
+        read: dict[str, tuple[str, str]] = {}
+
+        def opening(lid: str) -> tuple[str, str]:
+            """(the word a hierarchy uses for the place, the first part of
+            its own hierarchy when that is a place above it, else '')."""
+            if lid not in read:
+                meta = self.place_meta[lid]
+                name = str(meta['name'] or '')
+                parts = [x.strip() for x in str(meta['hierarchy'] or '').split(',') if x.strip()]
+                own = {fold(n) for n in (name, name.split(',')[0], *alts.get(lid, ()))} - {''}
+                # "USA" for a country registered as "United States".
+                country = len(parts) == 1 and place_kind_key(meta['kind']) in (None, 'country') \
+                    and _written_country(name)
+                if not parts:
+                    read[lid] = (name or fmt_id_display(lid), '')
+                elif not name or fold(parts[0]) in own or (
+                        country and country == _written_country(parts[0])):
+                    read[lid] = (parts[0], '')
+                else:
+                    read[lid] = (name, parts[0])
+            return read[lid]
+
+        # Each place's trail, outermost first, as (the word that places it,
+        # the name shown): the parts of a hierarchy, then the registered
+        # places it sits `within:`, then the place.
+        trails = {}
+        for r in rows:
+            lid = r['lid']
+            names = self._place_where(lid)
+            chain, up = [], self.place_meta[lid]['within']
+            while up and (up := normalize_id(str(up))) in self.place_meta and up not in (lid, *chain):
+                chain.append(up)
+                up = self.place_meta[up]['within']
+            inside = []
+            for up in chain:
+                name = str(self.place_meta[up]['name'] or '')
+                if up in self.place_pages and len(inside) < len(names) and names[len(inside)] == name:
+                    inside.append((opening(up)[0], name))
+            above = [(w, w) for w in reversed(names[len(inside):])]
+            trails[lid] = (above, opening(chain[-1] if chain else lid)[1],
+                           inside[::-1] + [(opening(lid)[0], None)])
+
+        # "USA" and "United States" are one country. A town registered as
+        # Holland with nothing above it is not the Netherlands, though: a
+        # word that is the very name of such a place, and of no country at
+        # the top, means that place. One is a country when its kind says so,
+        # or when it has no kind and has a hierarchy or a name other trails
+        # end in.
+        ends = {fold(above[0][0]) for above, _first, _own in trails.values() if above}
+        towns: set[str] = set()
+        countries: set[str] = set()
+        for lid, (above, first, own) in trails.items():
+            if above or first or len(own) > 1:
+                continue
+            meta = self.place_meta[lid]
+            kind = place_kind_key(meta['kind'])
+            for plain in {fold(own[0][0]), fold(str(meta['name'] or ''))}:
+                country = kind == 'country' or (kind is None and (
+                    bool(str(meta['hierarchy'] or '').strip()) or plain in ends))
+                (countries if country else towns).add(plain)
+        towns -= countries
+
+        def keyed(trail: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
+            """The trail with each word as its key; below the country, words
+            are the same place only when spelled the same."""
+            out = []
+            for i, (word, name) in enumerate(trail):
+                plain = fold(word)
+                country = '' if i or plain in towns else _written_country(word)
+                out.append((country or plain, name))
+            return out
+
+        # The levels there are, by path, and the name each is shown by.
+        given: dict[tuple[str, ...], str] = {}
+
+        def give(trail: list[tuple[str, str | None]], name: str | None) -> None:
+            for i, (_key, shown) in enumerate(trail):
+                if (shown or name) is not None:
+                    given.setdefault(tuple(k for k, _n in trail[:i + 1]), shown or name)
+
+        out = {}
+        waiting = []
+        for r in rows:
+            above, first, own = trails[r['lid']]
+            if first:
+                give(keyed(above), None)
+                waiting.append(r)
+            else:
+                out[r['lid']] = keyed(above + own)
+                give(out[r['lid']], r['name'])
+        # Outermost first, so a place written this way can hold another.
+        for r in sorted(waiting, key=lambda r: (len(trails[r['lid']][0]), len(trails[r['lid']][2]))):
+            above, first, own = trails[r['lid']]
+            level = given.get(tuple(k for k, _n in keyed(above + [(first, first)])))
+            out[r['lid']] = keyed(above + ([(first, level)] if level else []) + own)
+            give(out[r['lid']], r['name'])
+        return out
+
+    def _place_tree(self, rows: list[dict]) -> list[dict]:
+        """The Places list as a tree (TOOLING §12, "Indexes"): country, then
+        state, county and town, as deep as each place's trail goes
+        (`_place_tree_steps`: the levels are the words `_place_where` gives,
+        so a place a shared build holds back is no level).
+
+        Returns the outermost items; each is {'row': a place row} for a place
+        with nothing inside it, or a level: {'names': [{'name', 'row' (its
+        own place row, None for a plain heading)}], 'line' ("119 places · 310
+        people · 1849 to 2019"), 'items'}. A level has several names when
+        each holds nothing but the next ("France › Grand Est"); its counts
+        are then everything inside the first of them.
+
+        A place is matched to a level by its whole path, never by its name
+        alone. When two places share one path the words cannot say which of
+        them holds the places below, so the level stays a plain heading and
+        both are rows beside it."""
+        def new() -> dict:
+            return {'rows': [], 'spelled': Counter(), 'inside': {}}
+
+        root = new()
+        other = []
+        steps = self._place_tree_steps(rows)
+        for r in rows:
+            node = root
+            for key, name in steps[r['lid']]:
+                node = node['inside'].setdefault(key, new())
+                if name is not None:
+                    node['spelled'][name] += 1
+            node['rows'].append(r)
+        for k, node in list(root['inside'].items()):
+            if not node['inside']:
+                other += node['rows']
+                del root['inside'][k]
+
+        def by_name(item: dict) -> tuple:
+            row = item.get('row') or item['names'][0]['row']
+            return (_index_plain(item['name']), item['name'], row['href'] if row else '')
+
+        def level(names: list[dict], inside: list[dict], items: list[dict]) -> dict:
+            own = [n['row'] for n in names if n['row']]
+            pids = set().union(*(r['pids'] for r in own + inside))
+            firsts = [r['first'] for r in own + inside if r['first'] is not None]
+            lasts = [r['last'] for r in own + inside if r['last'] is not None]
+            line = [_count_words(len(inside), ('place', 'places'))]
+            if pids:
+                line.append(_count_words(len(pids), ('person', 'people')))
+            if firsts and lasts:
+                lo, hi = min(firsts), max(lasts)
+                line.append(f'{lo}' if lo == hi else f'{lo} to {hi}')
+            return {'name': names[0]['name'], 'names': names, 'line': ' · '.join(line),
+                    'items': items, 'people': len(pids)}
+
+        def items_in(node: dict, depth: int) -> list[dict]:
+            out = []
+            for child in node['inside'].values():
+                alone = child['rows'][0] if len(child['rows']) == 1 else None
+                if child['inside']:
+                    items = items_in(child, depth + 1)
+                    inside = [r for it in items for r in it['all']]
+                    # The spelling most places use, for a plain heading.
+                    name = alone['name'] if alone else min(
+                        child['spelled'], key=lambda s: (-child['spelled'][s], s))
+                    names = [{'name': name, 'row': alone}]
+                    if len(items) == 1 and 'names' in items[0]:
+                        names, items = names + items[0]['names'], items[0]['items']
+                    lev = level(names, inside, items)
+                    lev['all'] = inside + ([alone] if alone else [])
+                    out.append(lev)
+                if not child['inside'] or not alone:
+                    out += [{'name': r['name'], 'row': r, 'people': r['people'], 'all': [r]}
+                            for r in child['rows']]
+            # Countries, and the states of one, by how many of the family
+            # were there; everything smaller A to Z.
+            if depth < 2:
+                return sorted(out, key=lambda it: (-it['people'], *by_name(it)))
+            return sorted(out, key=by_name)
+
+        tree = items_in(root, 0)
+        if other:
+            other.sort(key=lambda r: (_index_plain(r['name']), r['href']))
+            tree.append(level([{'name': _OTHER_PLACES, 'row': None}], other,
+                              [{'name': r['name'], 'row': r} for r in other]))
+        return tree
 
     def _places_map(self, rows: list[dict]) -> dict | None:
         """The drawn map across the top of the Places list (decision 16):
@@ -37703,11 +37941,12 @@ class _SiteBuilder:
         """`places.html` (TOOLING §12, "Indexes"; plan W1): a drawn map of
         the places across the top (`_places_map`), the List / Map switch to
         the family map and a button to the graves, then every place with a
-        page as one list grouped by country and state (`_place_rows`), with
-        the filter bar over it: a search by name, the kinds as pills with
-        their counts, and a sort (A to Z, most people, most records,
-        earliest). Without script the whole list shows under its group
-        headings."""
+        page in a tree that opens a level at a time from the country down
+        (`_place_tree`), with the filter bar over it: a search by name, the
+        kinds as pills with their counts, and a sort. The tree opens and
+        closes with no script; a search, a kind or a sort shows the places
+        as one flat list instead (vendor/fha-index.js). A short list has no
+        bar and every level open."""
         self._page_label = 'places.html'
         rows = self._place_rows()
         total = len(rows)
@@ -37715,13 +37954,8 @@ class _SiteBuilder:
                  for g in self._place_kind_groups()]
         # Most used first, "Other places" last (the pills' own rule).
         kinds.sort(key=lambda k: (k['value'] == _NO_KIND, -k['count']))
-        groups: list[dict] = []
-        for r in rows:
-            if not groups or groups[-1]['label'] != r['group']:
-                groups.append({'label': r['group'], 'rows': []})
-            groups[-1]['rows'].append(r)
         self._write_page(self.out_dir / 'places.html', 'places.html', {
-            'root_prefix': '.', 'linked': self.linked, 'groups': groups,
+            'root_prefix': '.', 'linked': self.linked, 'tree': self._place_tree(rows),
             'kinds': kinds, 'total': total, 'map': self._places_map(rows),
             # A short list is simply all there: the bar and the pages come
             # with a dozen places, as on Stories & events.
