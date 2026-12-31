@@ -521,6 +521,22 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertFalse((self.out / 'calendar').exists())
         self.assert_matches_full()
 
+    def test_a_quick_build_in_a_new_year_moves_the_years_the_day_squares_go_back(self) -> None:
+        """Calvin married in 1898. With 128 years in the squares he is in
+        one through 2026 and only in the list from 2027."""
+        from unittest import mock
+        self.edit('fha.yaml', '  timeline_record_pictures: true',
+                  '  calendar: true\n  calendar_box_years: 128\n  timeline_record_pictures: true')
+        april = self.out / 'calendar' / '04.html'
+        for today, shown in (('2026-12-31', True), ('2027-01-01', False)):
+            with mock.patch.object(site, '_today', return_value=today):
+                self.changed_build()
+                html = april.read_text(encoding='utf-8')
+                grid, listed = html.split('<div class="wall-list">', 1)
+                self.assertEqual('(1898)' in grid, shown, today)
+                self.assertIn('(1898)', listed)
+                self.assert_matches_full()
+
     def test_a_quick_build_takes_a_person_made_private_off_the_calendar(self) -> None:
         """Calvin asks to be left off: his wedding day is gone from the
         month's page, the year's count and the panel's data at once, without
