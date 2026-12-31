@@ -449,7 +449,99 @@ class FiguresTests(unittest.TestCase):
                 self.assertEqual(quick[rel], full[rel], rel)
 
 
+class LoopTests(unittest.TestCase):
+    """A place written inside itself is a mistake to fix, never a reason for
+    the family to have no site."""
+
+    def test_a_loop_of_places_never_stops_the_build(self) -> None:
+        a, b, c, d = (f'l-{x * 10}' for x in 'pqrs')
+        cases = {
+            'two loops of the same names': (
+                _place(a, 'Oak Farm', f'within: {b}') + _place(b, 'Oak Barn', f'within: {a}')
+                + _place(c, 'Oak Farm', f'within: {d}') + _place(d, 'Oak Barn', f'within: {c}')),
+            'one place in itself': _place(a, 'Oak Farm', f'within: {a}'),
+            'two in each other': _place(a, 'Oak Farm', f'within: {b}') + _place(b, 'Oak Barn', f'within: {a}'),
+            'three in a ring': (_place(a, 'Oak Farm', f'within: {b}') + _place(b, 'Oak Barn', f'within: {c}')
+                                + _place(c, 'Oak House', f'within: {a}')),
+            'in a place that is not there': _place(a, 'Oak Farm', f'within: {d}'),
+        }
+        for name, places in cases.items():
+            with self.subTest(name):
+                pages = built(places, _claim(1, 'residence', THOMAS, '1880', a), linked=True)
+                self.assertIn(f'places/{a}.html', pages)
+                self.assertIn('Oak Farm', pages['places.html'])
+
+
+class DeepTests(unittest.TestCase):
+
+    def test_a_place_counts_what_is_five_places_down(self) -> None:
+        chain = [f'l-{i:010d}' for i in range(1, 7)]
+        places = _place(chain[0], 'Oak Farm', 'hierarchy: Oak Farm, Kansas, USA') + _place(
+            KANSAS, 'Kansas', 'hierarchy: Kansas, USA') + ''.join(
+            _place(lid, f'Room {i}', f'within: {chain[i - 1]}') for i, lid in enumerate(chain[1:], 1))
+        pages = built(places, _claim(1, 'burial', THOMAS, '1901', chain[-1], 'deceased'), linked=True)
+        self.assertIn(f'[Oak Farm]({chain[0]}) family here 1901 · 1 person',
+                      lines(section(pages[f'places/{KANSAS}.html'])))
+
+
 class PageCommandTests(unittest.TestCase):
+
+    def update(self, root: Path, out: Path, *ids: str) -> None:
+        index_mod.build_index(root, load_fha_yaml(root))
+        with unittest.mock.patch.object(site_mod, '_today', return_value='2026-06-15'):
+            result = site_mod.run_site(root, out, changed=True, only=site_mod.site_page.Asked(list(ids)))
+        self.assertEqual(result['status'], 'ok', result['messages'])
+
+    def test_a_place_moved_elsewhere_leaves_the_page_it_was_on(self) -> None:
+        cemetery = PLACES.split(f'- id: {CEMETERY}')[1].split('- id:')[0]
+        moves = {
+            'by its hierarchy': (PLACES, PLACES.replace(cemetery, cemetery.replace(
+                'Fairview Cemetery, Fairview, Breton County, Kansas, USA',
+                'Fairview Cemetery, Easton, Washington County, New York, USA')), CEMETERY),
+            'by its within': (PLACES, PLACES.replace(
+                _place(ELM, '88 Elm St', 'kind: address', f'within: {FAIRVIEW}'),
+                _place(ELM, '88 Elm St', 'kind: address', 'restricted: false')), ELM),
+        }
+        for name, (before, after, lid) in moves.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.assertNotEqual(before, after)
+                root = Path(tmp)
+                out = root / '.cache' / 'site'
+                build_archive(root, before)
+                first = build_site(root, out)
+                self.assertIn(lid, section(first[f'places/{FAIRVIEW}.html'].decode('utf-8')))
+                build_archive(root, after)
+                self.update(root, out, lid)
+                full = build_site(root, root / '.cache' / 'full')
+                for up in (USA, KANSAS, FAIRVIEW):
+                    rel = f'places/{up}.html'
+                    self.assertEqual((out / rel).read_bytes(), full[rel], up)
+                self.assertNotIn(lid, section((out / f'places/{FAIRVIEW}.html').read_text(encoding='utf-8')))
+
+    def test_a_page_updated_now_has_the_new_figures_of_places_still_waiting(self) -> None:
+        caleb, census, farm = 'p-cccccccccc', 's-cccccccccc', 'l-jjjjjjjjjj'
+        places = PLACES + _place(farm, 'Pryor Farm', 'hierarchy: Pryor Farm, Ohio, USA')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / '.cache' / 'site'
+
+            def write(burial: str, year: str) -> None:
+                build_archive(root, places, CLAIMS.replace('1901-05-09', burial))
+                (root / 'people' / f'pryor__caleb_{caleb}.md').write_text(
+                    f'---\nid: {caleb}\nname: Caleb Pryor\nsex: M\nliving: false\ntier: curated\n---\n\n'
+                    '# Caleb Pryor\n', encoding='utf-8')
+                (root / 'sources' / 'vital-record' / f'pryor-census_{census}.md').write_text(
+                    f'---\nid: {census}\ntitle: Pryor census\nsource_type: census\ndate: 1900\n---\n\n'
+                    f'# Pryor census\n\n## Claims\n```yaml\n'
+                    f'{_claim(50, "residence", caleb, year, farm)}```\n', encoding='utf-8')
+            write('1901-05-09', '1870')
+            build_site(root, out)
+            farm_page = (out / f'places/{farm}.html').read_bytes()
+            write('1950-05-09', '1840')
+            self.update(root, out, CEMETERY)
+            self.assertEqual((out / f'places/{farm}.html').read_bytes(), farm_page)   # still waiting
+            self.assertIn(f'[Pryor Farm]({farm}) family here 1840 · 1 person',
+                          lines(section((out / f'places/{USA}.html').read_text(encoding='utf-8'))))
 
     def test_updating_a_cemetery_updates_every_page_that_lists_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

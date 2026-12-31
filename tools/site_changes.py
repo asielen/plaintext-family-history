@@ -2035,7 +2035,7 @@ def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
     """The record pages that show any of the records whose pages are `keys`:
     their relatives' and the like (`_expand`), a page whose words link one,
     a record's Earlier and Later neighbours, the pages of the places around
-    a place (`places_around`), a page that names one in a photo
+    a place now or at the last build (`places_around`), a page that names one in a photo
     or says a record is about them, last build or now."""
     of = {kind: {key[2:] for key in keys if key[0] == kind} for kind in 'spel'}
     now = record_reach(builder)
@@ -2057,9 +2057,11 @@ def reach_of(builder, manifest: dict, keys: set[str]) -> set[str]:
                 found.update(f's:{other}' for other in around if other)
             elif of['s'].intersection(around):
                 found.add(f's:{sid}')
-    # A place's page lists the places inside it with their figures.
+    # A place's page lists the places inside it with their figures; the page
+    # a place has left since the last build listed it then.
+    listed = (manifest.get('decisions') or {}).get('row:place_inside') or {}
     found |= {f'l:{up}' for key in found | keys if key.startswith('l:')
-              for up in builder.places_around(key[2:])}
+              for up in (*builder.places_around(key[2:]), *listed.get(key[2:], ())[1:])}
     photos = _photo_groups_naming(builder, named) if named else set()
     return found | {key for key, rec in (manifest.get('units') or {}).items()
                     if of['p'].intersection(rec.get('about') or ())

@@ -1822,7 +1822,10 @@
       closed = null;
     });
     // A place's page links a level's own spot in the tree. A browser that
-    // does not open the levels around it for the link has them opened here.
+    // does not open the levels around it for the link has them opened here,
+    // and the level's name comes to rest just below the bar, which is one
+    // row or more by the width of the window. The room is left on the spot
+    // itself, so the browser's own scroll to it stops at the same place.
     function toSpot() {
       var id = addressAnchor();
       var at = id && document.getElementById(id);
@@ -1830,6 +1833,10 @@
       for (var up = at.parentNode; up !== tree; up = up.parentNode) {
         if (up.tagName === 'DETAILS') up.open = true;
       }
+      var bar = root.querySelector('[data-fbar]');
+      var over = bar && window.getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
+      var line = at.parentNode.querySelector('summary');
+      at.style.scrollMarginTop = (over + line.offsetHeight + 8) + 'px';
       if (at.scrollIntoView) at.scrollIntoView();
     }
     window.addEventListener('hashchange', toSpot);

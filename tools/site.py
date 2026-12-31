@@ -30705,12 +30705,29 @@ class _SiteBuilder:
 
         Returns {'steps': `_place_tree_steps`' answer, 'root': a level}. A
         level is {'lids': the places at exactly this path, 'spelled': how
-        often each name for it is written, 'inside': {key: level}}. A level
-        with one place is that place; with two, the words cannot say which
-        of them holds the places below, so it is neither."""
+        often each name for it is written, 'inside': {key: level}, 'spot':
+        the `id` of its own spot in the Places list ('' when nothing is
+        inside it)}. A level with one place is that place; with two, the
+        words cannot say which of them holds the places below, so it is
+        neither.
+
+        A spot is a hash of the names the list prints on the way down to the
+        level, with a number for each of two levels printed alike side by
+        side (two places shown as Salem in one county), so no two levels
+        share one and it changes only when one of those names does."""
         if self._place_nesting_cache is None:
             def new() -> dict:
-                return {'lids': [], 'spelled': Counter(), 'inside': {}}
+                return {'lids': [], 'spelled': Counter(), 'inside': {}, 'spot': ''}
+
+            def mark(level: dict, above: str) -> None:
+                alike: Counter = Counter()
+                for _key, below in sorted(level['inside'].items()):
+                    if below['inside']:
+                        name = self._place_level_name(below)
+                        way = repr((above, name, alike[name]))
+                        alike[name] += 1
+                        below['spot'] = 'in-' + hashlib.sha256(way.encode('utf-8')).hexdigest()[:12]
+                        mark(below, below['spot'])
             rows = [{'lid': lid, 'name': self._place_shown_name(lid)} for lid in self.place_pages]
             rows.sort(key=lambda r: (_index_plain(r['name']), _page_filename(r['lid'])))
             steps = self._place_tree_steps(rows)
@@ -30722,6 +30739,7 @@ class _SiteBuilder:
                     if name is not None:
                         node['spelled'][name] += 1
                 node['lids'].append(r['lid'])
+            mark(root, '')
             self._place_nesting_cache = {'steps': steps, 'root': root}
         return self._place_nesting_cache
 
@@ -30731,10 +30749,11 @@ class _SiteBuilder:
 
     def _place_level_name(self, level: dict) -> str:
         """The name of a level of `_place_nesting`: the place's own when it
-        is one place, else the spelling most places use."""
-        if len(level['lids']) == 1:
+        is one place, else the spelling most places use. Two places that are
+        `within:` each other's namesakes have no spelling but their own."""
+        if level['lids'] and (len(level['lids']) == 1 or not level['spelled']):
             return self._place_shown_name(level['lids'][0])
-        return min(level['spelled'], key=lambda s: (-level['spelled'][s], s))
+        return min(level['spelled'], key=lambda s: (-level['spelled'][s], s), default='')
 
     def _place_levels(self, lid: str) -> list[dict]:
         """The levels of `_place_nesting` a place sits in, outermost first,
@@ -30745,14 +30764,6 @@ class _SiteBuilder:
             node = node['inside'][key]
             out.append(node)
         return out
-
-    def _place_spot(self, levels: list[dict]) -> str:
-        """The `id` of a level's own spot in the Places list, for a link
-        there from a place's page: a hash of the names the list prints on the
-        way down to it, so it changes only when one of those does. `levels`
-        is outermost first, the level itself last."""
-        names = [self._place_level_name(level) for level in levels]
-        return 'in-' + hashlib.sha256(repr(names).encode('utf-8')).hexdigest()[:12]
 
     def _places_directly_within(self) -> dict[str, list[str]]:
         """{place: the places written `within:` it}, read from the registry
@@ -30874,24 +30885,24 @@ class _SiteBuilder:
         groups = []
         listed = {lid}
 
-        def add(way: list[dict]) -> None:
-            level, members = way[-1], [x for x in under(way[-1]) if x != lid]
+        def add(level: dict) -> None:
+            members = [x for x in under(level) if x != lid]
             head = level['lids'][0] if len(level['lids']) == 1 else ''
             if not members or not head:
                 direct.extend(level['lids'])
             if members:
-                groups.append((self._place_level_name(level), head, self._place_spot(way), members))
+                groups.append((self._place_level_name(level), head, level['spot'], members))
             listed.update(level['lids'], members)
 
         if above[-1]['lids'] == [lid]:
             for level in above[-1]['inside'].values():
-                add(above + [level])
+                add(level)
         for child in self._places_directly_within().get(lid, ()):
             if child in listed or child not in self.place_pages:
                 continue
             way = self._place_levels(child)
             if way and way[-1]['lids'] == [child]:
-                add(way)
+                add(way[-1])
             else:
                 direct.append(child)
                 listed.add(child)
@@ -30909,7 +30920,7 @@ class _SiteBuilder:
         the rest as a count. Up to `_PLACES_INSIDE_OPENED` levels are headings
         with their places listed, `_PLACES_INSIDE_MAX` each; more are one line
         each with how many places it holds. Every count leads to that level's
-        own spot in the Places list (`_place_spot`).
+        own spot in the Places list (`_place_nesting`).
 
         Plain data: {'spot', 'direct', 'more', 'opened', 'groups': [{'name',
         'lid', 'people', 'years', 'spot', 'count', 'places', 'more'}],
@@ -30941,17 +30952,17 @@ class _SiteBuilder:
             out_groups.append({**row, 'spot': spot, 'places': places, 'more': hidden,
                                'count': _count_words(len(members), ('place', 'places'))})
         out_groups.sort(key=by_name)
-        above = self._place_levels(lid)
-        return {'spot': self._place_spot(above) if above[-1]['inside'] else '',
+        return {'spot': self._place_levels(lid)[-1]['spot'],
                 'direct': shown, 'more': more, 'opened': opened, 'groups': out_groups,
                 'more_groups': max(0, len(groups) - _PLACES_INSIDE_MAX)}
 
-    def _place_inside_decisions(self) -> dict[str, str]:
+    def _place_inside_decisions(self) -> dict[str, list[str]]:
         """`site_decisions`' 'row:place_inside': for each place, a short hash
         of which places its page lists, under which headings, where its
-        counts lead, and which places its trail links. A place added, gone,
-        renamed or written another way in the registry changes it for every
-        place above and below."""
+        counts lead, and which places its trail links; then the places
+        around it (`places_around`), so `fha site page` can take a place off
+        the page it has left. A place added, gone, renamed or written another
+        way in the registry changes it for every place above and below."""
         out = {}
         for lid in self.place_pages:
             direct, groups = self._place_inside_levels(lid)
@@ -30959,9 +30970,9 @@ class _SiteBuilder:
             if direct or groups or around:
                 named = [[(x, self._place_shown_name(x)) for x in members]
                          for members in (direct, *(g[3] for g in groups))]
-                spot = self._place_spot(self._place_levels(lid)) if direct or groups else ''
-                out[lid] = hashlib.sha256(repr((around, spot, named, [g[:3] for g in groups]))
-                                          .encode('utf-8')).hexdigest()[:12]
+                spot = self._place_levels(lid)[-1]['spot'] if direct or groups else ''
+                out[lid] = [hashlib.sha256(repr((spot, named, [g[:3] for g in groups]))
+                                           .encode('utf-8')).hexdigest()[:12], *around]
         return out
 
     def _place_page_prose(self, lid: str, name: object) -> dict:
@@ -38170,7 +38181,7 @@ class _SiteBuilder:
 
         Returns the outermost items; each is {'row': a place row} for a place
         with nothing inside it, or a level: {'names': [{'name', 'row' (its
-        own place row, None for a plain heading), 'spot' (`_place_spot`)}], 'line' ("119 places · 310
+        own place row, None for a plain heading), 'spot' (its `id`)}], 'line' ("119 places · 310
         people · 1849 to 2019"), 'items'}. A level has several names when
         each holds nothing but the next ("France › Grand Est"); its counts
         are then everything inside the first of them.
@@ -38203,16 +38214,16 @@ class _SiteBuilder:
             return {'name': names[0]['name'], 'names': names, 'line': ' · '.join(line),
                     'items': items, 'people': len(pids)}
 
-        def items_in(levels: list[dict], above: list[dict]) -> list[dict]:
+        def items_in(levels: list[dict], depth: int) -> list[dict]:
             out = []
             for child in levels:
                 here = [row_of[lid] for lid in child['lids']]
                 alone = here[0] if len(here) == 1 else None
                 if child['inside']:
-                    items = items_in(list(child['inside'].values()), above + [child])
+                    items = items_in(list(child['inside'].values()), depth + 1)
                     inside = [r for it in items for r in it['all']]
                     names = [{'name': self._place_level_name(child), 'row': alone,
-                              'spot': self._place_spot(above + [child])}]
+                              'spot': child['spot']}]
                     if len(items) == 1 and 'names' in items[0]:
                         names, items = names + items[0]['names'], items[0]['items']
                     lev = level(names, inside, items)
@@ -38223,11 +38234,11 @@ class _SiteBuilder:
                             for r in here]
             # Countries, and the states of one, by how many of the family
             # were there; everything smaller A to Z.
-            if len(above) < 2:
+            if depth < 2:
                 return sorted(out, key=lambda it: (-it['people'], *by_name(it)))
             return sorted(out, key=by_name)
 
-        tree = items_in([level for level in top if level['inside']], [])
+        tree = items_in([level for level in top if level['inside']], 0)
         if other:
             other.sort(key=lambda r: (_index_plain(r['name']), r['href']))
             tree.append(level([{'name': _OTHER_PLACES, 'row': None, 'spot': ''}], other,
