@@ -214,14 +214,14 @@ class HomeFamilyLinesTests(home_tests._Home):
         # Caleb is the featured ancestor, so the line's card shows Thomas's face.
         self._config(f'  featured_person: {home_tests.CALEB}\n')
 
-    def test_a_link_goes_from_the_cards_to_every_family_name(self):
+    def test_the_heading_links_every_family_name(self):
         self.seed(extra_names=7)
         self._run()
         page = self.home()
         section = re.search(r'<section id="family-lines" class="section section-family-lines home-section"[^>]*>.*?</section>',
                             page, re.S).group(0)
-        self.assertRegex(section, r'<a href="people\.html">All 8 family names</a>')
-        self.assertLess(section.index('</ul>'), section.index('All 8 family names'))
+        self.assertRegex(section, r'</h2> <a class="home-lines-all" href="people\.html">All 8 family names</a>')
+        self.assertLess(section.index('All 8 family names'), section.index('<ul'))
 
     def test_no_link_when_the_cards_already_are_every_name(self):
         self.seed(extra_names=1)

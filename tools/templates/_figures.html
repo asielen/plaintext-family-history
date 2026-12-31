@@ -1,12 +1,13 @@
-{#- Two small figures that list pages place (docs/DESIGN.md, "Drawn map" and
-    "Period bar"). Both are plain markup, so they need no script and no
+{#- Small figures that pages place (docs/DESIGN.md, "Drawn map", "Period
+    bar" and "Home page"). All are plain markup, so they need no script and no
     connection, and they print.
 
-    Use:  {% from "_figures.html" import drawn_map, period_bar, period_switch %}
-          {{ drawn_map(home_map, 'Where the family lived') }}
-          {{ period_bar(periods, 'People by when they were born') }}
+    Use:  {% from "_figures.html" import drawn_map, period_switch, chart_drawing %}
+          {{ drawn_map(map, 'Where the family lived') }}
+          {{ period_switch(periods, 'People by when they were born', ...) }}
+          {{ chart_drawing('fan') }}
 
-    `home_map` comes from `_drawn_map()` in tools/site.py, `periods` from
+    `map` comes from `_drawn_map()` in tools/site.py, `periods` from
     `_period_bar()`; the page builds them, so a place or a period a shared
     site must not show never reaches here. -#}
 
@@ -21,8 +22,10 @@
     places beyond the page's pin limit. With nothing to draw, `fallback` (a
     list of {name, href, count}) is shown as a short named list instead, so
     the block is never blank. `counts=false` leaves the counts off the pins'
-    labels and names, for a map of one place (an event's header). -#}
-{% macro drawn_map(m, label, one='person', many='people', fallback=none, counts=true) -%}
+    labels and names, for a map of one place (an event's header).
+    `note=false` leaves the note off (the home page: the Places and map pages
+    say it). -#}
+{% macro drawn_map(m, label, one='person', many='people', fallback=none, counts=true, note=true) -%}
 {%- if m -%}
 {%- if m.variants %}
 <figure class="drawn-map{% if m.wide %} dm-wide{% endif %}">
@@ -52,7 +55,7 @@
   </svg>
   {%- endfor %}
   </div>
-  {{ dm_note(m) }}
+  {% if note %}{{ dm_note(m) }}{% endif %}
 </figure>
 {%- elif fallback %}
 <ul class="leaders">
@@ -60,9 +63,9 @@
   <li><a class="nm" href="{{ pl.href }}">{{ pl.name }}</a><span class="dots"></span><span class="ct">{{ '{:,}'.format(pl.count) }} {{ one if pl.count == 1 else many }}</span></li>
   {%- endfor %}
 </ul>
-{{ dm_note(m) }}
+{% if note %}{{ dm_note(m) }}{% endif %}
 {%- else %}
-{{ dm_note(m) }}
+{% if note %}{{ dm_note(m) }}{% endif %}
 {%- endif -%}
 {%- endif -%}
 {%- endmacro %}
@@ -80,24 +83,12 @@
 
 {#- A joined bar with one segment per period, each as wide as its share of
     people (with a small readable minimum from the style sheet, so a small one
-    can still be read and pressed, taking only what it needs from the rest), each a link showing the count and the period.
-    `segments` is the list `_period_bar()` returns. -#}
-{% macro period_bar(segments, label, one='person', many='people') -%}
-{%- if segments -%}
-<nav class="period-bar" aria-label="{{ label }}">
-  <ul>
-    {%- for s in segments %}
-    <li style="flex-grow: {{ s.count }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
-    {%- endfor %}
-  </ul>
-</nav>
-{%- endif -%}
-{%- endmacro %}
-
-{#- The same bar as a control (People by time): each segment is a link to a
+    can still be read and pressed, taking only what it needs from the rest),
+    as a control (People by time): each segment is a link to a
     complete list of its period for a reader with no script, and the page's
     script turns it into a button that shows that period on the page,
-    pressed while it is chosen. `all_href` is where "Everyone" goes with no
+    pressed while it is chosen. `segments` is the list `_period_bar()`
+    returns. `all_href` is where "Everyone" goes with no
     script. Every segment keeps its count (`data-count`), which the script
     updates as a name is searched. Use with `data-filter="when"`. -#}
 {% macro period_switch(segments, label, all_href, all_count, one='person', many='people') -%}
@@ -111,4 +102,21 @@
   </ul>
 </div>
 {%- endif -%}
+{%- endmacro %}
+
+{#- A small drawing of a chart, for its card on the home page: the person the
+    chart starts from filled in the accent (`.hot`), the rest in outline.
+    Decoration beside the chart's name, so a screen reader skips it. -#}
+{% macro chart_drawing(kind) -%}
+<svg class="chart-pic" viewBox="0 0 120 68" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if kind == 'tree' -%}
+<path d="M30 34H42M42 17V51M42 17H54M42 51H54M78 17H86M86 8V26M86 8H94M86 26H94M78 51H86M86 42V60M86 42H94M86 60H94"/><rect class="hot" x="6" y="27" width="24" height="14" rx="2"/><rect x="54" y="10" width="24" height="14" rx="2"/><rect x="54" y="44" width="24" height="14" rx="2"/><rect x="94" y="3" width="20" height="10" rx="2"/><rect x="94" y="21" width="20" height="10" rx="2"/><rect x="94" y="37" width="20" height="10" rx="2"/><rect x="94" y="55" width="20" height="10" rx="2"/>
+{%- elif kind == 'fan' -%}
+<path d="M6 62A54 54 0 0 1 114 62ZM24 62A36 36 0 0 1 96 62M42 62A18 18 0 0 1 78 62M60 8V44M21.8 23.8L47.3 49.3M98.2 23.8L72.7 49.3M10.1 41.3L26.7 48.2M109.9 41.3L93.3 48.2M39.3 12.1L46.2 28.7M80.7 12.1L73.8 28.7"/><path class="hot" d="M42 62A18 18 0 0 1 78 62Z"/>
+{%- elif kind == 'descendants' -%}
+<path d="M60 16V24M20 24H100M20 24V30M60 24V30M100 24V30M20 42V48M8 48H32M8 48V54M32 48V54M100 42V48M88 48H112M88 48V54M112 48V54M60 42V54"/><rect class="hot" x="46" y="3" width="28" height="13" rx="2"/><rect x="8" y="30" width="24" height="12" rx="2"/><rect x="48" y="30" width="24" height="12" rx="2"/><rect x="88" y="30" width="24" height="12" rx="2"/><rect x="2" y="54" width="12" height="10" rx="2"/><rect x="26" y="54" width="12" height="10" rx="2"/><rect x="54" y="54" width="12" height="10" rx="2"/><rect x="82" y="54" width="12" height="10" rx="2"/><rect x="106" y="54" width="12" height="10" rx="2"/>
+{%- elif kind == 'related' -%}
+<path d="M60 16V24M30 24H90M30 24V30M90 24V30M30 42V50M90 42V50"/><rect x="46" y="3" width="28" height="13" rx="2"/><rect x="18" y="30" width="24" height="12" rx="2"/><rect x="78" y="30" width="24" height="12" rx="2"/><circle class="hot" cx="30" cy="57" r="7"/><circle class="hot" cx="90" cy="57" r="7"/><path d="M41 57H79" stroke-dasharray="3 4"/>
+{%- endif -%}
+</svg>
 {%- endmacro %}

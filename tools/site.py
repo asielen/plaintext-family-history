@@ -329,7 +329,7 @@ CODE MAP
       ._build_home_pedigree    - #115: resolve the redaction-safe hub, build
                                  and render the home page's ancestor pedigree
       .build_index_page        - home page: the ways in (featured ancestor,
-                                 family lines, by place, by time, by chart),
+                                 family lines, family trees, places),
                                  notes/home.md and the optional panels
       ._dated_newspapers / ._calendar_news: the newspaper articles printed on
           a day, and those of each day of the calendar's month pages
@@ -337,8 +337,9 @@ CODE MAP
           (only site.featured_person) and the clippings dated to a day,
           shown by "This week in the family", from the newspaper records
           that pass the shared gates (._public_newspapers)
-      ._family_lines / ._home_places_ranked / ._birth_periods: "Start with a
-          family line", "By place" and "By time" (._group_place_ties: where
+      ._family_lines / ._home_places_ranked / ._birth_periods: "Explore a
+          family line", "Explore the places" with no map, and the People by
+          time pages (._group_place_ties: where
           a family name's people are found, and from when)
       .build_charts_page / .build_birth_period_pages: charts.html (the home
           pedigree, moved off the home page) and born/{start}.html
@@ -1129,9 +1130,9 @@ _FAN_YEARS_SCALE = 0.85
 _HOME_PEDIGREE_GENERATIONS_DEFAULT = 5
 _HOME_PEDIGREE_GENERATIONS_MAX = 8
 
-# The home page's ways in (TOOLING §12, "Home"). "Start with a family line"
-# shows the family names with the most people, "By place" the places with the
-# most people, and "By time" one page per half century of births. "This week
+# The home page's ways in (TOOLING §12, "Home"). "Explore a family
+# line" shows the family names with the most people, and "Explore the places",
+# when it has no map to draw, the places with the most people. "This week
 # in the family" carries the clippings dated to the week's days (a card quotes
 # the first words of the article, `_WEEK_NEWS_OPENING_WORDS`).
 _FEATURED_MIN_WORDS_DEFAULT = 150
@@ -1139,12 +1140,12 @@ _WEEK_NEWS_OPENING_WORDS = 40
 _HOME_FAMILY_LINES = 4
 _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
-_HOME_MAP_PINS = 12      # the home map draws the places with the most people
+_SURNAME_MAP_PINS = 12   # a family name's map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
 _STORY_MIN_WORDS = 60     # words a clipping's text needs to show under a person's Stories (#838)
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
-_HOME_RECENT = 6         # "Recently added" lines in the home page's foot
+_HOME_RECENT = 6         # lines in the home page's "Recently added"
 
 # "Stories & events" (stories.html): a section gets the shared filter bar and
 # pages only past this many items; under it the list is simply all there.
@@ -1598,7 +1599,7 @@ def _list_years(years: str) -> str:
 
 
 def _period_bar(periods: list[dict]) -> list[dict]:
-    """The segments of a bar of periods, for `period_bar()` in
+    """The segments of a bar of periods, for `period_switch()` in
     templates/_figures.html. `periods` is [{'label', 'href', 'count'}] in
     the order to show. Each segment's `share` is its percentage of the
     people (one decimal), so its width means something; the readable minimum
@@ -12916,7 +12917,7 @@ class _SiteBuilder:
         # One gallery per person, place, event and listed album with photos
         # (TOOLING §12, "Galleries"), at galleries/{id}.html.
         self.galleries_dir = out_dir / 'galleries'
-        # One page per half century of births (the home page's "By time"),
+        # One page per half century of births (People by time),
         # at born/{first year}.html.
         self.born_dir = out_dir / 'born'
         self.by_decade_dir = out_dir / 'records'   # every record by decade, for no script
@@ -36386,7 +36387,7 @@ class _SiteBuilder:
         return '' if is_placeholder_name(holder) else holder
 
     def _family_lines(self, page_dir: Path, used: set[str] | None = None) -> list[dict]:
-        """"Start with a family line": the family names the site shows the
+        """"Explore a family line": the family names the site shows the
         most people under (`_HOME_FAMILY_LINES`), each with the places its
         people are most often found at (`_HOME_LINE_PLACES`) put in the order
         the records first find them there, and its earliest year (the
@@ -36545,7 +36546,7 @@ class _SiteBuilder:
                 return {'picture': href, 'drawn': False,
                         'focus': self._card_focus(shape['size'], self._face_boxes(row['path']))}
         # A drawing no other card above has, while any is left (the set of
-        # stand-ins is shared with the story card below, in `used`).
+        # stand-ins is shared with the story card above them, in `used`).
         stem = story_standin(grp['display'], used)
         used.add(stem)
         return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True, 'focus': ''}
@@ -36631,22 +36632,6 @@ class _SiteBuilder:
             self._held_back('a round picture moved to its face')
         return out
 
-    def _home_place_map(self, ranked: list[dict]) -> dict:
-        """"By place" as a drawn map (`_drawn_map`): every place
-        `_home_places_ranked` gives, so the same places and counts under the
-        same rules (a place with a page, accepted claims the site may show,
-        people with a page), each at its own coordinates or those of the
-        first public place above it (`_place_coords`, which never uses a
-        restricted place's). A place with no position is counted in
-        `left_out`."""
-        pins = []
-        for pl in ranked:
-            coords = self._place_coords(pl['lid'])
-            pins.append({'name': pl['name'], 'href': pl['href'], 'count': pl['count'],
-                         'lat': coords[0] if coords else None,
-                         'lon': coords[1] if coords else None})
-        return _drawn_map(pins, max_pins=_HOME_MAP_PINS)
-
     def _home_places_ranked(self) -> list[dict]:
         """Every place with a page where the records put people the site
         shows, most people first, as [{'lid', 'name', 'href', 'count'}]. Only
@@ -36680,7 +36665,7 @@ class _SiteBuilder:
                 for lid in ranked]
 
     def _birth_periods(self) -> list[dict]:
-        """"By time": the people the search file lists (the site's gates and
+        """People by time: the people the search file lists (the site's gates and
         the shared export reader, `_search_entries`) grouped by the half
         century they were born in, oldest first, as
         [{'start', 'label', 'file', 'people'}]. A person with no known birth
@@ -36705,8 +36690,8 @@ class _SiteBuilder:
         return periods
 
     def build_birth_period_pages(self) -> None:
-        """`people-by-time.html` and `born/{start}.html` (the home page's
-        "By time"). The first is the one page for people by when they were
+        """`people-by-time.html` and `born/{start}.html` (linked
+        from People). The first is the one page for people by when they were
         born: the period bar across the top as its control, everyone born in
         the chosen period below in person rows, searched and sorted in the
         browser over `data/search-data.js`, the choice kept in the address
@@ -36752,11 +36737,12 @@ class _SiteBuilder:
         In order: the banner (`site.hero`), the family line over the site's
         name and one sentence (the owner's `hero.tagline` is the only
         opening line), the featured ancestor the owner chose
-        (`_featured_person`), the family lines (`_family_lines`), the other
-        ways in (by place, by time, by chart), the owner's own words from
-        `notes/home.md`, the first story, what was added lately, then the
-        optional panels behind their switches ("This week in the family",
-        with the week's clippings, `_week_news`). Nothing here is chosen or
+        (`_featured_person`), the owner's own words from `notes/home.md`,
+        "This week in the family" with the week's clippings (`_week_news`,
+        behind `site.calendar`), the first story; then the bands: the family
+        lines (`_family_lines`), the family trees, the places (the Places
+        page's own map, `_places_map`), the owner's own pages and what was
+        added lately. Nothing here is chosen or
         ranked by who the root person is; graves, "Are you family?" and
         the discoveries have their own pages and are not on this one. The workbench keeps its
         A to Z of everyone, with the "+" that makes a record for a name the
@@ -36920,26 +36906,23 @@ class _SiteBuilder:
         # The ways in. Each is built from lists the site already shows, behind
         # the same gates, so none names or counts anyone a shared site leaves out.
         # A face shows once on the page: the featured ancestor's portrait
-        # first, then each family line's, then the story card's.
+        # first, then the story card's, then each family line's.
         featured_person = self._featured_person(page_dir)
         used_pictures = ({self._picture_origin(featured_person['portrait'], page_dir)}
                          if featured_person and featured_person['portrait'] else set())
-        family_lines = self._family_lines(page_dir, used_pictures)
-        ranked_places = self._home_places_ranked()
-        home_places = ranked_places[:_HOME_PLACES]
-        periods = _period_bar([{'label': p['label'], 'href': p['file'],
-                                 'count': len(p['people'])}
-                               for p in self._birth_periods()])
-        # "Stories" (T7): the first written story in the Stories & events
-        # page's order as a wide picture card.
+        # "A story" (T7): the first written story in the Stories & events
+        # page's order as a small wide card. It stands over the family lines,
+        # so it takes its picture before they do.
         story_slugs = [s for s, _v in self._sorted_stories()][:1]
         home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
-        if (home_story and home_story.get('picture')
-                and (home_story['picture'].get('drawn')
-                     or self._picture_origin(home_story['picture'].get('src'), page_dir) in used_pictures)):
-            home_story['picture'] = {
-                'src': self._drawn_picture_href(story_standin(story_slugs[0], used_pictures), page_dir),
-                'drawn': True}
+        if home_story and home_story.get('picture'):
+            origin = self._picture_origin(home_story['picture'].get('src'), page_dir)
+            if home_story['picture'].get('drawn') or origin in used_pictures:
+                origin = story_standin(story_slugs[0], used_pictures)
+                home_story['picture'] = {'src': self._drawn_picture_href(origin, page_dir), 'drawn': True}
+            used_pictures.add(origin)
+        family_lines = self._family_lines(page_dir, used_pictures)
+        home_places = self._home_places_ranked()[:_HOME_PLACES]
         # "Recently added" (T8): the newest records, people and events from
         # What's new's own months, behind its gates, so nothing here is
         # something the shared pages do not show. The month each was added
@@ -36959,6 +36942,10 @@ class _SiteBuilder:
         if len({d for month in self._whats_new(page_dir)[0] for d in month['new_days']}) < 2:
             recent = []
         recent = recent[:_HOME_RECENT]
+        # The same month on every line says nothing about any of them.
+        if len({r['when'] for r in recent}) == 1:
+            for r in recent:
+                r['when'] = ''
         # The footer's counts on the home page (T10, "Everyone" moved here):
         # people as the search file lists them (so no one withheld is
         # counted), and the places, records and photos that have pages.
@@ -36980,8 +36967,8 @@ class _SiteBuilder:
             'masthead_name': bool(hero_title),
             'family_lines': family_lines,
             'family_name_count': len(self._surname_groups()), 'home_places': home_places,
-            'home_map': self._home_place_map(ranked_places),
-            'place_count': len(self.place_pages), 'periods': periods,
+            'home_map': self._places_map(self._place_rows()),
+            'place_count': len(self.place_pages),
             'home_story': home_story,
             'has_stories': self._stories_page_built(),
             'recent': recent,
@@ -37015,8 +37002,8 @@ class _SiteBuilder:
         `[month-day, kind, year, [who], where, [see]]` pointing into one list of people
         (`[name, page address]`) and one of places (the town
         a private address reads as, `_calendar_event_place`) and of event pages
-        (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
-        is its heading and its link to the calendar. An event
+        (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the page
+        shows only the link to the calendar. An event
         known only to its month cannot sit in a week and is left to that
         month's page. Each event is checked against this site's own privacy
         rules (`_calendar_event_is_shown`), not the engine's flags alone, so
@@ -40250,7 +40237,7 @@ class _SiteBuilder:
                                  'count': len(ties[lid][0]),
                                  'lat': coords[0] if coords else None,
                                  'lon': coords[1] if coords else None})
-                where = _drawn_map(pins, max_pins=_HOME_MAP_PINS)
+                where = _drawn_map(pins, max_pins=_SURNAME_MAP_PINS)
                 if not where['variants']:
                     where = None
                 else:
