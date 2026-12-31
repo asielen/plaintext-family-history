@@ -24,6 +24,9 @@ hygiene:
     the target of some other place's `within:` link, so it cannot also point
     further up the containment chain (SPEC §15: settlement-to-jurisdiction
     links live only in dated `history:` strings, never in `within:`)
+  - a place with no coordinates whose hierarchy stops before a country, so
+    the site cannot say where it is
+  - one level (a county, a country) written two ways in the hierarchies
 
 `fha places candidates` is the recurrence detector (TOOLING §10), sibling to
 `fha cooccur`: distinct *unlinked*, active (accepted, or looked at and still open) claim
@@ -71,7 +74,10 @@ candidate's commune, county, state or country; only a *single* fitting
 candidate is proposed (place identity is a research judgment, not a string
 match). Every proposal is shown in one table with one `[y/N]`; a yes writes
 them all in one atomic rewrite. Places with several candidates list each with
-its `fha places set --coords` command. Writes edit `places/places.yaml`
+its `fha places set --coords` command. A place that has coordinates and whose
+hierarchy stops before a country is looked up the other way round: the
+nearest town in the saved data that fits the words already there gives the
+county, state and country, and the coordinates stay as they are. Writes edit `places/places.yaml`
 surgically (the matched blocks only) so hand comments and unrelated entries
 survive without needing `ruamel.yaml`.
 
@@ -88,6 +94,9 @@ CODE MAP
   Lint
     _within_map, _lint_orphan_place_ids, _lint_duplicate_names,
     _lint_dangling_within, _lint_cyclic_within, _lint_within_on_settlement
+    _saved_country_names                   : country names in the saved GeoNames data
+    _lint_short_trails, _lint_two_spellings : PL007 and PL008
+    _first_ten                             : a long list cut, with its count
     run_lint
 
   Candidates
@@ -120,7 +129,12 @@ CODE MAP
     _place_block_text                      : block snapshot, rechecked after the yes
     _hierarchy_is_one_plain_line           : is a hierarchy safe to rewrite (no comment)
     _prepare_gazetteer, _load_countries    : download/import what the places need
-    _registry_country_spellings            : write the country the registry's way
+    _registry_country_spellings,
+    _registry_division_spellings,
+    _own_spellings                         : write a country, state or county the registry's way
+    _trail_from_coords, _trail_lines,
+    _either_lines                          : county, state, country from coordinates
+    _country_code                          : the country `--country` names
     _proposal_table, run_geocode           : one table, one yes, one atomic write
 
   Link and register (claims gain place:)
@@ -172,7 +186,8 @@ import sys
 import urllib.request
 import zipfile
 import zlib
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from math import atan2, cos, floor, radians, sin, sqrt
 from pathlib import Path
 
@@ -194,6 +209,15 @@ from _lib import (
     spouse_parties,
     vital_subjects,
     PLACE_DIVISION_WORDS,
+    PlaceLevels,
+    PLACE_STATE_UNITS,
+    _UNIT_SHORT,
+    _UNIT_WORDS,
+    _written_state,
+    place_is_at_sea,
+    place_trail_reaches_country,
+    _written_country,
+    sqlite_readonly_uri,
     _names_a_county,
     add_places_to_claims,
     fold_place_words,
@@ -395,7 +419,107 @@ def _lint_within_on_settlement(rows: dict[str, str | None]) -> list[Finding]:
     return findings
 
 
-def run_lint(archive_root: Path) -> Result:
+# Of PL007 and PL008 each, how many a plain run prints; `--all` prints all.
+_LINT_SHOWN = 10
+
+
+def _saved_country_names(archive_root: Path) -> set[str]:
+    """The folded country names in the saved GeoNames data, or none: they
+    make a hierarchy ending in a country's name in its own language as
+    complete as one ending "Poland"."""
+    gdir = archive_root / '.cache' / 'geonames'
+    names: set[str] = set()
+    try:
+        names |= set(_read_country_info(gdir / 'countryInfo.txt')[0])
+    except (OSError, UnicodeDecodeError):
+        pass
+    if (gdir / _GAZETTEER_DB).is_file():
+        try:
+            conn = sqlite3.connect(sqlite_readonly_uri(gdir / _GAZETTEER_DB), uri=True)
+            try:
+                names |= {r[0] for r in conn.execute(
+                    'SELECT DISTINCT key FROM names WHERE gid IN (SELECT gid FROM features '
+                    "WHERE fclass = 'A' AND fcode LIKE 'PCL%')")}
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+    return names
+
+
+def _needs_trail(row, known: set[str]) -> bool:
+    """Whether a place does not say its country and should. A historic
+    region on its own ("Galicia") lies in several countries now, and a place
+    at sea in none."""
+    if (place_trail_reaches_country(row['name'], row['hierarchy'], row['kind'], known)
+            or place_is_at_sea(row['name'], row['hierarchy'])):
+        return False
+    words = _hierarchy_parts(row['hierarchy'] or row['name'])
+    return len(words) != 1 or _geo_key(words[0]) not in _HISTORIC_REGIONS
+
+
+def _lint_short_trails(conn: sqlite3.Connection, within: dict[str, str | None],
+                       known: set[str]) -> list[Finding]:
+    """PL007: a place with neither a hierarchy up to a country nor
+    coordinates. The site lists such a place under "Other places", away from
+    its county. A place inside another is where that one is, so only the
+    outermost is named and settling it settles every place inside."""
+    findings = []
+    for row in conn.execute('SELECT id, name, hierarchy, kind, lat, lon FROM places ORDER BY id'):
+        if (within.get(row['id']) in within or None not in (row['lat'], row['lon'])
+                or not _needs_trail(row, known)):
+            continue
+        pid = fmt_id_display(row['id'])
+        has = (f'its hierarchy "{row["hierarchy"]}" stops before a country'
+               if _hierarchy_parts(row['hierarchy']) else 'it has no hierarchy')
+        findings.append(Finding(
+            'W', 'PL007', 'places/places.yaml',
+            f'{row["name"] or "A place with no name"} ({pid}) does not say which country it is in: '
+            f'{has}, and it has no coordinates. Either finish its `hierarchy:` up to the country '
+            '(Fairview, Breton County, Kansas, USA), or give it coordinates with '
+            f'`fha places set {pid} --coords "LAT, LON"` and run '
+            f'`fha places geocode --place {pid} --country COUNTRY`, naming the country they are '
+            'in, which looks up the state and county of the nearest town.'))
+    return findings
+
+
+def _lint_two_spellings(archive_root: Path, conn: sqlite3.Connection) -> list[Finding]:
+    """PL008: one level written two ways, which shows a reader one county
+    twice (`_lib.PlaceLevels` says when two spellings are one level)."""
+    findings = []
+    with PlaceLevels(indexed_places(conn) or [],
+                     archive_root / '.cache' / 'geonames' / _GAZETTEER_DB) as levels:
+        for group in levels.spelled_twice():
+            said = []
+            for i, (text, ids) in enumerate(group['spellings']):
+                which = ''
+                if i:
+                    which = ': ' + ', '.join(fmt_id_display(x) for x in ids[:5])
+                    which += f' and {len(ids) - 5} more' if len(ids) > 5 else ''
+                said.append(f'"{text}" ({_plural(len(ids), "place")}{which})')
+            where = f' in {", ".join(group["under"])}' if group['under'] else ''
+            findings.append(Finding(
+                'W', 'PL008', 'places/places.yaml',
+                f'One place{where} is written {len(said)} ways in the hierarchies: '
+                f'{", ".join(said)}.'
+                + (' GeoNames lists these names as one place.' if group['by_geonames'] else '')
+                + ' Pick one and write it the same in each `hierarchy:`; the assistant does this '
+                'when you say "clean up my place names" (the normalize-places skill). A name it '
+                'had in the past goes in `history:`.'))
+    return findings
+
+
+def _first_ten(findings: list[Finding], show_all: bool) -> list[Finding]:
+    """A long list of one warning cut to its first ten, with the count."""
+    if show_all or len(findings) <= _LINT_SHOWN:
+        return findings
+    return findings[:_LINT_SHOWN] + [Finding(
+        'W', findings[0].code, 'places/places.yaml',
+        f'{len(findings)} warnings like these in all; the first {_LINT_SHOWN} are above. '
+        '`fha places lint --all` lists every one.')]
+
+
+def run_lint(archive_root: Path, *, show_all: bool = False) -> Result:
     """Lint the place registry; return a Result.
 
     `data` is {'status': 'ok'|'failed', 'findings': [Finding, ...]}.  Result
@@ -421,6 +545,9 @@ def run_lint(archive_root: Path) -> Result:
         findings += _lint_dangling_within(rows)
         findings += _lint_cyclic_within(rows)
         findings += _lint_within_on_settlement(rows)
+        findings += _first_ten(
+            _lint_short_trails(conn, rows, _saved_country_names(archive_root)), show_all)
+        findings += _first_ten(_lint_two_spellings(archive_root, conn), show_all)
     except sqlite3.OperationalError:
         print(
             'ERROR: .cache/index.sqlite is unreadable or has an incompatible schema. '
@@ -1117,10 +1244,20 @@ CREATE TABLE IF NOT EXISTS admin_labels(
 """
 
 
+_CACHE_UNAVAILABLE = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED,
+                                sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN})
+
+
+def _cache_unavailable(e: Exception) -> bool:
+    """Whether the saved data is only read-only or in use, not damaged."""
+    return (getattr(e, 'sqlite_errorcode', 0) & 0xff) in _CACHE_UNAVAILABLE
+
+
 def _open_gazetteer_db(path: Path) -> sqlite3.Connection:
     """Open (or create) the gazetteer cache; a cache from another schema
     version, or one SQLite cannot read, is deleted and started fresh, since
-    it is rebuilt from the dumps on disk."""
+    it is rebuilt from the dumps on disk. One that is only read-only or in
+    use is kept."""
     for _attempt in range(2):
         conn = None
         try:
@@ -1128,6 +1265,11 @@ def _open_gazetteer_db(path: Path) -> sqlite3.Connection:
             # A disposable cache rebuilt from the dumps: speed over durability.
             conn.execute('PRAGMA synchronous = OFF')
             conn.executescript(_GAZETTEER_DDL)
+            try:
+                # Not in every saved cache. Without it `towns_near` is slower.
+                conn.execute('CREATE INDEX IF NOT EXISTS features_where ON features(fclass, lat, lon)')
+            except sqlite3.OperationalError:
+                pass
             row = conn.execute("SELECT v FROM meta WHERE k = 'schema'").fetchone()
             if row is None:
                 conn.execute("INSERT INTO meta(k, v) VALUES ('schema', ?)", (_GAZETTEER_SCHEMA,))
@@ -1135,8 +1277,11 @@ def _open_gazetteer_db(path: Path) -> sqlite3.Connection:
                 return conn
             if row[0] == _GAZETTEER_SCHEMA:
                 return conn
-        except sqlite3.DatabaseError:
-            pass
+        except sqlite3.DatabaseError as e:
+            if _cache_unavailable(e):
+                if conn is not None:
+                    conn.close()
+                raise
         if conn is not None:
             conn.close()
         path.unlink(missing_ok=True)
@@ -1223,7 +1368,10 @@ def _import_country(conn: sqlite3.Connection, zip_path: Path, cc: str) -> str | 
             conn.rollback()
         except sqlite3.Error:
             pass
-        return f'{zip_path.name} could not be read ({e})'
+        if _cache_unavailable(e):
+            return (f'The places in {zip_path.name} could not be added to the saved GeoNames data, '
+                    f'which is in use by another program or cannot be written to ({e}). Try again later')
+        return f'{zip_path.name} could not be read ({e}). Delete it and run the command again to fetch it fresh'
     return None
 
 
@@ -1244,7 +1392,13 @@ class _Gazetteer:
         # Code -> the capital's name key, from countryInfo.txt (`_city_country`).
         self.capital_keys = dict(capital_keys or {})
         self.loaded = {r[0] for r in conn.execute('SELECT cc FROM loaded')}
+        self.asked: str | None = None   # the code `--country` named
         self._ctx_cache: dict[tuple[str, int, str], set[str]] = {}
+        # The registry's own spelling of a state or county, which a filled-in
+        # hierarchy uses before GeoNames' (`_registry_country_spellings`).
+        self.division_labels: dict[tuple[str, int, str], str] = {}
+        self._admin_labels: dict[tuple[str, int, str], str | None] = {}
+        self._county_units: dict[tuple[str, str], set[str]] = {}
 
     def country_keys(self, cc: str) -> set[str]:
         return {k for k, c in self.country_names.items() if c == cc}
@@ -1284,11 +1438,40 @@ class _Gazetteer:
             args.append(geo.admin2)
         return self.conn.execute(sql + ' LIMIT 1', args).fetchone() is not None
 
+    def has_county(self, cc: str, key: str) -> bool:
+        """Whether a country has a county-level division of this name."""
+        return self.conn.execute('SELECT 1 FROM admin_keys WHERE key = ? AND level = 2 AND cc = ? '
+                                 'LIMIT 1', (key, cc)).fetchone() is not None
+
+    def county_units(self, cc: str, state: str) -> set[str]:
+        """The unit words a state's counties carry: parish in Louisiana."""
+        if (cc, state) not in self._county_units:
+            self._county_units[cc, state] = {
+                _own_unit(name) for table, name_col in (('admin_labels', 'label'), ('admin_keys', 'key'))
+                for (name,) in self.conn.execute(
+                    f'SELECT {name_col} FROM {table} WHERE cc = ? AND level = 2 '
+                    'AND substr(code, 1, ?) = ?', (cc, len(state) + 1, state + '.'))}
+        return self._county_units[cc, state]
+
+    def towns_near(self, lat: float, lon: float, km: float) -> list[tuple[float, GeoRow]]:
+        """The towns and villages within `km` of a point, neighbourhoods and
+        former ones too, nearest first, as (kilometres away, town)."""
+        up = km / 111.0
+        across = up / max(cos(radians(lat)), 0.01)
+        near = [(_haversine_meters(lat, lon, g.lat, g.lon) / 1000, g) for g in map(
+            _georow, self.conn.execute(
+                "SELECT * FROM features WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? "
+                "AND fclass = 'P'", (lat - up, lat + up, lon - across, lon + across)))]
+        return sorted((n for n in near if n[0] <= km), key=lambda n: (n[0], n[1].gid))
+
     def admin_label(self, cc: str, level: int, code: str) -> str | None:
-        row = self.conn.execute(
-            'SELECT label FROM admin_labels WHERE cc = ? AND level = ? AND code = ?',
-            (cc, level, code)).fetchone()
-        return row[0] if row else None
+        ask = (cc, level, code)
+        if ask not in self._admin_labels:
+            row = self.conn.execute(
+                'SELECT label FROM admin_labels WHERE cc = ? AND level = ? AND code = ?',
+                ask).fetchone()
+            self._admin_labels[ask] = row[0] if row else None
+        return self._admin_labels[ask]
 
     def context(self, geo: GeoRow) -> dict[str, set[int]]:
         """Every spelling of the divisions `geo` sits in, each mapped to the
@@ -1620,7 +1803,12 @@ def _filled_hierarchy(name: str, hierarchy: str | None, match: _PlaceMatch,
         codes = (geo.admin1, geo.admin2)[:level]
         if rank >= own or rank in present or not all(c and c != '00' for c in codes):
             continue
-        label = gaz.admin_label(geo.country, level, '.'.join(codes))
+        code = '.'.join(codes)
+        label = (gaz.division_labels.get((geo.country, level, code))
+                 or gaz.admin_label(geo.country, level, code))
+        if rank == _RANK_ADMIN2 and label and _fold(gaz.admin_label(geo.country, level, code) or label) == _fold(
+                gaz.admin_label(geo.country, 1, geo.admin1) or ''):
+            continue    # the District of Columbia is its own county
         # A city-state is its own state: "Berlin, Germany" gains no second
         # "Berlin". Only a city with no county between it and the state;
         # New York City keeps New York State.
@@ -1638,6 +1826,232 @@ def _filled_hierarchy(name: str, hierarchy: str | None, match: _PlaceMatch,
         return None
     items.sort(key=lambda it: -it[0])   # stable: existing parts keep their order
     return ', '.join(text for _, text in items)
+
+
+# A place more than this far from every town in the saved data is most likely
+# in a country not downloaded yet, so nothing is guessed for it.
+_NEAREST_TOWN_KM = 25.0
+# Within this, a house, church or farm is written as in the nearest town;
+# farther out, only its county, state and country are. A place named like a
+# town farther off than this may be another one.
+_IN_TOWN_KM = 5.0
+# A town in another state or country up to this many times as far as the
+# nearest one may be the right one: GeoNames holds no borders to ask.
+_RIVAL_DISTANCE = 1.5
+_SETTLED_KINDS = frozenset({'state', 'county', 'township', 'district', 'town'})
+# Units smaller than a county, which GeoNames often leaves out.
+_SMALL_UNITS = frozenset("""
+    township gmina parish parafia borough hundred municipality commune comune kommune gemeinde
+    obec sogn socken freguesia parroquia paroisse
+""".split())
+# Unit words that come before the name. The English ones do not: Parish Hall
+# and County Line Church are buildings.
+_LEADING_UNITS = frozenset("""
+    gmina powiat parafia wojewodztwo landkreis stadtkreis kreis bezirk gemeinde okres obec judet
+    provincia comune commune
+""".split())
+_RANK_UNLISTED = 3.5     # a small unit GeoNames lacks: under its town, above its commune
+
+
+def _own_unit(text: str) -> str:
+    """The unit a name says it is ("Shawnee Twp." a township, "powiat
+    Tykwin" a powiat, "Township of Shawnee"), else ''. "Hartley & Co." is a firm."""
+    words = [_UNIT_SHORT.get(w, w) for w in _fold(text)]
+    if len(words) < 2 or '&' in text or words[-2:] == ['and', 'county']:
+        return ''
+    if words[-1] in _UNIT_WORDS:
+        return words[-1]
+    return words[0] if words[0] in _LEADING_UNITS or (
+        words[1] == 'of' and words[0] in _UNIT_WORDS) else ''
+
+
+def _unit_there(text: str, cc: str, gaz: _Gazetteer) -> str:
+    """`_own_unit`, and "County Cork" or "Co. Cork" is a county too where the
+    country has a county Cork. "County Line Church" is none."""
+    words = _fold(text)
+    return _own_unit(text) or ('county' if len(words) > 1 and words[0] in ('county', 'co')
+                               and gaz.has_county(cc, _geo_key(text)) else '')
+
+
+def _small_unit_keys(text: str) -> set[str]:
+    """The ways GeoNames may key a small unit: "Marsh Twp." as Marsh, Marsh
+    Township or Township of Marsh."""
+    words, unit = _fold(text), _own_unit(text)
+    if _UNIT_SHORT.get(words[-1], words[-1]) == unit:
+        bare = ' '.join(words[:-1])
+    else:
+        bare = ' '.join(words[2 if words[1] == 'of' else 1:])
+    return {_geo_key(k) for k in (bare, f'{bare} {unit}', f'{unit} of {bare}')}
+
+
+def _is_country_itself(row, gaz: _Gazetteer) -> bool:
+    """Whether a place is a country or a historic region, which its
+    coordinates say nothing about: its kind says so, or its name is one and
+    nothing but a country stands above it. Moravia, New York is a town."""
+    kind = place_kind_key(row['kind'])
+    lookup, _parts, context = _place_name_and_context(row['name'], row['hierarchy'])
+    return kind == 'country' or (kind is None and all(map(_written_country, context))
+                                 and _is_general_name(_geo_key(lookup), [], gaz))
+
+
+def _levels_named(text: str, town: GeoRow, gaz: _Gazetteer) -> set[int]:
+    """The levels `town` sits in (commune, county, state, country) that a
+    name names, by any spelling GeoNames has. A state may be shortened
+    ("Mo.") and a country in its own language. The unit must fit: powiat
+    Tykwin is not the commune of Tykwin."""
+    key, unit = _geo_key(text), _unit_there(text, town.country, gaz)
+    says = 1 if unit in PLACE_STATE_UNITS else 3 if unit in _SMALL_UNITS else 2
+    out: set[int] = set()
+    codes = (town.admin1, town.admin2, town.admin3)
+    for level in (_RANK_ADMIN1, _RANK_ADMIN2, _RANK_ADMIN3):
+        code = '.'.join(codes[:level])
+        if key in (names := gaz.admin_keys(town.country, level, code)) or (
+                level == _RANK_ADMIN1 and _written_state(text) in names):
+            theirs = _own_unit(gaz.admin_label(town.country, level, code) or '')
+            if unit in ('', theirs) or level == says or (says == 3 and not theirs):
+                out.add(level)
+    if key in gaz.country_keys(town.country) or (
+            _written_country(text) and _country_code(text, gaz) == town.country):
+        out.add(_RANK_COUNTRY)
+    return out
+
+
+def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
+                       again: str = '') -> dict:
+    """The hierarchy a place's own coordinates give it: {'hierarchy', 'town',
+    'km', 'nearest', 'geo', 'spelled' (what to say of his words)}, or
+    {'why': what to tell him when nothing is offered}.
+
+    GeoNames holds points and no borders, so the nearest living town says
+    the county, state and country. A hierarchy is offered only when every
+    word he wrote is found there, and only the missing levels are added
+    (`_filled_hierarchy`). Anything else is not sure, and so is a town of
+    another county about as near that fits his words too: he is told where
+    the coordinates are and nothing is offered. No other town is tried, except
+    the one the place itself is, or one in the county or state it is.
+
+    `country` (a code) keeps to that country's towns; `again` is the command
+    a message tells him to run with a country."""
+    if country and country not in gaz.loaded:
+        return {'why': 'no GeoNames data could be loaded for '
+                       f'{gaz.country_labels.get(country, country)}'}
+    around = f'within {_NEAREST_TOWN_KM:.0f} km of its coordinates'
+    near = [n for n in gaz.towns_near(row['lat'], row['lon'], _NEAREST_TOWN_KM)
+            if country in (None, n[1].country)]
+    towns = [n for n in near if n[1].fcode not in _NOT_CURRENT_CODES]
+    if not towns and country:
+        return {'why': f'no town {around} in {gaz.country_labels.get(country, country)}; '
+                       'check the coordinates and the country'}
+    if not towns:
+        saved = ', '.join(sorted(gaz.country_labels.get(c, c) for c in gaz.loaded))
+        return {'why': (f'no town {around} in the GeoNames data saved here ({saved})' if saved else
+                        "no country's GeoNames data is saved here yet")
+                + f'. If the coordinates are right, run `{again} --country COUNTRY`, naming '
+                'the country they are in: it fetches that country\'s data once and looks again'}
+
+    lookup, parts, context = _place_name_and_context(row['name'], row['hierarchy'])
+    kind, unit = place_kind_key(row['kind']), _unit_there(lookup, towns[0][1].country, gaz)
+
+    def unsure(reason: str, conflict: bool = False) -> dict:
+        return {'why': f'its coordinates are nearest {gaz.describe(towns[0][1])} '
+                       f'({towns[0][0]:.1f} km away), and '
+                       + (f'its hierarchy says "{row["hierarchy"]}"' if row['hierarchy'] else
+                          'it has no hierarchy') + f'. {reason}. Nothing was changed', 'unsure': True, 'conflict': conflict}
+
+    def county(g: GeoRow) -> tuple[str, str, str]:
+        return g.country, g.admin1, g.admin2
+
+    def called(text: str, among: list[tuple]) -> list[tuple]:
+        """Those of `among` with this name, by any spelling GeoNames has."""
+        gids = {g.gid for g in gaz.features_named(_geo_key(text), sorted({g.country for _, g in among}))}
+        return [n for n in among if n[1].gid in gids]
+
+    def small_units(text: str) -> list[GeoRow]:
+        """The small units of this name GeoNames has in the state."""
+        if _own_unit(text) not in _SMALL_UNITS:
+            return []
+        return [g for k in _small_unit_keys(text) for g in gaz.features_named(k, [town.country])
+                if g.fclass == 'A' and g.admin1 == town.admin1 and _feature_rank(g) >= _RANK_ADMIN3]
+
+    def named_at(text: str, at: GeoRow) -> set[int]:
+        """`_levels_named`, and a small unit GeoNames has in that town's
+        county: the levels above it are the same wherever in it the town is."""
+        return _levels_named(text, at, gaz) | {
+            _RANK_ADMIN3 for g in small_units(text) if county(g) == county(at)}
+
+    def found_at(at: GeoRow) -> list[set]:
+        """The levels each part names at a town, none for a part not there."""
+        out = []
+        for p in context:
+            r = named_at(p, at)
+            if not _unit_there(p, at.country, gaz) and any(county(g) == county(at) for _, g in called(p, near)):
+                r.add(_RANK_TOWN)     # "Oak Hill Cemetery, Fairview, Kansas"
+            out.append(r)
+        return out
+
+    km, town = towns[0]
+    itself = None         # the place as GeoNames has it: a town, or a division
+    namesakes = [] if unit or kind not in (None, 'town', 'township', 'district') else called(lookup, near)
+    here = [n for n in namesakes if n[0] <= _IN_TOWN_KM or county(n[1]) == county(town)]
+    if here:
+        # A living town before a former village or a neighbourhood.
+        km, town = min(here, key=lambda n: (n[1].fcode in _NOT_CURRENT_CODES, n[0]))
+        itself = town
+    levels = {None: {1, 2, 3}, 'state': {1}, 'county': {2}, 'township': {3}, 'district': {3}}.get(kind, set())
+    # Only a name that says what it is may be a county the nearest town is not in.
+    for n in () if itself else towns if unit or kind else towns[:1]:
+        mine = named_at(lookup, n[1]) & levels
+        if county(n[1]) != county(towns[0][1]):
+            mine.discard(_RANK_ADMIN3)     # a township of the next county is another one
+        if mine:
+            (km, town), itself = n, replace(n[1], fclass='A', fcode=f'ADM{min(mine)}')
+            break
+    ranks = found_at(town)
+    unlisted = [p for p, r in zip(context, ranks) if not r]
+    if unlisted and all(r == {_RANK_COUNTRY} for r in ranks[context.index(unlisted[-1]) + 1:]):
+        # A state or country none of these towns is in is the one real conflict.
+        last = unlisted[-1]
+        if (_written_state(last) or _country_code(last, gaz)) and not any(
+                _levels_named(last, g, gaz) for _, g in towns):
+            return unsure(f'They do not agree: no town {around} is in {last}. Correct whichever is wrong',
+                          conflict=True)
+    if not itself and namesakes:
+        return unsure(f'The town of its name is {namesakes[0][0]:.1f} km from them')
+    if not itself and (kind in ('state', 'county') or unit):
+        unlisted.insert(0, lookup)
+    for p in unlisted:
+        # GeoNames may lack a township. Not one it has in another county,
+        # nor a parish where the parishes are the counties.
+        if _own_unit(p) not in _SMALL_UNITS or not ranks or not ranks[-1] or small_units(p) or (
+                _own_unit(p) in gaz.county_units(town.country, town.admin1)):
+            return unsure(f'GeoNames has no "{p}" there')
+    below: float = _feature_rank(itself or town)
+    for r in (r or {_RANK_UNLISTED} for r in ranks):
+        below = max((x for x in r if x < below), default=-1)
+    if below < 0:
+        return unsure('The hierarchy does not run in order from the place up to the country')
+    level = min(_feature_rank(itself or town), _RANK_ADMIN2) + 1
+    for far, g in namesakes if itself is town else towns:
+        if far > _RIVAL_DISTANCE * km or county(g)[:level] == county(town)[:level] or not all(
+                there for r, there in zip(ranks, found_at(g)) if r):
+            continue
+        if itself and itself is not town and not named_at(lookup, g) & {_feature_rank(itself)}:
+            continue     # "Breton Co." is not the county of that one
+        line = 'county' if (g.country, g.admin1) == (town.country, town.admin1) else 'state or country'
+        return unsure(f'That is near a {line} line, with {gaz.describe(g)} about as near ({far:.1f} km)')
+
+    full = _filled_hierarchy(row['name'], row['hierarchy'],
+                             _PlaceMatch('hit', hit=itself or town,
+                                         part_ranks=[r or {_RANK_UNLISTED} for r in ranks]), gaz)
+    if not full:
+        return {'why': 'GeoNames has nothing to add to its hierarchy'}
+    if not (itself or parts or kind in _SETTLED_KINDS) and km <= _IN_TOWN_KM:
+        own_name, _, above = full.partition(', ')
+        full = f'{own_name}, {town.name}, {above}'
+    return {'hierarchy': full, 'town': gaz.describe(town), 'km': km, 'nearest': town is towns[0][1],
+            'geo': itself or town,
+            'spelled': [f'GeoNames does not list "{p}" there, so it stays as you wrote it'
+                        for p in unlisted]}
 
 
 def _proposed_alt_names(geo: GeoRow, current_name: str, existing_alts: set[str],
@@ -1743,11 +2157,12 @@ def _value_is_empty(span_lines: list[str]) -> bool:
 
 
 def _apply_geocode_to_yaml(
-    text: str, place_id: str, lat: float, lon: float, alt_names: list[str],
+    text: str, place_id: str, lat: float | None, lon: float | None, alt_names: list[str],
     hierarchy: str | None = None,
 ) -> tuple[str, bool]:
     """Surgically set `coords:` (and add `alt_names:` when absent, and set a
-    filled-in `hierarchy:` when given) on one place block, preserving every
+    filled-in `hierarchy:` when given) on one place block, leaving `coords:`
+    alone when `lat` is None, preserving every
     other line and comment. Returns (new_text, changed).
 
     Only the block whose `- id:` matches `place_id` (case-insensitive) is touched.
@@ -1783,7 +2198,9 @@ def _apply_geocode_to_yaml(
     # Read before any line is inserted above it.
     note = _empty_value_comment(block[alt_span[0]]) if alt_span is not None else ''
 
-    if coords_idx is not None:
+    if lat is None:
+        pass   # only the hierarchy is filled in: his coordinates stay as written
+    elif coords_idx is not None:
         block[coords_idx] = coords_line
     else:
         block.insert(1, coords_line)  # right after the `- id:` line
@@ -1830,7 +2247,7 @@ def _geocode_edits(lines: list[str], proposals: list[dict]) -> list[tuple]:
         block = '\n'.join(lines[span[0]:span[1]]) + '\n'
         new_block, _ = _apply_geocode_to_yaml(
             block, p['place_id'], p['lat'], p['lon'], p['alt_names'], p['hierarchy'])
-        change = {'coords': [p['lat'], p['lon']]}
+        change = {} if p['lat'] is None else {'coords': [p['lat'], p['lon']]}
         if p['hierarchy']:
             change['hierarchy'] = p['hierarchy']
         if p['alt_names'] and not _entry_field(block, p['place_id'], 'alt_names'):
@@ -1858,6 +2275,18 @@ def _place_block_text(text: str, place_id: str) -> str | None:
     return None if span is None else '\n'.join(lines[span[0]:span[1]])
 
 
+def _no_block_line(p: dict, text: str) -> str:
+    """Why a place with something to add has no block this can edit."""
+    who = f'{p["place_id"]} ({p["name"]})'
+    if not re.search(rf'\bid["\']?\s*:\s*["\']?{re.escape(normalize_id(p["place_id"]))}\b',
+                     text, re.IGNORECASE):
+        return f'{who} is in the index but not in places.yaml; run `fha index` and try again.'
+    adds = [f'  coords: [{p["lat"]}, {p["lon"]}]'] if p['lat'] is not None else []
+    adds += [f'  hierarchy: {yaml_inline(p["hierarchy"])}'] if p['hierarchy'] else []
+    return (f'{who}: its entry in places.yaml does not begin with a `- id:` line, so it was left '
+            'as it is. To add by hand:\n' + '\n'.join(adds))
+
+
 def _hierarchy_is_one_plain_line(text: str, place_id: str) -> bool:
     """Whether the place's `hierarchy:` is absent or a single line with no
     `#` comment, so replacing it with a filled-in one loses nothing."""
@@ -1872,8 +2301,19 @@ def _hierarchy_is_one_plain_line(text: str, place_id: str) -> bool:
     return key[1] - key[0] == 1 and '#' not in block[key[0]]
 
 
+def _country_code(name: str, gaz: _Gazetteer) -> str | None:
+    """The country a `--country` names, by any name the tools know it by, or
+    its two-letter code."""
+    words = re.sub(r'^\s*the\s+(?=\S)', '', name, flags=re.IGNORECASE)
+    code = gaz.country_names.get(_geo_key(words))
+    if code is None and (written := _written_country(name)):
+        code = next((cc for key, cc in gaz.country_names.items()
+                     if _written_country(key) == written), None)
+    return code or (words.strip().upper() if words.strip().upper() in gaz.country_labels else None)
+
+
 def _prepare_gazetteer(
-    archive_root: Path, rows: list, *, offline: bool, progress,
+    archive_root: Path, rows: list, *, offline: bool, progress, country: str | None = None,
 ) -> tuple[_Gazetteer | None, list[str]]:
     """Make sure the name files and every needed country are in the cache.
 
@@ -1881,8 +2321,8 @@ def _prepare_gazetteer(
     dump of each country the places point at (`_place_countries`) that is not
     loaded yet, importing each into the SQLite cache. A place that points at
     no country searches the countries already loaded; nothing is fetched for
-    it. Returns (gazetteer, notes) or (None, notes) when there is nothing to
-    match against. A failed download is one plain note, never a traceback,
+    it, unless `country` names one. Returns (gazetteer, notes) or (None,
+    notes) when there is nothing to match against. A failed download is one plain note, never a traceback,
     and the other countries carry on."""
     gdir = archive_root / '.cache' / 'geonames'
     notes: list[str] = []
@@ -1909,11 +2349,21 @@ def _prepare_gazetteer(
         conn = _open_gazetteer_db(gdir / _GAZETTEER_DB)
         _import_admin_codes(conn, gdir)
         gaz = _Gazetteer(conn, country_names, country_labels, capital_keys)
+        gaz.asked = _country_code(country, gaz) if country is not None else None
+        if country is not None and gaz.asked is None:
+            conn.close()
+            notes.append(f'GeoNames has no country called "{country}". Write its English name '
+                         '(for example --country Poland) and run the command again.')
+            return None, notes
         return _load_countries(gaz, gdir, rows, offline=offline, progress=progress,
                                notes=notes)
     except (OSError, UnicodeDecodeError, ValueError, sqlite3.DatabaseError) as e:
         if conn is not None:
             conn.close()
+        if _cache_unavailable(e):
+            notes.append(f'The saved GeoNames data in {gdir} is in use by another program or '
+                         f'cannot be written to ({e}). Nothing was changed; try again later.')
+            return None, notes
         notes.append(
             f'The saved GeoNames data in {gdir} could not be read ({e}). Delete that '
             'folder and run the command again to fetch it fresh.')
@@ -1929,7 +2379,7 @@ def _load_countries(gaz: _Gazetteer, gdir: Path, rows: list, *, offline: bool,
     capital is looked up in that country's data.
     Closes the cache itself when nothing could be loaded."""
     conn, country_labels = gaz.conn, gaz.country_labels
-    wanted: set[str] = set()
+    wanted: set[str] = {gaz.asked} if gaz.asked else set()
     for r in rows:
         lookup, _parts, context = _place_name_and_context(r['name'], r['hierarchy'])
         if _is_general_name(_geo_key(lookup), context, gaz):
@@ -1954,7 +2404,7 @@ def _load_countries(gaz: _Gazetteer, gdir: Path, rows: list, *, offline: bool,
         progress(f'Reading the GeoNames places of {label}...')
         err = _import_country(conn, zip_path, cc)
         if err:
-            notes.append(f'{err}. Delete it and run the command again to fetch it fresh.')
+            notes.append(f'{err}.')
             continue
         gaz.loaded.add(cc)
     if not gaz.loaded and wanted:
@@ -1987,8 +2437,46 @@ def _registry_country_spellings(rows: list, gaz: _Gazetteer) -> None:
         gaz.country_labels[cc] = max(sorted(spelled), key=lambda s: spelled[s])
 
 
+def _registry_division_spellings(rows: Iterable[dict], gaz: _Gazetteer, archive_root: Path) -> None:
+    """The same for a state or county, so filling one place in never brings a
+    second spelling of a county the archive already names (PL008)."""
+    with PlaceLevels(rows, archive_root / '.cache' / 'geonames' / _GAZETTEER_DB) as levels:
+        gaz.division_labels = levels.division_spellings()
+
+
 def _fmt_coord(value: float) -> str:
     return f'{value:.5f}'.rstrip('0').rstrip('.')
+
+
+def _own_spellings(hierarchy: str | None, before: str | None, geo: GeoRow, gaz: _Gazetteer) -> list[str]:
+    """What to say of each level filled in with the archive's own spelling
+    where GeoNames writes another. Only the two levels `geo` sits in are
+    looked up, so a long registry costs nothing more per place."""
+    had = {p.casefold() for p in _hierarchy_parts(before)}
+    out = []
+    for level, code in ((1, geo.admin1), (2, f'{geo.admin1}.{geo.admin2}')):
+        ours = gaz.division_labels.get((geo.country, level, code))
+        theirs = gaz.admin_label(geo.country, level, code) if ours else None
+        if ours in _hierarchy_parts(hierarchy) and ours.casefold() not in had and theirs not in (None, ours):
+            out.append(f'"{ours}" as your other places write it (GeoNames: "{theirs}")')
+    return out
+
+
+def _trail_lines(trails: list[dict]) -> list[str]:
+    """The part of the review for places filled in from their coordinates."""
+    lines = [f'From the coordinates of {_plural(len(trails), "place")}, the hierarchy would be:']
+    for p in trails:
+        lines.append(f'  {p["place_id"]} {p["name"]}: "{p["hierarchy"]}"')
+        lines.append(f'      {_trail_town(p)}; '
+                     + (f'now "{p["was"]}"' if p['was'] else 'it has no hierarchy now')
+                     + ''.join(f'; {s}' for s in p['spelled']))
+    return lines
+
+
+def _trail_town(choice: dict) -> str:
+    """Which town a hierarchy was read from, and how far off it is."""
+    which = 'nearest town' if choice['nearest'] else 'nearest town that fits'
+    return f'{which} {choice["town"]}, {choice["km"]:.1f} km away'
 
 
 def _proposal_table(proposals: list[dict]) -> list[str]:
@@ -2003,6 +2491,7 @@ def _proposal_table(proposals: list[dict]) -> list[str]:
             adds.append(f'the pin is the {p["kind"]}')
         if p['hierarchy']:
             adds.append(f'hierarchy "{p["hierarchy"]}"')
+            adds += p['spelled']
         if p['alt_names']:
             adds.append('also known as ' + ', '.join(p['alt_names']))
         if p['replaces']:
@@ -2018,6 +2507,7 @@ def run_geocode(
     fha_config: dict,
     *,
     place_id: str | None = None,
+    country: str | None = None,
     offline: bool = False,
     dry_run: bool = False,
     confirm=None,
@@ -2037,6 +2527,12 @@ def run_geocode(
     each candidate with the exact `fha places set --coords` command that
     settles it; places with no fit say why.
 
+    A place that has coordinates and a hierarchy that stops before a country
+    keeps the coordinates and gets the missing levels from them
+    (`_trail_from_coords`), under the same one question.
+    `country` fetches one country's data that no place names yet, and for one
+    place keeps to that country's towns.
+
     `confirm` is a callable `(prompt: str) -> bool` (an interactive `[y/N]`
     reader by default; tests inject one). `progress` is a callable taking one
     line, for download progress while the run is under way (the CLI prints
@@ -2053,7 +2549,8 @@ def run_geocode(
         'failed': EXIT_FAILURE, 'not-found': EXIT_WARNINGS,
         'no-gazetteer': EXIT_WARNINGS, 'ok': EXIT_CLEAN,
     }
-    report: dict = {'proposals': [], 'ambiguous': [], 'unmatched': [], 'general': []}
+    report: dict = {'proposals': [], 'ambiguous': [], 'unmatched': [], 'general': [],
+                    'at_sea': [], 'unsure': False}
 
     def _geo_result(status: str, written: int, msgs: list[str],
                     changed: list[str] | None = None) -> Result:
@@ -2079,7 +2576,7 @@ def run_geocode(
         if place_id:
             pid = normalize_id(place_id)
             rows = conn.execute(
-                'SELECT id, name, hierarchy, lat, lon FROM places WHERE id = ?', (pid,)
+                'SELECT id, name, hierarchy, within, kind, lat, lon FROM places WHERE id = ?', (pid,)
             ).fetchall()
             if not rows:
                 return _geo_result(
@@ -2088,10 +2585,15 @@ def run_geocode(
                      f'with `fha find {fmt_id_display(pid)}`.'])
         else:
             rows = conn.execute(
-                'SELECT id, name, hierarchy, lat, lon FROM places '
-                'WHERE lat IS NULL OR lon IS NULL ORDER BY id'
+                'SELECT id, name, hierarchy, within, kind, lat, lon FROM places ORDER BY id'
             ).fetchall()
-        all_rows = conn.execute('SELECT id, name, hierarchy FROM places').fetchall()
+        known = _saved_country_names(archive_root)
+        # A place inside another is where that one is, and needs no hierarchy.
+        short = {r['id'] for r in rows if None not in (r['lat'], r['lon']) and not r['within']
+                 and _needs_trail(r, known)}
+        if not place_id:
+            rows = [r for r in rows if None in (r['lat'], r['lon']) or r['id'] in short]
+        all_rows = conn.execute('SELECT id, name, hierarchy, within FROM places').fetchall()
 
         alts_by_place: dict[str, set[str]] = {}
         # Every name and alt name in the registry -> the places answering to it.
@@ -2112,7 +2614,8 @@ def run_geocode(
         conn.close()
 
     if not rows:
-        messages.append('No places need geocoding (all have coordinates).')
+        messages.append('No places need geocoding (all have coordinates and a hierarchy '
+                        'up to a country).')
         return _geo_result('ok', 0, messages)
 
     # Snapshot every place's block now, before any download: the run can
@@ -2126,7 +2629,8 @@ def run_geocode(
                         'exists and is not open elsewhere, then retry.')
         return _geo_result('failed', 0, messages)
 
-    gaz, notes = _prepare_gazetteer(archive_root, rows, offline=offline, progress=progress)
+    gaz, notes = _prepare_gazetteer(archive_root, rows, offline=offline, progress=progress,
+                                    country=country)
     messages.extend(notes)
     if gaz is None:
         return _geo_result('no-gazetteer', 0, messages)
@@ -2136,25 +2640,66 @@ def run_geocode(
     shown = None if place_id else _MAX_CANDIDATES_SHOWN
     try:
         _registry_country_spellings(all_rows, gaz)
+        _registry_division_spellings(
+            ({**dict(r), 'alt_names': sorted(alts_by_place.get(r['id'], ()))} for r in all_rows),
+            gaz, archive_root)
+        again = f'{fha_launcher()} places geocode ' + (
+            f'--place {fmt_id_display(normalize_id(place_id))}' if place_id else '--all')
         for r in rows:
             pid_disp = fmt_id_display(r['id'])
+            pinned = None not in (r['lat'], r['lon'])
+            if place_is_at_sea(r['name'], r['hierarchy']):
+                report['at_sea'].append(pid_disp)
+                continue
+            if pinned and _is_country_itself(r, gaz):
+                report['general'].append(pid_disp)
+                continue
+            stays = 'it has coordinates and sits inside another place, so nothing is missing'
+            if pinned and not r['within']:
+                trail = _trail_from_coords(r, gaz, country=gaz.asked if place_id else None,
+                                           again=again)
+                base = {'place_id': pid_disp, 'name': r['name'], 'was': r['hierarchy']}
+                if 'hierarchy' in trail:
+                    trail['spelled'] += _own_spellings(
+                        trail['hierarchy'], r['hierarchy'], trail.pop('geo'), gaz)
+                    report['proposals'].append(
+                        {**base, 'lat': None, 'lon': None, 'alt_names': [], **trail})
+                    continue
+                stays = trail['why']
+                report['unsure'] = report['unsure'] or 'unsure' in trail
+                if r['id'] in short or trail.get('conflict'):
+                    report['unmatched'].append({
+                        'place_id': pid_disp, 'name': r['name'],
+                        'where': r['hierarchy'] or r['name'], 'reason': stays})
+                    continue
             match = _match_place(r['name'], r['hierarchy'], gaz)
             where = r['hierarchy'] or r['name']
             if match.status == 'general':
                 report['general'].append(pid_disp)
+            elif pinned and match.status != 'hit':
+                # He gave these coordinates: no other ones are put forward.
+                report['unmatched'].append({'place_id': pid_disp, 'name': r['name'],
+                                            'where': where, 'reason': stays})
+            elif pinned and not r['within'] and _filled_hierarchy(r['name'], r['hierarchy'], match, gaz):
+                # Other coordinates are only put forward for a whole hierarchy.
+                report['unmatched'].append({'place_id': pid_disp, 'name': r['name'],
+                                            'where': where, 'reason': stays})
             elif match.status == 'hit':
                 geo = match.hit
                 existing_alts = alts_by_place.get(r['id'], set())
-                taken = {k for k, ids in names_in_use.items() if ids - {r['id']}}
+                taken = {k for k in map(normalize_place_text, (geo.name, geo.asciiname))
+                         if names_in_use.get(k, set()) - {r['id']}}
                 alt_names = ([] if existing_alts else
                              _proposed_alt_names(geo, r['name'], set(), taken))
                 for alt in alt_names:
                     names_in_use.setdefault(normalize_place_text(alt), set()).add(r['id'])
+                hierarchy = _filled_hierarchy(r['name'], r['hierarchy'], match, gaz)
                 report['proposals'].append({
                     'place_id': pid_disp, 'name': r['name'],
                     'lat': geo.lat, 'lon': geo.lon,
                     'coords': f'{_fmt_coord(geo.lat)}, {_fmt_coord(geo.lon)}',
-                    'hierarchy': _filled_hierarchy(r['name'], r['hierarchy'], match, gaz),
+                    'hierarchy': hierarchy,
+                    'spelled': _own_spellings(hierarchy, r['hierarchy'], geo, gaz),
                     # A curated alt_names list is never extended or rewritten.
                     'alt_names': alt_names,
                     'replaces': (f'{_fmt_coord(r["lat"])}, {_fmt_coord(r["lon"])}'
@@ -2212,15 +2757,19 @@ def run_geocode(
         for p in proposals:
             span = spans.get(normalize_id(p['place_id']))
             p['block'] = None if span is None else '\n'.join(lines[span[0]:span[1]])
-            if p['hierarchy'] and not _hierarchy_is_one_plain_line(p['block'] or '', p['place_id']):
+            if span is None:
+                messages.append(_no_block_line(p, text))
+                continue
+            if p['hierarchy'] and not _hierarchy_is_one_plain_line(p['block'], p['place_id']):
                 # A hierarchy carrying a hand comment, or written over several
                 # lines, is not rewritten: the comment would be lost.
+                if p['lat'] is None:
+                    messages.append(f'{p["place_id"]} ({p["name"]}): its hierarchy has a comment '
+                                    'or several lines, so it is left as it is. Its coordinates '
+                                    f'say "{p["hierarchy"]}"; add what is missing by hand.')
+                    continue
                 p['hierarchy'] = None
-            if p['block'] is not None:
-                kept.append(p)
-            else:
-                messages.append(f'{p["place_id"]} ({p["name"]}) is in the index but not in '
-                                'places.yaml; run `fha index` and try again.')
+            kept.append(p)
         if kept and _geocode_registry(text, kept)[1]:
             # One entry written in a way this cannot edit must not stop the
             # rest; a file unreadable as it stands stops them all.
@@ -2236,15 +2785,36 @@ def run_geocode(
 
     if proposals:
         n = len(proposals)
-        noun = 'place' if n == 1 else 'places'
-        these = 'this place' if n == 1 else f'these {n} places'
-        table = [f'GeoNames found a match for {n} {noun}:', *_proposal_table(proposals)]
+        pins = [p for p in proposals if p['lat'] is not None]
+        trails = [p for p in proposals if p['lat'] is None]
+
+        def what(pinned: int, filled: int, these: str = '') -> str:
+            """What is written, in the words of the question and the report."""
+            said = []
+            for count, thing in ((pinned, 'coordinates'), (filled, 'the hierarchy')):
+                if count:
+                    said.append(f'{thing} for ' + ('this place' if these and count == 1
+                                                   else these + _plural(count, 'place')))
+            return ' and '.join(said)
+
+        table = []
+        if pins:
+            table += [f'GeoNames found a match for {_plural(len(pins), "place")}:',
+                      *_proposal_table(pins)]
+        if trails:
+            table += _trail_lines(trails)
+            if n > 1:
+                table.append('One yes writes them all. To take them one at a time, answer no and run '
+                             f'`{fha_launcher()} places geocode --place L-id` for each.')
+        asked = what(len(pins), len(trails), 'these ')
+        if not dry_run:
+            yes = confirm('\n'.join(table) + f'\nWrite {asked}?')
         if dry_run:
             messages.extend(table)
-            messages.append(f'[dry-run] Would write coordinates for {these}. '
+            messages.append(f'[dry-run] Would write {asked}. '
                             'Nothing written; run without --dry-run to review and apply.')
             written = n
-        elif confirm('\n'.join(table) + f'\nWrite coordinates for {these}?'):
+        elif yes:
             # The question may stay open a long time, and the workbench,
             # `fha places set` or `fha confirm place` may write the registry
             # meanwhile. Re-read it now and apply the edits to what is there;
@@ -2283,8 +2853,8 @@ def run_geocode(
                                     'changed; check the file is not open elsewhere and retry.')
                     return _geo_result('failed', 0, messages)
                 changed.append(str(places_yaml))
-                noun_w = 'place' if written == 1 else 'places'
-                messages.append(f'Wrote coordinates for {written} {noun_w} to '
+                filled = sum(p['lat'] is None for p in still)
+                messages.append(f'Wrote {what(written - filled, filled)} to '
                                 'places/places.yaml.')
             else:
                 messages.append('Nothing written.')
@@ -2312,10 +2882,13 @@ def run_geocode(
                                 f'fha places geocode --place {a["place_id"]}')
     if report['unmatched']:
         messages.append('')
-        messages.append('Not found in GeoNames (check the spelling, or add the country '
-                        'to the hierarchy):')
+        messages.append('Not settled from GeoNames:')
         for u in report['unmatched']:
             messages.append(f'  {u["place_id"]} {u["name"]} ({u["where"]}): {u["reason"]}')
+        if report['unsure']:
+            messages.append('  To settle one: correct or finish its hierarchy in places/places.yaml, or, '
+                            f'if its coordinates are wrong, run `{fha_launcher()} places set L-id '
+                            '--coords "LAT, LON"`.')
 
     if report['general']:
         g = len(report['general'])
@@ -2323,9 +2896,14 @@ def run_geocode(
         messages.append(f'{g} general place{"" if g == 1 else "s"} (countries, states, '
                         f'regions) need{"s" if g == 1 else ""} no coordinates.')
 
+    if report['at_sea']:
+        messages.append('')
+        messages.append(f'{_plural(len(report["at_sea"]), "place")} at sea: no country and no '
+                        'coordinates to look up.')
+
     if written and not dry_run:
-        messages.append('Next: run `fha index` so maps and place pages show the new '
-                        'coordinates.')
+        messages.append('Next: run `fha index` so maps and place pages show what '
+                        'was written.')
     return _geo_result('ok', written, messages, changed)
 
 
@@ -2951,6 +3529,7 @@ def run_register_candidates(
         if gaz is not None:
             _registry_country_spellings(
                 [{'name': r.get('name'), 'hierarchy': r.get('hierarchy')} for r in rows], gaz)
+            _registry_division_spellings(rows, gaz, archive_root)
     except sqlite3.DatabaseError:
         gaz = None
 
@@ -4148,7 +4727,7 @@ def _cmd_places_lint(args: argparse.Namespace) -> int:
     if archive_root is None:
         return EXIT_FAILURE
 
-    result = run_lint(archive_root)
+    result = run_lint(archive_root, show_all=bool(getattr(args, 'show_all', False)))
     if result['status'] == 'failed':
         # The engine already printed the cause; its exit_code is EXIT_FAILURE.
         return result.exit_code
@@ -4281,6 +4860,7 @@ def _cmd_places_geocode(args: argparse.Namespace) -> int:
     result = run_geocode(
         archive_root, fha_config,
         place_id=place_id,
+        country=getattr(args, 'country', None),
         offline=getattr(args, 'offline', False),
         dry_run=getattr(args, 'dry_run', False),
         progress=lambda line: print(line, file=sys.stderr, flush=True),
@@ -4393,6 +4973,9 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     lint_p = deferred.add_parser('lint', help='Check places/places.yaml + claims.place_id for registry hygiene')
     lint_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
+    lint_p.add_argument('--all', action='store_true', dest='show_all',
+                        help='List every place that does not say its country and every name '
+                             f'written two ways, not only the first {_LINT_SHOWN} of each.')
     add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
@@ -4440,11 +5023,18 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                      'gazetteer: towns, villages, counties, states and countries. The data '
                      'is downloaded once into .cache/geonames/ (only the countries your '
                      'places name). Every match is shown in one table and nothing is '
-                     'written until you answer yes. Places that could be more than one '
+                     'written until you answer yes. A place that has coordinates and whose '
+                     'hierarchy stops before a country keeps them and gets the county, state '
+                     'and country of the nearest town. Places that could be more than one '
                      'GeoNames entry are listed with the command that settles each.'))
     geocode_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
     geocode_p.add_argument('--place', metavar='l-id', help='Geocode only this place.')
-    geocode_p.add_argument('--all', action='store_true', help='Geocode every registry place lacking coordinates.')
+    geocode_p.add_argument('--all', action='store_true', help='Every place with no coordinates, or with a hierarchy '
+                                'that stops before a country.')
+    geocode_p.add_argument('--country', metavar='NAME',
+                           help='Fetch this country\'s GeoNames data too, once. Needed for a place '
+                                'that has only coordinates when no other place names its country; '
+                                'with --place, only that country\'s towns are looked at.')
     geocode_p.add_argument('--offline', action='store_true',
                            help='Never download; match only against GeoNames data already saved.')
     geocode_p.add_argument('--dry-run', action='store_true', dest='dry_run',
@@ -4537,6 +5127,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
 
     lint_p = subs.add_parser('lint')
     lint_p.add_argument('--root', metavar='PATH')
+    lint_p.add_argument('--all', action='store_true', dest='show_all')
     add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
@@ -4559,6 +5150,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     geocode_p.add_argument('--root', metavar='PATH')
     geocode_p.add_argument('--place', metavar='l-id')
     geocode_p.add_argument('--all', action='store_true')
+    geocode_p.add_argument('--country', metavar='NAME')
     geocode_p.add_argument('--offline', action='store_true')
     geocode_p.add_argument('--dry-run', action='store_true', dest='dry_run')
     geocode_p.set_defaults(func=_cmd_places_geocode)
