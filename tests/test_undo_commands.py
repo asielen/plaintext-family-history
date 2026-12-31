@@ -268,6 +268,7 @@ CHANGES = {
         Row(f'person set-sex {ALEX} M'),
         Row(f'person set-profile-photo {THOMAS} photos/thomas-hartley-portrait.jpg'),
         Row(f'person split {THOMAS} --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "Two men" --apply'),
+        Row(f'person split {THOMAS} --to {CALVIN} --claims c-4q2p9k3n7m --reason "Two men" --apply'),
         Row(f'person tag {THOMAS} --add farmer'),
         Row(f'person tag {THOMAS} --remove farmer', first(f'person tag {THOMAS} --add farmer')),
         Row(f'person restrict {CAESAR}'),

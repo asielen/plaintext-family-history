@@ -6552,7 +6552,7 @@ facts the second person has already from the same record.
 
 Nothing is changed until you add --apply. Then all of the plan is carried out,
 or, if anything goes wrong, none of it, and `fha undo` takes the whole split
-back. So far --apply works with --as only.
+back.
 
 Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 3 the split cannot be done as asked, and it says why."""
@@ -6580,7 +6580,7 @@ def _add_split_arguments(sub: argparse._SubParsersAction) -> None:
                     help='The second person is marked as living, and you confirm that they have died.')
     sp.add_argument('--photos', action='store_true',
                     help='Also show the photos whose mark would move: those only the records that move use.')
-    sp.add_argument('--apply', action='store_true', help='Carry the plan out. Only with --as so far, and without --photos.')
+    sp.add_argument('--apply', action='store_true', help='Carry the plan out. Not with --photos yet.')
     sp.add_argument('--json', action='store_true', dest='use_json', help='The whole plan as JSON.')
     sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')

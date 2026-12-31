@@ -39,7 +39,7 @@ from _lib import (  # noqa: E402
     read_household,
 )
 from test_person_split_plan import (  # noqa: E402
-    BIRTH, CALEB, CENSUS, CERT, CHILD, DEATH, DNA, ETHEL, FILES, HOME, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
+    BIRTH, CALEB, CENSUS, CERT, CHILD, DEATH, DNA, ETHEL, FILES, HOME, JR_WORK, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
     ROSTER, THOMAS, THOMAS_JR, WED, WORK, PlanCase, claim, source, tree)
 
 # Python has a module of its own named `site`, so this one is read by its file.
@@ -99,7 +99,7 @@ class ApplyCase(PlanCase):
         before = tree(self.root)
         done = self.apply(plan.exit_code if code is None else code, **asked)
         self.new = done['second']['id']
-        self.new_file, = [rel for rel in tree(self.root) if self.new in rel]
+        self.new_file, = [rel for rel in tree(self.root) if f'{self.new}.md' in rel]
         self.holds(plan.data, before, tree(self.root))
         return done
 
@@ -109,7 +109,9 @@ class ApplyCase(PlanCase):
         said = {x['path'] for x in (*moves['records'], *moves['events'], *pins)}
         said |= {t['path'] for t in moves['ties'] if t['path'] and '<new id>' not in t['path']
                  and re.search('would (list|no longer)', t['text'])}
-        said |= {FATHER if first == THOMAS else next(rel for rel in before if f'{first}.md' in rel), NOT_SAME}
+        said |= {FATHER if first == THOMAS else next(rel for rel in before if f'{first}.md' in rel)}
+        said |= set() if plan['not_same_person']['already'] else {NOT_SAME}
+        aside = {f['id']: f['twin']['claim'] for f in moves['facts'] if f.get('twin', {}).get('result') == 'superseded'}
         self.assertEqual({rel for rel in after if after[rel] != before.get(rel) and after[rel] is not None},
                          said | {self.new_file}, 'the files the plan named are the ones that changed')
         self.assertEqual(set(before) - set(after), set())
@@ -122,6 +124,9 @@ class ApplyCase(PlanCase):
                     was, is_ = names(old, c['id']), names(now, c['id'])
                     if c['id'] in gone:
                         self.assertEqual(is_, {new if p == first else p for p in was})
+                        kept = next(x for x in now if x['id'] == c['id'])
+                        self.assertEqual(kept['status'], 'superseded' if c['id'] in aside else c['status'])
+                        self.assertIn(aside.get(c['id'], c.get('notes') or ''), kept.get('notes') or '')
                     elif rel not in {p['path'] for p in pins}:
                         self.assertEqual(is_, was)
         for item in (*moves['records'], *moves['events']):
@@ -134,13 +139,16 @@ class ApplyCase(PlanCase):
             self.assertEqual(first in listed, not item['follows'] and bool(was & {first, 'Thomas Hartley'}))
         # Of the lines he had, only those with the first person in them, or the tie of a moved fact, are changed.
         for rel, was in before.items():
-            if was is None or rel in (NOT_SAME, self.new_file) or after[rel] == was:
+            if was is None or rel == NOT_SAME or after[rel] == was:
                 continue
             taken = [ln[2:] for ln in difflib.ndiff(was.decode().splitlines(True), after[rel].decode().splitlines(True))
                      if ln.startswith('- ')]
             for line in taken:
                 self.assertTrue(first in line or 'Thomas' in line or line == 'people: []\n' or rel.startswith('people/') and re.match(
                     r'\s+(- to:|type|claims|- "\[\[c-)|relationships:', line)
+                    or rel == self.new_file and line.startswith('living:') and moves['living']
+                    # A note of his on a fact put aside can run over two lines.
+                    or aside and re.match(r'\s+(status|notes|reviewed|reviewed_by):|    # in cash|    (He|She) ', line)
                     or 'Research Notes' not in was.decode() and not line.strip(), (rel, line))
 
     def page(self, **asked):
@@ -429,7 +437,6 @@ class TestAllOfItOrNothing(ApplyCase):
         self.refused('1880-census', 'people', sources=[CENSUS])
 
     def test_what_is_not_there_yet(self):
-        self.refused('--to', 'without --apply', claims=[BIRTH], to=THOMAS_JR)
         self.refused('--photos', 'without', claims=[BIRTH], photos=True)
 
     def test_the_same_split_again(self):
@@ -487,7 +494,7 @@ class TestTheCommandCarriesItOut(ApplyCase):
         self.assertIn(NOT_SAME, data['written'])
 
     def test_a_refusal_says_why_and_leaves_no_undo(self):
-        said = self.command('person', 'split', THOMAS, '--to', THOMAS_JR, '--claims', BIRTH, '--reason', 'x', '--apply',
+        said = self.command('person', 'split', THOMAS, '--to', THOMAS_JR, '--claims', JR_WORK, '--reason', 'x', '--apply',
                             code=EXIT_FAILURE)
         self.assertNotIn('To undo', said)
 
@@ -563,6 +570,19 @@ class TestSomebodyKeptOutOfWhatIsShared(ApplyCase):
         self.index()
         self.split_the_dead()
         self.assertLessEqual({THOMAS, self.new}, self.shared()[1])
+
+    def test_the_stronger_of_two_marks_is_the_one_it_gets(self):
+        """`by-request` is never lifted by an option, and `true` can be."""
+        for own, merged, gets in (('true', 'by-request', 'by-request'), ('by-request', 'true', 'by-request'),
+                                  ('dna', 'by-request', 'by-request'), ('true', 'family', 'family')):
+            with self.subTest(own=own, merged=merged):
+                self.setUp()
+                self.write('people/stubs/MERGED-INTO-p-aaaaaaaaaa__hartley__tom_p-gggggggggg.md', (
+                    f'---\nid: p-gggggggggg\nname: Tom\nliving: false\nrestricted: {merged}\nstatus: merged\n'
+                    f'merged_into: {THOMAS}\ntier: stub\n---\n'))
+                self.change(FATHER, 'living: false\n', f'living: false\nrestricted: {own}\n')
+                self.split(claims=[WORK], as_name='Tom Hartley')
+                self.assertEqual(self.meta(self.new_file)['restricted'], gets)
 
     def test_what_he_reads(self):
         self.change(FATHER, 'living: false\n', 'living: false\nrestricted: true\n')
