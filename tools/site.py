@@ -480,6 +480,7 @@ from _lib import (
     family_calendar_events,
     family_calendar_week,
     family_calendar_year,
+    calendar_date_parts,
     wall_month_html,
     person_completeness,
     PARKED_CLAIM_SQL,
@@ -19581,10 +19582,13 @@ class _SiteBuilder:
 
     def _marriage_records_meet(self, a, b) -> bool:
         """Whether two marriage records may be one marriage (`_marriage_fold`):
-        dates that may be one day (`_marriage_dates_meet`). An open date ("before 1920") counts only at its known
-        end, so it does not meet every earlier marriage. And no conflict of
-        town: only two records that each name a town (`_town_of`, so a house
-        and its town agree) can disagree on the place."""
+        their dates agree (`_marriage_dates_meet`) and so do their towns. Two
+        exact dates that differ never agree; a loose one ("about 1865",
+        "between 1865 and 1867", "before 1920") may be up to two years from
+        the other. An open date counts only at its known end, so it does not
+        meet every earlier marriage. Only two records that each name a town
+        (`_town_of`, so a house and its town agree) can disagree on the
+        place."""
         return _marriage_dates_meet(a, b) and not self._marriage_towns_clash(a, b)
 
     def _marriage_towns_clash(self, a, b) -> bool:
@@ -37709,19 +37713,46 @@ class _SiteBuilder:
         return dy - born[pid]
 
     def _stats_calendar(self, eligible: set[str]) -> dict[str, list[dict]]:
-        """The births and marriages the statistics may count, from the
-        calendar page's own events and under its own privacy rules
-        (`_calendar_event_is_shown`), so a day counted here is a day that
-        page may show. An event of anyone the statistics do not count is
-        left out whole."""
-        out: dict[str, list[dict]] = {'birth': [], 'marriage': []}
+        """The births and marriages the statistics may count, each under the
+        calendar page's own privacy rules (`_calendar_event_is_shown`). An
+        event of anyone the statistics do not count is left out whole.
+
+        Births are the calendar page's own events. Marriages are read here,
+        one event to a couple and date: the calendar drops "April 1865" when
+        another record gives the day, and where that day is private the
+        wedding would be in no chart at all."""
         # A leap year, so 29 February stays where it is.
-        for month in family_calendar_year(self.conn, 2000):
-            for ev in [*month['month_only'], *(e for evs in month['days'].values() for e in evs)]:
-                if (ev['type'] in out and all(p['id'] in eligible for p in ev['people'])
-                        and self._calendar_event_is_shown(ev)):
-                    out[ev['type']].append(ev)
-        return out
+        births = [ev for month in family_calendar_year(self.conn, 2000)
+                  for evs in month['days'].values() for ev in evs if ev['type'] == 'birth']
+        marriages: dict[tuple, dict] = {}
+        for r in self.conn.execute(
+                "SELECT c.id, c.date_edtf, COALESCE(s.restricted, 0) AS restricted "
+                "FROM claims c LEFT JOIN sources s ON s.id = c.source_id "
+                "WHERE LOWER(c.type) = 'marriage' AND c.status = 'accepted' "
+                "AND COALESCE(c.negated, 0) = 0 ORDER BY c.id").fetchall():
+            parts = calendar_date_parts(r['date_edtf'])
+            if parts is None:
+                continue
+            pairs = claim_role_pairs(
+                (normalize_id(str(p['person_id'])), p['role']) for p in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (r['id'],)))
+            subjects = vital_subjects('marriage', pairs)
+            if subjects is None:
+                subjects = [p for p, _role in pairs][:1]
+            people = sorted({p for p in subjects if p in self.person_meta})
+            if not people:
+                continue
+            ev = marriages.setdefault((*people, parts), {
+                'type': 'marriage', 'year': parts[0], 'month': parts[1], 'day': parts[2],
+                'people': [{'id': p} for p in people], 'claims': [],
+                'source_restricted': False})
+            ev['claims'].append(r['id'])
+            ev['source_restricted'] = ev['source_restricted'] or bool(r['restricted'])
+        return {kind: [ev for ev in events
+                       if all(p['id'] in eligible for p in ev['people'])
+                       and self._calendar_event_is_shown(ev)]
+                for kind, events in (('birth', births), ('marriage', marriages.values()))}
 
     def _stats_birthdays(self, births: list[dict]) -> dict[tuple[int, int], int]:
         """How many people were born on each (month, day). Each person counts
@@ -37744,9 +37775,11 @@ class _SiteBuilder:
         wedding however many records there are.
 
         A person's page says which records are one marriage
-        (`_marriage_groups`); the husband's and the wife's are put together,
-        and the date is the best supported of them all (`_vital_order`). A
-        marriage whose best date is only a year is in neither chart.
+        (`_marriage_groups`); the husband's and the wife's are put together.
+        The date is the best supported (`_vital_order`) of those records that
+        give a month or a day and that this build may show, so a stronger
+        record of the year alone, or a private one, does not hide the
+        wedding. With no such record it is in neither chart.
 
         Records that name one person and no spouse are held apart by date
         (`_stats_one_wedding_each`), then his and hers are joined when the
@@ -37774,9 +37807,9 @@ class _SiteBuilder:
         out = []
         for found in [*(couples[c] for c in sorted(couples, key=sorted)),
                       *self._stats_join_couples(singles, set(couples))]:
-            rows = [found[cid] for cid in sorted(found)]
-            ev = by_claim.get(sorted(rows, key=self._vital_order(rows))[0]['id'])
-            if ev is not None:
+            rows = [found[cid] for cid in sorted(found) if cid in by_claim]
+            if rows:
+                ev = by_claim[min(rows, key=self._vital_order(rows))['id']]
                 out.append((ev['year'], ev['month'], ev['day']))
         return out
 

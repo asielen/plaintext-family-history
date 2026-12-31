@@ -524,6 +524,24 @@ class _Records(_Base):
         return a, b
 
 
+    def seal(self, own: str, kind: str) -> None:
+        """Mark source `own` private: `true` or `by-request`, or `claim` for
+        an open source whose facts are each marked restricted."""
+        path = self.root / f'sources/vital-record/src_{own}.md'
+        text = path.read_text(encoding='utf-8')
+        if kind == 'claim':
+            ids = [r['id'] for r in self.conn.execute(
+                'SELECT id FROM claims WHERE source_id = ? ORDER BY id', (own,))]
+            text = text.replace('```yaml\n', '```yaml\n' + ''.join(
+                f'- id: {c}\n  type: note\n  value: x\n  status: accepted\n  restricted: true\n'
+                for c in ids))
+        else:
+            # The index stores 1 for any `restricted:` marker on a source.
+            text = text.replace('source_type:', f'restricted: {kind}\nsource_type:')
+            self.conn.execute('UPDATE sources SET restricted = 1 WHERE id = ?', (own,))
+        path.write_text(text, encoding='utf-8')
+
+
 class RecordCardTests(_Records):
     def test_the_longest_life_is_named_and_linked(self):
         self.person('Ada Hale', born='1800-01-10', died='1870-02-01')
@@ -869,6 +887,100 @@ class WeddingChartTests(_Records):
         self.build()
         self.assertEqual((self._row('February'), self._row('June')), ('3', '3'))
 
+    def single(self, pid: str, date: str) -> None:
+        self.claim('marriage', date, [pid], roles={pid: 'spouse'})
+
+    def test_her_day_counts_beside_his_better_supported_year(self):
+        for remarried in (False, True):
+            with self.subTest(remarried=remarried):
+                self.tearDown()
+                self.setUp()
+                for n in ('One', 'Two', 'Three'):
+                    a, b = self.couple(n)
+                    self.tie(a, b)
+                    self.single(a, '1867~')
+                    self.claim('marriage', '1867~', [a], roles={a: 'spouse'},
+                               sid=self.ensure_source('s-' + _letters(self._next())))
+                    self.single(b, '1865-04-14')
+                    if remarried:
+                        self.wed(a, self.person('Clara Hale'), '1900-01-01')
+                self.build()
+                self.assertEqual((self._row('April'), self._row('Friday')), ('3', '3'))
+                self.assertEqual(self._row('January'), '3' if remarried else '0')
+
+    def test_her_day_counts_beside_joint_records_of_the_year(self):
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.couple(n, '1865')
+            self.wed(a, b, '1865', sid=self.ensure_source('s-' + _letters(self._next())))
+            self.single(b, '1865-04-14')
+        self.build()
+        self.assertEqual((self._row('April'), self._row('Friday')), ('3', '3'))
+
+    def _open_month_and_private_day(self, month: str) -> None:
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.couple(n, month)
+            own = self.ensure_source('s-' + _letters(self._next()))
+            self.wed(a, b, '1865-04-15', sid=own)
+            self.seal(own, 'true')
+
+    def test_an_open_month_counts_beside_a_private_day(self):
+        for month, name in (('1865-04', 'April'), ('1865-05', 'May')):
+            for linked in (False, True):
+                with self.subTest(month=month, linked=linked):
+                    self.tearDown()
+                    self.setUp()
+                    self._open_month_and_private_day(month)
+                    self.build(linked=linked)
+                    self.assertEqual(self._row(name), '3')
+                    self.assertEqual(self.card('Most common wedding month'),
+                                     f'Most common wedding month {name} 3 of 3 weddings')
+                    # The private day is in neither chart.
+                    self.assertIn('By day of the week Too few to say.', self.words('when-they-married'))
+
+    def test_a_private_tie_joins_nobody_on_the_shared_site(self):
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.one_record_each(n, '1865-04-14', '1865-04-14')
+            own = self.ensure_source('s-' + _letters(self._next()))
+            cid = self.claim('relationship', '', [a, b], sid=own)
+            for x, y in ((a, b), (b, a)):
+                self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                                  "VALUES (?, 'spouse', ?, ?)", (x, y, cid))
+            self.seal(own, 'claim')
+        self.build(linked=False)
+        self.assertEqual(self._row('April'), '6')
+        self.build(linked=True)
+        self.assertEqual(self._row('April'), '3')
+
+    def test_a_man_with_two_wives_is_matched_to_the_one_with_his_day(self):
+        # Hers is the first wife's record, but only the second gives his day.
+        for n in ('One', 'Two', 'Three'):
+            a, first = self.one_record_each(n, '1865-04-14', '1865-04')
+            second = self.person('Clara Hale')
+            self.single(second, '1865-04-14')
+            self.tie(a, first)
+            self.tie(a, second)
+        self.build()
+        self.assertEqual((self._row('April'), self._row('Friday')), ('6', '3'))
+
+    def test_one_record_of_his_is_never_two_weddings(self):
+        for n in ('One', 'Two', 'Three'):
+            a, first = self.one_record_each(n, '1865-04-14', '1865-04')
+            second = self.person('Clara Hale')
+            self.single(second, '1865-04')
+            self.tie(a, first)
+            self.tie(a, second)
+        self.build()
+        self.assertEqual((self._row('April'), self._row('Friday')), ('6', '3'))
+
+    def test_her_day_must_agree_with_every_record_of_his(self):
+        # "About 1866" would allow March 1867; his own 14 April 1865 does not.
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.one_record_each(n, '1865-04-14', '1867-03-01')
+            self.single(a, '1866~')
+            self.tie(a, b)
+        self.build()
+        self.assertEqual((self._row('April'), self._row('March')), ('3', '3'))
+
     def test_a_wedding_known_to_the_month_is_in_the_month_chart_only(self):
         for n in ('One', 'Two', 'Three'):
             self.couple(n, '1865-04')
@@ -943,19 +1055,7 @@ class RecordPrivacyTests(_Records):
             self.wed(zelda, zack, '1891-05-05')
             for _ in range(5):
                 self.parent_of(self.person('Kid Hale'), zelda, zack)
-        path = self.root / f'sources/vital-record/src_{own}.md'
-        text = path.read_text(encoding='utf-8')
-        if kind == 'claim':
-            ids = [r['id'] for r in self.conn.execute(
-                'SELECT id FROM claims WHERE source_id = ? ORDER BY id', (own,))]
-            text = text.replace('```yaml\n', '```yaml\n' + ''.join(
-                f'- id: {c}\n  type: note\n  value: x\n  status: accepted\n  restricted: true\n'
-                for c in ids))
-        else:
-            # The index stores 1 for any `restricted:` marker on a source.
-            text = text.replace('source_type:', f'restricted: {kind}\nsource_type:')
-            self.conn.execute('UPDATE sources SET restricted = 1 WHERE id = ?', (own,))
-        path.write_text(text, encoding='utf-8')
+        self.seal(own, kind)
 
     def _assert_charts_leave_the_private_records_out(self):
         self.assertIn('2 March: no birthdays', self.titles())
