@@ -138,8 +138,43 @@ test('at its own address, an item is read when the picture proves it or the page
   assert.strictEqual((await read({ href: ITEM, html: NO_TILES })).memory.place, 'Fairview, Ohio');
   const u = await read({ href: ITEM, site: untagged });
   assert.deepStrictEqual([u.memory.title, u.memory.contributor, u.file, u.people], ['Calvin and Ethel at Fairview', 'colecousin', null, []]);
-  const bare = await read({ href: ITEM, html: '<html><body><main></main></body></html>' });
-  assert.deepStrictEqual(bare.missing, ['the place, the date and who added it (the page did not show them)']);
+});
+
+const INFO = HTML.slice(HTML.indexOf('<div role="tabpanel">'), HTML.indexOf('</aside>'));
+test('with the Info tab not showing, nothing is saved and he is told to click it', async () => {
+  const tagged = HTML.replace(INFO, '<div role="tabpanel"><p><strong>Tagged</strong></p></div>');
+  const closed = HTML.replace(/<aside[\s\S]*<\/aside>/, '');
+  for (const html of [tagged, closed]) {
+    for (const href of [LIST, ITEM]) {
+      const s = site();
+      const r = await read({ site: s, html, href });
+      assert.strictEqual(r.ok, false);
+      assert.match(r.error, /Click the Info tab.*then press Capture again/);
+      assert.strictEqual(s.calls.length, 0);
+    }
+  }
+  assert.match((await read({ href: ITEM, html: '<html><body><main></main></body></html>' })).error, /Click the Info tab/);
+});
+
+test('a field the page marks empty is empty; one it does not show is said', async () => {
+  const empty = await read({ html: HTML.replace('<p>Fairview, Ohio</p>', '<p><em>No place</em></p>') });
+  assert.deepStrictEqual([empty.memory.place, empty.missing], [null, []]);
+  const gone = await read({ html: HTML.replace('<strong>Date</strong><br><p>4 July 1901</p>', '') });
+  assert.deepStrictEqual([gone.memory.date, gone.missing], [null, ['the date (the page did not show it)']]);
+  const blank = await read({ html: HTML.replace('<p>Fairview, Ohio</p>', '') });
+  assert.deepStrictEqual(blank.missing, ['the place (the page did not show it)']);
+});
+
+test('the place, date and contributor of another item are never saved with this picture', async () => {
+  // The picture is this item's; the panel still holds another's words.
+  const other = { title: ['<p>Calvin and Ethel at Fairview</p>', '<p>The barn</p>'], file: ['hartley-1901.jpg', 'barn.jpg'] };
+  for (const change of [[other.title, other.file], [other.title], [other.file]]) {
+    const html = change.reduce((h, [from, to]) => h.replace(from, to), HTML);
+    for (const href of [LIST, ITEM]) assert.match((await read({ html, href })).error, /could not make sure/);
+  }
+  // An untitled item is known by its file name.
+  const untitled = await read({ site: site({ title: '' }), html: HTML.replace(other.title[0], '<p><em>No title</em></p>') });
+  assert.strictEqual(untitled.ok, true, untitled.error);
 });
 
 test('at its own address, another item reached with Next is never saved under this one', async () => {
@@ -150,7 +185,8 @@ test('at its own address, another item reached with Next is never saved under th
     for (const o of [{ site: site({}, { tags: false }) }, { html: NO_TILES }]) {
       const r = await read(Object.assign({ href: ITEM, entries }, o));
       assert.strictEqual(r.ok, false, why);
-      assert.match(r.error, /could not make sure which item is open.*Press Share/, why);
+      assert.match(r.error, /could not make sure which item is open.*Reload the page, then press Capture/, why);
+      assert.ok(!/Share/.test(r.error), why);
     }
   }
 });
@@ -178,6 +214,10 @@ test('a "slow down" stops the capture, and the login goes to FamilySearch only',
   }
   assert.strictEqual(f.calls.length, 0);
   assert.match((await fsr.fsMemoryFile({ url: ORIGINAL, size: 9 }, deps(f, LIST))).error, /too small/);
+  const big = { fetch: async () => ({ ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(40000)], { type: 'image/jpeg' }) }) };
+  const differs = await fsr.fsMemoryFile({ url: ORIGINAL, size: 90000 }, Object.assign(deps(f, LIST), big));
+  assert.match(differs.sizeNote, /40,000 bytes.*90,000/);
+  assert.strictEqual((await fsr.fsMemoryFile({ url: ORIGINAL, size: 40000 }, Object.assign(deps(f, LIST), big))).sizeNote, undefined);
   assert.match((await fsr.fsMemoryFile({ url: ORIGINAL, size: 2048 }, deps(site({}, { type: 'text/html' }), LIST))).error, /other than a picture/);
 });
 
@@ -191,8 +231,8 @@ function contentScript(url, page) {
     scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
     get title() { return parse(page.html).title; }, get childNodes() { return parse(page.html).childNodes; } };
   const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout,
-    clearTimeout, console, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), fetch: page.site.fetch,
-    performance: { getEntriesByType: () => page.entries },
+    clearTimeout, console, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), fetch: (u, init) => page.site.fetch(u, init),
+    performance: { getEntriesByType: () => page.entries, setResourceTimingBufferSize: (n) => { page.keeps = n; } },
     FileReader: class { readAsDataURL() { this.result = 'data:image/jpeg;base64,QUJD'; setTimeout(() => this.onload(), 0); } },
     chrome: { runtime: { getManifest: () => ({ version: '9.9.9' }), onMessage: { addListener: (f) => listeners.push(f) } } } };
   box.window = box;
@@ -204,6 +244,7 @@ function contentScript(url, page) {
 
 async function open(opts = {}) {
   const page = { html: opts.html || HTML, pictures: opts.pictures, site: opts.site || site(), entries: opts.entries || asked(5550001, 10) };
+  if (opts.page) Object.assign(page, opts.page);
   const url = opts.url || LIST;
   const ask = contentScript(url, page);
   const p = await openPanel(Object.assign({}, opts, { url, respond: async (msg) => {
@@ -227,13 +268,14 @@ test('Capture saves one bundle for the open item, with no living person\'s name 
   assert.deepStrictEqual([...cap.people], ['Calvin Hartley', 'Ethel Cole']);
   assert.match(cap.citation, /^"Calvin and Ethel at Fairview," FamilySearch Memories, contributed by colecousin \(https:.*5550001 : accessed/);
   assert.match(cap.notes, /Place on FamilySearch: Fairview, Ohio/);
-  assert.match(cap.notes, /2 tagged people are living, or FamilySearch does not say/);
+  assert.ok(!/living|tagged/.test(cap.notes + p.result()), 'nothing is said of the living');
   assert.ok(!/Rose/.test(JSON.stringify(cap)));
   assert.deepStrictEqual(cap.assets.map((a) => [a.file, a.role, !!a.is_primary]),
     [['page-snapshot.html', 'webpage', false], ['record.jpg', 'record', true], ['record-data.json', 'site-data', false]]);
   const text = await b.assets.find((a) => a.filename === 'record-data.json').blob.text();
   const data = JSON.parse(text);
   assert.strictEqual(data.memory.imageSaved, true);
+  assert.strictEqual(data.taggedLivingOrUnknown, 2);
   assert.deepStrictEqual(data.tagged[2], { name: 'Rose Hartley', pid: 'KWCB-X7P', living: true });
   assert.ok(!/TOKEN|originalUrl|ArtCtx/.test(text));
 });
@@ -278,7 +320,8 @@ test('an item with no picture or PDF keeps its details and the page, and says so
   const cap = p.capJson(p.written[0]);
   assert.deepStrictEqual(cap.assets.map((a) => a.role), ['webpage', 'site-data']);
   assert.strictEqual(cap.source_type, 'other');
-  assert.match(p.result(), /file was not saved/);
+  assert.match(p.result(), /The item’s file was not saved/);
+  assert.ok(!/full record image/.test(p.result()), 'said once');
   assert.strictEqual(JSON.parse(await p.written[0].assets.find((a) => a.role === 'site-data' || a.filename === 'record-data.json').blob.text()).memory.imageSaved, false);
 });
 
@@ -299,4 +342,141 @@ test('another item opened while this one is being saved stops the save', async (
   await p.capture();
   assert.strictEqual(p.written.length, 0);
   assert.match(p.result(), /another item was opened/);
+});
+
+// The next item, opened with Next over the same list: the address does not change.
+const NEXT = { id: 5550002, apid: 'TH-5-6-7-8', title: 'The barn', originalFilename: 'barn.jpg', originalUrl: ORIGINAL };
+function next(p) {
+  p.page.html = HTML.replace(/TH-1-2-3-4/g, 'TH-5-6-7-8').replace(/Calvin and Ethel at Fairview/g, 'The barn').replace('hartley-1901', 'barn');
+  p.page.entries = p.page.entries.concat(asked(5550002, 50));
+  p.page.site.fetch = site(NEXT).fetch;
+}
+async function type(p, id, value) {
+  await p.$(id).fire('focus');
+  p.$(id).value = value;
+  await p.$(id).fire('input');
+  await settle();
+}
+async function drop(p, name) {
+  const picker = p.doc.body.children.find((c) => c.type === 'file');
+  picker.files = [Object.assign(new Blob(['mine']), { name })];
+  await picker.fire('change');
+  await settle();
+}
+const CLEARED = /What you entered for the last item was cleared/;
+
+test('what he typed and dropped in for one item is never saved with the next', async () => {
+  for (const first of [true, false]) { // the first item saved, or only typed for
+    const p = await open();
+    await type(p, 'f-title', 'Grandpa on the porch');
+    await type(p, 'f-date', '1901');
+    await type(p, 'f-notes', 'Told by Aunt Rose');
+    p.$('f-add-person').value = 'Sadie Quill';
+    await p.$('btn-add-person').fire('click');
+    await drop(p, 'porch.png');
+    if (first) {
+      await p.capture();
+      const own = p.capJson(p.written[0]);
+      assert.deepStrictEqual([own.title, own.source_date], ['Grandpa on the porch', '1901']);
+      assert.ok(p.files(p.written[0]).includes('record.png') && /Aunt Rose/.test(own.notes));
+    }
+    next(p);
+    await p.capture();
+    assert.match(p.result(), CLEARED);
+    const b = p.written[p.written.length - 1];
+    const cap = p.capJson(b);
+    assert.match(cap.url, /5550002$/);
+    assert.deepStrictEqual([cap.title, cap.source_date], ['The barn', '1901-07-04']);
+    assert.ok(!/Aunt Rose|Grandpa|Sadie/.test(JSON.stringify(cap)), JSON.stringify(cap));
+    assert.ok(p.files(b).includes('record.jpg') && !p.files(b).includes('record.png'));
+  }
+});
+
+test('what he types after pressing Next is kept for that item, and the last item\'s words go when he starts', async () => {
+  const p = await open();
+  await type(p, 'f-notes', 'Told by Aunt Rose');
+  await p.capture();
+  next(p);
+  await type(p, 'f-title', 'Our barn');
+  assert.strictEqual(p.$('f-notes').value, '');
+  assert.match(p.$('recipe-banner').textContent, CLEARED);
+  await drop(p, 'barn.png');
+  await p.capture();
+  const cap = p.capJson(p.written[1]);
+  assert.strictEqual(cap.title, 'Our barn');
+  assert.ok(!/Rose/.test(cap.notes) && p.files(p.written[1]).includes('record.png'));
+  assert.ok(!CLEARED.test(p.result()));
+});
+
+test('a file dropped in for the next item stays when the last item\'s words are cleared', async () => {
+  const p = await open();
+  await type(p, 'f-notes', 'Told by Aunt Rose');
+  next(p);
+  await drop(p, 'barn.png');
+  assert.strictEqual(p.$('f-notes').value, '');
+  await p.capture();
+  assert.ok(p.files(p.written[0]).includes('record.png'));
+});
+
+test('saving the same item again keeps what he typed', async () => {
+  const p = await open();
+  await type(p, 'f-title', 'Grandpa on the porch');
+  await p.capture();
+  await drop(p, 'porch.png');
+  await p.capture();
+  assert.strictEqual(p.capJson(p.written[1]).title, 'Grandpa on the porch');
+  assert.ok(p.files(p.written[1]).includes('record.png') && !CLEARED.test(p.result()));
+});
+
+test('the browser is asked to keep a longer list of requests, and a list that was full already proves nothing', async () => {
+  const many = (n) => Array.from({ length: n }, (x, i) => ({ name: 'https://www.familysearch.org/a' + i, startTime: 20 + i }));
+  const story = { url: ITEM, html: NO_TILES };
+  const p = await open(Object.assign({}, story));
+  assert.ok(p.page.keeps >= 5000);
+  p.page.entries = p.page.entries.concat(many(400));
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  const full = await open(Object.assign({ entries: asked(5550001, 1).concat(many(250)) }, story));
+  await full.capture();
+  assert.strictEqual(full.written.length, 0);
+  assert.match(full.result(), /Reload the page, then press Capture/);
+});
+
+test('an untagged photo at its own address says why its file was not saved', async () => {
+  const p = await open({ url: ITEM, site: site({}, { tags: false }) });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.match(p.result(), /no one is tagged in it/);
+  assert.ok(!/gave no picture/.test(p.result()));
+});
+
+test('a file of another size than FamilySearch states is saved, and the notes say so', async () => {
+  const s = site({ size: 90000 });
+  const answer = s.fetch;
+  s.fetch = async (u, init) => (/original\.jpg/.test(u)
+    ? { ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(40000)], { type: 'image/jpeg' }) } : answer(u, init));
+  const p = await open({ site: s });
+  await p.capture();
+  assert.ok(p.files(p.written[0]).includes('record.jpg'));
+  assert.match(p.capJson(p.written[0]).notes, /40,000 bytes/);
+  assert.match(p.result(), /40,000 bytes/);
+});
+
+test('the page copy asks for at most 120 pictures, whether they come or not', async () => {
+  const s = site();
+  const p = await open({ site: s, pictures: Array.from({ length: 300 }, (x, i) => picture(i + 1)) });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.strictEqual(s.calls.filter((c) => /picture-\d/.test(c.url)).length, 120);
+});
+
+test('after he reloads the item\'s page as told, the panel reaches the new page and keeps his words', async () => {
+  const p = await open({ url: ITEM });
+  await type(p, 'f-notes', 'Told by Aunt Rose');
+  const reached = [];
+  p.chrome.scripting.executeScript = async (o) => { reached.push(o.target.tabId); };
+  await p.navigate(ITEM);
+  await settle();
+  assert.deepStrictEqual(reached, [p.tab.id]);
+  assert.strictEqual(p.$('f-notes').value, 'Told by Aunt Rose');
 });

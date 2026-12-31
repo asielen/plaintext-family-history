@@ -140,6 +140,12 @@
     // and the item he was just told the archive holds (Capture again saves it).
     fsMemory: null,
     fsMemoryTold: null,
+    // The number of the item the form's words and dropped file are for (null:
+    // none yet), and the question to the page about it still on its way.
+    fsFormFor: null,
+    fsFollowing: null,
+    // How many times the form was emptied because another item was opened.
+    fsClears: 0,
     // Internet Archive: a page of a book (Capture saves the page image, its
     // OCR text, the book's details and a citation).
     iaPage: false,
@@ -583,6 +589,7 @@
     cb.dataset.name = name;
     // Ticking or unticking someone is her choice for this record (touched).
     cb.addEventListener('change', () => state.touched.add('people'));
+    cb.addEventListener('focus', () => followMemory());
     const span = document.createElement('span');
     span.textContent = name;
     label.appendChild(cb);
@@ -619,7 +626,10 @@
     }
     // Her corrections on a retry stay hers (later data never overwrites
     // them); a new record starts with none.
-    if (!retry) state.userEdited = new Set();
+    if (!retry) {
+      state.userEdited = new Set();
+      state.fsFormFor = null;
+    }
     for (const id of ['f-title', 'f-date', 'f-repo']) $(id).readOnly = false;
     state.prefill = prefill;
     state.prefilledUrl = prefill.url || null;
@@ -2948,6 +2958,8 @@
   // added the item is never one.
   async function captureMemory(pageHtml, wantPageCopy, form, recordUrl, opts = {}) {
     const accessed = captureJson.accessedDate();
+    await state.fsFollowing;
+    if (state.fsClears !== form.fsClears) form = formSnapshot();
     const info = await autoFetch('FamilySearch item details', { action: 'familysearchMemoryInfo', accessed }, { recordUrl });
     if (!info || !info.ok) throw new Error((info && info.error) || 'could not read this item');
     const mem = info.memory;
@@ -2958,22 +2970,31 @@
       throw new Error('the archive already has this item' + src(held) + ', so nothing was saved. To save it again as a ' +
         'separate source, press Capture again');
     }
+    const cleared = formIsFor(mem.memoryId);
+    if (cleared) {
+      form = formSnapshot();
+      state.captureTouched = {};
+    }
     let pageCopy = await recordPageCopy('early', !!wantPageCopy, recordUrl);
     const dropped = form.dropped;
     const provisional = !!dropped && form.provisional;
     const assets = [];
     let fileWarning = null;
+    let sizeNote = '';
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record',
         mode: 'manual', provisional, primary: true });
     } else {
-      let why = 'FamilySearch gave no picture or PDF for it. A story’s words are in the page copy only';
+      let why = info.described ? 'FamilySearch gave no picture or PDF for it. A story’s words are in the page copy only'
+        : info.tagged.length ? 'FamilySearch did not say where the file is'
+          : 'no one is tagged in it, and FamilySearch says where a file is only when someone is';
       if (info.file) {
         setStageResult('Fetching the file from FamilySearch…', '');
         const got = await autoFetch('FamilySearch file', { action: 'familysearchMemoryFile', memoryId: mem.memoryId }, { recordUrl });
         if (got && got.ok) {
           assets.push({ filename: 'record.' + got.ext, blob: bundle.base64ToBlob(got.base64, got.contentType),
             role: 'record', mode: 'familysearch-memory', primary: true });
+          sizeNote = got.sizeNote || '';
         } else if (got && got.slowDown) {
           // Nothing more is asked of FamilySearch, a page copy's pictures included.
           throw new Error(got.error);
@@ -3001,6 +3022,8 @@
       // Whether this capture holds the item's own file: Seen It goes by it.
       memory: Object.assign({}, mem, { accessed, imageSaved: hasFile && !provisional }),
       tagged: info.tagged,
+      // How many of them are living, or not said to have died: never offered as names.
+      taggedLivingOrUnknown: unsure,
       citation: info.citation,
       missing: info.missing,
     };
@@ -3008,9 +3031,8 @@
       blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json') });
     const warning = [
       fileWarning,
+      sizeNote,
       info.missing.length ? 'Not saved: ' + info.missing.join('; ') + '.' : '',
-      unsure ? unsure + (unsure === 1 ? ' tagged person is' : ' tagged people are') + ' living, or FamilySearch does not ' +
-        'say, so ' + (unsure === 1 ? 'the name is' : 'their names are') + ' in record-data.json only.' : '',
     ].filter(Boolean).join('\n');
     const title = (form.edited.has('f-title') && form.title) || mem.title || mem.fileName || 'FamilySearch memory ' + mem.memoryId;
     const picture = /^image\//.test(mem.mimeType || '') && mem.category !== 'DOCUMENT';
@@ -3037,9 +3059,58 @@
       })),
     });
     const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
-    reportStaged(st.where, st.viaHost, fileWarning, [warning.replace(fileWarning || '', '').trim(), st.hostWarning]
-      .filter(Boolean).join('\n') || null);
+    reportStaged(st.where, st.viaHost, null, [cleared ? MEMORY_CLEARED : '', warning, st.hostWarning].filter(Boolean).join('\n') || null);
     return { bundle: st.bundle, where: st.where, note: fileWarning ? 'file not saved' : null };
+  }
+
+  // Items open one after another over the same list, and the address never
+  // changes, so nothing else would tell the form that its words are the last
+  // item's. The form belongs to one item number; when another is opened, what was
+  // entered for the last one is cleared, and one line says so.
+  const MEMORY_CLEARED = 'What you entered for the last item was cleared, so it is not saved with this one.';
+
+  // The form is for item `memoryId` from now. If it was for another, it is emptied
+  // (a file just dropped in for this one, `keepFile`, stays). Returns whether
+  // anything he had entered was cleared.
+  function formIsFor(memoryId, keepFile) {
+    const was = state.fsFormFor;
+    state.fsFormFor = memoryId;
+    if (!was || was === memoryId) return false;
+    const entered = Object.entries(touchedValues()).some(([key, value]) => value !== '' && !(keepFile && key === 'dropped'));
+    const prefill = state.prefill || {};
+    state.userEdited = new Set();
+    state.touched = new Set(keepFile ? ['dropped'] : []);
+    state.savedForm = null;
+    state.fsClears++;
+    $('f-title').value = prefill.title || '';
+    $('f-date').value = prefill.sourceDate || '';
+    $('f-repo').value = prefill.repository || '';
+    $('f-type').value = prefill.sourceType || '';
+    $('f-url').value = prefill.url || '';
+    $('f-notes').value = '';
+    $('f-add-person').value = '';
+    $('f-asset-url').value = '';
+    renderPeople(prefill.people);
+    if (!keepFile) clearEvidenceSelection();
+    updateAssetStatus();
+    if (!entered) return false;
+    const banner = $('recipe-banner');
+    banner.textContent = MEMORY_CLEARED;
+    banner.classList.remove('recipe');
+    banner.classList.add('warn');
+    return true;
+  }
+
+  // He starts on a field, or drops a file in: which item is open now? Read from
+  // the page alone. With none open, what he enters is for the next one he opens.
+  function followMemory(keepFile) {
+    if (!state.fsMemory) return null;
+    const tabId = state.tabId;
+    const url = state.prefilledUrl;
+    state.fsFollowing = sendToTab(tabId, { action: 'familysearchMemoryOpen' }).then((r) => {
+      if (r && r.memoryId && state.fsMemory && state.tabId === tabId && state.prefilledUrl === url) formIsFor(r.memoryId, keepFile);
+    }).catch(() => { /* the page does not answer: Capture will say so */ });
+    return state.fsFollowing;
   }
 
   // Whether the archive holds this person's notes and discussions already, as
@@ -3801,6 +3872,7 @@
     dz.classList.add('has-file');
     dz.textContent = file.name;
     updateAssetStatus();
+    followMemory(true);
   }
 
   function wireDropzone(el) {
@@ -4113,6 +4185,7 @@
       iaLeaves: $('ia-leaves') ? Number($('ia-leaves').value) || 1 : 1,
       edited: new Set(state.userEdited),
       fsNoteLine: state.fsNoteLine,
+      fsClears: state.fsClears,
     };
   }
 
@@ -4614,7 +4687,12 @@
       // when it was asked): then its next event reads it again, keeping what
       // she has typed into the empty form meanwhile (Codex 4502752672).
       const retry = sameRecordUrl(tab.url, state.prefilledUrl) && state.prefillFailed;
-      if (sameRecordUrl(tab.url, state.prefilledUrl) && !retry) return;
+      if (sameRecordUrl(tab.url, state.prefilledUrl) && !retry) {
+        // A reloaded Memories page lists its requests anew: be there early, so
+        // the list is kept whole (content.js keepMoreRequests).
+        if (state.fsMemory) await injectContent(tabId).catch(() => {});
+        return;
+      }
       // From here this read owns the form, until a newer read (a later
       // navigation, or a Re-read button) takes it over.
       const read = beginRead();
@@ -4746,6 +4824,7 @@
     state.prefillFailed = false; // finishRead marks a failed read after this
     state.touched = new Set();
     state.savedForm = null;
+    state.fsFormFor = null;
     for (const id of ['f-title', 'f-date', 'f-repo']) {
       $(id).value = '';
       $(id).readOnly = false;
@@ -5139,6 +5218,11 @@
     for (const id of ['f-title', 'f-date', 'f-repo', 'f-url', 'f-type']) {
       $(id).addEventListener('input', () => { state.userEdited.add(id); state.touched.add(id); });
       $(id).addEventListener('change', () => { state.userEdited.add(id); state.touched.add(id); });
+    }
+    // On a Memories page: whose words these are (followMemory).
+    for (const id of ['f-title', 'f-date', 'f-repo', 'f-url', 'f-type', 'f-notes', 'f-add-person', 'f-asset-url']) {
+      $(id).addEventListener('focus', () => followMemory());
+      $(id).addEventListener('input', () => { if (!state.fsFormFor) followMemory(); });
     }
     // On a shared Ancestry item, the button says what her Kind will save.
     $('f-type').addEventListener('change', () => {
