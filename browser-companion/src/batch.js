@@ -349,27 +349,9 @@
 
     const writeMirror = (siteName, L) => writeJson(CB().SITES[siteName].ledgerFile, CB().ledgerFileBody(siteName, L));
 
-    // `body` as a JSON file at the top of the download folder, over the last
-    // one of that name. Answers where it goes, or '' when it cannot be written:
-    // these files are for reading, and nothing depends on them.
-    function writeJson(name, body) {
-      try {
-        if (!chrome.downloads || !chrome.downloads.download) return '';
-        const filename = String(hooks.folder() || 'fha-inbox').replace(/\/+$/, '') + '/' + name;
-        const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2) + '\n'], { type: 'application/json' }));
-        chrome.downloads.download({ url, filename, conflictAction: 'overwrite', saveAs: false }, (id) => {
-          void chrome.runtime.lastError;
-          setTimeout(() => URL.revokeObjectURL(url), 30000);
-          // Keep the downloads list readable: forget the entry (never the file).
-          if (id != null && chrome.downloads.erase) {
-            setTimeout(() => chrome.downloads.erase({ id }, () => void chrome.runtime.lastError), 5000);
-          }
-        });
-        return filename;
-      } catch (e) {
-        return '';
-      }
-    }
+    // Answers where the file goes, or '' when it cannot be written: these
+    // files are for reading, and nothing depends on them.
+    const writeJson = async (name, body) => (await FHA.treeLeads.writeJson(hooks.folder(), name, body)).file;
 
     // ── the tab ──────────────────────────────────────────────────────────────
 
@@ -876,11 +858,13 @@
         leadsWritten = true;
         const added = FHA.treeLeads.setAsideLeads(CB(), { [siteName]: { items: L.items,
           order: L.order.filter((k) => !asideBefore.has(k)) } }, FHA.loginValues.stripLoginValues).length;
+        const unwritten = added && kept ? leadsFailed(kept.error) : '';
         say(siteName, 'Finished. ' + countsLine(L) +
           (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
           (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : '') +
           (added && kept && kept.file ? ' ' + plural(added, 'record', 'records') + ' this run could not save ' +
-            (added === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : ''),
+            (added === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : '') +
+          (unwritten ? ' ' + unwritten : ''),
           c.failed ? 'warn' : 'ok');
       } catch (e) {
         if (e instanceof Stop && e.kind === 'storage') {
@@ -1302,25 +1286,35 @@
       await queueRecords(siteName, recs, 'file: ' + f.name, f.name);
     }
 
-    // Write the list of links no batch could save, after `change` ({ add,
-    // drop }) to its stored half. Unless `always`, only when it has grown or
-    // shrunk since it was last written. Answers its stored links and where it is.
+    // Make `change` to the list of links no batch could save, and write its file
+    // (lib/tree-leads.js save).
     async function treeLeads(change, always) {
-      const TL = FHA.treeLeads;
-      const send = async (msg) => {
-        const r = await ask(Object.assign({ type: 'fha-batch-leads' }, msg));
-        if (!r.ok) throw storageFailed(r.what === 'read' ? 'read' : 'save', r.error);
-        return r;
-      };
-      const r = await send(change);
-      const ledgers = {};
-      for (const site of Object.keys(CB().SITES)) ledgers[site] = await refresh(site);
-      const links = TL.whole(CB(), r.links, ledgers, FHA.loginValues.stripLoginValues);
-      if (!(links.length || r.listed) || !(always || links.length !== r.listed)) return { links: r.links, file: '' };
-      const name = r.file || (await send({ start: true })).file;
-      const file = writeJson(name, TL.fileBody(links));
-      if (file && links.length !== r.listed) await send({ listed: links.length });
-      return { links: r.links, file };
+      const out = await FHA.treeLeads.save({
+        CB: CB(),
+        strip: FHA.loginValues.stripLoginValues,
+        folder: hooks.folder(),
+        async send(msg) {
+          const r = await ask(Object.assign({ type: 'fha-batch-leads' }, msg));
+          if (!r.ok) throw storageFailed(r.what === 'read' ? 'read' : 'save', r.error);
+          return r;
+        },
+        async ledgers() {
+          const all = {};
+          for (const site of Object.keys(CB().SITES)) all[site] = await refresh(site);
+          return all;
+        },
+      }, change, always);
+      if (out.file) leadsFailSaid = false;
+      return out;
+    }
+
+    // Why the list's file is not there, said once until a write works again.
+    let leadsFailSaid = false;
+    function leadsFailed(why) {
+      if (!why || leadsFailSaid) return '';
+      leadsFailSaid = true;
+      return 'The list of what the batch cannot save could not be written to your download folder: ' + why +
+        '. The add-on still has it: press “Open the list of records still to save”.';
     }
 
     // What `asked` answers, or null if it has not by `until`.
@@ -1356,11 +1350,11 @@
       const had = held.size;
       const inArchive = had ? plural(had, 'link is', 'links are') + ' already in your archive.' : '';
       try {
-        const { links, file } = await treeLeads({ add, drop: [...held] }, true);
+        const { links, file, error } = await treeLeads({ add, drop: [...held] }, true);
         // One she took off the list before is not put back, or said to be.
         const n = add.filter((x) => links.some((y) => TL.same(x, y))).length;
         return [n && file ? plural(n, 'link', 'links') + ' the batch cannot save ' + (n === 1 ? 'is' : 'are') +
-          ' kept in ' + file + '.' : '', inArchive].filter(Boolean).join(' ');
+          ' kept in ' + file + '.' : '', n ? leadsFailed(error) : '', inArchive].filter(Boolean).join(' ');
       } catch (e) {
         return 'The links the batch cannot save were not kept: ' + e.message + '.';
       }
@@ -1813,7 +1807,7 @@
       // Written even when nothing was left out, so an earlier import's file
       // never stays behind describing lines since fixed.
       {
-        const where = writeNotImported(notImported);
+        const where = await writeNotImported(notImported);
         if (where && notImported.length) text += ' The ' + plural(notImported.length, 'line', 'lines') + ' not imported, each with its reason, ' +
           'are saved in ' + where + '.';
       }

@@ -40,6 +40,8 @@ function makeEl(tag) {
     set innerHTML(v) { throw new Error('innerHTML set: ' + v); },
     get lastChild() { return this.children[this.children.length - 1] || null; },
     appendChild(c) { this.children.push(c); return c; },
+    get firstChild() { return this.children[0] || null; },
+    insertBefore(c, at) { this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, c); return c; },
     removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; },
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
     all() { return this.children.flatMap((c) => [c, ...c.all()]); },
@@ -212,8 +214,28 @@ async function openListPage(storage) {
   const listeners = [];
   const store = JSON.parse(JSON.stringify(storage));
   const sent = [];
+  const downloads = [];
+  // The add-on's service worker, on the same storage.
+  const worker = require('../src/lib/batch-store.js').create({ captureBatch: CB, treeLeads: require('../src/lib/tree-leads.js'),
+    get: async (k) => store[k],
+    set: async (o) => {
+      Object.assign(store, JSON.parse(JSON.stringify(o)));
+      for (const f of listeners) f(o, 'local');
+    } });
   const chrome = {
-    runtime: { sendMessage: (msg, cb) => { sent.push(msg); setTimeout(() => cb({ ok: !storage.refuse }), 0); } },
+    runtime: { sendMessage: (msg, cb) => {
+      sent.push(msg);
+      if (storage.refuse) setTimeout(() => cb({ ok: false }), 0);
+      else worker.handle(msg).then(cb);
+    } },
+    downloads: {
+      download: (opts, cb) => setTimeout(() => {
+        if (!storage.refuseFile) downloads.push(opts);
+        chrome.runtime.lastError = storage.refuseFile ? { message: 'Invalid filename' } : undefined;
+        cb(storage.refuseFile ? undefined : downloads.length);
+        chrome.runtime.lastError = undefined;
+      }, 0),
+    },
     storage: {
       onChanged: { addListener: (f) => listeners.push(f) },
       local: {
@@ -236,11 +258,11 @@ async function openListPage(storage) {
     },
   };
   const window = { FHA: {} };
-  new Function('window', read('lib/capture-batch.js'))(window);
-  new Function('window', read('lib/batch-list.js'))(window);
-  new Function('window', 'document', 'chrome', read('batch-list.js'))(window, doc, chrome);
+  for (const [, rel] of read('batch-list.html').matchAll(/<script src="([^"]+)"/g)) {
+    new Function('window', 'document', 'chrome', read(rel))(window, doc, chrome);
+  }
   await settle();
-  return { doc, root: doc.els['batch-list'], reads, store, listeners, sent };
+  return { doc, root: doc.els['batch-list'], reads, store, listeners, sent, downloads };
 }
 
 test('the page lists every site’s queue from the add-on’s storage, and follows a running batch', async () => {
@@ -285,8 +307,31 @@ test('each kept link has a Remove button that asks the one writer to take it off
     assert.deepStrictEqual(buttons.map((b) => [b.textContent, b.ariaLabel]), [['Remove', 'Remove county history from this list']]);
     buttons[0].listeners.click[0]();
     await settle();
-    assert.deepStrictEqual(p.sent, [{ type: 'fha-batch-leads', remove: lead }]);
+    assert.deepStrictEqual(p.sent[0], { type: 'fha-batch-leads', remove: lead });
     assert.strictEqual(/Could not remove it/.test(p.root.textContent), refuse);
+    if (refuse) assert.deepStrictEqual(p.downloads, []);
+  }
+});
+
+test('Remove writes the file again without the entry, set-aside records and all; a refused file is said and owed', async () => {
+  const lead = (title) => ({ person: 'Calvin Hartley', link: 'https://example.org/' + title, title, why: 'x', day: '2026-12-30' });
+  const npBatchLedger = newspapers();
+  npBatchLedger.items[502].persons = ['Margaret Hartley'];
+  for (const refuseFile of [false, true]) {
+    const p = await openListPage({ batchDownloads: true, refuseFile, captureFolder: 'family', npBatchLedger,
+      treeLeads: { links: [lead('history'), lead('register')], listed: 3, file: '_tree-leads-2026-12-30.json' } });
+    p.root.all().find((e) => e.tagName === 'button').listeners.click[0]();
+    await settle();
+    assert.deepStrictEqual(p.store.treeLeads.links.map((x) => x.title), ['register']);
+    assert.strictEqual(/_tree-leads-2026-12-30\.json could not be written again.*Invalid filename/.test(p.root.textContent), refuseFile);
+    if (refuseFile) {
+      assert.notStrictEqual(p.store.treeLeads.listed, 2, 'the file is still owed a write');
+      continue;
+    }
+    assert.deepStrictEqual(p.downloads.map((d) => [d.filename, d.conflictAction]), [['family/_tree-leads-2026-12-30.json', 'overwrite']]);
+    const body = JSON.parse(await (await fetch(p.downloads[0].url)).text());
+    assert.deepStrictEqual(body.links.map((x) => x.title), ['register', 'Fire at the mill']);
+    assert.strictEqual(p.store.treeLeads.listed, 2);
   }
 });
 
@@ -299,12 +344,12 @@ test('switched off, the page reads no queue and says why', async () => {
   }
 });
 
-test('no network: the list page and its library make no request; the one message sent takes a kept link off', () => {
+test('no network: the list page and its library make no request; its one message goes to the kept list', () => {
   for (const rel of ['batch-list.js', 'lib/batch-list.js', 'batch-list.html']) {
     const src = read(rel);
     assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|innerHTML|insertAdjacentHTML|document\.write|storage\.local\.set/, rel);
     assert.deepStrictEqual(src.match(/sendMessage\(.*/g) || [],
-      rel === 'batch-list.js' ? ["sendMessage({ type: 'fha-batch-leads', remove: lead }, (r) => {"] : [], rel);
+      rel === 'batch-list.js' ? ["sendMessage(Object.assign({ type: 'fha-batch-leads' }, msg), (r) => {"] : [], rel);
   }
 });
 
@@ -328,7 +373,8 @@ test('the panel shows the button only with batch downloads switched on, and it o
   // The page it opens loads the scripts it needs, in order.
   const html = read('batch-list.html');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js']);
+  assert.deepStrictEqual(scripts, ['lib/capture-json.js', 'lib/login-values.js', 'lib/capture-batch.js',
+    'lib/tree-leads.js', 'lib/batch-list.js', 'batch-list.js']);
   // The list page points to the clear button and has none of its own.
   assert.match(html, /To clear these, use the button in the Batch downloads box\./);
   assert.doesNotMatch(read('batch-list.js') + read('lib/batch-list.js'), /clearUnsaved/);

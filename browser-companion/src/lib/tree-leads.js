@@ -32,6 +32,9 @@
 //   repair / add / drop / remove   the stored half of the list
 //   setAsideLeads   the ledgers' half
 //   whole / fileBody      both halves, and the file
+//   writeJson       a file in the download folder, and whether it was written
+//   save            a change to the stored half, then the file (the panel, and
+//                   the list page's Remove)
 
 (function (root) {
   const STORAGE_KEY = 'treeLeads';
@@ -121,8 +124,8 @@
 
   // { links, gone, listed, file }: `gone` is what was taken off the list;
   // `listed` how many entries the file held when it was last written, so a list
-  // that empties is written once more, empty; `file` its name, '' until the
-  // first write.
+  // that empties is written once more, empty, or -1 when the last write failed
+  // and the file is behind; `file` its name, '' until the first write.
   function repair(S) {
     const entries = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
     return {
@@ -161,13 +164,14 @@
 
   // Pages dealt with (saved by hand, or found in the archive), as { link, title },
   // leave the list. When entries with different titles share the address, only the
-  // one with that title does: the others are still to be looked at.
+  // one with that title does: the others are still to be looked at. Titles already
+  // taken off count, so the same page dropped twice never takes the last one left.
   function drop(S, pages) {
     for (const d of Array.isArray(pages) ? pages : []) {
       const key = pageKey(d && d.link);
       if (!key) continue;
       const here = S.links.filter((x) => pageKey(x.link) === key);
-      const titles = new Set(here.map((x) => plain(x.title)).filter(Boolean));
+      const titles = new Set(here.concat(S.gone.filter((x) => pageKey(x.link) === key)).map((x) => plain(x.title)).filter(Boolean));
       takeOff(S, titles.size > 1 ? here.filter((x) => plain(x.title) === plain(d.title)) : here);
     }
   }
@@ -207,7 +211,48 @@
     };
   }
 
-  const api = { STORAGE_KEY, fileName, cleanLink, pageKey, personPage, leadsFromPage, same, repair, add, drop, remove, setAsideLeads, whole, fileBody };
+  // `body` as a JSON file at the top of the download folder, over the last one of
+  // that name. Answers { file } once the browser has taken it, or { file: '', error }.
+  function writeJson(folder, name, body) {
+    return new Promise((resolve) => {
+      const failed = (why) => resolve({ file: '', error: text(why).replace(/\.$/, '') || 'the browser gave no reason' });
+      try {
+        const file = String(folder || 'fha-inbox').replace(/\/+$/, '') + '/' + name;
+        const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2) + '\n'], { type: 'application/json' }));
+        chrome.downloads.download({ url, filename: file, conflictAction: 'overwrite', saveAs: false }, (id) => {
+          const err = chrome.runtime.lastError;
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+          if (err || id == null) return failed(err && err.message);
+          // Keep the downloads list readable: forget the entry (never the file).
+          if (chrome.downloads.erase) {
+            setTimeout(() => chrome.downloads.erase({ id }, () => void chrome.runtime.lastError), 5000);
+          }
+          resolve({ file });
+        });
+      } catch (e) {
+        failed(e.message);
+      }
+    });
+  }
+
+  // Make `change` ({ add, drop }) to the stored half, then write the file. Unless
+  // `always`, only when the list has grown or shrunk since the file was written, or
+  // the file is behind. `d`: { CB, strip, folder, send(change) -> the stored half,
+  // ledgers() -> { site: ledger } }. Answers the stored links, where the file is
+  // ('' when it was not written) and why it could not be.
+  async function save(d, change, always) {
+    const r = await d.send(change);
+    const links = whole(d.CB, r.links, await d.ledgers(), d.strip);
+    if (!(links.length || r.listed) || !(always || links.length !== r.listed)) return { links: r.links, file: '' };
+    const name = r.file || (await d.send({ start: true })).file;
+    const out = await writeJson(d.folder, name, fileBody(links));
+    const listed = out.file ? links.length : -1;
+    if (listed !== r.listed) await d.send({ listed });
+    return { links: r.links, file: out.file, error: out.error };
+  }
+
+  const api = { STORAGE_KEY, fileName, cleanLink, pageKey, personPage, leadsFromPage, same, repair, add, drop, remove, setAsideLeads, whole, fileBody,
+    writeJson, save };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {
     root.FHA = root.FHA || {};

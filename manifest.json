@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "8769d957ffce7a2474cabbd03b684957af16e3dff190ca3b981f2bed48a76fdd",
+      "sha256": "060babe67a8ba0f763dd067f4d192d153297363d9962bb7906050e0a3ffff511",
       "spec_version": "2.108",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "8769d957ffce7a2474cabbd03b684957af16e3dff190ca3b981f2bed48a76fdd",
+      "sha256": "060babe67a8ba0f763dd067f4d192d153297363d9962bb7906050e0a3ffff511",
       "spec_version": "2.108"
     },
     {
@@ -731,21 +731,21 @@
     {
       "path": ".fha/browser-companion/src/batch-list.html",
       "category": "operating",
-      "sha256": "df95386bc268130210391fc0c5542def452710699a58191ee601cf39a133c890",
+      "sha256": "0a73aec00105091be04f0569c18173328ca923f4dcf0accdf630cd17e6cbcb1d",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch-list.html"
     },
     {
       "path": ".fha/browser-companion/src/batch-list.js",
       "category": "operating",
-      "sha256": "e9d553c66c80dcfd33ee01a3eb9f76257cdfbce7c09a5db645cdbd43e785b28c",
+      "sha256": "107dd0784cfc65681514791de6b4e660f67dffaba06f2c7268b72781c985f7c0",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "e85682d99a88d0ea075571c1830849e360f8837e9054830ca3b1df9f1d9bcc41",
+      "sha256": "5fc306e0af54b7f2f85c0b75a93d0d4b5e85aa998cc901476b8f9cbe3f8345f6",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch.js"
     },
@@ -773,7 +773,7 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-list.js",
       "category": "operating",
-      "sha256": "2faf2a39188cec19633301f87ec270eb1a250ec8dcd3a355ab8070e5e1052855",
+      "sha256": "d2ca3e722b8d42fff74f20add28e2bd2a3682ebeeb66c3a95b25dda7dec39df9",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-list.js"
     },
@@ -899,7 +899,7 @@
     {
       "path": ".fha/browser-companion/src/lib/tree-leads.js",
       "category": "operating",
-      "sha256": "9bd9dd037670725309dac376f38c02271e0cefbfbda2c0a0dcf08bdc1c923fb2",
+      "sha256": "79a1c38e8ff47cddaf3a042e89f4d38b7454e4cb6a8c576b45bfba5844e76666",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/tree-leads.js"
     },
@@ -1753,7 +1753,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "e999e8f594ebe5037136b6c14522286f6b5c6849e5660cf856661ffe61f55d77",
+      "sha256": "8ae9ad8163ec93258ce2643ea48baaef25afd373349c0e4bfb98b34d3f2f1381",
       "spec_version": "2.108",
       "src": "tools/README.md"
     },
@@ -1949,7 +1949,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "233bf7717060a6e475770af7aba6452177a1ecb4783e05d2c8c51aebd48be3ba",
+      "sha256": "a33ba60e9374f63b7ca19042e4f1566d666a64e79cc407cdb6b9808a45001975",
       "spec_version": "2.108",
       "src": "tools/confirm.py"
     },
@@ -3388,7 +3388,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "da827656b4ff2e8618c8c518d1680b50cc9c6c2625e7fee25a9871e945c588af",
+      "sha256": "14ca28223e0116479c15fd6ccd5e0ccefd50ca747e3d128c1ab966c8cc193b40",
       "spec_version": "2.108"
     },
     {
@@ -3406,7 +3406,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "0aef994c5f0ebab4609b99d6f9f1939f7f4fd4d4bbeffa6afb7c9d6c6f0874d7",
+      "sha256": "ffa50c622efe5e310cca4d99a72dc298d63daaf195f50959f4a398b66b830524",
       "spec_version": "2.108"
     },
     {
@@ -3455,14 +3455,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a905a75f9d27e4bf26e78dc5487c21a8a44be3dbaf1fa07a4ff19da1945f1568",
+      "sha256": "3dd66335613e08172c7aa99b5f5dcaef62ca4305e07e2983b2d3edb7519fc8a4",
       "spec_version": "2.108",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "ff72690da92ea5a674be20e6050d72c1a9d481ed18eebf388fe9a8dbe019ca74",
+      "sha256": "45a647208baf3f5b1cdb4aff05c061250e45bc9b7e7e48491de35777454ce36e",
       "spec_version": "2.108"
     },
     {

@@ -4,9 +4,10 @@
 // What it is for: the owner queues hundreds of records for a batch download
 // and wants to see, in one place, which ones it has not saved yet and which
 // it gave up on, each with a link that opens the record's own page so she can
-// look at it or save it by hand. This page changes no ledger, downloads nothing
+// look at it or save it by hand. This page changes no ledger, downloads no record
 // and asks no site anything. The links open only when she clicks one. The one
-// change she can make here is to take a kept link off its list.
+// change she can make here is to take a kept link off its list, in the add-on
+// and in the file beside her captures.
 //
 // Batch downloads are switched off unless this browser has been told
 // otherwise (src/batch.js says how). With the switch off the page reads no
