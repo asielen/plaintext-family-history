@@ -1,0 +1,1124 @@
+"""
+person_split.py - `fha person split`: take one record that holds two people apart.
+
+A father and a son of one name end up in one record more often than any other
+mistake in a big archive, and taking them apart by hand is dozens of small
+edits in as many files. The person who knows them says which records or facts
+belong to the second one. This works out everything that follows from that and
+shows it, so he can see whether the two lives come out right.
+
+It is the plan only: nothing is written, and `--apply` is refused.
+
+ARCHITECTURE
+------------
+`run_split` is the engine (it returns a `_lib.Result` and prints nothing) and
+`render` turns its data into the page he reads. `tools/person.py` holds the
+command line and loads this file only when `fha person split` runs.
+
+The index says which files the plan touches, and only those are opened, so a
+split of three facts costs the same in an archive of 100 records and of
+100,000. That is why an index older than the records is refused: a fact it has
+not seen would be missing from the plan with no sign of it. The moved facts are
+relinked in memory by the code `fha confirm merge` writes with
+(`_lib.relink_claims_in_source`), and the family ties by the code `fha claim`
+corrects them with (`_lib.plan_relationship_changes`), so a record that could
+not be changed is refused here.
+
+What decides who gets what: a fact he chose moves, whatever its status. A
+record's header and an event's lists follow when no fact about the first person
+is left there, else the second person joins and the rest is listed. What he
+typed himself (a tie, an estimate, a life story, a photo's mark) stays, and is
+listed for him to go through.
+
+CODE MAP
+--------
+  NEW_PERSON / _Refused          - the stand-in id of a record not made yet; a refusal
+  run_split                      - check what he typed, then `_Split.plan`; Result
+  _ids                           - the ids he typed, or the mistyped one
+  _Names                         - what a name means, from the index, through merges
+  _Split                         - one split being worked out
+    who / person                 - somebody's name in a sentence; one person of the two
+    choose / _one_source         - the facts that move
+    _refuse_shared / _refuse_living - the refusals that need the facts
+    read_records                 - relink each record in memory; follow or join
+    twins                        - facts the receiver has from the same record
+    events / ties / living       - what else follows
+    _typed_ties / links / own_fields / notes / photos - what stays, for him to look at
+    names                        - bare [[Name]] links, when both have the name
+    look_first                   - what he should see before the rest
+  _header_fields                 - where a source's header and household name a person
+  _lines_with                    - the line numbers of a field that name a person
+  _writing                       - the parts of a file that are his own words
+  _fill_in                       - put the words for the new id over the stand-in
+  render / _render_*             - the page, one function per part, in order
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import sqlite3
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from _lib import (
+    DEATH_CLAIM_TYPES,
+    EXIT_ERRORS,
+    EXIT_WARNINGS,
+    KIN_CLAIM_TYPES,
+    MERGE_NOTE_FIELD,
+    SOURCE_PERSON_ENTRY_LISTS,
+    SOURCE_PERSON_ID_LISTS,
+    SOURCE_PERSON_SCALARS,
+    VITAL_SUBJECT_ROLES,
+    AliasLookup,
+    ClaimEditRefused,
+    Result,
+    accepted_claims_naming,
+    claim_dates_rule_out,
+    claim_death_reading,
+    claim_is_own_vital,
+    claims_in_text,
+    extract_wikilinks,
+    fmt_id_display,
+    frontmatter_fence_span,
+    generated_region_line_mask,
+    humanize_edtf,
+    id_type_of,
+    index_merge_survivors,
+    index_pending_note,
+    is_merged_meta,
+    is_placeholder_name,
+    is_valid_id,
+    link_field_refs,
+    link_writer,
+    load_not_same_person,
+    merged_source_holder,
+    normalize_id,
+    normalize_living,
+    open_index_quietly,
+    open_photo_catalog,
+    parse_frontmatter_strict,
+    person_name_key,
+    person_other_name_entries,
+    plan_relationship_changes,
+    read_event,
+    read_household,
+    read_text_exact,
+    records_to_get_path,
+    relationship_entry_claim_ids,
+    relationship_entry_is_guess,
+    relationship_entry_target,
+    relationship_plan_lines,
+    relink_claims_in_source,
+    resolve_typed_ref,
+    result_fail,
+)
+
+# The second person has no id until their record is made. The links are worked
+# out with this one, which nobody has, and `_fill_in` writes words over it.
+NEW_PERSON = 'p-0000000000'
+_NEW_WORDS = '<new id>'
+
+_INDEX_TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'claim_role_people', 'claim_links',
+                 'source_files', 'source_people', 'events', 'event_people', 'event_sources',
+                 'event_claims', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
+                 'person_files')
+
+# Two facts of these kinds from one record are one fact when the date and the
+# place agree, however each is worded. Others have to be worded alike too.
+_WORDING_FREE = frozenset(VITAL_SUBJECT_ROLES) | {'residence', 'census'}
+
+_RELATE_FLAGS = ('parent', 'child', 'sibling', 'spouse')
+
+_OWN_FIELDS = ('birth', 'birth_place', 'death', 'death_place', 'profile_photo', 'external_ids',
+               'external_duplicates')
+_FIELD_WORDS = {'birth': 'your estimate of the birth', 'birth_place': 'your estimate of the birthplace',
+                'death': 'your estimate of the death', 'death_place': 'your estimate of the place of death',
+                'profile_photo': 'the portrait', 'external_ids': 'pages on other sites',
+                'external_duplicates': 'second pages on other sites', 'name_variants': 'another name',
+                'name_at_birth': 'the name at birth', 'married_name': 'the married name',
+                'also_known_as': 'a nickname or other spelling'}
+_LIST_WORDS = {'people': 'the list of people', 'named_as': 'the name as the record writes it',
+               'speakers': 'the speakers', 'quotes': 'a quote', 'tested_person': 'whose DNA was tested',
+               'household': 'the household row', 'subjects': 'the people it is about'}
+
+_SHOWN_PHOTOS = 10
+_HEADING_RE = re.compile(r'^#{1,6}\s+(.*?)\s*$')
+_KEY_RE = re.compile(r'^\s*(?:-\s+)?["\']?([A-Za-z_][\w-]*)["\']?\s*:(?:\s|$)')
+# The fields whose text is words, so a name there names nobody in particular.
+_WORD_KEYS = frozenset({'title', 'display_title', 'display_note', 'value', 'as_written', 'notes', 'citation',
+                        'name', 'aliases', 'summary', 'note', 'text', 'answers', 'id', 'repository'})
+
+
+class _Refused(Exception):
+    """The split cannot be planned, with the plain reason and what to do."""
+
+    def __init__(self, status: str, message: str, exit_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status, self.message, self.exit_code = status, message, exit_code
+
+
+def _mistyped(message: str) -> _Refused:
+    return _Refused('mistyped', message, EXIT_ERRORS)
+
+
+def _ids(typed: Iterable[str], kind: str, flag: str) -> list[str]:
+    """The ids given to one flag, each once. One of another kind, or that is no
+    id at all, is a slip of the pen, not a record that is missing."""
+    out: list[str] = []
+    for word in typed:
+        rid = normalize_id(str(word).strip().strip('[]'))
+        if not is_valid_id(rid) or id_type_of(rid) != kind:
+            raise _mistyped(f'{word!r} after {flag} is not the id of a {_KIND_WORDS[kind]}. '
+                            f'Those look like {kind.lower()}-2b3c4d5e6f.')
+        if rid not in out:
+            out.append(rid)
+    return out
+
+
+_KIND_WORDS = {'P': 'person', 'S': 'record', 'C': 'fact'}
+
+
+class _Names(AliasLookup):
+    """What a name or an id in a record means, read through any merge, asked of
+    the index one name at a time (`_lib.SurvivorAliasMap` holds them all)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        super().__init__(conn, ('P', 'L'))
+        self.survivors = index_merge_survivors(conn)
+
+
+def run_split(
+    archive_root: str | Path, pid: str, *, as_name: str | None = None, to: str | None = None,
+    reason: str = '', sources: Iterable[str] = (), claims: Iterable[str] = (),
+    confirm_deceased: bool = False, photos: bool = False, apply: bool = False,
+) -> Result:
+    """Work out what taking a second person out of `pid`'s record would change.
+
+    The second person is new (`as_name`) or has a record (`to`). `claims` are
+    the facts that are theirs, and `sources` the records in which every fact
+    about `pid` is. Nothing is written. Exit code 0 when there is nothing for
+    him to go through, 1 when there is, 2 for a mistyped command, 3 when the
+    split cannot be done as asked. `data` is the whole plan."""
+    result = Result()
+    archive_root = Path(archive_root)
+    conn = None
+    try:
+        if apply:
+            raise _Refused('refused', 'This version of the tools shows the plan of a split and does not carry '
+                                      'it out yet. Run the same command without --apply to see the plan.')
+        if (as_name is None) == (to is None):
+            raise _Refused('refused', 'Say who the second person is, in one of two ways: --as "Their Name" makes '
+                                      'a new record, and --to <p-id> uses the record they have already.')
+        first, = _ids([pid], 'P', 'fha person split')
+        second = _ids([to], 'P', '--to')[0] if to is not None else NEW_PERSON
+        chosen, records = _ids(claims, 'C', '--claims'), _ids(sources, 'S', '--sources')
+        as_name = None if as_name is None else ' '.join(as_name.split())
+        if as_name is not None and is_placeholder_name(as_name):
+            raise _mistyped('--as needs the name of the second person, for example --as "Mary Cole".')
+        if not str(reason or '').strip():
+            raise _mistyped('--reason needs a few words on why these are two people. They go on both records.')
+        if not chosen and not records:
+            raise _mistyped('Say what belongs to the second person: --claims with the ids of facts, --sources with '
+                            'the ids of records, or both.')
+        if first == second:
+            raise _Refused('refused', f'{fmt_id_display(first)} is the same person on both sides. Give the id of '
+                                      'the other person after --to, or use --as "Their Name" for a new record.')
+        conn, current = open_index_quietly(archive_root, _INDEX_TABLES)
+        if conn is None or not current:
+            raise _Refused('stale-index', ('There is no index of this archive yet'
+                                           if conn is None else 'The index is older than the records')
+                           + ', so the plan could miss a fact. Run `fha index`, then the same command again.')
+        split = _Split(archive_root, conn, first, second, as_name, confirm_deceased, photos)
+        result.data = {'status': 'planned', **split.plan(chosen, records), 'reason': reason.strip()}
+    except _Refused as no:
+        return result_fail(result, no.status, no.message,
+                           **({'exit_code': no.exit_code} if no.exit_code else {}))
+    finally:
+        if conn is not None:
+            conn.close()
+    result.data = _fill_in(result.data)
+    if _to_check(result.data):
+        result.exit_code = EXIT_WARNINGS
+    return result
+
+
+def _to_check(data: dict) -> bool:
+    """Whether the plan has anything he should go through himself."""
+    moves, stays, names = data['moves'], data['stays'], data['names'] or {}
+    return bool(data['look_first'] or any(stays[k] for k in ('ties', 'links', 'own_fields', 'notes', 'events',
+                                                             'photos'))
+                or any(r['stay_facts'] or r['stay_fields'] for r in moves['records'] + moves['events'])
+                or any(f.get('twin') for f in moves['facts'])
+                or names.get('prose') or names.get('unclear'))
+
+
+def _fill_in(value):
+    """`value` with words in place of the stand-in id, all the way down."""
+    if isinstance(value, dict):
+        return {k: _fill_in(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fill_in(v) for v in value]
+    return value.replace(NEW_PERSON, _NEW_WORDS) if isinstance(value, str) else value
+
+
+def _plain_name(text: object) -> str:
+    """A name the way the index keeps it: small letters, single spaces."""
+    return ' '.join(str(text or '').lower().split())
+
+
+class _Split:
+    """One split being worked out: the two people, the facts that move, and the
+    text of each record as it would read."""
+
+    def __init__(self, root: Path, conn: sqlite3.Connection, first: str, second: str,
+                 as_name: str | None, confirm_deceased: bool, photos: bool) -> None:
+        self.root, self.conn = root, conn
+        self.first, self.second, self.new = first, second, as_name is not None
+        self.confirm_deceased, self.with_photos = confirm_deceased, photos
+        self.names_mean = _Names(conn)
+        self.people: dict[str, tuple[Path, dict]] = {first: self._read_person(first, '')}
+        self.people[second] = ((root / 'people' / 'stubs' / f'{NEW_PERSON}.md',
+                                {'id': NEW_PERSON, 'name': as_name, 'relationships': []})
+                               if self.new else self._read_person(second, ' after --to'))
+        self.label = {first: self._name(first), second: self._name(second)}
+        if person_name_key(self.label[first]) == person_name_key(self.label[second]):
+            self.label[second] = (f'the new {self.label[second]}' if self.new else
+                                  f'{self.label[second]} [{fmt_id_display(second)}]')
+            self.label[first] = f'{self.label[first]} [{fmt_id_display(first)}]'
+        self.token = re.compile(rf'(?<![0-9a-z-]){re.escape(first)}(?![0-9a-z])', re.I)
+        self.facts: dict[str, dict] = {}         # the ones that move, by id
+        self.asked_for: set[str] = set()         # records given with --sources
+        self.records: dict[str, dict] = {}
+        self.texts: dict[str, str] = {}          # record id -> its text with the facts moved
+        self.before: dict[str, dict] = {}        # fact id -> the claim as it is, and as it would be
+        self.after: dict[str, dict] = {}
+
+    # ── The two people ────────────────────────────────────────────────────────
+
+    def _rows(self, sql: str, *params) -> list[dict]:
+        """The rows of one question to the index, each as a dict."""
+        found = self.conn.execute(sql, params)
+        columns = [c[0] for c in found.description]
+        return [dict(zip(columns, row)) for row in found]
+
+    def _rel(self, stored: object) -> str:
+        return str(stored).replace('\\', '/')
+
+    def _read_person(self, pid: str, where: str) -> tuple[Path, dict]:
+        """One of the two people's record, or the refusal: not here, or merged."""
+        rows = self._rows('SELECT path, merged_into FROM persons WHERE id = ?', pid)
+        if not rows:
+            raise _Refused('not-found', f'There is no person {fmt_id_display(pid)}{where} in this archive. Run '
+                                        f'`fha find "their name"` to find the id.')
+        path = self.root / self._rel(rows[0]['path'])
+        meta = self._meta(path)
+        if is_merged_meta(meta) or rows[0]['merged_into']:
+            kept = self.names_mean.survivors.get(pid) or normalize_id(str(rows[0]['merged_into'] or ''))
+            raise _Refused('merged', f'{fmt_id_display(pid)} was merged into {fmt_id_display(kept)}, so its facts '
+                                     f'are on that record now. Use {fmt_id_display(kept)} instead. If the merge '
+                                     f'itself was wrong, `fha confirm unmerge {fmt_id_display(pid)} --dry-run` '
+                                     'shows how it comes apart.')
+        return path, meta
+
+    def _text(self, path: Path) -> str:
+        """A record's text, or the refusal that names the file."""
+        try:
+            return read_text_exact(path)
+        except (OSError, UnicodeDecodeError) as why:
+            raise _Refused('unreadable', f'{self._under_root(path)} could not be read ({why}), so the plan would '
+                                         'be incomplete. Run `fha lint`, put that file right, then try '
+                                         'again.') from None
+
+    def _meta(self, path: Path) -> dict:
+        meta = parse_frontmatter_strict(self._text(path))
+        if meta is None:
+            raise _Refused('unreadable', f'The top part of {self._under_root(path)} does not read, so the plan '
+                                         'would be incomplete. Run `fha lint`, put that file right, then try again.')
+        return meta
+
+    def _under_root(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
+    def _name(self, pid: str) -> str:
+        """Somebody's name, or their id when the record has none."""
+        if pid in self.people:
+            return str(self.people[pid][1].get('name') or '').strip() or fmt_id_display(pid)
+        rows = self._rows('SELECT name FROM persons WHERE id = ?', pid)
+        return (rows[0]['name'] if rows else '') or fmt_id_display(pid)
+
+    def who(self, pid: str) -> str:
+        """Somebody in a sentence: the two are told apart when they share a name."""
+        return self.label.get(pid) or self._name(pid)
+
+    def person(self, pid: str) -> dict:
+        meta = self.people[pid][1]
+        return {'id': pid, 'name': self._name(pid), 'called': self.label[pid],
+                'living': normalize_living(meta.get('living')) or 'unknown'}
+
+    # ── The facts that move ───────────────────────────────────────────────────
+
+    def _parts(self, cid: str) -> dict[str, frozenset]:
+        """{person: the parts they have} of one fact, whoever only `roles:` names too."""
+        parts: dict[str, set] = {}
+        for row in self._rows('SELECT person_id, role FROM claim_persons WHERE claim_id = ? UNION ALL '
+                              'SELECT person_id, role FROM claim_role_people WHERE claim_id = ?', cid, cid):
+            parts.setdefault(row['person_id'], set()).update(filter(None, str(row['role'] or '').split('\x1f')))
+        return {pid: frozenset(roles) for pid, roles in parts.items()}
+
+    def _facts_in(self, sid: str) -> list[dict]:
+        """Every fact about the first person in one record, whatever its status."""
+        return [row for row in self._rows('SELECT * FROM claims WHERE source_id = ? ORDER BY rowid', sid)
+                if self.first in self._parts(row['id'])]
+
+    def _one_source(self, sid: str) -> str:
+        """The record an id means, through a merge of two records."""
+        if self._rows('SELECT 1 FROM sources WHERE id = ?', sid):
+            return sid
+        kept = merged_source_holder(self.conn, sid)
+        if kept is None:
+            raise _Refused('not-found', f'There is no record {fmt_id_display(sid)} in this archive. Run '
+                                        '`fha find "words from its title"` to find the id.')
+        return kept
+
+    def choose(self, claims: list[str], sources: list[str]) -> None:
+        """The facts he named and the ones in the records he named."""
+        for cid in claims:
+            rows = self._rows('SELECT * FROM claims WHERE id = ?', cid)
+            if not rows:
+                raise _Refused('not-found', f'There is no fact {fmt_id_display(cid)} in this archive. Run '
+                                            f'`fha find {fmt_id_display(self.first)}` to see the facts with their ids.')
+            named = self._parts(cid)
+            if self.first not in named:
+                about = ' and '.join(self.who(p) for p in named) or 'nobody'
+                raise _Refused('not-theirs', f'{fmt_id_display(cid)} ("{rows[0]["value"]}") is not a fact about '
+                                             f'{self.who(self.first)}: it names {about}. Leave it out of --claims.')
+            self.facts[cid] = rows[0]
+        for sid in map(self._one_source, sources):
+            here = self._facts_in(sid)
+            if not here and not self._rows('SELECT 1 FROM source_people WHERE source_id = ? AND person_id = ?',
+                                           sid, self.first):
+                raise _Refused('not-theirs', f'The record {fmt_id_display(sid)} does not name '
+                                             f'{self.who(self.first)}. Leave it out of --sources.')
+            self.asked_for.add(sid)
+            self.facts.update({row['id']: row for row in here})
+        self._refuse_shared()
+
+    def _refuse_shared(self) -> None:
+        """A fact about both ("father and son at the fair") belongs to both."""
+        shared = [cid for cid in self.facts if self.second in self._parts(cid)]
+        if shared:
+            one = len(shared) == 1
+            raise _Refused('names-both', (
+                f'{", ".join(map(fmt_id_display, shared))} already name{"s" if one else ""} both '
+                f'{self.who(self.first)} and {self.who(self.second)}, so {"it cannot" if one else "they cannot"} move '
+                f'from one to the other. Leave {"it" if one else "them"} out by naming the other facts with --claims. '
+                f'If one of the two does not belong on {"it" if one else "them"}, put that right with '
+                f'`fha claim {fmt_id_display(shared[0])} --persons …` first.'))
+
+    # ── The records they are in ───────────────────────────────────────────────
+
+    def read_records(self) -> None:
+        """Each record with a fact that moves: move it in memory, then see
+        whether anything about the first person is left there."""
+        for sid in dict.fromkeys([*(f['source_id'] for f in self.facts.values()), *sorted(self.asked_for)]):
+            row = self._rows('SELECT title, source_type, path FROM sources WHERE id = ?', sid)[0]
+            rel = self._rel(row['path'])
+            text = self._text(self.root / rel)
+            going = [cid for cid, f in self.facts.items() if f['source_id'] == sid]
+            try:
+                after, moved, _both = relink_claims_in_source(
+                    text, self.first, self.second, self.names_mean, self.token, only=going)
+            except ClaimEditRefused as why:
+                raise _Refused('cannot-edit', f'{rel}: {why}.') from None
+            missing = set(going) - {normalize_id(c) for c in moved}
+            if missing:
+                raise _Refused('cannot-edit', f'{rel} does not name {self.who(self.first)} on '
+                                              f'{", ".join(map(fmt_id_display, sorted(missing)))} in a way the tools '
+                                              'can change. Run `fha lint`, put that file right, then try again.')
+            self.texts[sid] = after
+            for into, words in (self.before, text), (self.after, after):
+                into.update({normalize_id(str(c.get('id') or '')): c for c in claims_in_text(words) or []
+                             if isinstance(c, dict)})
+            meta = parse_frontmatter_strict(text) or {}
+            fields = _header_fields(meta, text, self.first, self.names_mean, self.token)
+            stay = [f['id'] for f in self._facts_in(sid) if f['id'] not in self.facts]
+            # Whose kit it is does not follow from one match in it.
+            dna = str(row['source_type'] or '').lower() == 'dna' or 'tested_person' in meta
+            follows = not stay and (not dna or sid in self.asked_for)
+            left = [] if follows else [f for f in fields if f['field'] != 'people']
+            self.records[sid] = {'id': sid, 'title': row['title'], 'path': rel, 'follows': follows,
+                                 'fields': fields if follows else left, 'stay_fields': left, 'stay_facts': stay,
+                                 'dna': dna, 'already_listed': bool(self._rows(
+                                     'SELECT 1 FROM source_people WHERE source_id = ? AND person_id = ?',
+                                     sid, self.second))}
+
+    def _refuse_living(self) -> None:
+        """A death record on somebody marked living is either the wrong person
+        or a mark nobody has changed yet. Only he knows which."""
+        died = self._died()
+        living = normalize_living(self.people[self.second][1].get('living'))
+        if died and living == 'true' and not self.confirm_deceased:
+            raise _Refused('living', f'{self.who(self.second)} is marked as living, and {fmt_id_display(died[0])} '
+                                     'records their death. If they have died, add --confirm-deceased. If not, that '
+                                     'fact belongs to somebody else: leave it out.')
+
+    def _died(self, named_only: bool = False) -> list[str]:
+        """The accepted facts that would say the second person has died; with
+        `named_only`, not those read so only because everybody else on them has
+        another part."""
+        found = []
+        for cid, fact in self.facts.items():
+            if fact['type'] in DEATH_CLAIM_TYPES and fact['status'] == 'accepted' and not fact['negated']:
+                reading = claim_death_reading(self.after[cid], self.names_mean)
+                if self.second in reading.named or (not named_only and self.second in reading.by_elimination):
+                    found.append(cid)
+        return found
+
+    # ── What the receiver has already ─────────────────────────────────────────
+
+    def twins(self) -> dict[str, dict]:
+        """For each fact, the one the receiver has from the same record already."""
+        if self.new:
+            return {}
+        out = {}
+        for cid, fact in self.facts.items():
+            if fact['status'] in ('rejected', 'superseded'):
+                continue
+            theirs = [row for row in self._rows(
+                "SELECT * FROM claims WHERE source_id = ? AND type = ? AND status NOT IN ('rejected', 'superseded')",
+                fact['source_id'], fact['type'])
+                if row['id'] not in self.facts and self.second in self._parts(row['id'])]
+            # An accepted one first: that is the one to keep.
+            theirs.sort(key=lambda row: row['status'] != 'accepted')
+            found = [(row, how) for row in theirs if (how := self._how_alike(fact, row))]
+            if not found:
+                continue
+            row, how = min(found, key=lambda pair: pair[1] != 'same')
+            twin = {'claim': row['id'], 'value': row['value'], 'status': row['status'], 'match': how,
+                    'result': 'moves', 'command': None}
+            if how == 'same' and fact['status'] == 'accepted' and row['status'] != 'accepted':
+                twin['command'] = f'fha claim {fmt_id_display(row["id"])} --status superseded'
+            elif how == 'same':
+                twin['result'] = 'superseded'
+            out[cid] = twin
+        return out
+
+    def _how_alike(self, mine: dict, theirs: dict) -> str | None:
+        """'same' when the two say one thing, 'maybe' when they could, else None."""
+        ours, others = self._parts(mine['id']), self._parts(theirs['id'])
+        part, their_part = ours.pop(self.first), others.pop(self.second)
+        if (part != their_part or bool(mine['negated']) != bool(theirs['negated'])
+                or claim_dates_rule_out(mine['date_min'], mine['date_max'], theirs['date_min'], theirs['date_max'])):
+            return None
+
+        def place(row: dict) -> tuple:
+            return (row['place_id'] or '', '' if row['place_id'] else person_name_key(row['place_text']))
+        same = (_plain_name(mine['subtype']) == _plain_name(theirs['subtype']) and ours == others
+                and (mine['date_edtf'] or '') == (theirs['date_edtf'] or '') and place(mine) == place(theirs)
+                and (mine['type'] in _WORDING_FREE
+                     or person_name_key(mine['value']) == person_name_key(theirs['value'])))
+        return 'same' if same else 'maybe'
+
+    # ── What else follows ─────────────────────────────────────────────────────
+
+    def events(self) -> tuple[list[dict], list[dict]]:
+        """The events a moved fact is part of, by the rule for records, and the
+        others that rest on a record that goes: those are his to decide."""
+        moving, look = [], []
+        marks = ','.join('?' * len(self.facts))
+        for row in self._rows(f'SELECT id, title, path FROM events WHERE id IN (SELECT event_id FROM event_claims '
+                              f'WHERE claim_id IN ({marks})) ORDER BY id', *self.facts):
+            event = read_event(self.root / self._rel(row['path']))
+            stay = [cid for x in self._rows('SELECT claim_id FROM event_claims WHERE event_id = ? ORDER BY rowid',
+                                            row['id'])
+                    if (cid := x['claim_id']) not in self.facts and self.first in self._parts(cid)]
+            text = self._text(event.path)
+            fields = [{'field': field, 'line': line, 'text': None}
+                      for field, refs in (('subjects', event.subjects), ('people', event.people))
+                      if self._names_first(refs)
+                      for line in _lines_with(text, field, self.first, self.names_mean, self.token)[:1] or [None]]
+            left = [f for f in fields if f['field'] != 'people'] if stay else []
+            moving.append({'id': row['id'], 'title': row['title'], 'path': self._rel(row['path']),
+                           'follows': not stay, 'fields': left if stay else fields, 'stay_fields': left,
+                           'stay_facts': stay, 'already_listed': bool(self._rows(
+                               'SELECT 1 FROM event_people WHERE event_id = ? AND person_id = ?',
+                               row['id'], self.second))})
+        known = {e['id'] for e in moving}
+        gone = [sid for sid, r in self.records.items() if r['follows']]
+        for row in self._rows(
+                'SELECT DISTINCT e.id, e.title, e.path FROM events e JOIN event_people p ON p.event_id = e.id '
+                'JOIN event_sources s ON s.event_id = e.id WHERE p.person_id = ? AND COALESCE(p.derived, 0) = 0 '
+                f'AND s.source_id IN ({",".join("?" * len(gone))}) ORDER BY e.id', self.first, *gone):
+            if row['id'] not in known:
+                look.append({**row, 'path': self._rel(row['path'])})
+        return moving, look
+
+    def _names_first(self, refs: Iterable[object]) -> bool:
+        return any(resolve_typed_ref(ref, self.names_mean, want='P') == self.first for ref in refs)
+
+    def ties(self, twins: dict[str, dict]) -> tuple[list[dict], list[dict]]:
+        """The family ties the moved facts make, as they would be written, and
+        the ones he typed, which stay. A fact kept as superseded makes none: the
+        one it repeats does already."""
+        kin = [cid for cid, f in self.facts.items()
+               if f['status'] == 'accepted' and not f['negated'] and f['type'] in KIN_CLAIM_TYPES]
+        for pid in dict.fromkeys(p for cid in kin for p in self._parts(cid)):
+            if pid not in self.people:
+                rows = self._rows('SELECT path FROM persons WHERE id = ?', pid)
+                if rows:
+                    path = self.root / self._rel(rows[0]['path'])
+                    self.people[pid] = (path, self._meta(path))
+        people = dict(self.people)
+        path, meta = people[self.second]
+        # Only their own entries are matched word for word, and nobody has one
+        # naming the second person for these facts yet, so the label is safe.
+        people[self.second] = path, {**meta, 'name': self.label[self.second]}
+        plan = plan_relationship_changes(
+            [(self.before[cid], None if twins.get(cid, {}).get('result') == 'superseded' else self.after[cid])
+             for cid in kin],
+            people, self.names_mean, naming=lambda pairs, also: accepted_claims_naming(self.root, pairs, self.names_mean, also=also),
+            claim_sources={cid: self.facts[cid]['source_id'] for cid in kin}, links=link_writer(self.root),
+            read_text=lambda p: ('---\nid: x\nrelationships: []\n---\n' if p == people[NEW_PERSON][0]
+                                 else read_text_exact(p)) if self.new else read_text_exact(p))
+        shown = {pid: (p, {**m, 'name': self.label.get(pid) or m.get('name')}) for pid, (p, m) in people.items()}
+        moves = [{'text': text, 'path': self._under_root(p) if p else None, 'check': level == 'warning'}
+                 for level, text, p in relationship_plan_lines(plan, shown, dry_run=True)]
+        return moves, self._typed_ties()
+
+    def _typed_ties(self) -> list[dict]:
+        """The ties no fact makes: a guess, or an entry with nothing behind it."""
+        out = []
+        block = self.people[self.first][1].get('relationships')
+        for entry in block if isinstance(block, list) else ():
+            if not isinstance(entry, dict) or (relationship_entry_claim_ids(entry)
+                                               and not relationship_entry_is_guess(entry)):
+                continue
+            other = relationship_entry_target(entry, self.names_mean)
+            kind = str(entry.get('type') or '').strip().lower()
+            name = self.who(other) if other else ' '.join(link_field_refs(entry.get('to'))) or 'somebody'
+            commands = []
+            if other and other != self.second and kind in _RELATE_FLAGS:
+                nature = str(entry.get('subtype') or '').strip().lower()
+                commands = [f'fha person relate {fmt_id_display(self.second)} --{kind} {fmt_id_display(other)}'
+                            + (f' --subtype {nature}' if re.fullmatch(r'[a-z-]+', nature) else ''),
+                            f'fha person relate {fmt_id_display(self.first)} --remove {fmt_id_display(other)}']
+            out.append({'person': other, 'name': name, 'type': kind,
+                        'guess': relationship_entry_is_guess(entry), 'commands': commands})
+        return out
+
+    def living(self) -> list[str]:
+        """What a death record does to the mark of the person who receives it, as
+        when one is accepted (TOOLING §3b)."""
+        died = self._died(named_only=True)
+        mark = normalize_living(self.people[self.second][1].get('living')) or 'unknown'
+        if not died or mark == 'false':
+            return []
+        return [f'{self.who(self.second)} would be marked as no longer living, because '
+                f'{fmt_id_display(died[0])} records their death.']
+
+    # ── What stays, for him to look at ────────────────────────────────────────
+
+    def links(self) -> list[dict]:
+        """`corroborates:` and `contradicts:` links that would run from a fact
+        about one of the two to a fact about the other."""
+        marks = ','.join('?' * len(self.facts))
+        out = []
+        for row in self._rows(
+                f"SELECT DISTINCT claim_id, rel, target_id FROM claim_links WHERE rel IN ('corroborates', "
+                f"'contradicts') AND (claim_id IN ({marks}) OR target_id IN ({marks})) ORDER BY claim_id, target_id",
+                *self.facts, *self.facts):
+            ends = row['claim_id'], row['target_id']
+            staying = [cid for cid in ends if cid not in self.facts]
+            if len(staying) == 1:
+                named = self._parts(staying[0])
+                if self.first in named and self.second not in named:
+                    out.append({'from': ends[0], 'rel': row['rel'], 'to': ends[1]})
+        return out
+
+    def own_fields(self) -> list[dict]:
+        """What he wrote about the first person that may be about the second."""
+        meta = self.people[self.first][1]
+        out = []
+        for field in _OWN_FIELDS:
+            value = meta.get(field)
+            if isinstance(value, dict):
+                value = ', '.join(f'{k}: {", ".join(map(str, v)) if isinstance(v, list) else v}'
+                                  for k, v in value.items() if v)
+            if value not in (None, '', [], 'unknown'):
+                out.append({'field': field, 'value': str(value)})
+        said = [f['text'] for r in self.records.values() for f in r['fields'] if f['field'] == 'named_as' and f['text']]
+        said += [str(f['value']) for f in self.facts.values() if f['type'] == 'name']
+        keys = [f' {person_name_key(words)} ' for words in said]
+        for field, name, _marker in person_other_name_entries(meta):
+            key = person_name_key(name)
+            if key and any(f' {key} ' in words for words in keys):
+                out.append({'field': field, 'value': name})
+        return out
+
+    def notes(self) -> list[dict]:
+        """The lines he wrote that may be about the second person: on the first
+        one's own pages those that cite a record or fact that moves, and in the
+        questions, searches, records to get and stories every one that names him.
+
+        The three lists are read whole (there is one of each). Anywhere else the
+        index knows the line, and only a story's own file is opened for its words."""
+        moved = [*self.records, *self.facts]
+        cites = re.compile(r'(?<![0-9a-z-])(?:' + '|'.join(map(re.escape, moved)) + r')(?![0-9a-z])', re.I)
+        about = re.compile(f'{cites.pattern}|{self.token.pattern}', re.I)
+        own = [self._under_root(self.people[self.first][0]), *(
+            self._rel(r['path']) for r in self._rows(
+                'SELECT path FROM person_files WHERE person_id = ? AND COALESCE(generated, 0) = 0 ORDER BY path',
+                self.first))]
+        lists = ['notes/questions.md', 'notes/research-log.md',
+                 self._under_root(records_to_get_path(self.root))]
+        out = []
+        for rel in dict.fromkeys(own):
+            out += self._note_lines(rel, cites, None)
+        for rel, start in zip(lists, (r'^##\s', r'^-\s', r'^-\s')):
+            if (self.root / rel).is_file():
+                out += self._note_lines(rel, about, re.compile(start))
+        marks = ','.join('?' * len(moved))
+        cited: dict[str, dict[int, set[str]]] = {}
+        for row in self._rows(f'SELECT token, path, line FROM citations WHERE token IN (?,{marks}) ORDER BY path, line',
+                              self.first, *moved):
+            cited.setdefault(self._rel(row['path']), {}).setdefault(row['line'], set()).add(row['token'])
+        for rel, found in cited.items():
+            if rel in (*own, *lists) or '_view_' in rel:
+                continue
+            if rel.startswith('notes/'):
+                wanted = set(found)
+            elif rel.startswith(('people/', 'places/')):
+                # On somebody else's page the first person's name alone says nothing new.
+                wanted = {n for n, tokens in found.items() if self.first in tokens and len(tokens) > 1}
+            else:
+                continue
+            if wanted:
+                out += self._note_lines(rel, None, None, wanted)
+        return out
+
+    def _note_lines(self, rel: str, pattern: re.Pattern | None, start: re.Pattern | None,
+                    wanted: set[int] = frozenset()) -> list[dict]:
+        """The lines of one file that match, with their words. In a list whose
+        entries begin at `start`, one line per entry, at its beginning."""
+        out: list[dict] = []
+        begin, seen = None, None
+        for number, line, heading in _writing(self._text(self.root / rel), rel.startswith('notes/')):
+            if start is not None and start.match(line):
+                begin = number, line
+            if not (pattern.search(line) if pattern else number in wanted):
+                continue
+            at, words = begin if begin else (number, line)
+            if begin and at == seen:
+                continue
+            seen = at
+            if begin and not extract_wikilinks(words) and words.startswith('- date'):
+                words = line                       # a search: its question says more than its day
+            out.append({'path': rel, 'line': at, 'section': heading, 'text': _in_words(words)})
+        return out
+
+    def photos(self) -> tuple[list[str], list[str], bool]:
+        """(photos whose mark would move, photos that keep it, is there a photo
+        list). A photo that carries his name only because its record lists him
+        has no mark of its own: it goes with the record."""
+        catalog = open_photo_catalog(self.root)
+        if catalog is None:
+            return [], [], False
+        with contextlib.closing(catalog):
+            marked = [(self._rel(path), sid) for path, sid in catalog.execute(
+                "SELECT DISTINCT p.path, p.source_id FROM photo_people x JOIN photos p ON p.path = x.path "
+                "WHERE x.person_ref = ? AND x.via != 'source-people' ORDER BY p.path", (self.first,))]
+        gone = {sid for sid, r in self.records.items() if r['follows']}
+        used: dict[str, set[str]] = {path.removeprefix('MISSING:'): {normalize_id(str(sid))} if sid else set()
+                                     for path, sid in marked}
+        for row in self._rows('SELECT source_id, path FROM source_files') if used else ():
+            if (path := self._rel(row['path'])) in used:
+                used[path].add(row['source_id'])
+        going, staying = [], []
+        for path, users in used.items():
+            (going if users and users <= gone else staying).append(path)
+        return (going, staying, True) if self.with_photos else ([], sorted(going + staying), True)
+
+    # ── A name both of them have ──────────────────────────────────────────────
+
+    def names(self) -> dict | None:
+        """What becomes of `[[Name]]` links written without an id.
+
+        While one person has the name such a link means them. Once a second has
+        it, it means nobody, so those in facts, people lists and ties would get
+        the id of the one they mean today, and those in his own writing are
+        listed. Where the two have the name already the links mean nobody now."""
+        if self.new:
+            shared = [self._name(self.second)]
+        else:
+            shared = [r['alias'] for r in self._rows(
+                "SELECT DISTINCT a.alias FROM aliases a JOIN aliases b ON b.alias = a.alias WHERE a.canonical_id = ? "
+                "AND b.canonical_id = ? AND a.kind IN ('name', 'variant') ORDER BY a.alias", self.first, self.second)]
+        out = {'name': None, 'means': None, 'pin': [], 'prose': [], 'unclear': []}
+        for name in shared:
+            key = _plain_name(name)
+            owners = [r['canonical_id'] for r in self._rows(
+                "SELECT DISTINCT canonical_id FROM aliases WHERE alias = ? AND kind != 'claim'", key)
+                if id_type_of(r['canonical_id']) == 'P']
+            if not owners:
+                continue
+            out['name'] = out['name'] or name
+            owner = owners[0] if len(owners) == 1 else None
+            out['means'] = out['means'] or owner
+            for use in self._uses(key, owner):
+                structured = use.pop('structured')
+                out['pin' if owner and structured else 'prose' if owner else 'unclear'].append(use)
+        return out if out['pin'] or out['prose'] or out['unclear'] else None
+
+    def _uses(self, key: str, owner: str | None) -> Iterator[dict]:
+        """Each line where a name stands without an id, and whether it is in a
+        field the tools read (a fact, a list of people, a tie) or in his words.
+        A record is read as it would be once the facts have moved."""
+        paths = {self._rel(r['path']): r['id'] for r in self._rows(
+            'SELECT s.id, s.path FROM names_in_sources n JOIN sources s ON s.id = n.source_id WHERE n.name = ?', key)}
+        paths |= {rel: paths.get(rel) for r in self._rows('SELECT path FROM names_in_links WHERE name = ?', key)
+                  for rel in [self._rel(r['path'])]}
+        by_path = {r['path']: sid for sid, r in self.records.items()}
+        for rel, _sid in sorted(paths.items()):
+            sid = by_path.get(rel)
+            text = self.texts[sid] if sid else self._text(self.root / rel)
+            lines = text.splitlines()
+            top = frontmatter_fence_span(lines)
+            generated, fence, field = generated_region_line_mask(lines), False, ''
+            for number, line in enumerate(lines, 1):
+                header = bool(top) and number - 1 < top[1]
+                if not header and line.lstrip().startswith('```'):
+                    fence = not fence
+                    continue
+                if generated[number - 1]:
+                    continue
+                structured = header or fence
+                found = _KEY_RE.match(line)
+                field = found[1] if found else field
+                linked = any(_plain_name(target) == key for target, *_ in extract_wikilinks(line))
+                bare = structured and field not in _WORD_KEYS and any(
+                    _plain_name(part.strip(' "\'')) == key
+                    for part in re.split(r'[\[\]{},]|(?<!\S)-\s|:\s', line))
+                if not linked and not bare:
+                    continue
+                if header and sid and owner == self.first and self.records[sid]['follows']:
+                    continue               # this list gets the second person's id
+                yield {'path': rel, 'line': number, 'structured': structured and field not in _WORD_KEYS}
+
+    # ── What he should see first ──────────────────────────────────────────────
+
+    def look_first(self) -> list[dict]:
+        out = []
+        behind = index_pending_note(self.root)
+        if behind:
+            out.append({'about': 'index', 'text': behind, 'command': None})
+        for row in self._rows('SELECT id, name, path FROM persons WHERE merged_into = ? ORDER BY id', self.first):
+            note = self._meta(self.root / self._rel(row['path'])).get(MERGE_NOTE_FIELD)
+            came = {normalize_id(str(c)) for entry in (note if isinstance(note, list) else [])
+                    if isinstance(entry, dict) and isinstance(entry.get('claims'), list) for c in entry['claims']}
+            if self.facts and set(self.facts) <= came:
+                out.append({'about': 'merge', 'text': (
+                    f'Every one of these facts came in when {row["name"]} [{fmt_id_display(row["id"])}] was merged '
+                    f'into this record. If that merge was the mistake, taking it apart may be the better way: it '
+                    f'gives the old record back whole.'),
+                    'command': f'fha confirm unmerge {fmt_id_display(row["id"])} --dry-run'})
+        if normalize_living(self.people[self.first][1].get('living')) == 'false':
+            deaths = [r['id'] for r in self._rows(
+                f"SELECT DISTINCT c.id, c.type FROM claims c JOIN claim_persons p ON p.claim_id = c.id WHERE "
+                f"p.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 AND c.type IN "
+                f"({','.join('?' * len(DEATH_CLAIM_TYPES))})", self.first, *DEATH_CLAIM_TYPES)
+                if claim_is_own_vital(self.conn, self.first, r['id'], r['type'])]
+            if deaths and set(deaths) <= set(self.facts):
+                out.append({'about': 'living', 'text': (
+                    f'{self.who(self.first)} is marked as no longer living, and the only record of the death goes to '
+                    f'{self.who(self.second)}. The mark stays as it is. If {self.who(self.first)} may still be '
+                    'living, change it afterwards, so that nothing about them is shared.'),
+                    'command': f'fha person set-living {fmt_id_display(self.first)} unknown'})
+        if self.new:
+            same = [r['id'] for r in self._rows(
+                "SELECT DISTINCT a.canonical_id AS id FROM aliases a JOIN persons p ON p.id = a.canonical_id "
+                "WHERE a.alias = ? AND COALESCE(p.merged_into, '') = '' ORDER BY 1",
+                _plain_name(self._name(self.second)))]
+            # That the first person has it too is the usual reason for a split.
+            others = [pid for pid in same if pid != self.first]
+            if others:
+                said = ' and '.join(f'{self._name(p)} [{fmt_id_display(p)}]' for p in others)
+                out.append({'about': 'name', 'text': (
+                    f'The name {self._name(self.second)} is already used by {said}. That is allowed, and the new '
+                    f'record gets an id of its own. If that is the second person, give --to '
+                    f'{" or ".join(map(fmt_id_display, others))} in place of --as.'), 'command': None})
+        left = self._rows('SELECT COUNT(DISTINCT claim_id) AS n FROM claim_persons WHERE person_id = ?',
+                          self.first)[0]['n']
+        if self.facts and left == len(self.facts):
+            out.append({'about': 'everything', 'text': (
+                f'This moves every fact {self.who(self.first)} has, so that record would be left with none.'),
+                'command': None})
+        return out
+
+    def plan(self, claims: list[str], sources: list[str]) -> dict:
+        """The whole plan, refusals first."""
+        self.choose(claims, sources)
+        self.read_records()
+        self._refuse_living()
+        twins = self.twins()
+        events, other_events = self.events()
+        ties, typed = self.ties(twins)
+        moving_photos, staying_photos, known = self.photos()
+        facts = [{'id': cid, 'source': f['source_id'], 'type': f['type'], 'subtype': f['subtype'],
+                  'value': f['value'], 'date': f['date_edtf'], 'place': f['place_text'], 'status': f['status'],
+                  **({'twin': twins[cid]} if cid in twins else {})} for cid, f in self.facts.items()]
+        return {
+            'person': self.person(self.first), 'second': {**self.person(self.second), 'new': self.new},
+            'counts': {'facts': len(facts), 'records': len(self.records)},
+            'look_first': self.look_first(),
+            'moves': {'facts': facts, 'records': list(self.records.values()), 'events': events, 'ties': ties,
+                      'photos': moving_photos, 'living': self.living()},
+            'stays': {'ties': typed, 'links': self.links(), 'own_fields': self.own_fields(), 'notes': self.notes(),
+                      'events': other_events, 'photos': staying_photos, 'photos_known': known},
+            'names': self.names(),
+            'not_same_person': {'already': frozenset((self.first, self.second)) in load_not_same_person(self.root)},
+        }
+
+
+# ── Reading a record's lines ──────────────────────────────────────────────────
+
+def _lines_with(text: str, field: str, pid: str, names, token: re.Pattern) -> list[int]:
+    """The lines (from 1) of one header field, or of the household, that name a person."""
+    lines = text.splitlines()
+    top = frontmatter_fence_span(lines)
+    span = range(1, top[1]) if top else range(0)
+    inside = False
+    if field == 'household':
+        span = range(top[1] if top else 0, len(lines))
+    out = []
+    for i in span:
+        line = lines[i]
+        if field == 'household':
+            if line.startswith('## '):
+                inside = line[3:].strip().lower() == 'household'
+        elif line[:1].strip() and not line.startswith(('-', '#')):
+            inside = re.match(rf'["\']?{re.escape(field)}["\']?\s*:', line) is not None
+        if inside and (token.search(line) or any(
+                resolve_typed_ref(target, names, want='P') == pid for target, *_ in extract_wikilinks(line))):
+            out.append(i + 1)
+    return out
+
+
+def _header_fields(meta: dict, text: str, pid: str, names, token: re.Pattern) -> list[dict]:
+    """Each place outside the facts where a source names a person: `{field,
+    line, text}`, the text being what the entry says beside the person."""
+    def is_him(ref: object) -> bool:
+        return any(resolve_typed_ref(r, names, want='P') == pid for r in link_field_refs(ref))
+
+    def entries(key: str) -> list:
+        value = meta.get(key)
+        return value if isinstance(value, list) else [] if value is None else [value]
+    found: list[tuple[str, str | None]] = []
+    for key in ('people', *SOURCE_PERSON_ID_LISTS, *SOURCE_PERSON_SCALARS):
+        if is_him(meta.get(key)):
+            found.append((key, None))
+    for key, person in SOURCE_PERSON_ENTRY_LISTS:
+        found += [(key, str(e.get('as_written') or e.get('text') or e.get('quote') or '') or None)
+                  for e in entries(key) if isinstance(e, dict) and is_him(e.get(person))]
+    household, _problems = read_household(text)
+    found += [('household', ', '.join(filter(None, row['answers'][:3])) or None)
+              for row in (household or {}).get('rows', ()) if any(map(is_him, row['refs']))]
+    at = {key: iter(_lines_with(text, key, pid, names, token)) for key in dict(found)}
+    out = [{'field': key, 'line': next(at[key], None), 'text': words} for key, words in found]
+    order = ('people', 'named_as', 'speakers', 'quotes', 'tested_person', 'household')
+    return sorted(out, key=lambda f: order.index(f['field']))
+
+
+def _writing(text: str, header: bool = False) -> Iterator[tuple[int, str, str]]:
+    """(line number, line, the heading it is under) for his own words in a
+    file: not a list the tools make, nor, without `header`, its top part."""
+    lines = text.splitlines()
+    top = frontmatter_fence_span(lines)
+    generated = generated_region_line_mask(lines)
+    heading = ''
+    for i in range(top[1] + 1 if top and not header else 0, len(lines)):
+        if (found := _HEADING_RE.match(lines[i])):
+            heading = found[1]
+        if not generated[i] and lines[i].strip():
+            yield i + 1, lines[i], heading
+
+
+def _in_words(line: str, limit: int = 100) -> str:
+    """A line as he would read it on the page, cut at a word."""
+    words = re.sub(r'\[\[([^\]|]*)\|([^\]]*)\]\]', r'\2', line)
+    words = re.sub(r'\s*\[\[[^\]]*\]\]', '', words).replace('**', '').strip().lstrip('#').strip()
+    words = re.sub(r'^-\s+', '', words)
+    words = re.sub(r'^question:\s*', '', words).strip('" ')
+    return words if len(words) <= limit else words[:limit].rsplit(' ', 1)[0] + ' ...'
+
+
+# ── The page he reads ─────────────────────────────────────────────────────────
+
+def _count(n: int, one: str, many: str | None = None) -> str:
+    return f'{n} {one if n == 1 else many or one + "s"}'
+
+
+def _fact_line(fact: dict) -> str:
+    """One fact on one line: its kind, what it says, when, and its id."""
+    when = humanize_edtf(fact['date']) if fact['date'] else ''
+    more = ', '.join(filter(None, [when, '' if fact['status'] == 'accepted' else fact['status']]))
+    return f'{fact["type"]}: {fact["value"]}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
+
+
+def _field_list(fields: list[dict]) -> str:
+    said = [f'{_LIST_WORDS.get(f["field"], f["field"])}{f" ({f['text']})" if f["text"] else ""}'
+            f'{f", line {f['line']}" if f["line"] else ""}' for f in fields]
+    return '; '.join(said)
+
+
+def _place_line(data: dict, item: dict) -> list[str]:
+    """What becomes of the first person's place in one record or event."""
+    first, second = data['person']['called'], data['second']['called']
+    if item['follows']:
+        if not item['fields']:
+            return []
+        if item['already_listed']:
+            return [f'{first} comes off it: {_field_list(item["fields"])}. {second} is on it already.']
+        return [f'{second} takes the place of {first} in {_field_list(item["fields"])}.']
+    out = [f'{second} is already on its list of people.' if item['already_listed'] else
+           f'{second} joins its list of people.']
+    if item['stay_facts']:
+        out.append(f'{first} stays on it, with {_count(len(item["stay_facts"]), "fact")}: '
+                   f'{", ".join(map(fmt_id_display, item["stay_facts"]))}.')
+    elif item.get('dna'):
+        out.append(f'It is a DNA record, so {first} stays on it. To move the whole record, name it with '
+                   f'--sources {fmt_id_display(item["id"])}.')
+    if item['stay_fields']:
+        out.append(f'These would still say {first}: {_field_list(item["stay_fields"])}.')
+    return out
+
+
+def _render_top(data: dict) -> list[str]:
+    counts, second = data['counts'], data['second']
+    goes = f'a new record for {second["name"]}' if second['new'] else \
+        f'{second["name"]} [{fmt_id_display(second["id"])}]'
+    return [f'{_count(counts["facts"], "fact")} in {_count(counts["records"], "record")} would move from '
+            f'{data["person"]["name"]} [{fmt_id_display(data["person"]["id"])}] to {goes}.',
+            *(['Both have the same name. That is allowed: each has an id of its own.']
+              if person_name_key(second['name']) == person_name_key(data['person']['name']) else []),
+            'This is only the plan. Nothing has been changed.', f'Your reason: {data["reason"]}']
+
+
+def _render_look_first(data: dict) -> list[str]:
+    out = []
+    for item in data['look_first']:
+        out.append(f'  {item["text"]}')
+        if item['command']:
+            out.append(f'    {item["command"]}')
+    return ['LOOK FIRST', *out] if out else []
+
+
+def _render_moves(data: dict) -> list[str]:
+    moves = data['moves']
+    first, second = data['person']['called'], data['second']['called']
+    out = ['WHAT WOULD MOVE']
+    for record in moves['records']:
+        out.append(f'  {record["title"]} [{fmt_id_display(record["id"])}]')
+        for fact in (f for f in moves['facts'] if f['source'] == record['id']):
+            out.append(f'    {_fact_line(fact)}')
+            out += [f'      {line}' for line in _twin_lines(fact, second)]
+        out += [f'    {line}' for line in _place_line(data, record)]
+    for event in moves['events']:
+        out.append(f'  Event: {event["title"]} [{fmt_id_display(event["id"])}]')
+        out += [f'    {line}' for line in _place_line(data, event)]
+    if moves['ties']:
+        out += ['  Family ties:', *(f'    {tie["text"]}' for tie in moves['ties'])]
+    if moves['photos']:
+        out += [f'  The mark on {_count(len(moves["photos"]), "photo")} that only these records use:',
+                *_photo_lines(moves['photos'])]
+    out += [f'  {line}' for line in moves['living']]
+    names = data['names']
+    if names and names['pin']:
+        out += [f'  [[{names["name"]}]] written without an id would no longer say which one. '
+                f'{"Here" if len(names["pin"]) == 1 else f"In these {len(names['pin'])} places"} it would get the id '
+                f'it means now, {fmt_id_display(names["means"])}:', *_place_lines(names['pin'])]
+    out.append(f'  {first} and {second} are already noted as two different people.'
+               if data['not_same_person']['already'] else
+               f'  {first} and {second} would be noted as two different people, and your reason would go on both '
+               'records with the date.')
+    return out
+
+
+def _twin_lines(fact: dict, second: str) -> list[str]:
+    twin = fact.get('twin')
+    if not twin:
+        return []
+    theirs = fmt_id_display(twin['claim'])
+    if twin['match'] == 'maybe':
+        return [f'May be the same as {theirs}, which {second} has from this record: "{twin["value"]}". It moves '
+                'as it is.']
+    if twin['result'] == 'superseded':
+        return [f'{second} has this already from this record ({theirs}). This one would be kept as superseded, with '
+                f'a note naming {theirs}.']
+    return [f'{second} has this already from this record ({theirs}), but only as {twin["status"]}, and this one is '
+            f'accepted, so it moves as it is. This sets the other aside afterwards: `{twin["command"]}`']
+
+
+def _place_lines(places: list[dict]) -> list[str]:
+    """`file, lines 3 and 9`, one line per file."""
+    by_file: dict[str, list[int]] = {}
+    for place in places:
+        by_file.setdefault(place['path'], []).append(place['line'])
+    return [f'    {path}, line{"s" if len(lines) > 1 else ""} {", ".join(map(str, lines))}'
+            for path, lines in by_file.items()]
+
+
+def _photo_lines(photos: list[str]) -> list[str]:
+    more = len(photos) - _SHOWN_PHOTOS
+    return [*(f'    {p}' for p in photos[:_SHOWN_PHOTOS]),
+            *([f'    and {more} more (--json lists them all)'] if more > 0 else [])]
+
+
+def _render_stays(data: dict) -> list[str]:
+    stays, names = data['stays'], data['names'] or {}
+    first, second = data['person']['called'], data['second']['called']
+    out: list[str] = []
+    if stays['own_fields']:
+        out += [f'  On the record of {first}:',
+                *(f'    {_FIELD_WORDS[f["field"]]}: {f["value"]}' for f in stays['own_fields'])]
+    if stays['ties']:
+        out.append('  Ties with no fact behind them. For one that belongs to '
+                   f'{second}, run its commands after the split:')
+        for tie in stays['ties']:
+            out.append(f'    {tie["name"]} ({tie["type"]}{", a guess" if tie["guess"] else ""})')
+            out += [f'      {command}' for command in tie['commands']]
+    if stays['links']:
+        # Most are written on both facts: one line says it.
+        once = {(x['rel'], frozenset((x['from'], x['to']))): x for x in reversed(stays['links'])}
+        out += ['  Facts that point at each other, and would then be about two people:',
+                *(f'    {fmt_id_display(x["from"])} {x["rel"]} {fmt_id_display(x["to"])}'
+                  for x in reversed(once.values()))]
+    if stays['events']:
+        out += [f'  Events that name {first} and rest on a record that moves:',
+                *(f'    {e["title"]} [{fmt_id_display(e["id"])}]' for e in stays['events'])]
+    if stays['notes']:
+        out.append('  What you wrote:')
+        for path in dict.fromkeys(n['path'] for n in stays['notes']):
+            out += [f'    {path}', *(f'      line {n["line"]}: {n["text"]}' for n in stays['notes']
+                                     if n['path'] == path)]
+    for key, lead in (('prose', f'  [[{names.get("name")}]] in your own words would lead to nobody. Say which one '
+                                'you mean:'),
+                      ('unclear', f'  [[{names.get("name")}]] leads to nobody even now, because more than one person '
+                                  'has the name:')):
+        if names.get(key):
+            out += [lead, *_place_lines(names[key])]
+    if stays['photos']:
+        out += [f'  {_count(len(stays["photos"]), "photo")} marked with {first}:', *_photo_lines(stays['photos'])]
+    elif not stays['photos_known']:
+        out.append('  Photos are not looked at, because there is no photo list yet. `fha photoindex` makes one.')
+    return ['WHAT STAYS, FOR YOU TO LOOK AT', *out] if out else []
+
+
+def render(data: dict) -> str:
+    """The plan as he reads it: what he should see first, what moves, what
+    stays. Each part is a list of lines, empty when it has nothing to say."""
+    parts = [part(data) for part in (_render_top, _render_look_first, _render_moves, _render_stays)]
+    # "the new Thomas Hartley" is written small, as it stands in most sentences.
+    return '\n\n'.join('\n'.join(re.sub(r'^( *)the new ', r'\1The new ', line) for line in lines)
+                       for lines in parts if lines)
