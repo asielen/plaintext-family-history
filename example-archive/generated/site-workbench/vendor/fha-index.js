@@ -25,7 +25,9 @@
  *              long list from its parts, vendor/fha-parts.js), in
  *              the filter bar's reference form: kind pills, person and
  *              place pickers, decade and order drop-downs, search, pages.
- *   any other word (places, events, surname, a person's records): a list
+ *   places   - places.html: a tree from the country down, already in the
+ *              page; a search, a kind or a sort shows a flat list instead.
+ *   any other word (events, surname, a person's records): a list
  *              already in the page, run from its rows' data-f-* / data-s-* /
  *              data-text (domPage). A page with its own data file adds
  *              its word to FhaIndex.pages (docs/DESIGN.md, "Building a
@@ -957,6 +959,7 @@
         if (!countEl.hasAttribute('tabindex')) countEl.setAttribute('tabindex', '-1');
         try { countEl.focus({ preventScroll: true }); } catch (e) { countEl.focus(); }
       }
+      if (listEl.hidden) return;   // nothing drawn to scroll to (the Places tree is in its place)
       var top = listEl.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 8;
       if (window.scrollBy && (top < 0 || top > window.innerHeight * 0.6)) window.scrollBy(0, top);
     }
@@ -1307,17 +1310,17 @@
   }
 
   /* A person row (`person_row` in _parts.html): `p` has href, name, years,
-   * line, face and drawn, or `charm` (a drawn charm's address) for a place,
-   * an event or the like in a mixed list. With no href the name is plain
+   * line, face and drawn, or for a place, an event or the like `pic` (a photo
+   * of its own) or `charm` (a drawn charm's address). With no href the name is plain
    * words (someone the tree has no page for); with no face the drawn person
    * stands in. */
   function personRow(p) {
     var li = el('li', 'prow');
-    var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
+    var face = el('span', 'prow-face' + (p.pic ? ' is-pic' : p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
-    if (p.charm || p.face) {
-      var img = picture(null, p.charm || p.face, 40, 40);
-      if (p.focus && !p.charm) img.style.objectPosition = p.focus;
+    if (p.pic || p.charm || p.face) {
+      var img = picture(null, p.pic || p.charm || p.face, 40, 40);
+      if (p.focus && !p.pic && !p.charm) img.style.objectPosition = p.focus;
       face.appendChild(img);
     }
     else face.appendChild(personIcon());
@@ -1667,7 +1670,7 @@
    * The first sort option is the order with none chosen, unless the root
    * says data-sort-default.
    * A root with data-grouped keeps its rows under group headings (the
-   * Places list's "USA › Kansas", the Photos page's "Albums"): each row's data-group is its heading and
+   * Photos page's "Albums"): each row's data-group is its heading and
    * data-group-order the heading's place in the list. The first sort keeps
    * the headings, sorting inside each group; any other sort ("Most
    * people") ranks every row as one list without headings. The headings
@@ -1675,8 +1678,9 @@
    * are dropped and drawn again with the counts of what shows; words typed
    * in the search field list the matches without headings, in the first
    * sort's order over the whole list (A to Z), so they read in an order
-   * the reader can see. */
-  function domPage(root) {
+   * the reader can see. `after` runs after each redraw (the lister's
+   * cfg.after). */
+  function domPage(root, after) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
     // A row's attributes are on its <li>, or on the card link inside it.
@@ -1764,17 +1768,75 @@
         return row.el.id === id || !!row.el.querySelector('[id="' + id.replace(/["\\]/g, '') + '"]');
       },
       render: function (row) { return row.el; },
+      after: after,
       noun: [root.getAttribute('data-noun-one') || 'entry', root.getAttribute('data-noun') || 'entries']
     });
     bindPickers(root, window.FHA_SEARCH || null);
     return view;
   }
 
+  /* The Places page: a tree of countries, states, counties and towns that
+   * opens and closes by itself ([data-place-tree]). A search, a kind or any
+   * order but the first ("By area") shows the places as one flat list in
+   * its place, each row saying where it is; clearing them brings the tree
+   * back as she left it. The flat rows are made here from the tree's own:
+   * a copy of each place's row, and a row for each level that is a place
+   * (its link carries what the row shows). */
+  function placesPage(root) {
+    var tree = root.querySelector('[data-place-tree]');
+    var listEl = root.querySelector('[data-index-list]');
+    var pagerEl = root.querySelector('[data-index-pager]');
+    var countEl = root.querySelector('[data-index-count]');
+    if (!tree || !listEl) return domPage(root);
+    function flatRow(from) {
+      if (from.tagName !== 'A') {
+        var copy = from.cloneNode(true);
+        var main = copy.querySelector('.prow-main');
+        var small = main.querySelector('small') || main.appendChild(el('small'));
+        small.textContent = from.getAttribute('data-line');
+        if (!small.textContent) main.removeChild(small);
+        return copy;
+      }
+      var li = personRow({ href: from.getAttribute('href'), name: from.textContent,
+                           line: from.getAttribute('data-line'), years: from.getAttribute('data-years'),
+                           pic: from.getAttribute('data-pic'), charm: from.getAttribute('data-charm') });
+      Array.prototype.forEach.call(from.attributes, function (at) {
+        if (/^data-(f-|s-|text$)/.test(at.name)) li.setAttribute(at.name, at.value);
+      });
+      return li;
+    }
+    function rank(li) { return parseInt(li.getAttribute('data-s-name'), 10); }
+    Array.prototype.map.call(tree.querySelectorAll('[data-place]'), flatRow)
+      .sort(function (a, b) { return rank(a) - rank(b); })
+      .forEach(function (li) { listEl.appendChild(li); });
+    var total = listEl.children.length;
+    // Paper shows every level, whatever is open on the screen.
+    var closed = null;
+    window.addEventListener('beforeprint', function () {
+      if (closed) return;
+      closed = Array.prototype.filter.call(tree.querySelectorAll('details'), function (d) { return !d.open; });
+      closed.forEach(function (d) { d.open = true; });
+    });
+    window.addEventListener('afterprint', function () {
+      (closed || []).forEach(function (d) { d.open = false; });
+      closed = null;
+    });
+    return domPage(root, function (state) {
+      var byArea = !chosenKeys(state).length && (!state.sort || state.sort === 'area');
+      tree.hidden = !byArea;
+      if (!byArea) return;
+      listEl.hidden = true;
+      if (pagerEl) pagerEl.hidden = true;
+      root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = true; });
+      if (countEl) countEl.textContent = number(total) + (total === 1 ? ' place' : ' places');
+    });
+  }
+
   /* What runs each list root (`.index-page[data-index=kind]`): a page with
    * a list from its own data file adds its kind here, in a script loaded
    * after this one (FhaIndex.pages.photos = function (root) {...}); any
    * other kind is a list already in the page (domPage). */
-  var pages = { sources: sourcesPage, people: peoplePage, time: timePage };
+  var pages = { sources: sourcesPage, people: peoplePage, time: timePage, places: placesPage };
   api.pages = pages;
   api.domPage = domPage;
 
