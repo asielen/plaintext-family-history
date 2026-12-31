@@ -710,6 +710,7 @@ function memory(init) {
   };
   m.deps = {
     captureBatch: CB,
+    treeLeads: require('../src/lib/tree-leads.js'),
     get: async (k) => { refuse('get', k); return clone(m.data[k]); },
     set: async (o) => { for (const k of Object.keys(o)) refuse('set', k); m.writes++; Object.assign(m.data, clone(o)); },
     remove: async (k) => { refuse('set', k); delete m.data[k]; },
@@ -758,6 +759,28 @@ test('one writer: a change asked for again - its answer lost when the service wo
   // Only the last few dozen ids are kept.
   for (let i = 0; i < STORE.APPLIED_MAX + 5; i++) await restarted.handle(intent('ancestry', [['log', 'line ' + i]]));
   assert.strictEqual(mem.data.ancBatchLedger.applied.length, STORE.APPLIED_MAX);
+});
+
+test('one writer: every change to the set-aside records that name a person says the kept list changed, and no other does', async () => {
+  const mem = memory();
+  const store = STORE.create(mem.deps);
+  const KEY = '90001:1000001';
+  const listed = async (ops, id) => !!(await store.handle(intent('ancestry', ops, id))).leads;
+  const aside = [['markSetAside', KEY, 'the page shows no record']];
+  assert.strictEqual(await listed([['addRecords', [anc('90001', '1000001')], 'test']]), false);
+  assert.strictEqual(await listed(aside), false, 'set aside for nobody: not in the list');
+  assert.strictEqual(await listed([['addRecords', [anc('90001', '1000001', ['Calvin Hartley'])], 'test']]), true, 'now it names a person');
+  assert.strictEqual(await listed([['log', 'x']]), false);
+  assert.strictEqual(await listed([['get']]), false);
+  for (const leave of [['requeueSetAside'], ['clearUnsaved', [KEY]], ['markSavedElsewhere', [[KEY, 'b', null]], 'a log'],
+    ['markDone', KEY, 'b', null],
+    ['manual', { ok: true, site: 'ancestry', bundle: 'b', record: { dbId: '90001', recordId: '1000001' } }]]) {
+    delete mem.data.ancBatchLedger;
+    await listed([['addRecords', [anc('90001', '1000001', ['Calvin Hartley'])], 'test']]);
+    assert.strictEqual(await listed(aside, 'aside.' + leave[0]), true);
+    assert.strictEqual(await listed(aside, 'aside.' + leave[0]), true, 'asked again after a lost answer, it still says so');
+    assert.strictEqual(await listed([leave]), true, leave[0]);
+  }
 });
 
 test('one writer: a "slow down" break another window recorded is never shortened by a run\'s gap, nor erased when a run ends', async () => {

@@ -18,7 +18,10 @@
 // panel that got no answer sends the same intent again. An id already
 // applied is answered from what was stored with the ledger, never applied
 // twice. The ids live in the ledger itself (`applied`), written in the same
-// storage write as the change they record.
+// storage write as the change they record. The answer also says `leads` when
+// the change touched a set-aside record that names a person: the list of links
+// no batch could save (lib/tree-leads.js) holds those, so its file is to be
+// written again. Said here, for every op at once, so no caller has to know.
 //
 // The run lease ({ type: 'fha-batch-lease', action, owner, site }) is kept
 // here too: one batch at a time across every panel window. So is the stored
@@ -247,7 +250,8 @@
         return storageError('read', e);
       }
       const prior = msg.id && (L.applied || []).find((a) => a.id === msg.id);
-      if (prior) return { ok: true, L: view(L), results: prior.results, again: true };
+      // The first answer was lost, and with it whether the list changed: say it did.
+      if (prior) return { ok: true, L: view(L), results: prior.results, again: true, leads: true };
       if (ops.every((o) => o[0] === 'get')) return { ok: true, L: view(L), results: ops.map(() => null) };
       // Clearing the queue while a batch runs (in any window, this one's
       // too) would pull records out from under it: refused. Checked here,
@@ -264,6 +268,8 @@
           return { ok: false, running: true, lease: cur, error: 'a batch is running' };
         }
       }
+      const inList = () => JSON.stringify(deps.treeLeads.setAsideLeads(CB, { [siteName]: L }, (s) => s));
+      const before = inList();
       currentSite = siteName;
       let results;
       try {
@@ -280,7 +286,7 @@
       } catch (e) {
         return storageError('save', e);
       }
-      return { ok: true, L: view(L), results };
+      return { ok: true, L: view(L), results, leads: inList() !== before };
     }
 
     // The ledger a panel is given: everything but the ids of applied intents.

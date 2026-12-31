@@ -2898,11 +2898,10 @@ test('a list file the browser refuses is not said to be kept: it is said once, a
   assert.doesNotMatch(said, /kept in/);
   assert.strictEqual(p.storage.treeLeads.links.length, 1, 'the link itself is kept');
   assert.doesNotMatch(await press(), /could not be written|kept in/, 'said once');
+  assert.strictEqual(p.storage.treeLeads.listed, -1, 'the file is owed a write, whatever the count');
   p.setDownloadFault(null);
-  await p.batchEl('anc-retry').fire('click');
-  await settle();
-  assert.strictEqual((await leadsFile(p)).count, 1, 'written though nothing else changed');
   assert.ok((await press()).endsWith(' ' + ONE_KEPT));
+  assert.deepStrictEqual([(await leadsFile(p)).count, p.storage.treeLeads.listed], [1, 1]);
 });
 
 test('the archive is not asked about an address whose end says which page it is', async () => {
@@ -3665,6 +3664,24 @@ test('a capture log from another downloader takes its done records out of the qu
   input.files = [{ name: 'more.json', text: async () => JSON.stringify([{ url: ETHEL }]) }];
   await input.fire('change');
   await until(() => /^Added|Skipped|already in the queue/.test(listsSay(p)), 'the ordinary list was read');
+});
+
+test('a set-aside record a capture log says is saved leaves the list\'s file, a list read with the log or not', async () => {
+  const KEY = '90001:1000001';
+  const log = JSON.stringify({ kind: 'capture-log', site: 'ancestry', entries: [{ key: KEY, state: 'done', bundle: 'calvin-bundle' }] });
+  for (const others of [[], [{ name: 'batch-add-notes.txt', text: async () => '# still to look for: Harriet\n' }]]) {
+    const L = ancLedger([CALVIN]);
+    Object.assign(L.items[KEY], { state: 'failed', lastError: 'gone', persons: ['Calvin Hartley'] });
+    const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: Object.assign({}, ON,
+      { ancBatchLedger: L, treeLeads: { links: [], listed: 1 } }) });
+    const input = p.batchEl('lists-file');
+    input.files = [{ name: '_ancestry-script-capture-log.json', text: async () => log }].concat(others);
+    await input.fire('change');
+    await until(() => /taken out of the queue/.test(listsSay(p)), 'the log was applied');
+    await settle();
+    assert.deepStrictEqual((await leadsFile(p)).links, []);
+    assert.strictEqual(p.storage.treeLeads.listed, 0);
+  }
 });
 
 test('a list the helper could not read is still named when everything it did read was a capture log (#880 audit)', async () => {
