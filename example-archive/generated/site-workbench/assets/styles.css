@@ -492,13 +492,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
                                                  padding: var(--space-1) 0; break-inside: avoid; }
 .section-this-month .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
 .section-this-month .cal-today .cal-date { color: var(--ink); font-weight: 700; }
-.section-this-month .cal-news { grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
-.section-this-month .cal-news-card { background: var(--paper); }
-/* A clipping's words keep to two lines on a screen, so the panel is not far
-   taller than what stands beside it. */
-@media screen {
-  .section-this-month .cal-news-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-}
+.section-this-month .cal-printed { font-size: var(--text-sm); margin-top: var(--space-1); }
 /* No date to show (none in the records): only the link, under the welcome. */
 .section-this-month[data-empty] { background: none; border-top: 0; padding: 0; margin-top: var(--space-4); }
 .section-this-month[data-empty] > h2 { display: none; }
@@ -603,7 +597,7 @@ ul.home-recent small { display: block; color: var(--muted); font-size: var(--tex
 ul.home-recent li > span { display: flex; gap: var(--space-2); align-items: flex-start; }
 ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
 .cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
-/* The week's newspaper clippings under the family dates: up to three small
+/* The week's newspaper clippings in the workbench's week: up to three small
    cards (the paper and date, the headline, the clipping's own opening words). */
 ul.cal-news { list-style: none; padding: 0; margin: var(--space-3) 0; display: grid; gap: var(--space-3); }
 ul.cal-news[hidden] { display: none; }

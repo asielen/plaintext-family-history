@@ -17,9 +17,9 @@
 
 {#- This week in the family. fha.yaml `site: calendar: true` (TOOLING §12).
     The site is a snapshot and cannot know today, so the page holds no date
-    and no data: vendor/fha-home.js lists the week around today, and up to
-    three newspaper clippings printed on the week's days of any year, from
-    data/calendar-data.js. With no script the style sheet leaves only the
+    and no data: vendor/fha-home.js lists five dates from the week around
+    today, and says how many newspaper articles were printed on its days of
+    any year, from data/calendar-data.js. With no script the style sheet leaves only the
     link. `data-empty`: the records hold no date to list, so the build
     leaves only the link itself. -#}
 {%- macro this_week() -%}
@@ -28,9 +28,11 @@
       {%- if calendar.count %}
       <ul class="family-calendar-events" id="cal-week" hidden></ul>
       <p class="note" data-cal-empty hidden>No family dates fall in the week around today.</p>
-      <ul class="cal-news" id="cal-news" hidden></ul>
       {%- endif %}
-      <p><a href="calendar.html" data-cal-link>The whole family calendar</a></p>
+      <p><a href="calendar.html" data-cal-link>Explore the family calendar</a></p>
+      {%- if calendar.count %}
+      <p class="cal-printed" id="cal-printed" hidden><a href="calendar.html" data-cal-link></a></p>
+      {%- endif %}
     </section>
 {%- endmacro %}
 
@@ -256,7 +258,7 @@
   </section>
   {% endif %}
 </article>
-{#- The home page's own script (the week's dates and clippings) loads once
+{#- The home page's own script (the week's dates) loads once
     the words are on the screen (vendor/fha-site.js). -#}
 {% if calendar and calendar.count %}<script type="fha/lazy" data-src="data/calendar-data.js"></script><script type="fha/lazy" data-src="vendor/fha-home.js" data-near=".family-calendar"></script>{% endif %}
 {% endblock %}

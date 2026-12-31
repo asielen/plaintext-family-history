@@ -99,7 +99,7 @@ class WallCalendarTests(_Base):
         self.seed_ada()
         self.config(ON)
         self.build()
-        self.assertIn('<a href="calendar.html" data-cal-link>The whole family calendar</a>',
+        self.assertIn('<a href="calendar.html" data-cal-link>Explore the family calendar</a>',
                       self.page('index.html'))
 
     def test_a_phone_gets_the_month_as_a_list_of_dated_lines(self):
