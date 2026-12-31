@@ -704,7 +704,7 @@ class SuggestionListTests(unittest.TestCase):
             for screen in ('computer', 'phone'):
                 if screen == 'phone':
                     c.phone(390)
-                for page, box in (('index.html', 'site-q'), ('index.html', 'home-q'), ('related.html', 'relate-a'), ('related.html', 'relate-b')):
+                for page, box in (('index.html', 'site-q'), ('people.html', 'site-q'), ('related.html', 'relate-a'), ('related.html', 'relate-b')):
                     with self.subTest(screen=screen, page=page, box=box):
                         c.open((out / page).as_uri())
                         c.value("""(function (e) {
@@ -722,6 +722,47 @@ class SuggestionListTests(unittest.TestCase):
                         self.assertTrue(0 <= below < 20, below)
                         self.assertLess(off, 20, 'the list starts or ends short of its box')
                         self.assertLess(wide, 2.1, 'the list is far wider than its box')
+        finally:
+            c.close()
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_the_box_never_runs_into_the_menu_at_any_width(self):
+        # The longest menu: seven items and "More pages", on a page with the
+        # archive's name in the masthead and on one without.
+        from _cdp import Cdp
+        from example_site import example_site
+        out, _ = example_site(site)
+        c = Cdp(idx.CHROME, shared=True)
+        try:
+            for page in ('people.html', 'index.html'):
+                for width in (1440, 1024, 1023, 768, 390, 320):
+                    with self.subTest(page=page, width=width):
+                        c.send('Emulation.setDeviceMetricsOverride', width=width, height=800,
+                               deviceScaleFactor=1, mobile=False)
+                        c.open((out / page).as_uri())
+                        got = c.value("""(function () {
+                            var nav = document.querySelector('.site-nav'), name = document.querySelector('.home-link');
+                            nav.innerHTML = ['Home', 'People', 'Places', 'Sources', 'Photos', 'Charts',
+                              'Stories &amp; events', 'More pages'].map(w => '<a href="#">' + w + '</a>').join(' ');
+                            if (name && %s) name.remove();
+                            var box = document.querySelector('.site-search-box').getBoundingClientRect();
+                            var links = [...nav.children].map(a => a.getBoundingClientRect());
+                            return {height: box.height, page: document.documentElement.clientWidth, left: box.left, right: box.right,
+                                    beside: links.every(l => l.right < box.left && l.top < box.bottom && l.bottom > box.top),
+                                    above: links.every(l => l.top >= box.bottom),
+                                    rows: new Set(links.map(l => l.top)).size,
+                                    wide: document.documentElement.scrollWidth > innerWidth};
+                        })()""" % ('true' if page == 'index.html' else 'false'))
+                        self.assertGreaterEqual(got['height'], 44)
+                        self.assertFalse(got['wide'], 'the page runs off the side')
+                        if width >= 1024:
+                            self.assertTrue(got['beside'], got)
+                            self.assertEqual(got['rows'], 1, 'the menu wraps')
+                        else:
+                            self.assertTrue(got['above'], got)
+                        if width <= 390:   # full width, but for the page's own margin
+                            self.assertLessEqual(got['left'], 24)
+                            self.assertGreaterEqual(got['right'], got['page'] - 24)
         finally:
             c.close()
 

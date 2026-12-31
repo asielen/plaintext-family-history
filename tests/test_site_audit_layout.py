@@ -266,7 +266,7 @@ class StylesheetTests(unittest.TestCase):
         self.assertRegex(CSS, r'\.index-picker input\s*\{[^}]*font-size:\s*max\(1rem, 16px\)')
 
     def test_the_header_search_lines_up_with_the_sheet(self):
-        self.assertRegex(CSS, r'\.site-search\s*\{[^}]*max-width:\s*var\(--content-max\)')
+        self.assertRegex(CSS, r'\.site-bar\s*\{[^}]*max-width:\s*var\(--content-max\)')
 
     def test_photo_buttons_are_big_enough_to_tap(self):
         # The photo page's tools and the pop-up's buttons grow to 44 pixels

@@ -238,16 +238,22 @@ class BannerTests(unittest.TestCase):
         self.assertNotRegex(img, r'position:\s*absolute')
 
 
-class HomeSearchTests(unittest.TestCase):
-    """The home page's search box sits under the welcome, full width, in
-    its place in the column. The header box's rule (`order: -1`, pushed to
-    the right) matches it too, so its own rule undoes both."""
+class HeaderSearchTests(unittest.TestCase):
+    """The masthead's search box, the only one on the home page too, has to
+    look like one: older relatives passed over a faint line in a corner."""
 
-    def test_home_search_keeps_its_place_and_width(self):
-        rule = _rule(_css(), '.site-search.home-search')
-        self.assertTrue(rule, '.site-search.home-search rule not found')
-        self.assertRegex(rule, r'(?<![-\w])order:\s*0')
-        self.assertRegex(rule, r'align-self:\s*stretch')
+    def test_the_box_has_a_border_and_is_tall_enough_to_tap(self):
+        rule = _rule(_css(), '.site-search-box')
+        self.assertRegex(rule, r'border:\s*1px solid var\(--muted\)')
+        self.assertRegex(rule, r'min-height:\s*max\(2\.75rem, 44px\)')
+
+    def test_the_magnifier_is_inside_the_box_before_the_field(self):
+        base = (ROOT / 'tools' / 'templates' / 'base.html').read_text(encoding='utf-8')
+        box = re.search(r'<span class="site-search-box">.*?autocomplete="off"></span>', base, re.S).group(0)
+        self.assertLess(box.index("icon('research')"), box.index('<input'))
+
+    def test_no_rule_is_left_for_a_second_box_on_the_home_page(self):
+        self.assertNotIn('home-search', _css())
 
 
 class ClaimsTableDateTests(unittest.TestCase):
