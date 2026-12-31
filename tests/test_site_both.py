@@ -787,6 +787,21 @@ class FlipToPrivateTests(FlipTests):
         self.assert_each_site_as_alone()
 
 
+class CalendarOnTests(_BothCase):
+    """With the calendar on, each site gets its own thirteen calendar pages."""
+
+    def prepare_archive(self) -> None:
+        self.set_field('fha.yaml', '  timeline_record_pictures: true',
+                       '  calendar: true\n  timeline_record_pictures: true')
+
+    def test_both_sites_get_the_calendar_each_builds_alone(self):
+        self.both()
+        for out in (self.shared_out, self.linked_out):
+            self.assertTrue((out / 'calendar.html').is_file())
+            self.assertEqual(len(list((out / 'calendar').glob('*.html'))), 12)
+        self.assert_each_site_as_alone()
+
+
 class TranscriberNotesTests(_BothCase):
     """A transcript with working notes under `## Transcriber's notes`: the
     preview shows them and the family site does not, so its record page is
