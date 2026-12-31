@@ -701,6 +701,66 @@ class ItRefusesRatherThanGuesses(_TempArchive):
         self.assert_apart(unmerge(root))
         self.assertEqual(tree(root), before)
 
+    def two_roles(self, name: str, member: str) -> tuple[Path, dict[str, bytes]]:
+        """A census where Thomas is a head and a member, and Thos. a member."""
+        root = build(self.tmp / name)
+        edit(root, CENSUS, '    head: p-bbbbbbbbbb\n    household_member: [p-cccccccccc, '
+             'p-aaaaaaaaaa]\n', '    head:\n      - p-aaaaaaaaaa\n    household_member:\n' + member)
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        return root, before
+
+    def test_a_line_that_could_go_back_into_either_of_two_parts(self) -> None:
+        # He is on both lists, so a line put back into the wrong one names nobody new.
+        a, b = '      - p-aaaaaaaaaa\n', '      - p-bbbbbbbbbb\n'
+        for name, member in (('kept-first', a + b), ('old-first', b + a), ('old-only', b)):
+            with self.subTest(name=name):
+                root, _before = self.two_roles(name, member)
+                for note in (None, '    # the clerk\n    # wrote fast\n'):
+                    if note:
+                        edit(root, CENSUS, '    head:\n', note + '    head:\n')
+                    text = self.assert_refused(root, 'cannot-tell' if not note else mock.ANY,
+                                               CENSUS)
+                    if not note:
+                        self.assertIn('c-ff00000005', text)
+                        self.assertIn('head, household_member', text)
+
+    def test_one_list_he_can_go_back_into_is_enough(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, CENSUS, '    household_member: [p-cccccccccc, p-aaaaaaaaaa]\n',
+             '    household_member:\n      - p-cccccccccc\n      - p-aaaaaaaaaa\n'
+             '      - p-bbbbbbbbbb\n')
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        self.assert_apart(unmerge(root))
+        self.assertEqual(tree(root), before)
+
+    def test_a_tie_put_back_inside_another_one(self) -> None:
+        # Thos.'s whole entry was folded away. Lines added above it would put it
+        # back in the middle of the next tie, and take that tie's source.
+        root = build(self.tmp / 'arc')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
+             f'  - to: {THOMAS}\n    type: friend\n    note: a neighbour\n    source: s-gggggggggg\n'
+             'created: 2026-01-01\n')
+        self.assertEqual(merge(root).data['status'], 'ok')
+        clean = (root / JOHN_RECORD).read_text(encoding='utf-8')
+        for extra in range(1, 5):
+            (root / JOHN_RECORD).write_text(clean.replace(
+                'relationships:\n', 'relationships:\n' + '  # a note\n' * extra), encoding='utf-8',
+                newline='\n')
+            with self.subTest(extra=extra):
+                self.assertEqual(unmerge(root, dry_run=True).exit_code, EXIT_FAILURE)
+
+    def test_a_name_however_yaml_writes_it(self) -> None:
+        for number, ref in enumerate((
+                "'[[Thomas O''Hartley]]'", '"[[Thomas O\\x27Hartley]]"',
+                '"[[Thomas\n    O\'Hartley]]"', "Thomas\n      O'Hartley")):
+            with self.subTest(ref=ref):
+                root, _before = self.merged(f'arc-{number}')
+                rel = self.ledger(root, 'X')
+                edit(root, rel, 'persons: ["X"]', f'persons:\n    - {ref}')
+                self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d', "O'Hartley")
+
 
 class NothingIsLeftHalfDone(_TempArchive):
 

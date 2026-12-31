@@ -167,6 +167,7 @@ CODE MAP
   Taking a merge apart (confirm unmerge)
     _UnmergeRefused               - why it cannot be done, with a status
     _merge_note_of                - the note on a merged record, checked
+    _check_list_places            - a line that could go back into two lists
     _put_lines_back               - one file's text as it was before the merge
     _people_facts                 - who a record names, and as what
     _plan_unmerge                 - every file as it was, or a refusal
@@ -5302,6 +5303,60 @@ def _merge_note_of(record: Path, text: str, survivor_id: str) -> list[dict]:
     return note
 
 
+def _check_list_places(rel: str, text: str, entry: dict, merged_id: str, survivor_id: str) -> None:
+    """Refuse when a line of a claim could go back into more than one list.
+
+    The note gives a line number and the claim, not the part (SPEC §9). Two
+    comments added above, and the old person's line under `household_member:`
+    lands under `head:`. That shows in the people the claim names, unless the
+    survivor is on both lists; then nothing does, so nothing is guessed.
+    A folded entry has to go back between two entries, never inside one.
+    """
+    lines = text.replace('\r\n', '\n').split('\n')
+    places, naming = _merge_line_places(lines)
+    keys = [''] * len(lines)
+    key = ''
+    for i in sorted(naming):
+        m = re.match(r'\s*(?:-\s+)?([\w-]+)\s*:(?:\s|$)', lines[i])
+        key = keys[i] = m.group(1) if m else key
+    survivor_re = _person_token_re(survivor_id)
+
+    def item_indent(line: str) -> int | None:
+        m = re.match(r'(\s*)-\s', line)
+        return len(m.group(1)) if m else None
+
+    def words(chunk: list[str]) -> list[str]:
+        return [ln for ln in chunk if ln.strip() and not ln.lstrip().startswith('#')]
+
+    for change in entry.get('changed', []):
+        at, place = change['line'] - 1, change.get('in', '')
+        now = change['now'].split('\n') if 'now' in change else []
+        was = words(change['was'].split('\n')) if 'was' in change else []
+        indent = item_indent(was[0]) if was else None
+        if indent is None:
+            continue
+        if not now:
+            after = next(iter(words(lines[at:])), '')
+            if place == 'relationships' and len(after) - len(after.lstrip()) > indent:
+                raise _changed_since(rel, f'a tie the merge folded away belongs at line {at + 1}, '
+                                          'and that is inside another tie now')
+        if id_type_of(place) != 'C' or any(item_indent(ln) != indent for ln in was):
+            continue
+        if now:                      # the same words under another part
+            into = {keys[i] for i in naming if places[i] == place
+                    and lines[i:i + len(now)] == now}
+        else:                        # a line the merge took out as a repeat of him
+            into = {keys[i] for i in naming if places[i] == place
+                    and item_indent(lines[i]) == indent and survivor_re.search(lines[i])}
+        if len(into) > 1:
+            raise _UnmergeRefused(
+                'cannot-tell',
+                f'{rel}: {fmt_id_display(place)} names {fmt_id_display(survivor_id)} under '
+                f'{", ".join(sorted(into))}, and the note of the merge does not say which of them '
+                f'{fmt_id_display(merged_id)} was under, only the line. A line added or taken out '
+                f'since would put them back under the wrong one. To take it apart, {_BY_HAND}.')
+
+
 def _put_lines_back(text: str, entry: dict, rel: str, merged_id: str, survivor_id: str,
                     stems: tuple[str, str]) -> str:
     """One file as it was before the merge, from the file now and its entry in
@@ -5363,9 +5418,11 @@ def _people_facts(text: str, alias_map: dict[str, str], same: dict[str, str]) ->
         tie = ('relationships', same.get(to, to), kind, subtype)
         facts.append(tie)
         facts += [(*tie, 'claims', c) for c in relationship_entry_claim_ids(entry)]
-        # A folded duplicate may lose these, never anything else he wrote.
-        facts += [(*tie, key, str(value)) for key, value in entry.items() if key not in (
-            'to', 'type', 'subtype', 'claims', 'source', 'status', 'hypothesis')]
+        # A folded duplicate may lose its source and status, never anything else
+        # he wrote, and only a tie to one of the two people is ever folded.
+        folds = ('source', 'status', 'hypothesis') if tie[1] in same.values() else ()
+        facts += [(*tie, key, str(value)) for key, value in entry.items()
+                  if key not in ('to', 'type', 'subtype', 'claims', *folds)]
     return facts
 
 
@@ -5591,7 +5648,8 @@ def _check_names_since(
     if not turned:
         return []
     name_re = re.compile(r'(?<!\w)(?:' + '|'.join(
-        re.escape(key) for key in sorted(turned, key=len, reverse=True)) + r')(?!\w)', re.I)
+        re.escape(' '.join(key.split())) for key in sorted(turned, key=len, reverse=True))
+        + r')(?!\w)', re.I)
     record = profiles[merged_id][0]
     old, kept = fmt_id_display(merged_id), fmt_id_display(survivor_id)
     strict = {path for path, _meta in profiles.values()}
@@ -5618,7 +5676,11 @@ def _check_names_since(
             text = read_text_exact(path)
         except UnicodeDecodeError:
             continue                 # lint names it; no reader takes a name from it
-        if not name_re.search(text) or is_generated_text(text):
+        # Reading the fields of every record takes long, so one with none of the
+        # names is passed over. YAML can write a name in ways its letters do not
+        # show: `O''Hartley`, over two lines, or with a `\\` in double quotes.
+        flat = ' '.join(text.replace("''", "'").split())
+        if not (name_re.search(flat) or '\\' in text) or is_generated_text(text):
             continue
         rel = path.relative_to(archive_root).as_posix()
         after = _people_facts(text, plan.names, {})
@@ -5628,11 +5690,18 @@ def _check_names_since(
         # of its own words
         # (`named_as:`, a quote) or a tie is lost with its person.
         left = _people_facts(plan.files[path][1], plan.names, {}) if path in plan.files else after
-        moved = {str(was[0]) for was, then in zip(_people_facts(text, now_map, {}), after)
+        turns = [(was, raw) for was, then, raw in zip(
+                     _people_facts(text, now_map, {}), after, _people_facts(text, {}, {}))
                  if was != then and not (
                      was in left and id_type_of(then[-1]) != 'P'
-                     and (id_type_of(was[0]) == 'C' or was[0] in ('people', 'subjects')))}
-        names = list(dict.fromkeys(m.group() for m in name_re.finditer(text)))
+                     and (id_type_of(was[0]) == 'C' or was[0] in ('people', 'subjects')))]
+        moved = {str(was[0]) for was, _raw in turns}
+        names = []
+        for _was, raw in turns:      # as he wrote it: a tie is compared in small letters
+            name = raw[1] if raw[0] == 'relationships' else raw[-1]
+            m = re.search(re.escape(name), flat, re.I)
+            names.append(m.group() if m else name)
+        names = list(dict.fromkeys(names))
         if moved & plan.whole.get(path, set()) and path in strict:
             # An ID written there would go back to the old person with the rest.
             raise _UnmergeRefused(
@@ -5763,6 +5832,7 @@ def _plan_unmerge(
         if again != entry or not sound:
             raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
                                                 'left them')
+        _check_list_places(entry['file'], left[path], entry, merged_id, survivor_id)
         parts += _check_parts(entry['file'], left[path], entry, survivor_id, his, kept)
         # Off a source's list, though a claim in it names him: it may have been
         # so before the merge, or the claim may be new.
