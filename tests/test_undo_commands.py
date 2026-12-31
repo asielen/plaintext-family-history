@@ -837,6 +837,7 @@ ONLY_READ = {
     'photoindex reconcile': '--with-exif',
     'photoindex triage': '--top --under --not-under',
     'places candidates': '--threshold --unsettled --all --include-suggested',
+    'places lint': '--all',
     'relate': '--all --cm --connections --suggested --max-named',
     'reorganize': '--yes --batch-size --group-threshold --limit',
     'report': '--full --section --live',
