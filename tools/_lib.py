@@ -18752,6 +18752,15 @@ def identified_by_near_miss(word: Any) -> str | None:
     return None
 
 
+# A source's header fields that name a person outside `people:` (SPEC §14,
+# Appendix A.8, A.10): lists of ids, lists of entries as (field, its person
+# key), and fields that hold one id. `fha set-aside` takes a person out of
+# them, and `fha confirm unmerge` checks the names in them.
+SOURCE_PERSON_ID_LISTS = ('speakers',)
+SOURCE_PERSON_ENTRY_LISTS = (('named_as', 'person'), ('quotes', 'speaker'))
+SOURCE_PERSON_SCALARS = ('tested_person',)
+
+
 def source_named_as(meta: dict) -> tuple[list[dict], list[str]]:
     """A source's `named_as:` (SPEC §14) as (entries, problems).
 

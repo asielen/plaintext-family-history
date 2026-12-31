@@ -410,7 +410,7 @@ test('batchFsPersonSources: the gravestones, Ancestry records and clippings amon
       about('https://www.ancestry.com/family-tree/person/tree/1/person/2/facts'),
       about('https://www.newspapers.com/image/555/'),
       about('https://www.findagrave.com/cemetery/55/hartley-cemetery'),
-      about('https://www.familysearch.org/ark:/61903/3:1:3QS7-L9ZZ-ZZZZ'),
+      about('https://www.familysearch.org/ark:/61903/3:2:77T3-ZZZZ'),
     ] },
     '/platform/tree/persons/KWHR-T01': FS_SOURCES['/platform/tree/persons/KWHR-T01'],
   });
@@ -428,6 +428,67 @@ test('batchFsPersonSources: the gravestones, Ancestry records and clippings amon
     'links to ancestry.co.uk, links to ancestry.com, links to newspapers.com, links to findagrave.com, ' +
     'links to familysearch.org']);
   assert.strictEqual(svc.calls.length, 2, 'no link is followed');
+});
+
+test('batchFsPersonSources: a deed or tax-list film image is listed for the queue; one opened from an indexed record is that record', async () => {
+  const FS = 'https://www.familysearch.org/ark:/61903/';
+  const about = (url, title) => (title ? { about: url, titles: [{ value: title }] } : { about: url });
+  const svc = fsService({
+    '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [
+      about(FS + '3:1:3qs7-l9zz-zzz1?i=41&cat=123456', 'Fairview deed book, 1871'),
+      about('https://familysearch.org/ark:/61903/3:1:3QS7-L9ZZ-ZZZ1'), // the same image again
+      about(FS + '3:1:3QS7-L9ZZ-ZZZ2'),
+      // The image viewer opened from an indexed record: that record, however its address is written.
+      about(FS + '3:1:3QS7-L9ZZ-ZZZ3?view=index&personArk=%2Fark%3A%2F61903%2F1%3A1%3AHRT1-CEN1&action=view', '1880 census'),
+      about(FS + '3:1:3QS7-L9ZZ-ZZZ4?personArk=/ark:/61903/1:1:HRT1-DTH1'),
+      // Malformed, or not FamilySearch's: named as not queued, never guessed at.
+      about(FS + '3:1:'),
+      about(FS + '3:1:3QS7'),
+      about(FS + '3:1:3QS7-L9ZZ-'),
+      about(FS + '3:1:3QS7-L9ZZ-ZZZ5/other'),
+      about('https://familysearch.org.evil.example/ark:/61903/3:1:3QS7-L9ZZ-ZZZ6'),
+      about('https://example.org/?u=' + FS + '3:1:3QS7-L9ZZ-ZZZ7'),
+    ] },
+    '/platform/tree/persons/KWHR-T01': FS_SOURCES['/platform/tree/persons/KWHR-T01'],
+  });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  assert.strictEqual(r.person, 'Calvin George Hartley');
+  assert.deepStrictEqual(r.filmImages, [
+    { imageId: '3QS7-L9ZZ-ZZZ1', title: 'Fairview deed book, 1871' },
+    { imageId: '3QS7-L9ZZ-ZZZ2', title: '' },
+  ]);
+  assert.deepStrictEqual(r.sources, [{ fsId: 'HRT1-CEN1', title: '1880 census' }, { fsId: 'HRT1-DTH1', title: '' }]);
+  assert.deepStrictEqual([r.other, r.otherWhat],
+    [6, 'links to familysearch.org (4), links to familysearch.org.evil.example, links to example.org']);
+  assert.strictEqual(svc.calls.length, 2, 'no image is opened or asked about');
+});
+
+test('a film image and a record in the FamilySearch queue are two items, even under one id, and neither is queued twice', () => {
+  const L = CB.newLedger();
+  const image = { imageId: 'abcd-123', title: 'Fairview deed book', persons: ['Calvin Hartley'], foundFor: ['Calvin Hartley'] };
+  assert.strictEqual(CB.addRecords('familysearch', L, [{ fsId: 'ABCD-123' }, image, { imageId: 'ABCD-123' },
+    { fsId: 'abcd-123' }], 'test'), 2);
+  assert.deepStrictEqual(L.order, ['ABCD-123', 'fsimg:ABCD-123']);
+  const [rec, img] = L.order.map((k) => L.items[k]);
+  assert.deepStrictEqual([rec.fsId, rec.imageId, rec.url],
+    ['ABCD-123', undefined, 'https://www.familysearch.org/ark:/61903/1:1:ABCD-123']);
+  assert.deepStrictEqual([img.fsId, img.imageId, img.url, img.persons, img.foundFor],
+    [undefined, 'ABCD-123', 'https://www.familysearch.org/ark:/61903/3:1:ABCD-123', ['Calvin Hartley'], ['Calvin Hartley']]);
+  const S = CB.SITES.familysearch;
+  assert.deepStrictEqual([S.keyOf(rec), S.seenIt(rec), S.captureKey(rec)], ['ABCD-123', 'fsrec:ABCD-123', 'fsrec:ABCD-123']);
+  assert.deepStrictEqual([S.keyOf(img), S.seenIt(img), S.captureKey(img)],
+    ['fsimg:ABCD-123', 'fsimg:ABCD-123', 'fsimg:ABCD-123']);
+  // A malformed image id never becomes an address.
+  for (const id of ['', '3QS7', '3QS7-L9ZZ/x', '../1:1:ABCD-123', 'ABCD-123?x=1']) assert.strictEqual(S.keyOf({ imageId: id }), null, id);
+  // One saved stays saved when it is found again.
+  CB.markDone(L, 'fsimg:ABCD-123', 'deed-bundle');
+  assert.strictEqual(CB.addRecords('familysearch', L, [image]), 0);
+  assert.deepStrictEqual([L.items['fsimg:ABCD-123'].state, L.items['ABCD-123'].state], ['done', 'queued']);
+});
+
+test('a FamilySearch film image that shows no image page, or could not be read, never stops the whole batch', () => {
+  assert.strictEqual(CB.classifyError('the page it opened is not a film image page (it may have moved or been removed)'), 'skip');
+  assert.strictEqual(CB.classifyError('could not read the FamilySearch image'), 'retry');
 });
 
 test('batchFagLinks: the memorial first, then the ones it links to; on FamilySearch the login stays with FamilySearch', async () => {
@@ -1144,7 +1205,7 @@ const LIST = [
   'https://www.newspapers.com/article/fairview-gazette-hartley-wedding/303/',
   '',
   '# not records',
-  'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567',
+  'https://www.familysearch.org/search/film/008000011',
   'https://www.ancestry.co.uk/search/collections/90001/records/1000001',
   'https://www.newspapers.com/image/12345/',
   'just some words',
@@ -1173,10 +1234,26 @@ test('parseBatchList: every site’s record address to its checked id, with foun
   const bad = entries.filter((e) => e.error).map((e) => e.line);
   assert.deepStrictEqual(bad, [11, 12, 13, 14, 15]);
   for (const e of entries.filter((x) => x.error)) assert.ok(e.error.length > 20, e.error);
-  assert.match(entries.find((e) => e.line === 11).error, /not an indexed record/);
+  assert.match(entries.find((e) => e.line === 11).error, /not an indexed record or a film image/);
   assert.match(entries.find((e) => e.line === 12).error, /ancestry\.com only/);
   assert.match(entries.find((e) => e.line === 13).error, /not a clipping/);
   assert.match(entries.find((e) => e.line === 15).error, /foundFor/);
+});
+
+test('parseBatchList: a film image address is a film image; one opened from an indexed record is that record', () => {
+  const FS = 'https://www.familysearch.org/ark:/61903/';
+  const { entries } = CB.parseBatchList([
+    FS + '3:1:3qs7-l9zz-zzz1?i=41&cat=123456 | foundFor: Calvin Hartley | title: Fairview deed book',
+    FS + '3:1:3QS7-L9ZZ-ZZZ3?personArk=%2Fark%3A%2F61903%2F1%3A1%3AHRT1-CEN1&action=view',
+    FS + '3:1:3QS7-L9ZZ-ZZZ3?personArk=/ark:/61903/1:1:HRT1-DTH1',
+    FS + '3:1:3QS7',
+    FS + '3:1:3QS7-L9ZZ-ZZZ5/other',
+    'https://familysearch.org.evil.example/ark:/61903/3:1:3QS7-L9ZZ-ZZZ6',
+  ].join('\n'), 'batch-add.txt');
+  assert.deepStrictEqual(entries.map((e) => (e.error ? 'x' : e.key)),
+    ['fsimg:3QS7-L9ZZ-ZZZ1', 'HRT1-CEN1', 'HRT1-DTH1', 'x', 'x', 'x']);
+  assert.deepStrictEqual(entries[0].record, { imageId: '3QS7-L9ZZ-ZZZ1', title: 'Fairview deed book', foundFor: ['Calvin Hartley'] });
+  assert.strictEqual(CB.SITES.familysearch.urlOf(entries[0].record), FS + '3:1:3QS7-L9ZZ-ZZZ1');
 });
 
 test('parseBatchList: the JSON form, and a JSON file that is not a list', () => {

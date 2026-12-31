@@ -92,6 +92,8 @@ function ancestry() {
 
 const familysearch = () => ledger({
   'MXYZ-123': { fsId: 'mxyz-123', title: 'Ethel Hartley, death', state: 'queued', tries: 0 },
+  'fsimg:3QS7-L9ZZ-ZZZ1': { imageId: '3QS7-L9ZZ-ZZZ1', title: 'Fairview deed book, 1871', state: 'queued', tries: 0 },
+  'fsimg:3QS7-L9ZZ-ZZZ2': { imageId: '3QS7-L9ZZ-ZZZ2', title: '', state: 'queued', tries: 0 },
 });
 const findagrave = () => ledger({
   900000001: { memorialId: '900000001', slug: 'harriet-hartley', title: 'Harriet Hartley', state: 'failed',
@@ -130,6 +132,8 @@ test('each link is the record’s own page, rebuilt from its number, never the a
   assert.strictEqual(url('newspapers', newspapers(), '505'), null);
   assert.strictEqual(url('familysearch', familysearch(), 'MXYZ-123'),
     'https://www.familysearch.org/ark:/61903/1:1:MXYZ-123');
+  assert.strictEqual(url('familysearch', familysearch(), 'fsimg:3QS7-L9ZZ-ZZZ1'),
+    'https://www.familysearch.org/ark:/61903/3:1:3QS7-L9ZZ-ZZZ1');
   assert.strictEqual(url('findagrave', findagrave(), '900000001'),
     'https://www.findagrave.com/memorial/900000001/harriet-hartley');
   // The same address the batch itself sends the tab to.
@@ -171,6 +175,15 @@ test('the page shows titles as words, links open in a new tab, done ones only on
   BL.render(doc, root, lists, true);
   assert.match(root.textContent, /Fair results/);
   assert.ok(headings(root, 'h3').includes('Already saved (1)'));
+});
+
+test('a FamilySearch film image is named as one, with a title or without; a record is not', () => {
+  const doc = makeDoc();
+  const root = doc.els['batch-list'];
+  BL.render(doc, root, [BL.siteList(CB, 'familysearch', familysearch())], false);
+  const rows = root.all().filter((e) => e.tagName === 'li').map((e) => e.textContent);
+  assert.deepStrictEqual(rows, ['Ethel Hartley, death', 'Fairview deed book, 1871FamilySearch film image',
+    'FamilySearch film image 3QS7-L9ZZ-ZZZ2']);
 });
 
 test('an empty or missing queue says "Nothing waiting"', () => {
