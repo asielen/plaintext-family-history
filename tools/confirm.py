@@ -170,6 +170,8 @@ CODE MAP
                                     the lines and links the note has
     _put_lines_back               - the same for an older note, which has no `lines:`;
                                     so are _check_links, _check_ties and _check_parts
+    _both_as_noted,
+    _check_ties_back              - a claim or list that named both people
     _ties_after_claims            - ties written since from a claim that goes back
     _people_facts                 - who a record names, and as what
     _plan_unmerge                 - every file as it was, or a refusal
@@ -3898,6 +3900,7 @@ def _merge_note_entry(
     kinds = _link_line_kinds(new)
     links: list = []
     link_items: list[dict] = []
+    relinked: list[_Edit] = []
     edits: list[_Edit] = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, swapped).get_opcodes():
         if tag == 'equal':
@@ -3917,6 +3920,7 @@ def _merge_note_entry(
                     and b1 not in naming and kinds[b1] != 'skip' else []
                 if pairs:
                     link_items += [{'line': b1 + 1, 'was': o, 'now': n} for o, n in pairs]
+                    relinked.append(edit)
                     continue
             elif place not in moved and was == [put_back(line) for line in now]:
                 links.append(b1 + 1)
@@ -3935,6 +3939,13 @@ def _merge_note_entry(
                        for o, n in next(filter(None, (_links_changed(line, new[i], survivor_id)
                                                       for line in old[e.a1:e.a2])), [])]
         links = sorted(link_items, key=lambda x: x['line'])
+        # Where the merge left a link of the same words alone, his own words
+        # around the link are what tells the two apart, so the line is kept too.
+        found_links = _links_found(new, naming)
+        twins = {x['now'] for x in links
+                 if len(found_links.get(x['now'], ())) > sum(y['now'] == x['now'] for y in links)}
+        edits += [e for e in relinked if any(x['line'] == e.b1 + 1 and x['now'] in twins for x in links)]
+        edits.sort(key=lambda e: e.b1)
     changed = [{**({'in': e.place} if e.place else {}), 'line': e.b1 + 1,
                 **({'was': '\n'.join(old[e.a1:e.a2])} if e.a2 > e.a1 else {}),
                 **({'now': '\n'.join(new[e.b1:e.b2])} if e.b2 > e.b1 else {})} for e in edits]
@@ -5056,6 +5067,12 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     was and how it is, and so are more lines of the same words than the note
     has, since nothing says which of them the merge wrote. A line that names
     the survivor and is not in the note stays as it is.
+
+    A claim or list in `named_both` is the exception. A father and a son of one
+    name were both on the mother's record, and now two ties there start with
+    the same line. The note has the son's, and cannot say that there was a
+    second one. If one of the two is taken out, the words find the other. So
+    there each line has to stand at its number, as with an older note.
     """
     lines = text.replace('\r\n', '\n').split('\n')
     places, naming = _merge_line_places(lines)
@@ -5066,6 +5083,7 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     edits: list[tuple[int, int, list[str]]] = []
     found_at: list[tuple[int, int]] = []     # (its line in the note, and in the file now)
     used: set[int] = set()
+    both = {*entry.get('named_both', [])}
 
     def by_words(items: list[dict]) -> list[list[dict]]:
         groups: dict[tuple, list[dict]] = {}
@@ -5084,8 +5102,13 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
         where = f'in {fmt_id_display(place) if id_type_of(place) == "C" else place}, ' if place else ''
         now = ' / '.join(ln.strip() for ln in item['now'].split('\n'))
         if len(found) > len(items):
-            raise _cannot_tell(rel, f'{where}these words are there {len(found)} times, and the merge '
-                                    f'wrote {len(items)} of them: {now}')
+            raise _UnmergeRefused(
+                'cannot-tell',
+                f'{rel}: {where}these words are there {len(found)} times, and the merge wrote '
+                f'{len(items)} of them: {now}. Nothing says which. '
+                + ('If you wrote the same words again since the merge, change those, run this '
+                   'again, and put them back afterwards. Otherwise, ' if place or '\n' not in now
+                   else 'To take the merge apart, ') + f'{_BY_HAND}.')
         # The line that stands where the noted words part from the file, or for
         # a first line that is gone, the one most like it.
         words = [ln.rstrip() for ln in item['now'].split('\n')]
@@ -5102,7 +5125,25 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
                  f'{" / ".join(ln.strip() for ln in was.split(chr(10))) or "(no such line)"}. As the '
                  f'merge left it: {now}. Now: {shown}')
 
-    for group in by_words([c for c, now in changed if now]):
+    for item, now in changed:
+        place, at = item.get('in', ''), item['line'] - 1
+        if place not in both or not now:
+            continue
+        there = _lines_reading(lines, places, place, now)
+        if at not in there:
+            if not there:
+                next(paired([item], [], item.get('was', ''),
+                            [ln for i, ln in enumerate(lines) if places[i] == place]), None)
+            raise _changed_since(
+                rel, f'{fmt_id_display(place) if id_type_of(place) == "C" else place} named both '
+                     f'people before the merge, and the lines there are not where the merge left them, '
+                     f'so nothing says which line was whose. The merge changed line {at + 1}: '
+                     f'{" / ".join(ln.strip() for ln in now)}')
+        edits.append((at, at + len(now), item['was'].split('\n') if 'was' in item else []))
+        found_at.append((at, at))
+        used.update(range(at, at + len(now)))
+
+    for group in by_words([c for c, now in changed if now and c.get('in', '') not in both]):
         now, place = group[0]['now'].split('\n'), group[0].get('in', '')
         spots = [i for i in _lines_reading(lines, places, place, now)
                  if not used & {*range(i, i + len(now))}]
@@ -5149,7 +5190,7 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     for item in (c for c, now in changed if not now):
         at, was = item['line'] - 1, item['was'].split('\n')
         moves = [i - n for n, i in found_at if n < at][-1:] + [i - n for n, i in found_at if n >= at][:1]
-        spot = next((at + m for m in [*moves, 0]
+        spot = next((at + m for m in ([0] if item.get('in', '') in both else [*moves, 0])
                      if _fits_there(lines, places, at + m, was, item.get('in', ''))), None)
         if spot is None:
             raise _changed_since(rel, f'the merge took this out at line {at + 1}, and the lines '
@@ -5157,7 +5198,8 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
                                       f'{" / ".join(ln.strip() for ln in was if ln.strip())}')
         edits.append((spot, spot, was))
         taken_out.append({**item, 'line': spot + 1})
-    _check_list_places(rel, text, {'changed': taken_out}, merged_id, survivor_id)
+    _check_list_places(rel, text, {'changed': taken_out + [
+        c for c, now in changed if now and c.get('in', '') in both]}, merged_id, survivor_id)
 
     for start, end, was in sorted(edits, key=lambda e: e[:2], reverse=True):
         lines[start:end] = was
@@ -5353,6 +5395,44 @@ def _check_ties(
                             f'whether it was there before the merge. If it is about '
                             f'{fmt_id_display(survivor_id)}, change it there.')
     return unproved
+
+
+def _both_as_noted(
+    entry: dict, was: str, left: str, merged_id: str, survivor_id: str,
+    alias_map: dict[str, str], stems: tuple[str, str],
+) -> bool:
+    """Whether each claim and list that named both people names both again, and
+    merging this text would give the very lines the note has for it."""
+    both = {*entry.get('named_both', [])}
+    if not both:
+        return True
+
+    def noted(item: dict) -> list[dict]:
+        return [{k: re.sub(r'[ \t]+(?=\n|$)', '', v) if isinstance(v, str) else v for k, v in x.items()}
+                for key in ('lines', 'changed') for x in item.get(key, []) if x.get('in') in both]
+
+    again = _merge_note_entry(entry['file'], was, left, merged_id, survivor_id, alias_map, stems)
+    return both <= {*again.get('named_both', [])} and noted(again) == noted(entry)
+
+
+def _check_ties_back(rel: str, was: str, planned: dict[Path, tuple[str, str]], merged_id: str,
+                     alias_map: dict[str, str]) -> None:
+    """Refuse a tie that would go back to the old person and rests only on
+    claims that name somebody else, in a list that named both people: it is
+    the kept person's tie, standing where the old person's was."""
+    claims = {normalize_id(str(c.get('id') or '')): c for _now, text in planned.values()
+              for c in claims_in_text(text) or [] if isinstance(c, dict)}
+    all_moved = {cid for cid, c in claims.items() if merged_id in claim_person_pids(c, alias_map)}
+    for tie in (parse_frontmatter_strict(was) or {}).get('relationships') or []:
+        if relationship_entry_target(tie, alias_map) != merged_id:
+            continue
+        cited = relationship_entry_claim_ids(tie)
+        if cited and not all_moved & set(cited):
+            raise _changed_since(
+                rel, f'relationships named both people before the merge, and the {tie.get("type")} tie '
+                     f'that stands where the merge changed one rests on '
+                     f'{", ".join(map(fmt_id_display, cited))}, which is not about '
+                     f'{fmt_id_display(merged_id)}')
 
 
 def _ties_after_claims(
@@ -5767,7 +5847,8 @@ def _plan_unmerge(
         if by_line:
             named = _merge_named_people(was, alias_map)
             all_back = all(merged_id in named.get(p, ())
-                           for p in entry.get('claims', []) + entry.get('fields', []))
+                           for p in entry.get('claims', []) + entry.get('fields', [])) \
+                and _both_as_noted(entry, was, left[path], merged_id, survivor_id, alias_map, stems)
         else:
             # A merge of somebody no record named has no lines to list, so its
             # note may be a new one too: either way of writing it will do.
@@ -5785,6 +5866,8 @@ def _plan_unmerge(
                      and facts_was <= facts_now)
         else:
             sound = facts_was == facts_now
+        if by_line and 'relationships' in entry.get('named_both', []):
+            _check_ties_back(entry['file'], was, planned, merged_id, alias_map)
         if not all_back or not sound:
             raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
                                                 'left them')
