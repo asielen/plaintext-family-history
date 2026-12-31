@@ -6,7 +6,7 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "5aa748c7a8ee3ba5651d2e1a4e54c9addfb9d8080d3089ff2c0792bd480508a8",
+      "sha256": "d6ddfa493d011114ca8046bd78ae3e6cd698bf9ce3a079fe336a04b4af43c7e3",
       "spec_version": "2.108",
       "src": ".claude/skills/README.md"
     },
@@ -104,14 +104,14 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
+      "sha256": "683edd955bbc96c5f338767d2f56d4c82b7517342ee3734449270a26d07aaafe",
       "spec_version": "2.108",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
     {
       "path": ".agents/skills/merge-identities/same-name.md",
       "category": "operating",
-      "sha256": "2806aa96edfca75ec9215a3467df7b47801eacc7bcff91fe9040fc5994f06568",
+      "sha256": "b00958e5985cc6710a3147369e1d85ed5e341c645363f79b33cd565a30680393",
       "spec_version": "2.108",
       "src": ".claude/skills/merge-identities/same-name.md"
     },
@@ -370,7 +370,7 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "5aa748c7a8ee3ba5651d2e1a4e54c9addfb9d8080d3089ff2c0792bd480508a8",
+      "sha256": "d6ddfa493d011114ca8046bd78ae3e6cd698bf9ce3a079fe336a04b4af43c7e3",
       "spec_version": "2.108"
     },
     {
@@ -454,13 +454,13 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
+      "sha256": "683edd955bbc96c5f338767d2f56d4c82b7517342ee3734449270a26d07aaafe",
       "spec_version": "2.108"
     },
     {
       "path": ".claude/skills/merge-identities/same-name.md",
       "category": "operating",
-      "sha256": "2806aa96edfca75ec9215a3467df7b47801eacc7bcff91fe9040fc5994f06568",
+      "sha256": "b00958e5985cc6710a3147369e1d85ed5e341c645363f79b33cd565a30680393",
       "spec_version": "2.108"
     },
     {
