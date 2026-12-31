@@ -321,6 +321,66 @@ class TestWhatStays(PlanCase):
         self.assertNotIn(('tags', 'Freemason'), fields)
         self.assertFalse({'summary', 'tags'} & {f['field'] for f in self.plan(claims=[BIRTH])['stays']['own_fields']})
 
+    def noted(self, **asked):
+        """(file, words) of every line of his own writing the plan lists."""
+        return [(n['path'], n['text']) for n in self.plan(**asked)['stays']['notes']]
+
+    def test_an_events_story_that_names_him(self):
+        rel = 'events/wedding_e-aaaaaaaaaa.md'
+        self.change(rel, '## Story\n', f'## Story\n[[{THOMAS}|Thomas]] married Margaret here.\nIt rained.\n')
+        said = [words for path, words in self.noted(claims=[WED, WORK]) if path == rel]
+        self.assertEqual(said, ['Thomas married Margaret here.'])
+
+    def test_his_notes_in_a_record(self):
+        """The record's own words when it moves, and another's when it cites a moved fact."""
+        notice, proof = 'sources/newspaper/1871-notice_s-bbbbbbbbbb.md', 'sources/proofs/proof_s-ffffffffff.md'
+        with (self.root / notice).open('a', encoding='utf-8', newline='\n') as out:
+            out.write(f'\n## Notes\n[[{THOMAS}|Thomas]] kept this clipping.\n')
+        self.write(proof, source('s-ffffffffff', 'Proof', [THOMAS], [claim(
+            'c-c000000000', 'note', 'Proved', [THOMAS], extra=f'  corroborates: [{WED}]\n')], 'proof',
+            body=f'\n## Argument\nThe wedding [[{WED}]] settles it.\n[[{THOMAS}|Thomas]] had a dog.\n'))
+        self.index()
+        said = self.noted(claims=[WED])
+        self.assertIn((notice, 'Thomas kept this clipping.'), said)
+        self.assertEqual([words for path, words in said if path == proof], ['The wedding settles it.'])
+
+    def test_what_still_uses_the_id_of_a_record_merged_into_his(self):
+        self.write(f'people/stubs/MERGED-INTO-{THOMAS}__hartley__tom_{OLD}.md', person_file(
+            OLD, 'Tom Hartley', f'living: false\nstatus: merged\nmerged_into: {THOMAS}\n',
+            f'\n## Biography\nTom married [[{WED}]].\n'))
+        for rel in ('notes/questions.md', 'notes/research-log.md', 'notes/records-to-get.md',
+                    'notes/narratives/the-books.md', 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'):
+            if rel.startswith('notes/'):
+                self.write(rel, (self.root / rel).read_text('utf-8').replace(THOMAS, OLD))
+        self.write('people/stubs/cole__margaret_p-dddddddddd.md', person_file(
+            MARGARET, 'Margaret Cole', body=f'\nShe married [[{OLD}|Tom]] [[{WED}]].\n'))
+        self.index()
+        said = self.noted(claims=[WED])
+        for rel in ('notes/questions.md', 'notes/research-log.md', 'notes/records-to-get.md',
+                    'notes/narratives/the-books.md', 'people/stubs/cole__margaret_p-dddddddddd.md'):
+            self.assertIn(rel, [path for path, _words in said])
+        self.assertFalse([path for path, _words in said if 'MERGED-INTO' in path], 'nobody reads that page')
+
+    def test_a_question_that_names_him_without_an_id(self):
+        self.change('notes/questions.md', f'- refs: [{THOMAS}]', '- see [[Thomas Hartley]]')
+        self.assertIn('notes/questions.md', [path for path, _words in self.noted(claims=[WED])])
+
+    def test_a_fact_and_a_decision_under_the_merged_id(self):
+        self.write(f'people/stubs/MERGED-INTO-{THOMAS}__hartley__tom_{OLD}.md', person_file(
+            OLD, 'Tom Hartley', f'living: false\nstatus: merged\nmerged_into: {THOMAS}\n'))
+        rel = 'sources/other/roster_s-eeeeeeeeee.md'
+        self.write(rel, (self.root / rel).read_text('utf-8').replace(f'"[[{THOMAS}]]"', OLD))
+        self.write('notes/dismissed.json', '{}')
+        self.index()
+        plan = self.plan(claims=[MEMBER], to=THOMAS_JR)
+        self.assertEqual([f['id'] for f in plan['moves']['facts']], [MEMBER])
+        whole = self.plan(sources=[ROSTER], to=THOMAS_JR)['moves']['records'][0]
+        self.assertTrue(whole['follows'])
+        self.assertTrue(all(f['line'] for f in whole['fields']), whole['fields'])
+        with mock.patch.object(person_split, 'load_not_same_person',
+                               return_value={frozenset((OLD, THOMAS_JR)): None}):
+            self.assertTrue(self.plan(claims=[MEMBER], to=THOMAS_JR)['not_same_person']['already'])
+
     def test_a_link_between_two_facts_that_would_cross(self):
         crossing = self.plan(claims=[WORK])['stays']['links']
         self.assertEqual([(x['from']['id'], x['rel'], x['to']['id']) for x in crossing], [(WORK, 'corroborates', HOME)])
@@ -366,6 +426,15 @@ class TestWhatStays(PlanCase):
         result = self.plan(sources=[CENSUS], photos=True)
         self.assertEqual((result['moves']['photos'], result['stays']['photos']),
                          (['photos/a.jpg'], ['photos/b.jpg', 'photos/c.jpg']))
+
+    def test_a_photo_marked_with_the_merged_id(self):
+        self.write(f'people/stubs/MERGED-INTO-{THOMAS}__hartley__tom_{OLD}.md', person_file(
+            OLD, 'Tom Hartley', f'living: false\nstatus: merged\nmerged_into: {THOMAS}\n'))
+        self.catalog()
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn:
+            conn.execute("UPDATE photo_people SET person_ref = ? WHERE path = 'photos/c.jpg'", (OLD,))
+            conn.commit()
+        self.assertIn('photos/c.jpg', self.plan(sources=[CENSUS])['stays']['photos'])
 
     def test_photos_asked_for_with_no_photo_list(self):
         out, _err = self.shown('--sources', CENSUS, '--as', 'Thomas Hartley Jr', '--reason', 'x', '--photos')
@@ -523,6 +592,24 @@ class TestAlreadyThere(PlanCase):
         self.assertEqual((twin['match'], twin['result']), ('same', 'moves'))
         self.assertIn(f'claim {JR_MEMBER} --status superseded', twin['command'])
 
+    def test_two_organizations_are_two_memberships(self):
+        rel = 'sources/other/roster_s-eeeeeeeeee.md'
+        facts = [claim(cid, 'relationship', 'Member', [who], extra=f'  subtype: member-of\n  date: 1882\n{org}')
+                 for cid, who, org in (('c-c000000000', THOMAS, '  value_org: Fairview Lodge\n'),
+                                       ('c-d000000000', THOMAS_JR, '  value_org: Oak Hill Lodge\n'))]
+        self.change(rel, '- value: Member of the Fairview lodge\n', ''.join(facts)
+                    + '- value: Member of the Fairview lodge\n')
+        asked = {'claims': ['c-c000000000']}
+        twin = self.twin('c-c000000000', **asked)
+        self.assertEqual((twin['match'], twin['result']), ('maybe', 'moves'))
+        out, _err = self.shown('--claims', 'c-c000000000', '--to', THOMAS_JR, '--reason', 'x')
+        self.assertIn('This one: relationship: Member, Fairview Lodge (1882)', out)
+        self.assertIn('Theirs:   relationship: Member, Oak Hill Lodge (1882)', out)
+        self.change(rel, 'Oak Hill Lodge', 'fairview lodge')
+        self.assertEqual(self.twin('c-c000000000', **asked)['match'], 'same')
+        self.change(rel, '  value_org: fairview lodge\n', '')
+        self.assertEqual(self.twin('c-c000000000', **asked)['match'], 'maybe')
+
     def test_with_no_date_and_no_place_it_is_only_a_maybe(self):
         self.change('sources/census/1880-census_s-aaaaaaaaaa.md', '- value: Hartley household',
                     claim('c-c000000000', 'residence', 'Lived at 214 North 5th Street', [THOMAS])
@@ -643,6 +730,37 @@ class TestTheCommand(PlanCase):
             's-gggggggggg', 'School list 2', [dora], [claim('c-d000000000', 'event', 'Again', [dora])], 'other'))
         self.index()
         self.plan(EXIT_CLEAN, pid=dora, as_name='Dora Cole', claims=['c-c000000000'])
+
+    def a_wedding_and_nothing_else(self, dora_ties='', jr_ties='relationships: []\n'):
+        """Dora's wedding goes to the second Thomas, and no list of the plan has
+        anything in it but the tie."""
+        dora, ben, wed = 'p-hhhhhhhhhh', 'p-jjjjjjjjjj', 'c-c000000000'
+        self.write('people/stubs/hartley__dora_p-hhhhhhhhhh.md', person_file(
+            dora, 'Dora Hartley', f'living: false\n{dora_ties}'))
+        self.write('people/stubs/cole__ben_p-jjjjjjjjjj.md', person_file(ben, 'Ben Cole', 'living: false\n'))
+        self.write('people/stubs/hartley__thomas_p-bbbbbbbbbb.md', person_file(
+            THOMAS_JR, 'Thomas Hartley Jr', f'living: false\n{jr_ties}'))
+        for sid, cid, kind in ('s-ffffffffff', wed, 'marriage'), ('s-gggggggggg', 'c-d000000000', 'note'):
+            self.write(f'sources/other/x_{sid}.md', source(sid, 'Paper', [dora, ben], [
+                claim(cid, kind, 'Dora and Ben', [dora, ben],
+                      extra=f'  roles: {{spouse: [{dora}, {ben}]}}\n' if kind == 'marriage' else '')], 'other'))
+        self.index()
+        return dora, wed
+
+    def test_a_tie_he_has_to_put_right_is_not_a_clean_plan(self):
+        dora, wed = self.a_wedding_and_nothing_else()
+        self.plan(EXIT_CLEAN, pid=dora, to=THOMAS_JR, claims=[wed])
+        # A list on one line that the tools cannot add to.
+        self.a_wedding_and_nothing_else(
+            jr_ties=f'relationships: [{{to: "[[{CALEB}]]", type: parent, claims: [c-e000000000]}}]\n')
+        ties = self.plan(EXIT_WARNINGS, pid=dora, to=THOMAS_JR, claims=[wed])['moves']['ties']
+        self.assertTrue(any(t['check'] for t in ties), ties)
+        # A tie with his own note, which stays with nothing behind it.
+        self.a_wedding_and_nothing_else(
+            dora_ties=f'relationships:\n  - to: "[[p-jjjjjjjjjj|Ben Cole]]"\n    type: spouse\n    claims: ["[[{wed}]]"]\n'
+                      '    note: Grandmother said so\n')
+        ties = self.plan(EXIT_WARNINGS, pid=dora, to=THOMAS_JR, claims=[wed])['moves']['ties']
+        self.assertTrue(any(t['check'] and 'would still list' in t['text'] for t in ties), ties)
 
     def test_only_the_files_it_needs_are_opened(self):
         """A large archive has tens of thousands of records."""

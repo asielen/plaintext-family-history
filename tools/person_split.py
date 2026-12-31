@@ -35,6 +35,7 @@ CODE MAP
   NEW_PERSON / _Refused          - the stand-in id of a record not made yet; a refusal
   run_split                      - check what he typed, then `_Split.plan`; Result
   _ids                           - the ids he typed, or the mistyped one
+  _any_of                        - finds any of some ids in a line
   _Names                         - what a name means, from the index, through merges
   _Split                         - one split being worked out
     who / person                 - somebody's name in a sentence; one person of the two
@@ -51,6 +52,7 @@ CODE MAP
   _writing                       - the parts of a file that are his own words
   _fill_in                       - put the words for the new id over the stand-in
   _said / _fact_line / _short_fact - a fact's words, wherever its id is printed
+  _org                           - the organization a fact names, to compare
   _telling_words                 - the words that show a summary or a tag is about a fact
   render / _render_*             - the page, one function per part, in order
 """
@@ -190,6 +192,11 @@ def _ids(typed: Iterable[str], kind: str, flag: str) -> list[str]:
 _KIND_WORDS = {'P': 'person', 'S': 'record', 'C': 'fact'}
 
 
+def _any_of(ids: Iterable[str]) -> re.Pattern:
+    """What finds any of these ids in a line, whole."""
+    return re.compile(r'(?<![0-9a-z-])(?:' + '|'.join(map(re.escape, ids)) + r')(?![0-9a-z])', re.I)
+
+
 class _Names(AliasLookup):
     """What a name or an id in a record means, read through any merge, asked of
     the index one name at a time (`_lib.SurvivorAliasMap` holds them all)."""
@@ -260,7 +267,7 @@ def _to_check(data: dict) -> bool:
     return bool(data['look_first'] or any(stays[k] for k in ('ties', 'links', 'own_fields', 'notes', 'events',
                                                              'photos'))
                 or any(r['stay_facts'] or r['stay_fields'] for r in moves['records'] + moves['events'])
-                or any(f.get('twin') for f in moves['facts'])
+                or any(f.get('twin') for f in moves['facts']) or any(t['check'] for t in moves['ties'])
                 or names.get('prose') or names.get('unclear'))
 
 
@@ -281,7 +288,12 @@ def _plain_name(text: object) -> str:
 def _said(row: dict) -> dict:
     """What to print of one fact beside its id, from its row in the index."""
     return {'id': row['id'], 'type': row['type'], 'value': row['value'], 'date': row['date_edtf'],
-            'status': row['status']}
+            'status': row['status'], 'organization': row['value_org']}
+
+
+def _org(row: dict) -> str:
+    """The lodge, regiment or employer a fact names (SPEC §8.4), to compare."""
+    return person_name_key(row['value_org'] or '')
 
 
 def _telling_words(*texts: object) -> set[str]:
@@ -309,7 +321,9 @@ class _Split:
             self.label[second] = (f'the new {self.label[second]}' if self.new else
                                   f'{self.label[second]} [{fmt_id_display(second)}]')
             self.label[first] = f'{self.label[first]} [{fmt_id_display(first)}]'
-        self.token = re.compile(rf'(?<![0-9a-z-]){re.escape(first)}(?![0-9a-z])', re.I)
+        # A record merged into the first person's still has its id in what was written before.
+        self.ids = [first, *sorted(gone for gone, kept in self.names_mean.survivors.items() if kept == first)]
+        self.token = _any_of(self.ids)
         self.facts: dict[str, dict] = {}         # the ones that move, by id
         self.asked_for: set[str] = set()         # records given with --sources
         self.records: dict[str, dict] = {}
@@ -373,6 +387,10 @@ class _Split:
     def who(self, pid: str) -> str:
         """Somebody in a sentence: the two are told apart when they share a name."""
         return self.label.get(pid) or self._name(pid)
+
+    def _now(self, pid: str) -> str:
+        """Whose an id is, through a merge."""
+        return self.names_mean.survivors.get(pid, pid)
 
     def fact(self, cid: str) -> dict:
         return _said(self.facts.get(cid) or self._rows('SELECT * FROM claims WHERE id = ?', cid)[0])
@@ -527,7 +545,7 @@ class _Split:
                 continue
             row, how = min(found, key=lambda pair: pair[1] != 'same')
             twin = {'claim': row['id'], 'type': row['type'], 'value': row['value'], 'date': row['date_edtf'],
-                    'status': row['status'], 'match': how,
+                    'status': row['status'], 'organization': row['value_org'], 'match': how,
                     'result': 'moves', 'command': None}
             if how == 'same' and fact['status'] == 'accepted' and row['status'] != 'accepted':
                 twin['command'] = f'fha claim {fmt_id_display(row["id"])} --status superseded'
@@ -547,7 +565,8 @@ class _Split:
         def place(row: dict) -> tuple:
             return (row['place_id'] or '', '' if row['place_id'] else person_name_key(row['place_text']))
         same = ((mine['date_edtf'] or any(place(mine))) and _plain_name(mine['subtype']) == _plain_name(theirs['subtype']) and ours == others
-                and (mine['date_edtf'] or '') == (theirs['date_edtf'] or '') and place(mine) == place(theirs)
+                and _org(mine) == _org(theirs) and (mine['date_edtf'] or '') == (theirs['date_edtf'] or '')
+                and place(mine) == place(theirs)
                 and (mine['type'] in _WORDING_FREE
                      or person_name_key(mine['value']) == person_name_key(theirs['value'])))
         return 'same' if same else 'maybe'
@@ -617,7 +636,9 @@ class _Split:
         moves = []
         for level, text, p in relationship_plan_lines(plan, shown, dry_run=True):
             by = {normalize_id(c) for c in _CLAIM_WORDS_RE.findall(text)}
-            moves.append({'text': text, 'path': self._under_root(p) if p else None, 'check': level == 'warning',
+            moves.append({'text': text, 'path': self._under_root(p) if p else None,
+                          # One left with nothing behind it is his to take off or to keep.
+                          'check': level == 'warning' or 'would still list' in text,
                           'fact': self.fact(by.pop()) if len(by) == 1 else None})
         own = self._typed_ties()
         return moves, own + self._ties_elsewhere({(t['person'], t['type']) for t in own})
@@ -640,10 +661,9 @@ class _Split:
         may be written that is not on his own. Left there after the fact behind
         it has moved, it would give a child two fathers. `listed` has the ties
         on his own record: their command takes both sides away."""
-        tokens = [self.first, *(gone for gone, kept in self.names_mean.survivors.items() if kept == self.first)]
         for row in self._rows(f"SELECT DISTINCT p.id, p.path FROM citations c JOIN persons p ON p.path = c.path WHERE "
-                              f"c.token IN ({','.join('?' * len(tokens))}) AND COALESCE(p.merged_into, '') = '' "
-                              'ORDER BY p.id', *tokens):
+                              f"c.token IN ({','.join('?' * len(self.ids))}) AND COALESCE(p.merged_into, '') = '' "
+                              'ORDER BY p.id', *self.ids):
             if row['id'] not in self.people:
                 path = self.root / self._rel(row['path'])
                 self.people[row['id']] = (path, self._meta(path))
@@ -734,8 +754,8 @@ class _Split:
             key = person_name_key(name)
             if key and any(f' {key} ' in words for words in keys):
                 out.append({'field': field, 'value': name})
-        about = _telling_words(*(words for cid, f in self.facts.items() for words in (
-            f['value'], f['date_edtf'], f['place_text'], self.before[cid].get('organization'))))
+        about = _telling_words(*(words for f in self.facts.values() for words in (
+            f['value'], f['date_edtf'], f['place_text'], f['value_org'])))
         about -= _telling_words(*(self._name(p) for p in (self.first, self.second)))
         for field in ('summary', 'tags'):
             value = meta.get(field)
@@ -746,38 +766,48 @@ class _Split:
     def notes(self) -> list[dict]:
         """The lines he wrote that may be about the second person: on the first
         one's own pages those that cite a record or fact that moves, and in the
-        questions, searches, records to get and stories every one that names him.
+        questions, searches, records to get, stories, events and the notes of a
+        record that moves every one that names him.
 
         The three lists are read whole (there is one of each). Anywhere else the
         index knows the line, and only a story's own file is opened for its words."""
         moved = [*self.records, *self.facts]
-        cites = re.compile(r'(?<![0-9a-z-])(?:' + '|'.join(map(re.escape, moved)) + r')(?![0-9a-z])', re.I)
+        cites = _any_of(moved)
         about = re.compile(f'{cites.pattern}|{self.token.pattern}', re.I)
+        ids, id_marks = set(self.ids), ','.join('?' * len(self.ids))
         own = [self._under_root(self.people[self.first][0]), *(
             self._rel(r['path']) for r in self._rows(
-                'SELECT path FROM person_files WHERE person_id = ? AND COALESCE(generated, 0) = 0 ORDER BY path',
-                self.first))]
+                f'SELECT f.path FROM person_files f JOIN persons p ON p.id = f.person_id WHERE f.person_id IN '
+                f"({id_marks}) AND COALESCE(f.generated, 0) = 0 AND (f.kind != 'profile' OR p.id = ?) ORDER BY f.path",
+                *self.ids, self.first))]
+        # The page left where a record was merged away: nobody reads it for his story.
+        left = {self._rel(r['path']) for r in self._rows(
+            f'SELECT path FROM persons WHERE id IN ({id_marks}) AND id != ?', *self.ids, self.first)}
         lists = ['notes/questions.md', 'notes/research-log.md',
                  self._under_root(records_to_get_path(self.root))]
+        cited: dict[str, dict[int, set[str]]] = {}
+        for row in self._rows(f"SELECT token, path, line FROM citations WHERE token IN ({','.join('?' * len(moved))},"
+                              f'{id_marks}) ORDER BY path, line', *moved, *self.ids):
+            cited.setdefault(self._rel(row['path']), {}).setdefault(row['line'], set()).add(row['token'])
         out = []
         for rel in dict.fromkeys(own):
             out += self._note_lines(rel, cites, None)
         for rel, start in zip(lists, (r'^##\s', r'^-\s', r'^-\s')):
             if (self.root / rel).is_file():
-                out += self._note_lines(rel, about, re.compile(start))
-        marks = ','.join('?' * len(moved))
-        cited: dict[str, dict[int, set[str]]] = {}
-        for row in self._rows(f'SELECT token, path, line FROM citations WHERE token IN (?,{marks}) ORDER BY path, line',
-                              self.first, *moved):
-            cited.setdefault(self._rel(row['path']), {}).setdefault(row['line'], set()).add(row['token'])
+                # A name with no id in it is known to the index, not to the pattern.
+                out += self._note_lines(rel, about, re.compile(start), set(cited.get(rel, ())))
+        records = {r['path'] for r in self.records.values()}
         for rel, found in cited.items():
-            if rel in (*own, *lists) or '_view_' in rel:
+            if rel in (*own, *lists, *left) or '_view_' in rel:
                 continue
-            if rel.startswith('notes/'):
+            if rel.startswith(('notes/', 'events/')) or rel in records:
                 wanted = set(found)
+            elif rel.startswith('sources/'):
+                # Another record's notes, a proof above all, may rest on what moves.
+                wanted = {n for n, tokens in found.items() if tokens - ids}
             elif rel.startswith(('people/', 'places/')):
                 # On somebody else's page the first person's name alone says nothing new.
-                wanted = {n for n, tokens in found.items() if self.first in tokens and len(tokens) > 1}
+                wanted = {n for n, tokens in found.items() if tokens & ids and tokens - ids}
             else:
                 continue
             if wanted:
@@ -790,10 +820,11 @@ class _Split:
         entries begin at `start`, one line per entry, at its beginning."""
         out: list[dict] = []
         begin, seen = None, None
-        for number, line, heading in _writing(self._text(self.root / rel), rel.startswith('notes/')):
+        for number, line, heading in _writing(self._text(self.root / rel), rel.startswith('notes/'),
+                                              rel.startswith('sources/')):
             if start is not None and start.match(line):
                 begin = number, line
-            if not (pattern.search(line) if pattern else number in wanted):
+            if number not in wanted and not (pattern and pattern.search(line)):
                 continue
             at, words = begin if begin else (number, line)
             if begin and at == seen:
@@ -814,7 +845,8 @@ class _Split:
         with contextlib.closing(catalog):
             marked = [(self._rel(path), sid) for path, sid in catalog.execute(
                 "SELECT DISTINCT p.path, p.source_id FROM photo_people x JOIN photos p ON p.path = x.path "
-                "WHERE x.person_ref = ? AND x.via != 'source-people' ORDER BY p.path", (self.first,))]
+                f"WHERE x.person_ref IN ({','.join('?' * len(self.ids))}) AND x.via != 'source-people' "
+                'ORDER BY p.path', self.ids)]
         gone = {sid for sid, r in self.records.items() if r['follows']}
         used: dict[str, set[str]] = {path.removeprefix('MISSING:'): {normalize_id(str(sid))} if sid else set()
                                      for path, sid in marked}
@@ -850,9 +882,9 @@ class _Split:
         out = {'name': None, 'means': None, 'pin': [], 'prose': [], 'unclear': []}
         for name in shared:
             key = _plain_name(name)
-            owners = [r['canonical_id'] for r in self._rows(
+            owners = list(dict.fromkeys(self._now(r['canonical_id']) for r in self._rows(
                 "SELECT DISTINCT canonical_id FROM aliases WHERE alias = ? AND kind != 'claim'", key)
-                if id_type_of(r['canonical_id']) == 'P']
+                if id_type_of(r['canonical_id']) == 'P'))
             if not owners:
                 continue
             out['name'] = out['name'] or name
@@ -960,6 +992,7 @@ class _Split:
         moving_photos, staying_photos, known = self.photos()
         facts = [{'id': cid, 'source': f['source_id'], 'type': f['type'], 'subtype': f['subtype'],
                   'value': f['value'], 'date': f['date_edtf'], 'place': f['place_text'], 'status': f['status'],
+                  'organization': f['value_org'],
                   **({'twin': twins[cid]} if cid in twins else {})} for cid, f in self.facts.items()]
         return {
             'person': self.person(self.first), 'second': {**self.person(self.second), 'new': self.new},
@@ -970,7 +1003,8 @@ class _Split:
             'stays': {'ties': typed, 'links': self.links(), 'own_fields': self.own_fields(), 'notes': self.notes(),
                       'events': other_events, 'photos': staying_photos, 'photos_known': known},
             'names': self.names(),
-            'not_same_person': {'already': frozenset((self.first, self.second)) in load_not_same_person(self.root)},
+            'not_same_person': {'already': frozenset((self.first, self.second)) in {
+                frozenset(map(self._now, pair)) for pair in load_not_same_person(self.root)}},
         }
 
 
@@ -1023,14 +1057,20 @@ def _header_fields(meta: dict, text: str, pid: str, names, token: re.Pattern) ->
     return sorted(out, key=lambda f: order.index(f['field']))
 
 
-def _writing(text: str, header: bool = False) -> Iterator[tuple[int, str, str]]:
+def _writing(text: str, header: bool = False, record: bool = False) -> Iterator[tuple[int, str, str]]:
     """(line number, line, the heading it is under) for his own words in a
-    file: not a list the tools make, nor, without `header`, its top part."""
+    file: not a list the tools make, nor, without `header`, its top part, nor
+    in a `record` the fenced lists of facts and household."""
     lines = text.splitlines()
     top = frontmatter_fence_span(lines)
     generated = generated_region_line_mask(lines)
-    heading = ''
+    heading, fence = '', False
     for i in range(top[1] + 1 if top and not header else 0, len(lines)):
+        if record and lines[i].lstrip().startswith('```'):
+            fence = not fence
+            continue
+        if fence:
+            continue
         if (found := _HEADING_RE.match(lines[i])):
             heading = found[1]
         if not generated[i] and lines[i].strip():
@@ -1056,7 +1096,9 @@ def _fact_line(fact: dict) -> str:
     """One fact on one line: its kind, what it says, when, and its id."""
     when = humanize_edtf(fact['date']) if fact['date'] else ''
     more = ', '.join(filter(None, [when, '' if fact['status'] == 'accepted' else fact['status']]))
-    return f'{fact["type"]}: {fact["value"]}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
+    org = str(fact.get('organization') or '').strip()
+    said = fact['value'] if not org or org.lower() in str(fact['value']).lower() else f'{fact["value"]}, {org}'
+    return f'{fact["type"]}: {said}{f" ({more})" if more else ""} [{fmt_id_display(fact["id"])}]'
 
 
 def _short_fact(fact: dict, limit: int = 80) -> str:
