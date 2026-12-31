@@ -3006,7 +3006,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-calendar.js",
       "category": "operating",
-      "sha256": "540e40cc1019907233c85d6abb9de03f04aa06e844ff3e5bed4478e149e72daa",
+      "sha256": "992e0e5e1349de24dc8eaf0c076d23f8a4f53472cc308c461c5191f9281cc606",
       "spec_version": "2.105",
       "src": "tools/templates/vendor/fha-calendar.js"
     },

@@ -946,7 +946,7 @@ class InTheBrowserTests(_Busy):
         names.unlink()
         cdp = self.open('calendar.html')
         self.type(cdp, 'obrien')
-        cdp.wait_for("document.querySelector('[data-index-count]').textContent === 'The list of names did not arrive.'")
+        cdp.wait_for("document.querySelector('[data-index-count]').textContent === 'The list of names did not arrive. Type again to try once more; the months below still open.'")
         self.assertTrue(cdp.value("document.querySelector('[data-index-empty]').hidden"))
         names.write_bytes(kept)
         self.type(cdp, 'obrie')

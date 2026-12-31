@@ -219,7 +219,7 @@
       list.hidden = !found.length;
       clear.hidden = !q;
       empty.hidden = !q || !data || !!found.length;
-      count.textContent = !q ? '' : failed ? 'The list of names did not arrive.' : !data ? 'Getting the list…'
+      count.textContent = !q ? '' : failed ? 'The list of names did not arrive. Type again to try once more; the months below still open.' : !data ? 'Getting the list…'
         : number(found.length) + (found.length === 1 ? ' event' : ' events') + ' dated to the day';
     }
 
