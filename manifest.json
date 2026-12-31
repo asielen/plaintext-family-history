@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "f8cd1e0e912f99db2f1c3103cb755323584be2cdb2490ebd05b03572a79a1402",
+      "sha256": "937f2d3f64ebf9177589d7d9bbcd270e7db4722ad1a3d114918cae4450508e3a",
       "spec_version": "2.105",
       "src": "browser-companion/src/content.js"
     },
@@ -857,7 +857,7 @@
     {
       "path": ".fha/browser-companion/src/lib/login-values.js",
       "category": "operating",
-      "sha256": "351cc6db3946748257d82d2de57cd882caef3158becfca5cc190ec48ac138509",
+      "sha256": "616b7aa4e88d6ac35183f25760088df87bde93cb7cc34b79be53763b8abee809",
       "spec_version": "2.105",
       "src": "browser-companion/src/lib/login-values.js"
     },
@@ -934,7 +934,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "685024b7db4281dffd8ac30f7d8a7036e1f49d67d6964cc0da6af0a61948b5e2",
+      "sha256": "bbc2c30cb3c0a6e1bb91ab1f264e734b64236002e30d689df5b13574b93fca81",
       "spec_version": "2.105",
       "src": "browser-companion/src/panel.js"
     },
