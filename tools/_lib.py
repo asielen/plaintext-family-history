@@ -11372,7 +11372,8 @@ def relink_claims_in_source(
     out. `only` names the claim ids to move (in any case) when some of the
     facts belong to the other person and the rest stay. An id in it that this
     block does not hold is refused by name, since passing over it would leave
-    a fact on the wrong person with no sign of it. A named claim that does not
+    a fact on the wrong person with no sign of it. A blank id, and an id that
+    two claims share, are refused for the same reason. A named claim that does not
     name `merged_id` is left as it is and is not in the returned list.
 
     Returns (new_text, edited_claim_ids, both_named_relationship_claim_ids).
@@ -11394,7 +11395,11 @@ def relink_claims_in_source(
     Raises `ClaimEditRefused` on any of those failures; the caller refuses the
     whole operation with nothing written.
     """
+    if isinstance(only, str):
+        raise TypeError(f'only= takes a list or set of claim ids, not the text {only!r}')
     wanted = None if only is None else {normalize_id(c) for c in only}
+    if wanted and any(not c.strip() for c in wanted):
+        raise ClaimEditRefused('one of the claim ids to move is blank. Name each claim by its id')
     lines = text.splitlines()
     block = _find_claims_block(lines)
     if block is None:
@@ -11421,6 +11426,12 @@ def relink_claims_in_source(
     ids = [normalize_id(str(c.get('id') or '')) if isinstance(c, dict) else '' for c in parsed]
     if wanted and not wanted <= set(ids):
         raise ClaimEditRefused(_claims_not_here(wanted - set(ids)))
+    shared = sorted(c for c in wanted or () if ids.count(c) > 1)
+    if shared:
+        raise ClaimEditRefused(
+            f'{", ".join(fmt_id_display(c) for c in shared)} is the id of more than one claim in '
+            'its ## Claims block, so which one to move is not clear. Give each claim its own id '
+            '(`fha id mint c` makes one), then re-run')
 
     edited: list[str] = []
     both_named: list[str] = []

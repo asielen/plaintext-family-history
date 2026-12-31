@@ -121,6 +121,25 @@ class OnlyTheseClaimsTests(unittest.TestCase):
             self.relink(record(FLOW), only={C1, 'c-9999999999'})
         self.assertNotIn(C1, str(caught.exception))
 
+    def test_a_blank_id_is_refused(self) -> None:
+        # It would match a claim that has no id, which nobody named.
+        text = record(FLOW, BLOCK.replace(f'- id: {C2}\n  type', '- type'))
+        for only in ({''}, {'  '}, {C1, ''}):
+            with self.subTest(only=only), \
+                    self.assertRaisesRegex(_lib.ClaimEditRefused, 'blank'):
+                self.relink(text, only=only)
+
+    def test_an_id_two_claims_share_is_refused_by_name(self) -> None:
+        text = record(FLOW, BLOCK.replace(C2, C1), BY_NAME)
+        with self.assertRaisesRegex(_lib.ClaimEditRefused, f'{C1}.*more than one'):
+            self.relink(text, only={C1})
+        self.assertEqual(self.relink(text, only={C3})[1], [C3])
+
+    def test_one_id_given_as_plain_text_is_an_error(self) -> None:
+        for only in (C1, ''):
+            with self.subTest(only=only), self.assertRaisesRegex(TypeError, 'list or set'):
+                self.relink(record(FLOW), only=only)
+
     def test_a_claim_that_borrows_from_a_named_one_is_refused(self) -> None:
         # YAML lets one claim borrow another's lines, so moving the first would
         # move the second, which he did not name.
