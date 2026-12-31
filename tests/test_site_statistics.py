@@ -916,6 +916,42 @@ class WeddingChartTests(_Records):
         self.build()
         self.assertEqual((self._row('April'), self._row('Friday')), ('3', '3'))
 
+    def test_a_weak_day_that_contradicts_the_best_year_is_not_used(self):
+        for n in ('One', 'Two', 'Three', 'Four'):
+            a, b = self.couple(n)
+            for _ in range(3):
+                self.wed(a, b, '1865', sid=self.ensure_source('s-' + _letters(self._next())))
+            # Couple Four's odd record agrees with the year, so it counts.
+            self.wed(a, b, '1865-06-14' if n == 'Four' else '1870-04-14',
+                     sid=self.ensure_source('s-' + _letters(self._next())))
+        for n in ('Five', 'Six'):
+            self.couple(n, '1866-06-14')
+        self.build()
+        self.assertEqual((self._row('June'), self._row('April')), ('3', '0'))
+
+    def test_an_undated_record_does_not_hide_a_wedding(self):
+        for n in ('One', 'Two', 'Three'):
+            a, b = self.couple(n, '1865-04-14')
+            for _ in range(3):
+                self.wed(a, b, '', sid=self.ensure_source('s-' + _letters(self._next())))
+        self.build()
+        self.assertEqual(self._row('April'), '3')
+
+    def test_a_private_fact_of_an_open_source_counts_on_the_preview_alone(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.tearDown()
+                self.setUp()
+                for n in ('One', 'Two', 'Three'):
+                    a, b = self.couple(n, '1865')
+                    own = self.ensure_source('s-' + _letters(self._next()))
+                    self.wed(a, b, '1865-04-14', sid=own)
+                    self.seal(own, 'claim')
+                    self.couple(n + 'Open', '1866-06-14')
+                self.build(linked=linked)
+                self.assertEqual((self._row('April'), self._row('June')),
+                                 ('3' if linked else '0', '3'))
+
     def _open_month_and_private_day(self, month: str) -> None:
         for n in ('One', 'Two', 'Three'):
             a, b = self.couple(n, month)
