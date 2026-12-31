@@ -61,6 +61,8 @@ fha confirm place <c-id> <c-id> … --name "San Diego" --hierarchy "San Diego, C
 fha places lint
 ```
 
+**Give a new place its whole modern location**, from the town up to the country (`San Diego, San Diego County, California, USA`), or look up its coordinates afterwards with `fha places geocode`; a county or country name it had in the past goes in `history:`. The preview also checks whether the archive already writes one of those names another way. When it stops with two commands, read him both spellings and run the one he picks: the first uses the archive's, `--keep-spelling` keeps the new one.
+
 A new place gets a fresh `l-…` on each run, so the one the preview shows is not the one that is written. Run `fha index` only if the write says to.
 
 When several such groups are waiting and he would rather settle them all, hand him to `normalize-places` or `place-research` after this item, and never run `fha places link --apply` while a name he declined is on its list: link the others with `fha confirm place <c-id> --into <l-id>`.

@@ -37,6 +37,8 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    ```
    Then compare each remaining name with every entry in `places/places.yaml`: its `name:`, `alt_names:`, `hierarchy:`, `history:` and `within:`. `fha places link` also lists the names that fit two places. If two entries turn out to be one place, propose which to keep, link the other's claims to it with `fha confirm place … --into`, and tell him the other entry stays, since no command removes one. Open the source record behind the name: the county, the parish or the neighbours it gives often settle it.
 
+   Then `fha places lint --all` for the other half of the job: a county or country written two ways in the `hierarchy:` lines (PL008), and places that say no country and have no coordinates (PL007).
+
 3. **Research what is left.** For each name decide which it is: the same place spelled another way, an older name, a county or state that changed, a misspelling, or a different place with a similar name. Note where each answer came from (the record, a gazetteer, a county history) and mark anything from memory "(check this)". Log an online search in `notes/research-log.md` (SPEC §17c).
 
 4. **Propose in batches** of about five places, in plain words, each with its reason and its source. Give one proposal per name:
@@ -47,6 +49,8 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    | Another name or spelling for one, likely to come up again | Add it as an alternate name, then link |
    | An older name or county, with dates | Add it as a dated older name, and link the claims |
    | A real place that is not registered | Register it and link the claims |
+   | One county or country written two ways (PL008) | The spelling most places use, in every `hierarchy:` |
+   | A place that says no country (PL007) | Its whole modern hierarchy, or coordinates for `geocode` to work from |
    | It fits two places, or the evidence is thin | Leave it alone, and say what would settle it |
 
    "Walter's two burial records say Elm Hill Cemetery in Fairview and Elm Hill Cemetery in Breton. Fairview is in Breton County, so I think they are one cemetery. It isn't on your list of places. Shall I add it and link both records?"
@@ -63,6 +67,8 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    - **`--aka` and `--history` replace the whole list.** Read the entry's present values in `places/places.yaml` and pass every one again, word for word, with the new one. If the preview removes a name, a comment, a `source:` or a `note:`, stop and ask him. If it warns that the name is another place's, do not add it.
    - `fha places link --apply` links every name on its list, so never run `fha places link --apply` while a name he declined is on its list, or one he has not approved. Link the others with `fha confirm place … --into`.
    - After adding an alternate name, run `fha places link` again: it shows which other claims the new name now reaches. If one of them is a different place, put the old list back (`--aka -` when there was none).
+   - Before a place is registered, the `--name` preview checks whether the archive writes its county or country another way. When it stops with two commands, read him both spellings and run the one he picks. Every new place gets a hierarchy up to the country, or coordinates.
+   - No command changes the words of a `hierarchy:` line. Once he has picked a spelling, edit only those lines in `places/places.yaml`, for the places PL008 lists, then run `fha index --changed` and `fha places lint` again.
    - A `--name` preview shows a made-up l-id. The real one is in the output of the write; use that for `geocode` and for his notes.
 
    Each command says when the index is up to date; run `fha index` only if one asks for it. Then, once after the last batch:
@@ -89,6 +95,6 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
 
 - `place_text` never changes; every link is a `place:` line the commands write.
 - Two places with one name stay two places. A name that fits both is linked claim by claim, only when its own record says which.
-- `places/places.yaml` is written by the commands, never by hand.
+- `places/places.yaml` is written by the commands, never by hand, except the spelling of a level in a `hierarchy:` line he has approved.
 - An alternate name is never removed to add another.
 - Record IDs in prose are `[[ ]]`-wrapped (_STANDARD.md §11), and prose follows _STANDARD.md §4.
