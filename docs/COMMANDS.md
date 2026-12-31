@@ -1689,7 +1689,7 @@ Write down a suggestion you've decided to accept.
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
   fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
-  fha confirm unmerge <p-merged>
+  fha confirm unmerge <p-merged> [--give <c-id|s-id>:<p-id>]
 
 Each verb writes one kind of decision you have made into the records: a
 link, a connection, a place, an event, a note, a draft, or an identity merge (and
@@ -1846,7 +1846,8 @@ Take a wrong merge apart: both people get their own facts and records back
 |---|---|
 | `p-merged` | The old record, the one whose file name starts with MERGED-INTO-. |
 | `--dry-run` | Preview every line that would go back, without writing. |
-| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file, instead of only counting them. For an older merge, whose note does not list the lines it changed. |
+| `--give` `ID:p-id` | Whose a fact or a record is that was written since the merge, as c-2b3c4d5e6f:p-2b3c4d5e6f; repeat the flag for more. A record (s-) gives the facts in it that the preview lists. What you do not give stays with the person who was kept. The preview lists them. |
+| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file, instead of only counting them, for an older merge whose note does not list the lines it changed. Lists every fact with no date too, where there are many. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha person`

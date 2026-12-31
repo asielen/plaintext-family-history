@@ -410,6 +410,12 @@ test('the kept links: a page saved by hand is known under any spelling of its ad
   const register = [['https://example.org/register', 'page 4'], ['https://example.org/register', 'page 9']];
   assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Page  4'), ['page 9']);
   assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Fairview register'), ['page 4', 'page 9']);
+  // The same page saved twice, or the same change sent again after a lost answer.
+  const twice = list(...register);
+  left(twice, 'https://example.org/register', 'page 4');
+  assert.deepStrictEqual(left(twice, 'https://example.org/register', 'page 4'), ['page 9']);
+  assert.deepStrictEqual(left(twice, 'https://example.org/register', 'page 9'), []);
+  assert.deepStrictEqual(twice.gone.map((x) => x.title), ['page 4', 'page 9']);
 });
 
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {

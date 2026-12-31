@@ -2885,6 +2885,26 @@ test('an archive helper that never answers holds up neither the queue nor the li
   }
 });
 
+test('a list file the browser refuses is not said to be kept: it is said once, and written at the next change', async () => {
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(TREE_HTML) });
+  const press = async () => {
+    await p.batchEl('anc-page').fire('click');
+    await settle();
+    return p.batchEl('anc-status').textContent;
+  };
+  p.setDownloadFault((name) => (name === LEADS ? 'Invalid filename' : null));
+  const said = await press();
+  assert.match(said, /could not be written to your download folder: Invalid filename\. .*“Open the list of records still to save”/);
+  assert.doesNotMatch(said, /kept in/);
+  assert.strictEqual(p.storage.treeLeads.links.length, 1, 'the link itself is kept');
+  assert.doesNotMatch(await press(), /could not be written|kept in/, 'said once');
+  p.setDownloadFault(null);
+  await p.batchEl('anc-retry').fire('click');
+  await settle();
+  assert.strictEqual((await leadsFile(p)).count, 1, 'written though nothing else changed');
+  assert.ok((await press()).endsWith(' ' + ONE_KEPT));
+});
+
 test('the archive is not asked about an address whose end says which page it is', async () => {
   const p = await openPanel({ url: TREE_FACTS, storage: ON, host: { held: ['https://example.org/book#page/44'] },
     respond: ancestryTree(linkPage([['https://example.org/book#page/44', 'deed book, p. 44']])) });

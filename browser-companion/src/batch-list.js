@@ -3,11 +3,12 @@
 // What it shows and why is in lib/batch-list.js.
 //
 // It reads the add-on's own storage and nothing else: the switch, then each
-// site's ledger and the kept links as stored. It writes nothing itself and makes
+// site's ledger and the kept links as stored. It writes no storage itself and makes
 // no request. "Remove" beside a kept link asks the service worker, the one writer,
-// to take it off. With the switch off the page reads no ledger at all.
+// to take it off, then writes the list's file again (lib/tree-leads.js save).
+// With the switch off the page reads no ledger at all.
 //
-// Classic script, loaded after lib/capture-batch.js and lib/batch-list.js.
+// Classic script, loaded after the libraries src/batch-list.html names.
 
 (function () {
   const FHA = window.FHA || {};
@@ -19,6 +20,7 @@
   const showDone = document.getElementById('show-done');
   let lists = [];
   let leads = null;
+  let note = ''; // what went wrong with the last Remove, shown above the list
 
   function say(words) {
     while (rootEl.lastChild) rootEl.removeChild(rootEl.lastChild);
@@ -36,13 +38,48 @@
 
   function draw() {
     BL.render(document, rootEl, lists, !!(showDone && showDone.checked), leads, remove);
+    if (!note) return;
+    const p = document.createElement('p');
+    p.className = 'summary';
+    p.textContent = note;
+    rootEl.insertBefore(p, rootEl.firstChild);
+  }
+
+  // One change to the kept links, made by the service worker.
+  function send(msg) {
+    return new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage(Object.assign({ type: 'fha-batch-leads' }, msg), (r) => {
+        const err = chrome.runtime.lastError;
+        if (err || !r || !r.ok) reject(new Error((err && err.message) || (r && r.error) || 'no answer'));
+        else resolve(r);
+      });
+    });
   }
 
   // The page is drawn again when the change reaches storage (onChanged below).
-  function remove(lead, failed) {
-    chrome.runtime.sendMessage({ type: 'fha-batch-leads', remove: lead }, (r) => {
-      if (chrome.runtime.lastError || !r || !r.ok) failed();
-    });
+  async function remove(lead, failed) {
+    note = '';
+    try {
+      await send({ remove: lead });
+    } catch (e) {
+      failed();
+      return;
+    }
+    let why = '';
+    try {
+      const stored = await get(['captureFolder'].concat(SITE_ORDER.map((s) => CB.SITES[s].storageKey)));
+      if (!stored) throw new Error('the browser would not give back the batch’s progress');
+      const ledgers = {};
+      for (const s of SITE_ORDER) ledgers[s] = CB.repair(stored[CB.SITES[s].storageKey]);
+      why = (await FHA.treeLeads.save({ CB, send, ledgers: () => ledgers, strip: FHA.loginValues.stripLoginValues,
+        folder: FHA.captureJson.sanitizeFolder(stored.captureFolder) }, {}, true)).error;
+    } catch (e) {
+      why = e.message;
+    }
+    if (!why) return;
+    note = 'Removed from this page. ' + ((leads && leads.file) || 'The file of the list') + ' could not be written again, so it still ' +
+      'has the entry: ' + why + '. The next change to the list writes it.';
+    draw();
   }
 
   async function load() {

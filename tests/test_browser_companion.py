@@ -1645,7 +1645,8 @@ class BatchListPageTestCase(unittest.TestCase):
     def test_the_page_and_its_scripts_ship_and_load_in_order(self) -> None:
         html = (COMPANION / 'src' / 'batch-list.html').read_text(encoding='utf-8')
         scripts = re.findall(r'<script src="([^"]+)"', html)
-        self.assertEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js'])
+        self.assertEqual(scripts, ['lib/capture-json.js', 'lib/login-values.js', 'lib/capture-batch.js',
+                                   'lib/tree-leads.js', 'lib/batch-list.js', 'batch-list.js'])
         for rel in scripts:
             self.assertTrue((COMPANION / 'src' / rel).is_file(), rel)
         self.assertIn("chrome.runtime.getURL('src/batch-list.html')",
