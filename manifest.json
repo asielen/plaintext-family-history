@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "c9e0e2fe236d316e64b9d8ab4e3ab173783c667a9f121899b260173ac0aa39bf",
+      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
       "spec_version": "2.107",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "c9e0e2fe236d316e64b9d8ab4e3ab173783c667a9f121899b260173ac0aa39bf",
+      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
       "spec_version": "2.107"
     },
     {
@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "bc0bbd8ed0c7ebbf09661b4b3f5d8bea645fb912fccf66ba8d986eb3f8984cee",
+      "sha256": "fff53868a2bf3340f9fa63d556b5c4d70274c6e0cce5585614b3158d7313b430",
       "spec_version": "2.107",
       "src": "tools/_lib.py"
     },
@@ -1928,14 +1928,14 @@
     {
       "path": ".fha/tools/compare.py",
       "category": "operating",
-      "sha256": "3f2530ae2e57348dc6a9b60aa725ce8d4d87b80967ab3b97b28c5a5798ced5b1",
+      "sha256": "774f636a906becc266c0bd9d57aca06c9699d33bdfd1c3354c1ac354bdac4137",
       "spec_version": "2.107",
       "src": "tools/compare.py"
     },
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "e60d51a4af68d0464f7b52d540bbd7e580db259843b0e41fa23eeb4a793134af",
+      "sha256": "4876d9559bef454c4c1e81be16363afe94076bd1dfe0c769f0478f4b417aa011",
       "spec_version": "2.107",
       "src": "tools/confirm.py"
     },
@@ -2026,7 +2026,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "2afe147e39d6f2941b2eb3f6cccbc704f9b541c8cf8609c146542037c184c405",
+      "sha256": "733dbb6527777ca041f6cc154460a1a9edc28645aac9c320040cc8aee5f8528a",
       "spec_version": "2.107",
       "src": "tools/index_code.json"
     },
@@ -2082,14 +2082,14 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "36a682fe90a3e72aa4c14ed33b25fcea16ed95987a89e3ae0fbcf39ff882b01a",
+      "sha256": "6526f8bf8397ef4c4b0eb169fa5e61909a055d29851f9b8255b8d56f5fa7c931",
       "spec_version": "2.107",
       "src": "tools/person.py"
     },
     {
       "path": ".fha/tools/person_split.py",
       "category": "operating",
-      "sha256": "306da89d4e0ed14c6276f2b602aeac04f7d641bd7fa08e4647548e3cc3e0a8d6",
+      "sha256": "de0b0b2a0586a54397268eb1bd81e445231444da43be0b1c0a3f2bc26f09db44",
       "spec_version": "2.107",
       "src": "tools/person_split.py"
     },
@@ -3374,7 +3374,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "763eacc7b8be22f37303fabe6a3d5c3353e73a6ec57f235e304b7f6adc271b86",
+      "sha256": "49263c28dfe42812e3a2597cd27c7f59a2ac395689bcb9df760b6b9a05677a15",
       "spec_version": "2.107"
     },
     {
@@ -3392,7 +3392,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "81311b4fc939cde837761c77a7b0003fbe062471b291bce8512708332a2534d2",
+      "sha256": "0aef994c5f0ebab4609b99d6f9f1939f7f4fd4d4bbeffa6afb7c9d6c6f0874d7",
       "spec_version": "2.107"
     },
     {
@@ -3434,21 +3434,21 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "8fb9f5307694c297098b4b669f514d0358d6bf891fc2c0398391716ae685d9f7",
+      "sha256": "a3771b44e92ff74cc5cce9895e5fd233da4aa97e77ced79bc195cabe743c7e4e",
       "spec_version": "2.107",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "efe5b58bc087627db94933ac4febe354b090096ebcb2f829d7a3deaa857d1f43",
+      "sha256": "84763f61ef3c9759be84f6fd2f639a389c9938e68e3f9ad24341749ca8502242",
       "spec_version": "2.107",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "43f5263c621621f79bdedaf723e7c8b6fb2b004025b0b751a7eb8a03f01a722b",
+      "sha256": "1795fab782e7aa70e76252b4b886f8a64170b41e61f21b79b3a9ff018fac785f",
       "spec_version": "2.107"
     },
     {

@@ -36,6 +36,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -326,6 +327,13 @@ def merge(root: Path, old: str = THOS, into: str = THOMAS, **kwargs):
         root, person_merged=old, into=into, reason='same man: the ledgers agree', **kwargs)
 
 
+def older_note():
+    """While this is on, a merge writes the note as it was before `lines:`."""
+    real = confirm._merge_note_entry
+    return mock.patch.object(confirm, '_merge_note_entry',
+                             lambda *args, **_kw: real(*args, by_line=False))
+
+
 def old_record(root: Path, old: str = THOS) -> Path:
     return next((root / 'people').rglob(f'MERGED-INTO-*_{old}.md'))
 
@@ -365,6 +373,26 @@ def _people_lines(lines: list[str], place: str) -> set[int]:
             for n in _leaf_lines(mine[key])}
 
 
+def unlisted_lines(record: Path, root: Path, before: dict[str, bytes]) -> list[str]:
+    """What `lines` has wrong, by reading the files and not the tool: an entry
+    whose words are not at its number, or a line that names the survivor in one
+    of the claims and lists the merge moved, was not there before the merge,
+    and is not listed."""
+    meta = header(record)
+    survivor_id, wrong = meta['merged_into'], []
+    for entry in meta['merge_moved'][:-1]:
+        then = before[entry['file']].decode().replace('\r\n', '\n').split('\n')
+        now = (root / entry['file']).read_text(encoding='utf-8').split('\n')
+        listed = {(x['in'], x['line']) for x in entry.get('lines', [])}
+        wrong += [f'{entry["file"]}: {x}' for x in entry.get('lines', [])
+                  if now[x['line'] - 1] != x['now'] or survivor_id not in x['now']]
+        for place in entry.get('claims', []) + entry.get('fields', []):
+            old = [then[i] for i in _people_lines(then, place)]
+            wrong += [f'{entry["file"]}: line {i + 1} is not listed' for i in _people_lines(now, place)
+                      if survivor_id in now[i] and now[i] not in old and (place, i + 1) not in listed]
+    return wrong
+
+
 def take_apart(record: Path, root: Path) -> dict[str, bytes]:
     """Each file the merge changed, as it was before it, from the files on disk
     and the old record's note: the path it had, and its bytes."""
@@ -389,7 +417,11 @@ def take_apart(record: Path, root: Path) -> dict[str, bytes]:
                 del lines[at]
                 while not lines[at].strip() or lines[at].startswith(' '):
                     del lines[at]
-        swaps = {n - 1 for n in entry.get('links', [])}
+        swaps = set()
+        for link in reversed(entry.get('links', [])):
+            line = lines[link['line'] - 1]
+            assert line.count(link['now']) == 1, (link, line)
+            lines[link['line'] - 1] = line.replace(link['now'], link['was'])
         for place in entry.get('claims', []) + entry.get('fields', []):
             if place not in entry.get('named_both', []):
                 swaps |= _people_lines(lines, place)
@@ -413,6 +445,7 @@ class _TempArchive(unittest.TestCase):
         """The files on disk plus the note give back exactly the files that
         were there before; returns the note's entries by file."""
         record = old_record(root, old)
+        self.assertEqual(unlisted_lines(record, root, before), [])
         after = tree(root)
         rebuilt = take_apart(record, root)
         del after[record.relative_to(root).as_posix()]
@@ -511,7 +544,9 @@ class NoteReadsLikeANote(_TempArchive):
     def test_ties_events_and_the_two_records_themselves(self) -> None:
         self.assertEqual(self.note[f'people/connections/{STEMS[JOHN]}.md'],
                          {'file': f'people/connections/{STEMS[JOHN]}.md',
-                          'fields': ['relationships']})
+                          'fields': ['relationships'],
+                          'lines': [{'in': 'relationships', 'line': 7,
+                                     'now': '  - to: "[[p-aaaaaaaaaa|Thos. Hartley]]"'}]})
         nancy = self.note[f'people/connections/{STEMS[NANCY]}.md']
         self.assertEqual(nancy['named_both'], ['relationships'])
         self.assertIn('from the 1880 census', yaml.safe_dump(nancy['changed']))
@@ -533,21 +568,67 @@ class NoteReadsLikeANote(_TempArchive):
             '    claims: [c-ff00000003, c-ff00000005, c-ff00000002]\n'
             '    fields: [people]\n'
             '    named_both: [people, c-ff00000005]\n'
-            '    changed:\n'), note[:600])
+            '    lines:\n'
+            '      - in: people\n'
+            '        line: 8\n'
+            '        now: \'  - "[[p-aaaaaaaaaa|Thos. Hartley]]"\'\n'), note[:600])
         # Lines that go together read as they did in the record.
         self.assertIn('            - to: "[[p-dddddddddd|John Reed]]"\n'
                       '              type: friend\n', note)
 
-    def test_a_link_in_a_story_is_a_line_number_not_the_paragraph(self) -> None:
+    def test_a_link_in_a_story_is_kept_and_not_the_paragraph(self) -> None:
         root = build(self.tmp / 'obsidian', obsidian=True)
         merge(root)
         note = {e['file']: e for e in header(old_record(root))['merge_moved']}
         story = note['notes/narratives/the-lakeside-farm.md']
         self.assertEqual(story, {'file': 'notes/narratives/the-lakeside-farm.md',
-                                 'fields': ['people'], 'links': [10]})
-        # Nancy's line names both men, so which link was whose is kept.
+                                 'fields': ['people'],
+                                 'lines': [{'in': 'people', 'line': 4, 'now':
+                                            f'  - "[[{STEMS[THOMAS]}|Thos. Hartley]]"'}],
+                                 'links': [{'line': 10,
+                                            'was': f'[[{STEMS[THOS]}|Thos. Hartley]]',
+                                            'now': f'[[{STEMS[THOMAS]}|Thos. Hartley]]'}]})
+        # Nancy's line names both men. The link that was his is listed, the other is not.
         nancy = note[f'people/connections/{STEMS[NANCY]}.md']
-        self.assertTrue(nancy['changed'][-1]['was'].startswith('Nancy married [[hartley__thos_'))
+        self.assertEqual([link['was'] for link in nancy['links']], [f'[[{STEMS[THOS]}|Thos. Hartley]]'])
+
+    def test_every_kind_of_record_has_its_lines_and_links(self) -> None:
+        root = build(self.tmp / 'obsidian', obsidian=True)
+        merge(root)
+        note = {e['file']: e for e in header(old_record(root))['merge_moved']}
+        kinds = {file.split('/')[0]: set() for file in note}
+        for file, entry in note.items():
+            kinds[file.split('/')[0]] |= {x['in'][:2] for x in entry.get('lines', [])}
+            kinds[file.split('/')[0]] |= {'link' for _x in entry.get('links', [])}
+        self.assertEqual(kinds, {'sources': {'c-', 'pe', 'link'}, 'people': {'re', 'link'},
+                                 'events': {'su', 'pe', 'link'}, 'notes': {'pe', 'link'}})
+
+    def test_every_link_is_listed_also_one_that_reads_like_another(self) -> None:
+        # Both men are "Thomas" in Nancy's story. SPEC: a link that is not listed was not changed.
+        root = build(self.tmp / 'obsidian', obsidian=True)
+        path = root / f'people/connections/{STEMS[NANCY]}.md'
+        text = path.read_text(encoding='utf-8').replace('|Thos. Hartley]], or', '|Thomas]], or')
+        path.write_text(text, encoding='utf-8', newline='\n')
+        merge(root)
+        nancy = next(e for e in header(old_record(root))['merge_moved'] if 'webb__nancy' in e['file'])
+        self.assertEqual([(x['was'], x['now']) for x in nancy['links']],
+                         [(f'[[{STEMS[THOS]}|Thomas]]', f'[[{STEMS[THOMAS]}|Thomas]]')])
+
+    def test_changed_has_only_lines_that_changed(self) -> None:
+        # A father and a son of one name: the `type:` line under the tie did not change.
+        root = build(self.tmp / 'arc2')
+        path = root / f'people/connections/{STEMS[NANCY]}.md'
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.replace(
+            '|Thos. Hartley]]"   # from the 1880 census\n    type: spouse',
+            '|Thomas Edward Hartley]]"\n    type: child'), encoding='utf-8', newline='\n')
+        before = tree(root)
+        merge(root)
+        nancy = self.assert_note_rebuilds(root, before, THOS)[f'people/connections/{STEMS[NANCY]}.md']
+        self.assertEqual(nancy['changed'], [{
+            'in': 'relationships', 'line': 10,
+            'was': '  - to: "[[p-bbbbbbbbbb|Thomas Edward Hartley]]"',
+            'now': '  - to: "[[p-aaaaaaaaaa|Thomas Edward Hartley]]"'}])
 
 
 class NoteIsOnlyANote(_TempArchive):
@@ -641,6 +722,24 @@ class LintKnowsTheNote(_TempArchive):
         self.assertEqual(with_note, without)
         self.assertNotIn('W140', without)
 
+    def test_a_damaged_list_of_lines_is_reported(self) -> None:
+        root = build(self.tmp / 'arc')
+        merge(root)
+        record = old_record(root)
+        text = record.read_text(encoding='utf-8')
+        record.write_text(text.replace('      - in: people\n        line: 8\n',
+                                       '      - in: people\n', 1), encoding='utf-8')
+        found = [f for f in _findings(root) if f.code == 'W140']
+        self.assertEqual([Path(f.path) for f in found], [record])
+        self.assertIn('without its claim, its number or its words', found[0].message)
+
+    def test_a_note_from_an_older_merge_is_quiet(self) -> None:
+        root = build(self.tmp / 'arc', obsidian=True)
+        with older_note():
+            merge(root)
+        self.assertNotIn('lines:', old_record(root).read_text(encoding='utf-8'))
+        self.assertEqual([f.message for f in _findings(root) if f.code == 'W140'], [])
+
     def test_a_damaged_note_is_reported_while_git_still_has_it(self) -> None:
         root = build(self.tmp / 'arc')
         merge(root)
@@ -659,11 +758,29 @@ class LintKnowsTheNote(_TempArchive):
                 'changed': [{'line': 3, 'was': 'x'}]}
         self.assertIsNone(merge_note_problem([good]))
         self.assertIsNone(merge_note_problem([{'file': 'people/stubs/a.md'}]))
+        self.assertIsNone(merge_note_problem([{**good, 'links': [3]}]))        # an older note
+        self.assertIsNone(merge_note_problem([{
+            **good, 'lines': [{'in': 'c-ff00000001', 'line': 3, 'now': 'x'}],
+            'links': [{'line': 4, 'was': '[[a]]', 'now': '[[b]]'}]}]))
         for note, says in (
                 ([], 'lists no files'),
                 ('sources/a.md', 'lists no files'),
                 ([{**good, 'claims': 'c-ff00000001'}], 'claims: that does not read as a list'),
                 ([{**good, 'links': ['ten']}], 'links: that does not read as a list'),
+                ([{**good, 'lines': 'none'}], 'lines: that does not read as a list'),
+                ([{**good, 'lines': [3]}], 'lines: that does not read as a list'),
+                ([{**good, 'lines': [{'in': 'c-ff00000001', 'line': 3}]}],
+                 'without its claim, its number or its words'),
+                ([{**good, 'lines': [{'in': 'c-ff00000001', 'line': '3', 'now': 'x'}]}],
+                 'without its claim, its number or its words'),
+                ([{**good, 'lines': [{'line': 3, 'now': 'x'}]}],
+                 'without its claim, its number or its words'),
+                ([{**good, 'lines': [{'in': 'people', 'line': 3, 'now': 'x'}]}],
+                 'for people, which is not in its claims: or fields:'),
+                ([{**good, 'links': [{'line': 3, 'now': '[[x]]'}]}],
+                 'a link without its line or its words'),
+                ([{**good, 'links': [3, {'line': 4, 'was': 'a', 'now': 'b'}]}],
+                 'links: that does not read as a list'),
                 ([{**good, 'changed': [{'was': 'x'}]}], 'without its number or its words'),
                 ([{**good, 'changed': [{'line': 3}]}], 'without its number or its words')):
             with self.subTest(note=note):

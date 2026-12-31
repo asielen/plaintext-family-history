@@ -75,6 +75,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unicodedata
@@ -683,6 +684,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    DUPLICATE_*_POINTS, DUPLICATE_DATE_SLACK_YEARS, DUPLICATE_DAY_SLACK_DAYS,
 #    DUPLICATE_NAME_RATIO: thresholds
 #    person_vital_window       : a birth or death as a year window (baptism stands in)
+#    vital_windows_apart, vital_dates_apart: two dates that cannot be one birth, or one death
 #    joined_life_problems      : what two records read as one person could not both have
 #    possible_duplicate_people : ranked pairs with plain reasons; hard stops drop a pair
 #
@@ -701,6 +703,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    one_person_problems       - W163 out of order, W164 over 120 years, W165 a record of
 #                                 their life after their death or before their birth
 #    plausibility_message      - the plain sentence, with caller-supplied name and claim refs
+#    JOINED_LIFE_WORDS         - one short sentence for each kind, naming nobody
+#
+#  Two people in two columns (fha compare, fha person split)
+#    column_cell, column_lines - a wrapped cell, and a label with two cells beside it
 #
 #  Family rows and ages (fha site timeline; TOOLING §12): "her father died when
 #  she was 5 or 6", worked out from accepted claims, never stored
@@ -725,6 +731,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    MERGE_NOTE_FIELD, merge_note_span, without_merge_note - the merged record's note of
 #                                 what the merge changed (merge_moved:), which quotes
 #                                 other records, so scans for links and IDs pass over it
+#    merge_note_has_lines      - whether that note lists each line and link (an older one does not)
 #    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
@@ -25860,28 +25867,53 @@ def without_merge_note(lines: list[str]) -> list[str]:
     return lines[:span[0]] + [''] * (span[1] - span[0]) + lines[span[1]:]
 
 
+def merge_note_has_lines(note: list) -> bool:
+    """Whether a note has the lines and links the merge changed (`lines:`, and
+    `links:` with their words, SPEC §9), or is an older one without them."""
+    return any('lines' in entry or any(isinstance(link, dict) for link in links)
+               for entry in note if isinstance(entry, dict)
+               for links in [entry['links'] if isinstance(entry.get('links'), list) else []])
+
+
 def merge_note_problem(note: object) -> str | None:
     """What is wrong with a merge note's shape, in a few plain words, or None.
 
     The shape is SPEC §9's: one entry per file, each naming its `file:`, with
-    the `claims:`, `fields:` and `named_both:` lists, the `links:` line
-    numbers, and under `changed:` each line that changed with its number and
-    the words it `was` or is `now`. Lint asks, so a note damaged by a hand
+    the `claims:`, `fields:` and `named_both:` lists; under `lines:` each line
+    that took the survivor's ID, with the claim or field it is `in`, its
+    number and its words `now`; under `links:` each link with its line, as it
+    `was` and is `now`; and under `changed:` each line that changed with its
+    number and the words it `was` or is `now`. An older note has no `lines:`,
+    and only line numbers under `links:`. Lint asks, so a note damaged by a hand
     edit is found while git still has the lines, not on the day the merge has
     to be taken apart."""
     def is_list_of(value: object, kind: type) -> bool:
         return isinstance(value, list) and all(isinstance(v, kind) for v in value)
 
+    def has(item: dict, *words: str) -> bool:
+        return type(item.get('line')) is int and all(isinstance(item.get(w), str) for w in words)
+
     if not isinstance(note, list) or not note:
         return 'it lists no files'
+    by_line = merge_note_has_lines(note)
     for number, entry in enumerate(note, start=1):
         if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
             return f'entry {number} does not say which file it is about'
         about = f'the entry for {entry["file"]}'
         for key, kind in (('claims', str), ('fields', str), ('named_both', str),
-                          ('links', int), ('changed', dict)):
+                          ('lines', dict), ('links', dict if by_line else int),
+                          ('changed', dict)):
             if not is_list_of(entry.get(key, []), kind):
                 return f'{about} has a {key}: that does not read as a list'
+        if not all(has(item, 'in', 'now') for item in entry.get('lines', [])):
+            return f'{about} has a line under lines: without its claim, its number or its words'
+        strays = {item['in'] for item in entry.get('lines', [])} \
+            - {*entry.get('claims', []), *entry.get('fields', [])}
+        if strays:
+            return (f'{about} has a line under lines: for {", ".join(sorted(strays))}, which is not '
+                    'in its claims: or fields:')
+        if by_line and not all(has(item, 'was', 'now') for item in entry.get('links', [])):
+            return f'{about} has a link without its line or its words'
         for change in entry.get('changed', []):
             words = [change[k] for k in ('was', 'now') if k in change]
             if not isinstance(change.get('line'), int) or not words \
@@ -39728,6 +39760,8 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
 #
 #   DUPLICATE_*                : the thresholds (points, date slack, spelling)
 #   person_vital_window        : one person's birth or death as a year window
+#   vital_windows_apart, vital_dates_apart : two dates that cannot be one birth, or one
+#                                death (`fha compare`, `fha person split`)
 #   joined_life_problems       : what two records read as one person would give him that
 #                                cannot all be true (`fha compare` shows each one)
 #   possible_duplicate_people  : the scored, ranked pairs for the report
@@ -39843,6 +39877,27 @@ def _vital_relation(a: dict | None, b: dict | None) -> str:
     if b['hi'] is not None and a['lo'] is not None and b['hi'] + slack < a['lo']:
         return 'different'
     return 'compatible'
+
+
+def vital_windows_apart(a: dict | None, b: dict | None) -> bool:
+    """Would one person have two births, or two deaths, with both of these
+    dates (windows of years, `person_vital_window`)? The possible-duplicate
+    list calls them different, and so does lint W174, which takes two exact
+    dates up to two weeks apart as one event."""
+    return _vital_relation(a, b) == 'different' and not (
+        a['exact'] and b['exact']
+        and not dates_are_two_events(*edtf_bounds(a['exact']), *edtf_bounds(b['exact'])))
+
+
+def vital_dates_apart(x: dict, y: dict) -> bool:
+    """Can two dated birth (or death) claims of one person not be one event?
+    Claims as `completeness_context` holds them. Takes all of the date rules:
+    the ranges do not overlap, and `vital_windows_apart`."""
+    def window(c: dict) -> dict:
+        return {'lo': c['y_lo'], 'hi': c['y_hi'],
+                'exact': c['date'] if _EXACT_DATE_RE.match(c['date']) else None}
+    return (claim_dates_rule_out(x['d_lo'], x['d_hi'], y['d_lo'], y['d_hi'])
+            and vital_windows_apart(window(x), window(y)))
 
 
 def _duplicate_shared_text(a: dict, b: dict) -> str:
@@ -41324,6 +41379,83 @@ def plausibility_message(problem: PlausibilityProblem, who, ref) -> str:
                 'Open those records and fix the one that is wrong; until then the family '
                 'tree cannot show this line correctly.')
     raise ValueError(f'unknown plausibility problem kind {kind!r}')
+
+
+# Each impossible life in one plain sentence, by `PlausibilityProblem.kind`: the
+# part of life it is about, and what one person would have to have done. For
+# `fha compare` with two people and the plan of `fha person split`. W170 (one's
+# own ancestor) has no line here: `fha compare` tells it from the ties.
+JOINED_LIFE_WORDS: dict[str, tuple[str, str]] = {
+    'death-before-birth': ('Lifetime', 'One person would have died before being born.'),
+    'burial-before-death': ('Lifetime', 'One person would have been buried before dying.'),
+    'baptism-before-birth': ('Lifetime', 'One person would have been baptized before being born.'),
+    'burial-before-birth': ('Lifetime', 'One person would have been buried before being born.'),
+    'long-life': ('Lifetime', 'One person would have lived more than '
+                              f'{PLAUSIBLE_MAX_LIFESPAN_YEARS} years.'),
+    'life-after-death': ('Lifetime', 'One person would be recorded alive after dying.'),
+    'life-before-birth': ('Lifetime', 'One person would be recorded before being born.'),
+    'married-before-born': ('Marriage', 'One person would be on a marriage record before being born.'),
+    'married-after-death': ('Marriage', 'One person would be on a marriage record after dying.'),
+    'married-young': ('Marriage', f'One person would have married before the age of {MARRIAGE_MIN_AGE}.'),
+    'born-after-mother-died': ('Parent and child', 'A child would be born after the mother died.'),
+    'born-after-father-died': ('Parent and child', 'A child would be born more than a year after '
+                                                   'the father died.'),
+    'parent-born-after-child': ('Parent and child', 'A parent would be younger than the child.'),
+    'parent-too-young': ('Parent and child', f'A parent would be under {PLAUSIBLE_MIN_PARENT_AGE} '
+                                             'when the child was born.'),
+    'mother-too-old': ('Parent and child', f'A mother would be over {PLAUSIBLE_MAX_MOTHER_AGE} '
+                                           'when the child was born.'),
+    'father-too-old': ('Parent and child', f'A father would be over {PLAUSIBLE_MAX_FATHER_AGE} '
+                                           'when the child was born.'),
+    'siblings-too-close': ('Children', 'One mother would have two births a few months apart.'),
+}
+
+
+# ── Two people in two columns (fha compare, fha person split) ─────────────────
+#
+# Both pages set two people side by side in a plain terminal: a narrow label,
+# then one column each. The caller prints the lines.
+#
+#   COLUMN_LABEL_WIDTH, COLUMN_WIDTH - the label, and each of the two columns
+#   column_cell   - what one person has in a row -> the lines of that cell
+#   column_lines  - label and two cells -> the lines of the row
+
+COLUMN_LABEL_WIDTH = 17
+COLUMN_WIDTH = 29
+
+
+def column_cell(entries: list[dict], *, shown: int | None = None,
+                records_shown: int | None = None) -> list[str]:
+    """The lines of one cell: each entry's `text`, wrapped, and under it its
+    further `lines`, when it has any, and the `records` it rests on
+    (`source_title`, `source_id`, `status`; a status is printed unless it is
+    accepted). At most `shown` entries with `records_shown` records each, the
+    rest counted; None shows all, and `records_shown=0` leaves the records out
+    without a count."""
+    lines: list[str] = []
+
+    def put(text: str, indent: str = '') -> None:
+        lines.extend(textwrap.wrap(text, COLUMN_WIDTH, initial_indent=indent,
+                                   subsequent_indent=indent + '  ', break_on_hyphens=False))
+    for e in entries[:shown]:
+        put(e['text'])
+        for line in e.get('lines', ()):
+            put(line, '  ')
+        records = [] if records_shown == 0 else e['records']
+        for r in records[:records_shown]:
+            status = f", {r['status']}" if r['status'] not in (None, 'accepted') else ''
+            put(f"{r['source_title']} [{fmt_id_display(r['source_id'])}]{status}", '  ')
+        if records_shown and len(records) > records_shown:
+            put(f'and {len(records) - records_shown} more', '  ')
+    if shown is not None and len(entries) > shown:
+        put(f'and {len(entries) - shown} more')
+    return lines
+
+
+def column_lines(label: list[str], a: list[str], b: list[str]) -> list[str]:
+    """One row, as printed: the label's lines beside those of the two cells."""
+    return [f'  {left:<{COLUMN_LABEL_WIDTH}}{mine:<{COLUMN_WIDTH + 2}}{theirs}'.rstrip()
+            for left, mine, theirs in itertools.zip_longest(label, a, b, fillvalue='')]
 
 
 # ── Family rows and ages (fha site timeline; TOOLING §12) ────────────────────
