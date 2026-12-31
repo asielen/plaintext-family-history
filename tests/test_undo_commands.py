@@ -260,6 +260,8 @@ CHANGES = {
         Row(f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"'),
         Row(f'confirm unmerge {CAESAR}',
             first(f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"')),
+        Row(f'confirm unmerge {CAESAR} --give c-4q2p9k3n7m:{CAESAR}',
+            first(f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"')),
     ],
     'people': [
         Row('person new "Rose Tillman" --sex F --birth 1871'),
