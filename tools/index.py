@@ -107,6 +107,9 @@ from _lib import (
     ID_RE,
     INDEX_SCHEMA_VERSION,
     PICTURE_SUFFIXES,
+    site_data_reader,
+    source_record_subjects,
+    source_site_collection,
     is_system_file,
     person_public_variants,
     plainly_without,
@@ -407,8 +410,13 @@ CREATE TABLE IF NOT EXISTS sources(
                           -- `needs_info:`); NULL when not (`_lib.source_needs_details`)
   original TEXT,          -- where the original is held (`original:`, SPEC A.6), as
                           -- JSON; NULL when none (`_lib.source_original`)
-  files TEXT              -- the `files:` list as written, as JSON; NULL when none.
+  files TEXT,             -- the `files:` list as written, as JSON; NULL when none.
                           -- `fha doctor`'s photo checks weigh every line of it
+  site_collection TEXT,   -- the website collection a captured record is from
+                          -- ('fs:1417683', 'ancestry:6742'; `_lib.source_site_collection`)
+  site_subjects TEXT      -- whose entries it holds, as JSON [[name, age], …]
+                          -- (`_lib.source_record_subjects`); both NULL unless both are known.
+                          -- `fha process` finds the other site's copy by them
 );
 -- source_copies: each s-id a source's `copy_of:` names (SPEC Appendix A.6), as
 -- written (normalized, not resolved): copies of one record, one piece of
@@ -763,6 +771,8 @@ CREATE INDEX IF NOT EXISTS idx_person_face_tags_person_id ON person_face_tags(pe
 CREATE INDEX IF NOT EXISTS idx_person_external_person_id ON person_external(person_id);
 CREATE INDEX IF NOT EXISTS idx_person_other_pages_person_id ON person_other_pages(person_id);
 CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path);
+CREATE INDEX IF NOT EXISTS idx_sources_site_collection ON sources(site_collection)
+  WHERE site_collection IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_source_places_source_id ON source_places(source_id);
 -- A place page asks for the sources at its place; it reads every source's
 -- places for that when only the lookup above is there.
@@ -2262,6 +2272,7 @@ class _FiledFiles:
         self._reach = reach
         self._rows: dict[tuple[str, str], tuple] = {}    # the files that were there
         self._texts: dict[tuple[str, str], str] = {}
+        self._site_facts: dict[str, tuple] = {}
         self.unsure = False
         if conn is None:
             return
@@ -2276,6 +2287,8 @@ class _FiledFiles:
                 self._rows[sid, path] = size, mtime_ns, fingerprint
         if sids is None or reach is None:
             return
+        self._site_facts = {sid: facts for sid, *facts in _in_chunks(
+            conn, 'SELECT id, site_collection, site_subjects FROM sources WHERE id IN ({})', set(sids))}
         for sid, path in _in_chunks(conn, 'SELECT c0, c1 FROM transcripts_fts_content '
                                     'WHERE c0 IN ({})', set(sids)):
             if (path.replace('\\', '/').partition('/')[0] not in moved_roots
@@ -2292,6 +2305,11 @@ class _FiledFiles:
         row = self._rows.get((sid, file_path))
         self.unsure = self.unsure or row is None
         return row
+
+    def site_facts_out_of_reach(self, sid: str) -> tuple:
+        """(site_collection, site_subjects) as the index has them, for a source
+        whose site data is out of reach."""
+        return tuple(self._site_facts.get(sid, (None, None)))
 
     def text_out_of_reach(self, sid: str, file_path: str, there: bool) -> str:
         """The text to keep for a transcript that is not found, or that is
@@ -2651,6 +2669,7 @@ def _index_source(
     files_list = meta.get('files') if isinstance(meta.get('files'), list) else []
     main_entry = main_files_entry(files_list)
     listed = {str(f.get('file', '')) for f in files_list if isinstance(f, dict)}
+    site_data_away = False
     for f in files_list:
         if not isinstance(f, dict):
             continue
@@ -2707,6 +2726,7 @@ def _index_source(
             kept = filed.row_out_of_reach(sid, file_path)
             if kept is not None:
                 exists, facts = 1, kept
+                site_data_away = site_data_away or 'site-data' in role
 
         conn.execute(
             '''INSERT INTO source_files
@@ -2771,6 +2791,20 @@ def _index_source(
                     'VALUES (?,?,?)',
                     (sid, file_path, dump_text),
                 )
+
+    # The website record it was captured from, read from its site data. With
+    # that on a drive that is away, what the index had stays.
+    if site_data_away:
+        site_facts = filed.site_facts_out_of_reach(sid)
+    else:
+        read = site_data_reader(archive_root, fha_config)
+        found = source_site_collection(meta, read)
+        subjects = source_record_subjects(meta, read) if found else set()
+        site_facts = (':'.join(found), json.dumps(
+            sorted(subjects, key=lambda one: (one[0], -1 if one[1] is None else one[1])),
+            ensure_ascii=False)) if subjects else (None, None)
+    if site_facts[0]:
+        conn.execute('UPDATE sources SET site_collection=?, site_subjects=? WHERE id=?', (*site_facts, sid))
 
     # Claims
     for claim in rec['claims']:
