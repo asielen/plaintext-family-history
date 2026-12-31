@@ -682,7 +682,7 @@
     {
       "path": ".fha/browser-companion/README.md",
       "category": "operating",
-      "sha256": "b2aa25176792ce2c93cbf0001c5962c4919ec24f49be00baa96a0cb4d00cdf4d",
+      "sha256": "a49e27cc2f24f93c1b31a40b04ecafd2c40c71e45d7e1736894b359a188188a6",
       "spec_version": "2.108",
       "src": "browser-companion/README-ARCHIVE.md"
     },
@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "e8c6d4d1651c117cb3d72918aadd056c2c0eded712e83d1084647d674810e46c",
+      "sha256": "aa910610e2eb77e5c50bde1b4a0f54b714798aac10c68c2362d44af7ad0e5fc6",
       "spec_version": "2.108",
       "src": "browser-companion/manifest.json"
     },
@@ -941,7 +941,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "fa9410403dac26036250b0cb53985dde0615e30814af2fba910327e6d0469c17",
+      "sha256": "01e6250cfadc9200e234b94cbc6e225b7b21e10850b53ffead40731787b546b5",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.js"
     },

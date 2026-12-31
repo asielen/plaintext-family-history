@@ -1636,6 +1636,15 @@
     return 'a capture waiting in the inbox to be filed';
   }
 
+  // The result line for an entry on a page already saved: where the page is,
+  // and what filing does with the entry (tools/process.py _same_page_target).
+  // One census sheet is one source; two baptisms on a register page are two.
+  function samePageNote(same, sourceType) {
+    return 'The page image was not downloaded again: it is already saved in ' + describeSameImage(same) +
+      '. When you file this entry, it ' + (sourceType === 'census'
+      ? 'is added to the source that has the page.' : 'gets a source of its own.');
+  }
+
   // A site's "slow down" or "busy" answer, in any capture's words (the same
   // words lib/capture-batch.js classifyError reads): a batch download stops
   // after a capture that met one, even when the capture itself got through.
@@ -1806,7 +1815,7 @@
       };
     }
     const pageNote = sameImageAs
-      ? 'The census page was not downloaded again: it is already saved in ' + describeSameImage(sameImageAs) + '.'
+      ? samePageNote(sameImageAs, fields.sourceType)
       : null;
     const copyNote = forcedCopy
       ? 'A copy of the web page was kept too: with no image, it is what this record’s index is filed with.'
@@ -2399,7 +2408,7 @@
       state.fsImages[imageKey] = { record: 'fsrec:' + rec.fsId, url: rec.url, name: rec.name || null };
     }
     const pageNote = sameImageAs
-      ? 'The image was not downloaded again: it is already saved in ' + describeSameImage(sameImageAs) + '.'
+      ? samePageNote(sameImageAs, fields.sourceType)
       : null;
     const copyNote = forcedCopy
       ? 'A copy of the web page was kept too: with no image, it is what this record’s data is filed with.'

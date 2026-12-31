@@ -242,6 +242,19 @@ test('a page the archive holds is named by its source id when Seen It knows it (
   assert.match(p.result(), /already saved in the archive, source S-a1b2c3d4e5\./);
 });
 
+test('an entry on a page already saved says where filing puts it: a census entry with the page, any other on its own', async () => {
+  const seenIt = { 'img:90001:4000123_00045': { state: 'filed', sid: 'S-a1b2c3d4e5' } };
+  const census = await open(CALVIN, { seenIt });
+  await census.capture();
+  assert.match(census.result(), /The page image was not downloaded again: it is already saved in the archive, source S-a1b2c3d4e5\. When you file this entry, it is added to the source that has the page\./);
+  // Two baptisms on one register page are two records, and it is no census page.
+  const register = await open(CALVIN, { seenIt });
+  register.$('f-type').value = 'vital-record';
+  await register.capture();
+  assert.match(register.result(), /When you file this entry, it gets a source of its own\./);
+  assert.doesNotMatch(register.result(), /census page/);
+});
+
 test('a page waiting in the inbox (Seen It: captured) is named as such', async () => {
   const p = await open(CALVIN, { seenIt: { 'img:90001:4000123_00045': 'captured' } });
   await p.capture();
