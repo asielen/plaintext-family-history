@@ -24,6 +24,7 @@ import io
 import itertools
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -38,9 +39,11 @@ for folder in (ROOT / 'tools', HERE):
 
 import confirm  # noqa: E402
 import fha  # noqa: E402
+import index  # noqa: E402
 import normalize_links  # noqa: E402
 import test_merge_note as noted  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml  # noqa: E402
+from _lib import (  # noqa: E402
+    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml, resolve_map_from_aliases)
 from test_merge_note import (  # noqa: E402
     JOHN, NANCY, STEMS, THOMAS, THOS, build, merge, old_record, tree)
 
@@ -459,6 +462,36 @@ class ItRefusesRatherThanGuesses(_TempArchive):
         self.assert_refused(root, 'changed-since', JOHN_RECORD, 'people')
         edit(root, JOHN_RECORD, '[[Tommy]]', f'[[{THOS}]]')
         self.assert_apart(unmerge(root))
+
+    def test_a_private_name_of_any_kind(self) -> None:
+        # The index follows a private birth name, though `aliases:` never lists it.
+        for field in ('name_at_birth', 'married_name', 'also_known_as'):
+            with self.subTest(field=field):
+                root = build(self.tmp / field)
+                edit(root, f'people/stubs/{STEMS[THOS]}.md', "name_at_birth: Thomas O'Hartley\n",
+                     f"{field}: {{value: Thomas O'Hartley, restricted: true}}\n")
+                self.assertEqual(merge(root).data['status'], 'ok')
+                rel = self.ledger(root, "[[Thomas O'Hartley]]")
+                self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d')
+                edit(root, rel, "[[Thomas O'Hartley]]", f'[[{THOMAS}]]')
+                self.assert_apart(unmerge(root))
+
+    def test_names_mean_here_what_they_mean_in_the_index(self) -> None:
+        root = self.shared_name('arc')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
+             'also_known_as: [Jack Reed, {value: Jock, restricted: true}]\n'
+             'married_name: {value: John Webb, restricted: true}\ncreated: 2026-01-01\n')
+        edit(root, NANCY_RECORD, 'created: 2026-01-01\n', 'name_variants: [Nan Webb]\n'
+             'name_at_birth: John Webb\ncreated: 2026-01-01\n')
+        for apart in (False, True):
+            if apart:
+                self.assert_apart(unmerge(root))
+            index.build_index(root, load_fha_yaml(root))
+            with contextlib.closing(sqlite3.connect(root / '.cache' / 'index.sqlite')) as conn:
+                want = resolve_map_from_aliases(conn, ('P',))
+            metas = {pid: meta for pid, (_p, meta) in confirm._scan_person_profiles(
+                root, None).items()}
+            self.assertEqual(confirm._index_name_map(metas), want)
 
     def test_a_story_link_by_name_that_changes_person_is_named(self) -> None:
         # The merge leaves names in a story alone, so this may be older than it.

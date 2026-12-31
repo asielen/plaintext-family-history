@@ -174,6 +174,7 @@ CODE MAP
     _check_links                  - links the note gives by line number only
     _check_ties                   - family ties: refuse, or name for him to check
     _check_parts                  - parts (roles:) of a claim that goes back
+    _index_name_map               - what each name means to the index
     _check_names_since            - a name that would change person, or mean nobody
     _merge_to_take_apart_first    - a later merge that stands on this one
 
@@ -5479,7 +5480,7 @@ class _UnmergePlan(NamedTuple):
     """A merge that can come apart."""
     files: dict[Path, tuple[str, str]]     # {path now: (text now, text before the merge)}
     home: Path                             # the path the old record had
-    alias_map: dict[str, str]              # names as they resolve afterwards
+    names: dict[str, str]                  # what each name means to the index afterwards
     check: list[str]                       # what goes back with no proof, for him to look at
 
 
@@ -5529,6 +5530,19 @@ def _check_parts(rel: str, text: str, entry: dict, survivor_id: str, old_name: s
     return unproved
 
 
+def _index_name_map(metas: dict[str, dict]) -> dict[str, str]:
+    """What each name means to `fha index`, over these person records.
+
+    The index follows a name in any of the name fields, private ones too, and
+    `build_alias_map` alone reads only `name:`, `name_variants:` and
+    `aliases:`, where a private birth name is never listed.
+    """
+    return build_alias_map(
+        dict(meta, id=pid, name=None if meta.get('name') == 'unknown' else meta.get('name'),
+             name_variants=[value for _field, value, _m in person_other_name_entries(meta)])
+        for pid, meta in metas.items())
+
+
 def _check_names_since(
     archive_root: Path, profiles: dict[str, tuple[Path, dict]], plan: _UnmergePlan,
     merged_id: str, survivor_id: str, on_error,
@@ -5542,8 +5556,8 @@ def _check_names_since(
     lists and ties. It leaves stories and notes alone, so a name there may be
     older than the merge, and is only named.
     """
-    now_map = build_alias_map(dict(meta, id=pid) for pid, (_p, meta) in profiles.items())
-    turned = {key for key, rid in now_map.items() if plan.alias_map.get(key) != rid}
+    now_map = _index_name_map({pid: meta for pid, (_p, meta) in profiles.items()})
+    turned = {key for key, rid in now_map.items() if plan.names.get(key) != rid}
     if not turned:
         return []
     name_re = re.compile(r'(?<!\w)(?:' + '|'.join(
@@ -5561,7 +5575,7 @@ def _check_names_since(
                 strict |= found
 
     def becomes(name: str) -> str:
-        to = plan.alias_map.get(name.lower())
+        to = plan.names.get(name.lower())
         return f'means {fmt_id_display(to)} again' if to else 'means nobody, as both of them have it,'
 
     check: list[str] = []
@@ -5574,7 +5588,7 @@ def _check_names_since(
             continue
         rel = path.relative_to(archive_root).as_posix()
         moved = {str(fact[0]) for fact in _people_facts(text, now_map, {})
-                 - _people_facts(text, plan.alias_map, {})}
+                 - _people_facts(text, plan.names, {})}
         names = list(dict.fromkeys(m.group() for m in name_re.finditer(text)))
         if moved and path in strict:
             raise _UnmergeRefused(
@@ -5702,7 +5716,7 @@ def _plan_unmerge(
                     f'{fmt_id_display(source_id)} --add-person {kept_disp}')
     check += _check_ties(metas, paths, archive_root, note, merged_id, survivor_id, alias_map,
                          his, kept)
-    return _UnmergePlan(planned, home, alias_map, check)
+    return _UnmergePlan(planned, home, _index_name_map(metas), check)
 
 
 def _merge_to_take_apart_first(
