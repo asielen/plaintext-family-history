@@ -1288,6 +1288,11 @@ class HomeScriptTests(unittest.TestCase):
         self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
+    def test_the_calendar_link_opens_this_months_page(self):
+        out = self._run('console.log(JSON.stringify([H.monthHref(new Date(2026, 5, 15)),'
+                        ' H.monthHref(new Date(2026, 11, 31)), H.monthHref(new Date(2027, 0, 1))]));')
+        self.assertEqual(out, ['calendar/06.html', 'calendar/12.html', 'calendar/01.html'])
+
     # - the family calendar's week (TOOLING 12, "This week in the family") -
 
     @staticmethod

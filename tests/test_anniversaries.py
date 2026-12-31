@@ -36,6 +36,7 @@ from _lib import (
     calendar_date_parts,
     family_calendar_events,
     family_calendar_year,
+    wall_month_html,
     load_fha_yaml,
 )
 
@@ -793,6 +794,46 @@ class WallCalendarTests(unittest.TestCase):
         self.assertIn('.wall-month td { height: 4rem; }', printed)
         self.assertIn('break-after: page', printed)
         self.assertIn('main { padding: 0; }', printed)
+
+    def test_a_month_is_laid_out_exactly_so(self):
+        """The printed calendar shares its grid with the family site's month
+        pages. Its own month is pinned here to the letter (TOOLING §7b): no
+        links, "and 1 more" as words, and the month's full list under the
+        grid, so a change made for the site cannot reach the kitchen wall."""
+        def ev(kind, names, year, **more):
+            return {'type': kind, 'word': kind, 'year': year,
+                    'people': [{'name': n} for n in names], **more}
+        month = {'month': 2, 'month_only': [ev('death', ['Caleb Hartley'], 1899)], 'days': {
+            14: [ev('birth', ['Thomas Hartley'], 1840),
+                 ev('marriage', ['Thomas Hartley', 'Margaret Cole'], 1866),
+                 ev('death', ['Margaret Cole'], 1921),
+                 ev('burial', ['Margaret Cole'], 1921, accepted=False)],
+            28: [ev('birth', ['Ida Castle'], 1880, leap_moved=True)]}}
+        squares = {
+            14: '<span class="wall-line">b. Thomas Hartley (1840)</span>'
+                '<span class="wall-line">m. Thomas Hartley and Margaret Cole (1866)</span>'
+                '<span class="wall-line">d. Margaret Cole (1921)</span>'
+                '<span class="wall-line">and 1 more</span>',
+            28: '<span class="wall-line">b. Ida Castle (29 February) (1880)</span>'}
+        weeks = []
+        for sunday in (1, 8, 15, 22):       # February 2026 fills four weeks exactly
+            weeks += ['<tr>', *(f'<td><span class="day-num">{d}</span>{squares.get(d, "")}</td>'
+                                for d in range(sunday, sunday + 7)), '</tr>']
+        self.assertEqual(wall_month_html(2026, month), '\n'.join([
+            '<section class="wall-month-block">', '<h2>February 2026</h2>',
+            '<table class="wall-month">',
+            '<thead><tr><th>Sun</th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th>'
+            '<th>Sat</th></tr></thead>', '<tbody>', *weeks, '</tbody>', '</table>',
+            '<p class="wall-legend">b. born, bap. baptised, m. married, d. died, bur. buried, '
+            'arr. arrived</p>',
+            '<p class="wall-more">All of February:</p><ul>',
+            '<li>14 February: b. Thomas Hartley (1840)</li>',
+            '<li>14 February: m. Thomas Hartley and Margaret Cole (1866)</li>',
+            '<li>14 February: d. Margaret Cole (1921)</li>',
+            '<li>14 February: bur. Margaret Cole (1921) (not yet reviewed)</li>',
+            '<li>28 February: b. Ida Castle (29 February) (1880)</li>', '</ul>',
+            '<p class="wall-more">Also in February, day not recorded:</p><ul>',
+            '<li>d. Caleb Hartley (1899)</li>', '</ul>', '</section>']))
 
     def test_rewrite_after_no_change_is_byte_identical(self):
         first = self.page()
