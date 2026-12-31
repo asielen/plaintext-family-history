@@ -328,6 +328,39 @@ class SameAsTheSingleCommandsTests(_Case):
 
 # ── Only the owner accepts ───────────────────────────────────────────────────
 
+class OneSidedTiesTests(_Case):
+    """SPEC §8.3: a tie that names one side only is reported, not refused. A
+    slave schedule names the enslaver and nobody else, and the other facts of
+    that record must not wait for it."""
+
+    def test_a_record_with_one_sided_ties_goes_in_whole(self) -> None:
+        kinds = {'enslaver': 'enslaver', 'enslaved': 'enslaved-by', 'employer': 'employer', 'friend': 'friend'}
+        facts = ''.join(f"""\
+    - type: relationship
+      subtype: {kind}
+      value: Thomas Hartley as {part}
+      role: {{{part}: [{THOMAS}]}}
+""" for part, kind in kinds.items())
+        rc, out = self.run_file(self.drafts(f"""\
+- source: {CENSUS}
+  facts:
+    - type: residence
+      value: Thomas Hartley lived in Fairview
+      persons: [{THOMAS}]
+{facts}"""))
+        text = self.source(CENSUS).read_text(encoding='utf-8')
+        self.assertIn('Thomas Hartley lived in Fairview', text, out)
+        for part in kinds:
+            self.assertIn(f'Thomas Hartley as {part}', text, out)
+
+    def test_the_single_command_takes_one_too(self) -> None:
+        for part, kind in (('enslaver', 'enslaver'), ('friend', 'friend'), ('employer', 'employer')):
+            with self.subTest(part):
+                rc, out = self.fha('--source', CENSUS, '--type', 'relationship', '--subtype', kind,
+                                   '--value', 'one side', '--role', f'{part}:{THOMAS}')
+                self.assertEqual(rc, 0, out)
+
+
 class OnlyTheOwnerAcceptsTests(_Case):
     def test_every_fact_is_suggested(self) -> None:
         rc, _said = self.run_file(self.drafts(MARRIAGE + '      status: suggested\n'))
