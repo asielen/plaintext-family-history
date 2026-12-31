@@ -34,16 +34,13 @@ class NameForUrlTests(unittest.TestCase):
         self.assertEqual(self.name('https://myheritage.com/record'), 'MyHeritage')
         self.assertEqual(self.name('HTTPS://WWW.MyHeritage.com:443/record'), 'MyHeritage')
 
-    def test_the_qualifier_in_brackets_is_dropped(self):
-        self.assertEqual(self.name('https://antenati.cultura.gov.it/ark/1'), 'Antenati')
-
     def test_unknown_host_and_other_subdomain_have_no_name(self):
         for url in ('https://example.org/a', 'https://blog.geneteka.genealodzy.pl/a',
                     'https://genealodzy.pl/a', 'not a url', 'http://[bad', '', None):
             self.assertIsNone(self.name(url), url)
 
     def test_conflicting_names_have_no_name(self):
-        for url in ('https://www.familysearch.org/search', 'https://archive.org/details/x',
+        for url in ('https://www.familysearch.org/search', 'https://sok.riksarkivet.se/x',
                     'https://www.ancestry.com/x', 'https://pares.mcu.es/x'):
             self.assertIsNone(self.name(url), url)
 
@@ -59,12 +56,57 @@ class NameForUrlTests(unittest.TestCase):
 
     def test_a_section_of_a_large_site_names_only_that_section(self):
         self.assertEqual(self.name('https://www.gob.mx/agn/articulos/x'),
-                         'General Archive of the Nation')
+                         'General Archive of the Nation (Mexico)')
         for url in ('https://www.gob.mx/salud', 'https://www.gob.mx/agnx', 'https://www.gob.mx'):
             self.assertIsNone(self.name(url), url)
 
-    def test_the_general_us_catalog_is_not_named_after_one_data_set(self):
-        self.assertIsNone(self.name('https://catalog.archives.gov/id/123'))
+    def test_a_host_listed_only_for_one_data_set_keeps_the_address(self):
+        for url in ('https://catalog.archives.gov/id/123', 'https://www.digital.wienbibliothek.at/x',
+                    'https://census.nationalarchives.ie/x', 'https://des.genealogy.net/x',
+                    'https://www.gens.info/italia/x', 'https://rusarchives.ru/x'):
+            self.assertIsNone(self.name(url), url)
+
+    def check(self, cases):
+        for url, want in cases.items():
+            self.assertEqual(self.name('https://' + url), want, url)
+
+    def test_brackets_that_say_which_country_stay(self):
+        self.check({
+            'argentina.gob.ar/interior/archivo-general-de-la-nacion/x':
+                'General Archive of the Nation (Argentina)',
+            'gro.gov.uk/x': 'General Register Office (England and Wales)',
+            'antenati.cultura.gov.it/x': 'Antenati (Italy)',
+            'nationalarchives.gov.uk/x': 'The National Archives (UK)',
+            'discovery.nationalarchives.gov.uk/x': 'The National Archives (UK)',
+        })
+
+    def test_other_brackets_are_dropped(self):
+        self.check({
+            'anno.onb.ac.at/x': 'ANNO',
+            'archion.de/x': 'Archion',
+            'metryki.genealodzy.pl/x': 'Metryki',
+        })
+
+    def test_the_lists_descriptions_stay_out_of_the_name(self):
+        self.check({
+            'e-resource.poltava.archives.gov.ua/x': 'State Archive of Poltava Region',
+            'web.archive.org/web/1/x': 'Wayback Machine',
+            'archive.org/details/x': 'Internet Archive',
+            'familio.org/knowledge-base/x': 'Familio',
+            'archives.tverreg.ru/x': 'State Archive of Tver Region',
+            'dspace.nplg.gov.ge/x': 'National Parliamentary Library of Georgia',
+            'francearchives.gouv.fr/x': 'FranceArchives',
+            'wikipedia.org/x': 'Wikipedia',
+            'arolsen-archives.org/x': 'Arolsen Archives',
+            'digitalarkivet.no/x': 'Digitalarkivet',
+            'informationwanted.org/x': 'Last Seen: Finding Family After Slavery',
+        })
+
+    def test_no_name_on_the_list_carries_a_description(self):
+        for row in _lib.load_repositories():
+            name = self.name(row.get('url'))
+            if name and 'informationwanted' not in row['url']:
+                self.assertNotRegex(name, ' [\u2013\u2014] |: ', row['url'])
 
 
 class CaptureNamesTheWebsiteTests(unittest.TestCase):
