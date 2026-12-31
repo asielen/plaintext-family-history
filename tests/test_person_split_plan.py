@@ -386,7 +386,8 @@ class TestWhatStays(PlanCase):
         out, _err = self.shown('--claims', f'{WORK},{BIRTH}', '--as', 'Tom Hartley', '--reason', 'x')
         self.assertIn(f'residence: Hartley household in Fairview (June 1880) [{HOME}]', out)
         out, _err = self.shown('--claims', f'{WED},{DEATH},{CHILD}', '--to', THOMAS_JR, '--reason', 'x')
-        for line in out.splitlines():
+        columns = next(part for part in out.split('\n\n') if part.startswith('THE TWO LIVES'))
+        for line in out.replace(columns, '').splitlines():
             if 'c-' in line and '--' not in line:
                 self.assertRegex(line, r'[a-z]+: .+ \[c-', line)
 
@@ -1128,7 +1129,7 @@ class TestTheCommand(PlanCase):
     def test_json_is_all_of_stdout(self):
         out, _err = self.shown('--claims', f'{BIRTH},{WORK}', '--as', 'Tom Hartley', '--reason', 'x', '--json')
         data = json.loads(out)['data']
-        self.assertEqual(sorted(data), ['counts', 'look_first', 'moves', 'names', 'not_same_person', 'person',
+        self.assertEqual(sorted(data), ['counts', 'dates', 'lives', 'look_first', 'moves', 'names', 'not_same_person', 'person',
                                         'reason', 'second', 'status', 'stays'])
         self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'ties'])
         self.assertEqual(sorted(data['stays']), ['events', 'links', 'notes', 'own_fields', 'photos',
