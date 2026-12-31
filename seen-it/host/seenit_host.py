@@ -146,6 +146,9 @@ DEFAULT_STAGING_NAME = 'fha-inbox'
 SID_RE = re.compile(r'_(S-[0-9a-z]{10})\.json$', re.I)
 NP_ARTICLE_RE = re.compile(r'newspapers\.com/(?:article|clip)/(?:[^/]+/)?(\d+)')
 FS_RECORD_RE = re.compile(r'familysearch\.org/(?:[a-z]{2}/)?ark:/61903/1:1:([A-Z0-9-]+)', re.I)
+# A tree person's Collaborate page (notes and discussions other people wrote).
+FS_COLLABORATE_RE = re.compile(
+    r'familysearch\.org/(?:[a-z]{2}/)?tree/person/collaborate/([A-Z0-9]{4}-[A-Z0-9]{2,4})(?![A-Z0-9])', re.I)
 FAG_MEMORIAL_RE = re.compile(r'findagrave\.com/memorial/(\d+)', re.I)
 # Any casing: fha writes `id: s-…` (SPEC §10), an older fha wrote `S-…`.
 SOURCE_ID_RE = re.compile(r'^id:\s*["\']?(S-[0-9a-z]{10})', re.M | re.I)
@@ -919,6 +922,9 @@ def _keys_from_url(url):
     m = FS_RECORD_RE.search(url)
     if m:
         keys.append('fsrec:%s' % m.group(1).upper())
+    m = FS_COLLABORATE_RE.search(url)
+    if m:
+        keys.append('fscollab:%s' % m.group(1).upper())
     m = FAG_MEMORIAL_RE.search(url)
     if m:
         # The address alone says the memorial was seen, never that its

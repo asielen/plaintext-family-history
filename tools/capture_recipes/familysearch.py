@@ -17,6 +17,7 @@ collection so the date/type still re-derive.
 from __future__ import annotations
 
 import re
+from html import unescape
 
 from capture import (
     _today,
@@ -216,6 +217,40 @@ def _extract_film_image(html: str, image_id: str) -> dict:
     }
 
 
+_COLLABORATE_RE = re.compile(
+    r'familysearch\.org/(?:[a-z]{2}/)?tree/person/collaborate/([A-Z0-9]{4}-[A-Z0-9]{2,4})(?![A-Z0-9])', re.I)
+_FULL_NAME_RE = re.compile(r'data-testid="fullName"[^>]*>\s*([^<]+?)\s*<')
+
+
+def _extract_collaborate(html: str, pid: str) -> dict:
+    """A tree person's Collaborate page: notes and discussions other
+    FamilySearch users wrote about that person.
+
+    A compiled page, so derivative and undated: the years in its title are the
+    person's life. The only name hint is the tree person, never someone who
+    wrote a note. The add-on sends the notes' text as a file of its own.
+    """
+    page = parse_html(html)
+    m = _FULL_NAME_RE.search(html)
+    name = unescape(m.group(1)).strip() if m else ''
+    label = f'{name} ({pid})' if name else pid
+    link = f'https://www.familysearch.org/tree/person/collaborate/{pid}'
+    return {
+        'title': f'{label} - FamilySearch notes and discussions',
+        'source_type': 'website',
+        'citation': f'FamilySearch Family Tree, "{label}," notes and discussions written by FamilySearch users '
+                    f'({link} : accessed {_today()}).',
+        'repository': 'FamilySearch',
+        'source_date': None,
+        'external_links': [{'url': link}],
+        'people': [name] if name else [],
+        'body': visible_text(page),
+        'collection': 'FamilySearch Family Tree',
+        'terms': name,
+        'source_class': 'derivative',
+    }
+
+
 def detect(html: str, url: str | None) -> bool:
     if 'familysearch.org' in domain_of(url):
         return True
@@ -275,6 +310,9 @@ def _household_from_html(html: str) -> list[str]:
 
 def extract(html: str, url: str | None) -> dict:
     html = strip_seen_it(html)
+    collaborate = _COLLABORATE_RE.search(url or '')
+    if collaborate:
+        return _extract_collaborate(html, collaborate.group(1).upper())
     image_id = _ark_image(url)
     # A film image shows no record's facts; a record page reached through its
     # image's address (a subject and "Others on This Record") is read as a record.

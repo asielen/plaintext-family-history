@@ -133,6 +133,7 @@ const PAGES = {
   'a tree person': ['https://www.familysearch.org/en/tree/person/details/KWCB-X7M', 'familysearch-tree-person.html'],
   'a record': ['https://www.familysearch.org/ark:/61903/1:1:HRT1-CEN1', 'familysearch.html'],
   'a film image': ['https://www.familysearch.org/ark:/61903/3:1:HRT1-IMG1', 'familysearch-film-image.html'],
+  'a person\'s Collaborate page': ['https://www.familysearch.org/en/tree/person/collaborate/KWCB-X7M', 'familysearch-collaborate.html'],
   'any other page': ['https://luna.example.org/detail/1', 'open-archive-luna.html'],
 };
 

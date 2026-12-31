@@ -1073,6 +1073,32 @@ class CaptureTestCase(unittest.TestCase):
         self.assertIn('https://archive.org/details/historyofamadorc00maso/page/n20',
                       [x['url'] for x in meta['external_links']])
 
+    def test_familysearch_collaborate_page_is_other_peoples_words_about_one_person(self) -> None:
+        # Notes and discussions researchers wrote about a tree person: undated
+        # (the years in the page title are his life), and nobody who wrote one
+        # is offered as family.
+        for url in ('https://www.familysearch.org/en/tree/person/collaborate/KWCB-X7M',
+                    'https://www.familysearch.org/tree/person/collaborate/KWCB-X7M?x=1'):
+            with self.subTest(url=url):
+                from capture_recipes import familysearch
+                got = familysearch.extract(_sample('familysearch-collaborate'), url)
+                self.assertEqual(got['people'], ['Calvin Hartley'])
+        rc = self._capture(_sample('familysearch-collaborate'), url=url)
+        self.assertEqual(rc, EXIT_CLEAN)
+        rec = read_record(self._only_stub())
+        meta = rec['meta']
+        self.assertEqual(meta['title'], 'Calvin Hartley (KWCB-X7M) - FamilySearch notes and discussions')
+        self.assertEqual(meta['source_type'], 'website')
+        self.assertEqual(meta['source_class'], 'derivative')
+        self.assertNotIn('source_date', meta)
+        self.assertEqual(meta['people'], ['Calvin Hartley'])
+        self.assertEqual(meta['external_ids'], {'familysearch': 'KWCB-X7M'})
+        self.assertTrue(meta['citation'].startswith(
+            'FamilySearch Family Tree, "Calvin Hartley (KWCB-X7M)," notes and discussions written by '
+            'FamilySearch users (https://www.familysearch.org/tree/person/collaborate/KWCB-X7M : accessed '),
+            meta['citation'])
+        self.assertIn('Fairview church register, 1866, p. 12', rec['body'])
+
     def test_wikitree_profile_keeps_its_id_last_edit_family_and_sources_to_find(self) -> None:
         # #423: a WikiTree profile filed from a saved page keeps its WikiTree ID
         # (so the person can be matched later), the day it was last edited, its
