@@ -7,9 +7,11 @@ Run: py -3.14 -m pytest tests/test_place_trails.py -q   (from the repo root)
 """
 
 import contextlib
+import functools
 import io
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -291,6 +293,18 @@ class TwoSpellingsTests(_Registry):
             self.assertIn(f'"{other}"', message)
             self.assertIn('GeoNames lists these names as one place', message)
 
+    def test_a_town_and_the_region_named_after_it_are_two(self) -> None:
+        self._geonames(far=True, pl=[(431, 'Krosna', 'Krosna', '', 50.0, 21.0, 'A', 'ADM1', 'KS', '',
+                                      '', 9)], admin1='PL.KS\tKrosna\tKrosna\t9\n')
+        for town, region in (('Otago, New Zealand', 'Otago Region, New Zealand'),
+                             ('Krosna, Poland', 'Krosna Oblast, Poland'),
+                             ('Krosna, Poland', 'Krosna Voivodeship, Poland')):
+            self._write([{'hierarchy': town}, {'hierarchy': f'Easton, {region}'},
+                         {'hierarchy': f'Fairview, {region}'}])
+            self.assertEqual(self._lint('PL008'), [])
+        self._write([{'hierarchy': 'New York, USA'}, {'hierarchy': 'Easton, New York State, USA'}])
+        self.assertEqual(len(self._lint('PL008')), 1)
+
     def test_a_spelling_geonames_lacks_joins_the_one_it_has(self) -> None:
         self._geonames(admin2="US.KS.141\tO'Brien County\tO'Brien County\t9\n")
         for order in (1, -1):
@@ -364,30 +378,11 @@ class TrailFromCoordinatesTests(_Registry):
         self._geocode()
         self.assertEqual(self._entry()['hierarchy'], 'Hartley farm, Breton County, Kansas, United States')
 
-    def test_words_that_do_not_fit_the_coordinates_are_left_and_said(self) -> None:
-        self._write([{'hierarchy': 'Fairview, Marsh County, Kansas', 'coords': [39.56, -95.12]}])
-        result, prompts, out = self._geocode()
-        self.assertEqual((result['written'], prompts), (0, []))
-        self.assertIn('its coordinates and its words do not agree', out)
-        self.assertIn('nearest Fairview, Breton County, Kansas, United States', out)
-        self.assertIn('the words are "Fairview, Marsh County, Kansas"', out)
-
     def _trails(self, *entries, **kw) -> list:
         """Each entry's hierarchy after a yes, and what was said."""
         self._write(list(entries))
         _result, _prompts, self.out = self._geocode(**kw)
         return [self._entry(n).get('hierarchy') for n in range(len(entries))]
-
-    def test_a_township_geonames_does_not_list_is_no_disagreement(self) -> None:
-        at = {'coords': [39.5631, -95.1216]}
-        self._write([{'hierarchy': f'Hartley farm, Shawnee Township, {rest}', **at}
-                     for rest in ('Kansas', 'Breton County', 'Breton County, Kansas')])
-        _result, prompts, out = self._geocode()
-        self.assertNotIn('do not agree', out)
-        self.assertIn('GeoNames does not list "Shawnee Township" there', prompts[0])
-        for n in range(3):
-            self.assertEqual(self._entry(n)['hierarchy'], 'Hartley farm, Shawnee Township, '
-                             'Breton County, Kansas, United States')
 
     def test_a_shortened_state_agrees_with_its_coordinates(self) -> None:
         self._border()
@@ -396,15 +391,6 @@ class TrailFromCoordinatesTests(_Registry):
             {'hierarchy': 'House3, Fairview, Kans.', 'coords': [39.5631, -95.1216]}),
             ['Hill farm, Riverton, Barry County, Mo., United States',
              'House3, Fairview, Breton County, Kans., United States'])
-
-    def test_a_firm_a_church_and_a_fire_house_are_no_county(self) -> None:
-        at = {'coords': [39.5631, -95.1216]}
-        firm, church, fire = self._trails({'name': 'Hartley & Co.', **at},
-                                          {'name': "St. Patrick's Parish", **at},
-                                          {'name': 'Fairview Fire Department', **at})
-        self.assertEqual(firm, 'Hartley & Co., Fairview, Breton County, Kansas, United States')
-        self.assertEqual(church, "St. Patrick's Parish, Breton County, Kansas, United States")
-        self.assertEqual(fire, 'Fairview Fire Department, Breton County, Kansas, United States')
 
     def test_a_country_with_coordinates_is_offered_nothing(self) -> None:
         entries = [{'name': 'Poland', 'coords': [53.2, 22.77]},
@@ -418,40 +404,12 @@ class TrailFromCoordinatesTests(_Registry):
             _result, prompts, _out = self._geocode(place_id=f'l-{n:010d}')
             self.assertEqual(prompts, [])
 
-    def test_a_township_or_commune_is_never_put_in_a_town(self) -> None:
-        us, pl = {'coords': [39.5631, -95.1216]}, {'coords': [53.2, 22.77]}
-        for trail in self._trails({'name': 'Shawnee Township', **us}, {'name': 'Shawnee Twp.', **us},
-                                  {'name': 'gmina Tykwin', **pl}, {'name': 'powiat Tykwin', **pl}):
-            self.assertNotIn(', Fairview,', trail or '')
-            self.assertNotIn(', Tykwin,', trail or '')
-        self.assertEqual(self._entry(0)['hierarchy'],
-                         'Shawnee Township, Breton County, Kansas, United States')
-
-    def test_a_town_of_the_same_name_far_off_is_only_one_of_two(self) -> None:
-        self._border()
-        self._write([{'name': 'Riverton', 'coords': [37.05, -94.70]}])
-        result, _prompts, out = self._geocode()
-        self.assertEqual(result['written'], 0)
-        self.assertIn('Riverton, Westbank, Cedar County, Kansas', out)
-        self.assertIn('Riverton, Barry County, Missouri', out)
-
     def test_a_town_of_the_same_name_close_by_is_the_place(self) -> None:
         # Fairview is nearer, but Ashgrove, 1 km off, is a town of its own.
         self._geonames(us=[(440, 'Ashgrove', 'Ashgrove', '', 39.572, -95.1216, 'P', 'PPL', 'KS',
                             '091', '', 90)])
         self.assertEqual(self._trails({'name': 'Ashgrove', 'coords': [39.5631, -95.1216]}),
                          ['Ashgrove, Breton County, Kansas, United States'])
-
-    def test_both_states_are_shown_when_the_entry_is_his_to_edit(self) -> None:
-        self._border()
-        for text in ('- id: l-0000000000\n  name: Hill Cemetery\n  coords: [37.05, -94.62]\n'
-                     '  hierarchy: Hill Cemetery  # ask Rose\n',
-                     '- name: Hill Cemetery\n  id: l-0000000000\n  coords: [37.05, -94.62]\n'):
-            self._write_text(text)
-            result, _prompts, out = self._geocode(place_id='l-0000000000')
-            self.assertEqual(result['written'], 0)
-            self.assertIn('Hill Cemetery, Cedar County, Kansas', out)
-            self.assertIn('Hill Cemetery, Barry County, Missouri', out)
 
     def test_two_countries_about_equally_near_and_country_chooses(self) -> None:
         # Both states have the code KS, so only the country differs.
@@ -461,7 +419,7 @@ class TrailFromCoordinatesTests(_Registry):
         result, _prompts, out = self._geocode()
         self.assertEqual(result['written'], 0)
         self.assertIn('Cedar County, Kansas, United States', out)
-        self.assertIn('Krosna, Poland', out)
+        self.assertIn('nearest Eastend, Krosna, Poland', out)
         for country, trail in (('USA', 'Hill Cemetery, Cedar County, Kansas, United States'),
                                ('Poland', 'Hill Cemetery, Krosna, Poland')):
             self.assertEqual(self._trails({'name': 'Hill Cemetery', 'coords': [37.05, -94.62]},
@@ -508,6 +466,177 @@ class TrailFromCoordinatesTests(_Registry):
         self.assertRegex(plan, r'\(fclass=\? AND lat>\? AND lat<\?\)')
         self.assertLess(looks[0], 40)      # reading every row takes over 500
 
+    def _each(self, cases: dict, at: list) -> None:
+        """{his words: the hierarchy offered, or (words of the line,) when
+        nothing is}. Words with no comma are a place's name alone."""
+        for words, wanted in cases.items():
+            with self.subTest(words):
+                entry = {'name': words} if ',' not in words else {'hierarchy': words}
+                self._write([{**entry, 'coords': at}])
+                _result, prompts, out = self._geocode(place_id='l-0000000000')
+                if isinstance(wanted, str):
+                    self.assertEqual(self._entry().get('hierarchy'), wanted)
+                    continue
+                self.assertEqual((prompts, self._entry().get('hierarchy')), ([], entry.get('hierarchy')))
+                for part in (*wanted, 'its coordinates are nearest', 'Nothing was changed',
+                             'correct or finish its hierarchy in places/places.yaml',
+                             'places set L-id --coords'):
+                    self.assertIn(part, out)
+                self.assertEqual('do not agree' in out, 'do not agree' in ''.join(wanted))
+
+    FAIRVIEW = [39.5631, -95.1216]
+    BRETON = 'Breton County, Kansas, United States'
+
+    def test_every_word_he_wrote_must_be_there(self) -> None:
+        self._geonames(us=[(450, 'Elmwood', 'Elmwood', '', 38.7, -99.2, 'P', 'PPL', 'KS', '165', '', 9)])
+        self._each({
+            'Fairview, Marsh County, Kansas': ('GeoNames has no "Marsh County" there',),
+            'Hill farm, Elmwood, USA': ('no "Elmwood" there',),
+            'House, Gotham, Kansas': ('no "Gotham" there',),
+            'House, Atlanta, Kansas': ('no "Atlanta" there',),
+            'House, Fairview County, Kansas': ('no "Fairview County" there',),
+            'Hill farm, Kansas, Breton County': ('does not run in order',),
+            'Farm, Kansas, Shawnee Township': ('no "Shawnee Township" there',),
+            'Farm, Kansas, Shawnee Township, USA': ('does not run in order',),
+            'Breton County, Fairview, Kansas': ('does not run in order',),
+            'Hartley house, Fairview Heights, Kansas': f'Hartley house, Fairview Heights, {self.BRETON}',
+            'Farm, Ashby, Kansas': f'Farm, Ashby, {self.BRETON}',
+            'Farm, Fairview City, Kansas': f'Farm, Fairview City, {self.BRETON}',
+        }, self.FAIRVIEW)
+
+    def test_only_a_unit_smaller_than_a_county_may_be_missing_from_geonames(self) -> None:
+        self._each({
+            'Hartley farm, Shawnee Township, Kansas': f'Hartley farm, Shawnee Township, {self.BRETON}',
+            'Hartley farm, Shawnee Twp., Breton County':
+                f'Hartley farm, Shawnee Twp., {self.BRETON}',
+            'Farm, Fairview, Shawnee Township, Kansas':
+                f'Farm, Fairview, Shawnee Township, {self.BRETON}',
+            'House, Breton Parish, Kansas': f'House, Breton Parish, {self.BRETON}',
+            'Shawnee Township, Kansas': f'Shawnee Township, {self.BRETON}',
+            'Hartley farm, Shawnee Township': ('no "Shawnee Township" there',),
+            'Shawnee Township': ('no "Shawnee Township" there',),
+            'Township of Shawnee': ('no "Township of Shawnee" there',),
+            'Marsh Co.': ('no "Marsh Co." there',),
+            'Marsh Parish': ('no "Marsh Parish" there',),
+            'House, Pest megye': ('no "Pest megye" there',),
+            'House, Landkreis Marsh': ('no "Landkreis Marsh" there',),
+            'House, Landkreis Marsh, Kansas': ('no "Landkreis Marsh" there',),
+            'House, judet Marsh, Kansas': ('no "judet Marsh" there',),
+            'Wola, gmina Tykwin': ('no "gmina Tykwin" there',),
+        }, self.FAIRVIEW)
+
+    def test_the_unit_he_wrote_must_be_the_one_there(self) -> None:
+        self._geonames(admin1='PL.KS\tKrosna\tKrosna\t9\n', pl=[
+            (430, 'Eastend', 'Eastend', '', 50.0, 21.0, 'P', 'PPL', 'KS', '', '', 9)])
+        podlasie = 'Powiat białostocki, Podlasie, Poland'
+        self._each({
+            'gmina Tykwin': f'gmina Tykwin, {podlasie}',
+            'powiat Tykwin': ('no "powiat Tykwin" there',),
+            'Wola, powiat Tykwin, Podlasie': ('no "powiat Tykwin" there',),
+            'Wola, województwo Podlasie': f'Wola, Powiat białostocki, województwo Podlasie, Poland',
+            'Wola, Rzeczpospolita Polska': 'Wola, Powiat białostocki, Podlasie, Rzeczpospolita Polska',
+        }, [53.2, 22.77])
+        self._each({'House, Krosna Parish': 'House, Krosna Parish, Poland'}, [50.0, 21.0])
+
+    def test_a_parish_that_is_the_county_is_not_added_twice(self) -> None:
+        self._geonames(us=BORDER[:1], admin2='US.KS.021\tCedar Parish\tCedar Parish\t7\n')
+        self._each({'House, Cedar Parish, Kansas': 'House, Cedar Parish, Kansas, United States'},
+                   [37.05, -94.70])
+
+    def test_a_unit_word_keeps_the_town_out_only_where_it_names_a_unit(self) -> None:
+        self._each({name: f'{name}, Fairview, {self.BRETON}' for name in (
+            'County Line Church', 'Department Store', 'Parish Hall', 'Township School',
+            'State Hospital', 'District School No. 5', 'Canton Cemetery', 'Hartley & Co.',
+            'Hartley and Co.')}, self.FAIRVIEW)
+
+    def test_only_another_state_or_country_is_called_a_conflict(self) -> None:
+        self._border()
+        self._each({
+            'Hill farm, Riverton, Missouri': ('They do not agree', 'is in Missouri'),
+            'Hill farm, Missouri, USA': ('They do not agree', 'is in Missouri'),
+            'Hill farm, Poland': ('They do not agree', 'is in Poland'),
+            'Hill farm, Prussia': ('no "Prussia" there',),
+            'Hill farm, Missouri, Breton County': ('no "Missouri" there',),
+        }, self.FAIRVIEW)
+        # Riverton in Missouri is nearest, but Westbank in Kansas is near too.
+        self._each({'Hill Cemetery, Westbank': ('no "Westbank" there',),
+                    'Mill Cemetery, Kansas': ('no "Kansas" there',)}, [37.05, -94.59])
+
+    def test_near_a_state_line_both_towns_are_named_and_nothing_offered(self) -> None:
+        self._border()
+        both = ('nearest Riverton, Barry County, Missouri', 'with Westbank, Cedar County, Kansas',
+                'near a state or country line')
+        self._each({'Hill Cemetery': both, 'Hill Cemetery, USA': both,
+                    'Hill Cemetery, Missouri': 'Hill Cemetery, Barry County, Missouri, United States',
+                    'Riverton, USA': 'Riverton, Barry County, Missouri, USA'}, [37.05, -94.62])
+        # At 1.6 times as far, the nearest says it.
+        self._each({'Hartley farm': 'Hartley farm, Barry County, Missouri, United States'},
+                   [37.05, -94.608])
+
+    def test_a_town_of_its_own_name_must_be_close_or_in_the_same_county(self) -> None:
+        self._geonames(admin1=BORDER_ADMIN1, admin2=BORDER_ADMIN2, us=[
+            *BORDER, (441, 'Ashgrove', 'Ashgrove', '', 37.05, -94.60, 'P', 'PPL', 'KS', '021', '', 9)])
+        self._each({'Riverton': ('The town of its name is 13.3 km from them',),
+                    'Ashgrove': 'Ashgrove, Cedar County, Kansas, United States'}, [37.05, -94.70])
+        # 2.0 km from Riverton, 2.4 km from Ashgrove across the line.
+        self._each({'Ashgrove': 'Ashgrove, Cedar County, Kansas, United States',
+                    'Riverton': 'Riverton, Barry County, Missouri, United States'}, [37.05, -94.573])
+
+    def test_a_county_is_itself_though_a_town_of_the_next_is_nearer(self) -> None:
+        self._geonames(us=[
+            (442, 'Ashgrove', 'Ashgrove', '', 39.70, -95.1216, 'P', 'PPL', 'KS', '165', '', 9)])
+        at = [39.6503, -95.1216]
+        self._each({'Breton Co.': 'Breton Co., Kansas, United States',
+                    'Breton': 'Breton, Ashgrove, City and County of Lakeside, Kansas, United States',
+                    'Kansas': 'Kansas, United States'}, [at[0] + 0.01, at[1]])
+
+    def test_his_kind_says_whether_a_name_is_the_county(self) -> None:
+        # Westbank is in Kansas County, Kansas.
+        self._geonames(us=BORDER[:1], admin2='US.KS.021\tKansas County\tKansas County\t7\n')
+        at = {'coords': [37.05, -94.70]}
+        self.assertEqual(self._trails({'name': 'Kansas', **at}, {'name': 'Kansas', 'kind': 'county', **at},
+                                      {'name': 'Kansas', 'kind': 'cemetery', **at},
+                                      {'name': 'Marsh', 'kind': 'county', **at}),
+                         ['Kansas, United States', 'Kansas, Kansas, United States',
+                          'Kansas, Westbank, Kansas County, Kansas, United States', None])
+        self.assertIn('GeoNames has no "Marsh" there', self.out)
+
+    def test_a_town_named_like_a_region_is_a_town(self) -> None:
+        self._each({'Moravia, New York': 'Moravia, Carrow County, New York, United States'},
+                   [42.98, -76.1])
+        self._each({'Prussia, Kansas': f'Prussia, {self.BRETON}'}, self.FAIRVIEW)
+        self._write([{'hierarchy': h, 'coords': [53.2, 22.77]} for h in ('Prussia, Poland', 'Poland')])
+        for n in range(2):
+            _result, prompts, out = self._geocode(place_id=f'l-{n:010d}')
+            self.assertEqual(prompts, [])
+            self.assertIn('1 general place', out)
+
+    def test_a_cache_that_cannot_gain_the_index_is_used_and_kept(self) -> None:
+        path = self.root / '.cache' / 'geonames' / 'gazetteer.sqlite'
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute('DROP INDEX features_where')
+        self._write([{'name': 'Old Mill', 'coords': self.FAIRVIEW}])
+        before = path.read_bytes()
+        os.chmod(path, 0o444)
+        self.addCleanup(os.chmod, path, 0o666)
+        _result, prompts, _out = self._geocode(dry_run=True)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(len(_result['proposals']), 1)
+        os.chmod(path, 0o666)
+        with contextlib.closing(sqlite3.connect(path)) as other, mock.patch.object(
+                places.sqlite3, 'connect', functools.partial(sqlite3.connect, timeout=0)):
+            other.execute('BEGIN IMMEDIATE')
+            result, _prompts, _out = self._geocode(dry_run=True)
+            self.assertEqual(len(result['proposals']), 1)
+            other.rollback()
+            other.execute('BEGIN EXCLUSIVE')
+            result, _prompts, out = self._geocode(dry_run=True)
+            self.assertEqual(result['status'], 'no-gazetteer')
+            self.assertIn('is in use by another program', out)
+            self.assertNotIn('Delete', out)
+            other.rollback()
+        self.assertEqual(path.read_bytes(), before)
+
     def test_far_from_every_saved_town_nothing_is_guessed(self) -> None:
         self._write([{'name': 'Old Mill', 'coords': [48.85, 2.35]}])
         result, prompts, out = self._geocode()
@@ -516,42 +645,6 @@ class TrailFromCoordinatesTests(_Registry):
 
     def _border(self, *more) -> None:
         self._geonames(us=[*BORDER, *more], admin1=BORDER_ADMIN1, admin2=BORDER_ADMIN2)
-
-    def test_near_a_state_line_his_words_choose_the_town(self) -> None:
-        self._border()
-        # 3.6 km from Riverton in Missouri, 9.8 km from Westbank in Kansas.
-        self._write([{'hierarchy': 'Hill Cemetery, Westbank', 'coords': [37.05, -94.59]},
-                     {'hierarchy': 'Mill Cemetery, Kansas', 'coords': [37.05, -94.59]}])
-        _result, prompts, _out = self._geocode()
-        self.assertEqual(self._entry(0)['hierarchy'],
-                         'Hill Cemetery, Westbank, Cedar County, Kansas, United States')
-        self.assertEqual(self._entry(1)['hierarchy'],
-                         'Mill Cemetery, Cedar County, Kansas, United States')
-        self.assertIn('nearest town that fits Westbank', prompts[0])
-
-    def test_two_states_about_equally_near_are_both_shown(self) -> None:
-        self._border()
-        self._write([{'name': 'Hill Cemetery', 'coords': [37.05, -94.62]},
-                     {'name': 'Hartley farm', 'coords': [37.05, -94.56]}])
-        kansas = 'Hill Cemetery, Cedar County, Kansas, United States'
-        missouri = 'Hill Cemetery, Barry County, Missouri, United States'
-        _result, prompts, out = self._geocode()
-        self.assertNotIn('Hill Cemetery', prompts[0])
-        self.assertIn(kansas, out)
-        self.assertIn(missouri, out)
-        self.assertIn('fha places geocode --place l-0000000000', out)
-        self.assertNotIn('hierarchy', self._entry(0))
-        self.assertIn('Barry County, Missouri', self._entry(1)['hierarchy'])
-        self._write_text(self.yaml_path.read_text(encoding='utf-8'))    # index it again
-        result, prompts, out = self._geocode(place_id='l-0000000000', dry_run=True)
-        self.assertEqual((result['written'], prompts), (0, []))
-        self.assertIn(kansas, out)
-        self.assertIn(missouri, out)
-        self._geocode(place_id='l-0000000000', answer=(False, False))
-        self.assertNotIn('hierarchy', self._entry(0))
-        _result, prompts, _out = self._geocode(place_id='l-0000000000', answer=(False, True))
-        self.assertEqual(len(prompts), 2)
-        self.assertEqual(self._entry(0)['hierarchy'], kansas)
 
     def test_a_batch_says_how_to_take_them_one_at_a_time(self) -> None:
         self._write([{'name': n, 'coords': [39.56, -95.12]} for n in ('Hartley farm', 'Old Mill')])
@@ -739,6 +832,12 @@ class NewPlaceSpellingTests(unittest.TestCase):
         text = self._offered('Millbrook', 'Millbrook, South Moravia, Czech Republic',
                              'Easton, Jihomoravský kraj, Czech Republic')
         self.assertIn('Millbrook, Jihomoravský kraj, Czech Republic', text)
+
+    def test_a_town_is_not_offered_the_region_of_its_name(self) -> None:
+        self._geonames(far=True)
+        self.registry.write_text('- id: l-0000000000\n  name: Otago\n'
+                                 '  hierarchy: Otago, New Zealand\n', encoding='utf-8')
+        self.assertTrue(self._place('Millbrook, Otago Region, New Zealand', dry_run=True).ok)
 
     def test_another_unit_of_the_same_name_is_not_offered(self) -> None:
         self._geonames()

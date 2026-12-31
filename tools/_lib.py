@@ -37555,7 +37555,7 @@ def place_is_at_sea(name: str | None, hierarchy: str | None) -> bool:
 _UNIT_WORDS = PLACE_DIVISION_WORDS | frozenset("""
     township district borough municipality commune comune kommune kommun canton hundred riding
     barony region territory gemeinde kreis landkreis stadtkreis bezirk regierungsbezirk amt
-    sogn socken herred harad lan fylke okres kraj obec megye jaras oblast raion rayon uezd
+    sogn socken herred harad lan fylke okres kraj obec megye jaras judet oblast raion rayon uezd
     guberniya volost parroquia provincia freguesia concelho paroisse arrondissement
 """.split())
 _UNIT_SHORT = {'co': 'county', 'twp': 'township'}
@@ -37674,9 +37674,11 @@ class PlaceLevels:
             squeezed = fold.replace(' ', '')
             plain += (squeezed,)
             key: object = squeezed
-            # A town's own bare name may be its county's too, so it is not
-            # looked up: Breton is no second spelling of Breton County.
-            if self._conn is not None and (depth < 2 or not itself or _names_a_county(text)):
+            # A town's own bare name may be its county's or region's too, so
+            # it is not looked up: Breton is no second spelling of Breton
+            # County, nor Nelson of Nelson Region. "Kansas" is the state.
+            bare = itself and not _level_words(text)[1] and fold not in _PLACE_STATES
+            if self._conn is not None and (depth == 0 or not bare):
                 key, spot = self._look_up(fold, unit, spot, depth, plain)
             else:
                 spot = None
