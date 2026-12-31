@@ -724,6 +724,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    MERGE_NOTE_FIELD, merge_note_span, without_merge_note - the merged record's note of
 #                                 what the merge changed (merge_moved:), which quotes
 #                                 other records, so scans for links and IDs pass over it
+#    merge_note_has_lines      - whether that note lists each line and link (an older one does not)
 #    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
@@ -25737,28 +25738,53 @@ def without_merge_note(lines: list[str]) -> list[str]:
     return lines[:span[0]] + [''] * (span[1] - span[0]) + lines[span[1]:]
 
 
+def merge_note_has_lines(note: list) -> bool:
+    """Whether a note has the lines and links the merge changed (`lines:`, and
+    `links:` with their words, SPEC §9), or is an older one without them."""
+    return any('lines' in entry or any(isinstance(link, dict) for link in links)
+               for entry in note if isinstance(entry, dict)
+               for links in [entry['links'] if isinstance(entry.get('links'), list) else []])
+
+
 def merge_note_problem(note: object) -> str | None:
     """What is wrong with a merge note's shape, in a few plain words, or None.
 
     The shape is SPEC §9's: one entry per file, each naming its `file:`, with
-    the `claims:`, `fields:` and `named_both:` lists, the `links:` line
-    numbers, and under `changed:` each line that changed with its number and
-    the words it `was` or is `now`. Lint asks, so a note damaged by a hand
+    the `claims:`, `fields:` and `named_both:` lists; under `lines:` each line
+    that took the survivor's ID, with the claim or field it is `in`, its
+    number and its words `now`; under `links:` each link with its line, as it
+    `was` and is `now`; and under `changed:` each line that changed with its
+    number and the words it `was` or is `now`. An older note has no `lines:`,
+    and only line numbers under `links:`. Lint asks, so a note damaged by a hand
     edit is found while git still has the lines, not on the day the merge has
     to be taken apart."""
     def is_list_of(value: object, kind: type) -> bool:
         return isinstance(value, list) and all(isinstance(v, kind) for v in value)
 
+    def has(item: dict, *words: str) -> bool:
+        return type(item.get('line')) is int and all(isinstance(item.get(w), str) for w in words)
+
     if not isinstance(note, list) or not note:
         return 'it lists no files'
+    by_line = merge_note_has_lines(note)
     for number, entry in enumerate(note, start=1):
         if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
             return f'entry {number} does not say which file it is about'
         about = f'the entry for {entry["file"]}'
         for key, kind in (('claims', str), ('fields', str), ('named_both', str),
-                          ('links', int), ('changed', dict)):
+                          ('lines', dict), ('links', dict if by_line else int),
+                          ('changed', dict)):
             if not is_list_of(entry.get(key, []), kind):
                 return f'{about} has a {key}: that does not read as a list'
+        if not all(has(item, 'in', 'now') for item in entry.get('lines', [])):
+            return f'{about} has a line under lines: without its claim, its number or its words'
+        strays = {item['in'] for item in entry.get('lines', [])} \
+            - {*entry.get('claims', []), *entry.get('fields', [])}
+        if strays:
+            return (f'{about} has a line under lines: for {", ".join(sorted(strays))}, which is not '
+                    'in its claims: or fields:')
+        if by_line and not all(has(item, 'was', 'now') for item in entry.get('links', [])):
+            return f'{about} has a link without its line or its words'
         for change in entry.get('changed', []):
             words = [change[k] for k in ('was', 'now') if k in change]
             if not isinstance(change.get('line'), int) or not words \

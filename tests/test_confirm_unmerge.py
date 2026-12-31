@@ -7,8 +7,11 @@ back his facts, his family ties and his own record, as they were. Covered here:
 - merge then unmerge leaves every file byte for byte as it was, in both link
   modes and both kinds of line ending, on the fixture and on example-archive;
 - what he wrote elsewhere since the merge stays;
+- a line the merge did not change stays with the man it names, and one it did
+  change is found by its words, wherever it stands now;
 - where the note cannot say for certain whose a line is, nothing is written
   and the message names the file, the line or the merge to take apart first;
+- a merge from before the note had `lines:` comes apart by the older checks;
 - the preview writes nothing, and a failure part way puts every file back.
 
 The fixture archive is the one of test_merge_note.py. Synthetic archives and
@@ -233,7 +236,23 @@ class OneMergeOnTopOfAnother(_TempArchive):
         self.assertEqual(tree(root), first)
 
 
-class ItRefusesRatherThanGuesses(_TempArchive):
+class AnOlderNote(_TempArchive):
+    """A merge from before the note had `lines:`. What the note does not say is
+    read from the names, the parts and the ties, and refused when they do not
+    show it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        older = noted.older_note()
+        older.start()
+        self.addCleanup(older.stop)
+
+    def test_everything_comes_back(self) -> None:
+        for obsidian in (False, True):
+            root, before = self.merged(f'arc-{obsidian}', obsidian=obsidian)
+            self.assertNotIn('lines:', old_record(root).read_text(encoding='utf-8'))
+            self.assert_apart(unmerge(root))
+            self.assertEqual(tree(root), before)
 
     def test_a_person_who_is_not_merged(self) -> None:
         root = build(self.tmp / 'arc')
@@ -762,6 +781,232 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                 self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d', "O'Hartley")
 
 
+STORY = 'notes/narratives/the-lakeside-farm.md'
+LEDGER = 'sources/other/family-notes_s-gggggggggg.md'
+
+
+class TheNoteHasEveryLine(_TempArchive):
+    """What the merge changed goes back, and nothing else does."""
+
+    def assert_back_except(self, root: Path, before: dict[str, bytes], rel: str,
+                           *swaps: tuple[str, str]) -> None:
+        """Apart with nothing to check, and every file as it was before the
+        merge but `rel`, which keeps what he wrote in it since."""
+        for dry_run in (True, False):
+            result = unmerge(root, dry_run=dry_run)
+            self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN),
+                             said(result))
+            self.assertNotIn('Please check', said(result))
+        want = before[rel].decode()
+        for was, now in swaps:
+            self.assertEqual(want.count(was), 1, was)
+            want = want.replace(was, now)
+        self.assertEqual(tree(root), {**before, rel: want.encode()})
+
+    def test_an_untouched_merge_leaves_nothing_to_check(self) -> None:
+        for obsidian in (False, True):
+            root, before = self.merged(f'arc-{obsidian}', obsidian=obsidian)
+            result = unmerge(root)
+            self.assertEqual((result.exit_code, result.data['check'], result.data['parts']),
+                             (EXIT_CLEAN, [], []), said(result))
+            self.assertNotIn('roles (such as', said(result))
+            self.assertEqual(tree(root), before)
+
+    def test_a_link_with_words_that_name_neither(self) -> None:
+        root = build(self.tmp / 'arc', obsidian=True)
+        edit(root, STORY, '|Thos. Hartley]] bought', '|He]] bought')
+        before = tree(root)
+        merge(root)
+        self.assert_back_except(root, before, STORY)
+
+    def test_a_part_added_since_stays_with_the_kept_man(self) -> None:
+        added = f'  roles:\n    informant: {THOMAS}\n    neighbor:\n      - {THOMAS}\n'
+        root, before = self.merged()
+        edit(root, CENSUS, '  notes: the page also', f'{added}  notes: the page also')
+        self.assert_back_except(root, before, CENSUS,
+                                ('  notes: the page also', f'{added}  notes: the page also'))
+
+    def test_a_tie_added_since_stays_with_the_kept_man(self) -> None:
+        for number, words in enumerate((
+                '    status: hypothesis\n', '    source: "[[s-eeeeeeeeee]]"\n',
+                '    claims: ["[[c-ff0000000b]]"]\n')):
+            with self.subTest(words=words):
+                root, before = self.merged(f'arc-{number}')
+                tie = f'  - to: {THOMAS}\n    type: sibling\n{words}created: 2026-01-01\n'
+                edit(root, JOHN_RECORD, 'created: 2026-01-01\n', tie)
+                self.assert_back_except(root, before, JOHN_RECORD, ('created: 2026-01-01\n', tie))
+
+    def test_a_guessed_tie_from_before_the_merge_goes_back(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n', f'  - to: {THOS}\n    type: sibling\n'
+             '    status: hypothesis\ncreated: 2026-01-01\n')
+        before = tree(root)
+        merge(root)
+        self.assert_back_except(root, before, JOHN_RECORD)
+
+    def test_a_link_added_since_stays_with_the_kept_man(self) -> None:
+        for number, shown in enumerate(('Thomas Edward Hartley', 'He', 'Thos.')):
+            with self.subTest(shown=shown):
+                root, before = self.merged(f'arc-{number}', obsidian=True)
+                new = f'[[{STEMS[THOMAS]}|{shown}]] sold it.'
+                edit(root, STORY, '# The Lakeside farm\n', f'# The Lakeside farm\n\n{new}\n')
+                edit(root, STORY, 'it in 1875.', f'it in 1875. {new}')
+                self.assert_back_except(
+                    root, before, STORY, ('# The Lakeside farm\n', f'# The Lakeside farm\n\n{new}\n'),
+                    ('it in 1875.', f'it in 1875. {new}'))
+
+    def test_a_link_that_reads_the_same_as_the_noted_one(self) -> None:
+        root, _before = self.merged(obsidian=True)
+        same = f'[[{STEMS[THOMAS]}|Thos. Hartley]]'
+        edit(root, STORY, '# The Lakeside farm\n', f'# The Lakeside farm\n\n{same} sold it.\n')
+        self.assert_refused(root, 'cannot-tell', STORY, 'there 2 times', 'wrote 1 of them', same)
+
+    def test_a_noted_line_that_reads_differently_is_shown(self) -> None:
+        for name, rel, was, now, shows in (
+                ('claim', CENSUS, f'    spouse: [{THOMAS}, {NANCY}]', f'    spouse: [{THOMAS}]',
+                 ('c-ff00000002', f'Before the merge: spouse: [{THOS}, {NANCY}]',
+                  f'As the merge left it: spouse: [{THOMAS}, {NANCY}]', f'Now: spouse: [{THOMAS}]')),
+                ('both', CENSUS, f'    head: {THOMAS}', f'    head: {THOMAS}  # so he said',
+                 ('c-ff00000005', f'Before the merge: head: {THOS}',
+                  f'Now: head: {THOMAS}  # so he said')),
+                ('tie', JOHN_RECORD, f'[[{THOMAS}|Thos. Hartley]]', f'[[{THOMAS}|Tom]]',
+                 ('relationships', f'- to: "[[{THOS}|Thos. Hartley]]"',
+                  f'Now: - to: "[[{THOMAS}|Tom]]"')),
+                ('kept', THOMAS_RECORD, 'name_variants: [', 'name_variants: [Tommy H., ',
+                 ('name_variants', 'Now: name_variants: [Tommy H., ')),
+                ('gone', CENSUS, f'  persons: ["[[{THOMAS}|Thos. Hartley]]", "[[{NANCY}|Nancy Webb]]"]\n',
+                 '', ('c-ff00000002', 'Now: it is not there')),
+                ('last-line', THOMAS_RECORD, "John Reed]]'\n    type: friend\n",
+                 "John Reed]]'\n    type: neighbor\n", ('relationships', 'Now: type: neighbor')),
+                ('split', THOMAS_RECORD, "John Reed]]'\n", "John Reed]]'\n    # mine\n",
+                 ('relationships', 'Now: # mine'))):
+            with self.subTest(name=name):
+                root, _before = self.merged(name)
+                edit(root, rel, was, now)
+                self.assert_refused(root, 'changed-since', rel, *shows)
+
+    def test_a_noted_link_that_reads_differently_is_shown(self) -> None:
+        root, _before = self.merged(obsidian=True)
+        edit(root, STORY, '|Thos. Hartley]] bought', '|Thos.]] bought')
+        self.assert_refused(root, 'changed-since', STORY, f'[[{STEMS[THOS]}|Thos. Hartley]]',
+                            f'Now: [[{STEMS[THOMAS]}|Thos.]]')
+
+    def test_lines_added_above_change_nothing(self) -> None:
+        for number, (rel, was, now) in enumerate((
+                (NANCY_RECORD, 'name: Nancy Webb\n', 'name: Nancy Webb\nsex: F\n'),
+                (CENSUS, 'source_type: census\n', 'source_type: census\ncitation: Page 4\n# mine\n'),
+                (CENSUS, '  type: occupation\n', '  type: occupation\n  # the clerk\n  # wrote fast\n'),
+                (STORY, '# The Lakeside farm\n', '# The Lakeside farm\n\nA new line.\n'))):
+            for obsidian in (False, True):
+                with self.subTest(now=now, obsidian=obsidian):
+                    root, before = self.merged(f'arc-{number}-{obsidian}', obsidian=obsidian)
+                    edit(root, rel, was, now)
+                    self.assert_back_except(root, before, rel, (was, now))
+
+    def test_two_noted_lines_that_read_the_same(self) -> None:
+        # Thos. was the head and the informant, each on a line of his own.
+        root = build(self.tmp / 'arc')
+        edit(root, CENSUS, '  notes: the page also', f'  roles:\n    head:\n      - {THOS}\n'
+             f'    informant:\n      - {THOS}\n  notes: the page also')
+        before = tree(root)
+        merge(root)
+        clean = (root / CENSUS).read_bytes()
+        edit(root, CENSUS, '    informant:\n', '    # by the door\n    informant:\n')
+        self.assert_back_except(root, before, CENSUS,
+                                ('    informant:\n', '    # by the door\n    informant:\n'))
+        # A third one written since: nothing says which two the merge wrote.
+        merge(root)
+        (root / CENSUS).write_bytes(clean)
+        edit(root, CENSUS, '    informant:\n', f'    neighbor:\n      - {THOMAS}\n    informant:\n')
+        self.assert_refused(root, 'cannot-tell', CENSUS, 'c-ff00000003', 'there 3 times',
+                            'wrote 2 of them')
+
+    def test_a_part_the_kept_man_has_too(self) -> None:
+        # Thomas was a head and Thos. a member, written alike.
+        root = build(self.tmp / 'arc')
+        edit(root, CENSUS, f'    head: {THOS}\n    household_member: [{NANCY}, {THOMAS}]\n',
+             f'    head:\n      - {THOMAS}\n    household_member:\n      - {THOS}\n')
+        before = tree(root)
+        merge(root)
+        note = '    # the clerk\n    # wrote fast\n'
+        edit(root, CENSUS, '    head:\n', f'{note}    head:\n')
+        self.assert_back_except(root, before, CENSUS, ('    head:\n', f'{note}    head:\n'))
+
+    def test_a_line_the_merge_took_out_that_could_go_into_two_parts(self) -> None:
+        # Thomas is a head and a member, and so was Thos. a member: no words are left of him.
+        for number, member in enumerate((f'      - {THOMAS}\n      - {THOS}\n',
+                                         f'      - {THOS}\n      - {THOMAS}\n')):
+            root = build(self.tmp / f'arc-{number}')
+            edit(root, CENSUS, f'    head: {THOS}\n    household_member: [{NANCY}, {THOMAS}]\n',
+                 f'    head:\n      - {THOMAS}\n    household_member:\n{member}')
+            merge(root)
+            self.assert_refused(root, 'cannot-tell', CENSUS, 'c-ff00000005', 'head, household_member')
+
+    def test_a_father_and_a_son_of_one_name_on_the_mothers_record(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, NANCY_RECORD, '|Thos. Hartley]]"   # from the 1880 census\n    type: spouse',
+             '|Thomas Edward Hartley]]"\n    type: child')
+        before = tree(root)
+        merge(root)
+        # As many lines as one tie takes up: by its number the father's tie would go.
+        above = 'relationships:\n  # one\n  # two\n  # three\n'
+        edit(root, NANCY_RECORD, 'relationships:\n', above)
+        self.assert_back_except(root, before, NANCY_RECORD, ('relationships:\n', above))
+
+    def test_a_tie_that_was_folded_away_never_lands_inside_another(self) -> None:
+        root = build(self.tmp / 'arc')
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
+             f'  - to: {THOMAS}\n    type: friend\n    note: a neighbour\n    source: s-gggggggggg\n'
+             'created: 2026-01-01\n')
+        before = tree(root)
+        merge(root)
+        clean = (root / JOHN_RECORD).read_bytes()
+        for extra in range(5):
+            with self.subTest(extra=extra):
+                above = 'relationships:\n' + '  # a note\n' * extra
+                (root / JOHN_RECORD).write_bytes(clean)
+                edit(root, JOHN_RECORD, 'relationships:\n', above)
+                result = unmerge(root, dry_run=True)
+                if result.exit_code != EXIT_FAILURE:
+                    self.assert_back_except(root, before, JOHN_RECORD, ('relationships:\n', above))
+                    merge(root)
+
+    def test_a_name_written_since_beside_the_kept_mans_id(self) -> None:
+        # What he wrote since stays, so the advice is to write whom he means.
+        root, _before = self.merged()
+        edit(root, CENSUS, '  notes: the page also', '  roles:\n    informant: Tommy\n'
+             '  notes: the page also')
+        self.assert_refused(root, 'changed-since', CENSUS, 'c-ff00000003', 'Tommy', f'[[{THOMAS}]]',
+                            'in place of the name')
+        edit(root, CENSUS, 'informant: Tommy', f'informant: {THOMAS}')
+        self.assertEqual(unmerge(root).exit_code, EXIT_CLEAN)
+
+    def test_somebody_no_record_named(self) -> None:
+        # Nothing took the kept man's ID, so the note has no lines to list.
+        root = build(self.tmp / 'arc')
+        third_man(root)
+        edit(root, CENSUS, f'  persons: [{THIRD}]', f'  persons: [{NANCY}]')
+        path = root / f'people/stubs/hartley__tom_{THIRD}.md'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'living: false\n', 'living: false\nrelationships:\n  - to: '
+            f'"[[{NANCY}|Nancy Webb]]"\n    type: child\n'), encoding='utf-8', newline='\n')
+        before = tree(root)
+        merge(root, THIRD)
+        self.assertNotIn('lines:', old_record(root, THIRD).read_text(encoding='utf-8'))
+        result = unmerge(root, THIRD)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, said(result))
+        self.assertEqual(tree(root), before)
+
+    def test_a_note_that_lost_a_line_is_not_followed(self) -> None:
+        root, _before = self.merged()
+        rel = old_record(root).relative_to(root).as_posix()
+        text = (root / rel).read_text(encoding='utf-8')
+        at = text.index(f'  - file: {JOHN_RECORD}')
+        lost = re.sub(r'    lines:\n      - in: relationships\n.*\n.*\n', '', text[at:], count=1)
+        (root / rel).write_text(text[:at] + lost, encoding='utf-8', newline='\n')
+        self.assert_refused(root, 'changed-since', JOHN_RECORD)
+
+
 class NothingIsLeftHalfDone(_TempArchive):
 
     def test_the_preview_writes_nothing(self) -> None:
@@ -833,7 +1078,7 @@ class TheCommand(_TempArchive):
         for extra, want in ((['--dry-run'], tree(root)), ([], before)):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 code = confirm._standalone_main(['unmerge', THOS, '--root', str(root), *extra])
-            self.assertEqual(code, EXIT_WARNINGS, out.getvalue())
+            self.assertEqual(code, EXIT_CLEAN, out.getvalue())
             self.assertEqual(tree(root), want)
 
     def test_after_the_refresh_that_follows_a_merge(self) -> None:
