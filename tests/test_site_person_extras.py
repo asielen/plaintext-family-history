@@ -405,6 +405,22 @@ class LifeMapTests(_Person):
         data = _map_json(self.page())
         self.assertIn(HOUSE, [p['id'] for p in data['places']])
 
+    def test_the_map_leaves_a_private_address_out_of_a_places_label(self):
+        self.thomas('map')
+        self.seed_places()
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon, restricted) VALUES (?,?,?,?,?,?)',
+                          ('l-eeeeeeeeee', 'Family Farm', 'Family Farm, 9 Hidden Lane, Fairview, Kansas, USA',
+                           39.7, -95.5, 'false'))
+        self.at('c-2000000004', REG, 'residence', 'Lived on the farm', '1895', 'l-eeeeeeeeee')
+        self._run()
+        page = self.page()
+        self.assertEqual([p['label'] for p in _map_json(page)['places']][-1],
+                         'Family Farm, Fairview, Kansas, USA')
+        self.assertNotIn('Hidden Lane', page)
+        self._run(linked=True)
+        self.assertIn('Family Farm, 9 Hidden Lane, Fairview, Kansas, USA',
+                      [p['label'] for p in _map_json(self.page())['places']])
+
     def test_off_without_page_sections(self):
         self.thomas('roles')
         self.seed_places()

@@ -676,7 +676,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
 from _lib import ancestry_id_parts, site_person_ids  # noqa: E402 - whose page on another site a link opens
-from _lib import PLACE_DIVISION_WORDS, _written_country, _written_state, fold_place_words  # noqa: E402 - a country or state however it is written (`_place_top_key`)
+from _lib import _written_country, fold_place_words, place_part_key  # noqa: E402 - how the words of a place's trail compare (`_place_word_key`)
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
@@ -9631,6 +9631,82 @@ def _index_plain(text) -> str:
     return fold_typed(text)
 
 
+@functools.lru_cache(maxsize=100_000)
+def _place_word_key(word: str) -> str:
+    """One word of a place's trail as two trails are compared: case,
+    accents, apostrophes, punctuation and spacing folded, and "Co." read as
+    "County". "Ash" and "Ash County" stay two places."""
+    plain = _index_plain(word)
+    words = fold_place_words(plain)
+    if len(words) > 1:
+        words = ['county' if w == 'co' and i in (0, len(words) - 1) else w
+                 for i, w in enumerate(words)]
+    return ' '.join(words) or ' '.join(plain.split())
+
+
+@functools.lru_cache(maxsize=100_000)
+def _place_loose_key(word: str) -> str:
+    """`_place_word_key` with the division word off ("Ash County", "Ash Co."
+    and "Ash" are one): what the check for a private address compares."""
+    return place_part_key(_index_plain(word)) or _place_word_key(word)
+
+
+@functools.lru_cache(maxsize=100_000)
+def _place_country_key(word: str) -> str:
+    """The country a word names, one spelling for each, else ''."""
+    return _written_country(word)
+
+
+class _PlacePaths:
+    """Registered places by their whole path, for the check that keeps a
+    private address off the shared site (`_SiteBuilder._shared_hierarchy_parts`).
+
+    A place is entered under every way of writing its path: by the words of
+    a hierarchy (`add_text`), and as a word inside the registered place it
+    sits `within:` (`add_within`). Each is one entry, however many other
+    names the places above it have. `key` compares a word below the country.
+    A path's outermost word is entered and looked up both as a country and
+    as plain words, so the two sides cannot disagree about which it is;
+    a path of one word is that place alone, so there only `top_key` counts
+    (a private town called Holland does not take the Netherlands away)."""
+
+    def __init__(self, key, top_key) -> None:
+        self._key, self._top_key = key, top_key
+        self._at: dict[tuple[str, ...], set[str]] = {}
+        self._alone: dict[str, set[str]] = {}
+        self._inside: dict[tuple[str, str], set[str]] = {}
+
+    def _tops(self, word: str) -> set[str]:
+        return {self._top_key(word), self._key(word), _place_word_key(word),
+                _place_country_key(word)} - {''}
+
+    def add_text(self, lid: str, largest_first: list[str]) -> None:
+        rest = tuple(self._key(w) for w in largest_first[1:])
+        for top in self._tops(largest_first[0]):
+            self._at.setdefault((top, *rest), set()).add(lid)
+        if not rest:
+            self._alone.setdefault(self._top_key(largest_first[0]), set()).add(lid)
+
+    def add_within(self, parent: str, word: str, lid: str) -> None:
+        self._inside.setdefault((parent, self._key(word)), set()).add(lid)
+
+    def walk(self, largest_first: list[str]) -> list[set[str]]:
+        """The places standing at each word of a trail, largest first."""
+        out: list[set[str]] = []
+        reached: set[str] = set()
+        paths: list[tuple[str, ...]] = []
+        for i, word in enumerate(largest_first):
+            if i:
+                key = self._key(word)
+                paths = [path + (key,) for path in paths]
+                reached = set().union(*(self._inside.get((lid, key), ()) for lid in reached))
+            else:
+                paths = [(top,) for top in self._tops(word)]
+            reached = reached.union(*(self._at.get(path, ()) for path in paths))
+            out.append(reached if i else self._alone.get(self._top_key(word), set()))
+        return out
+
+
 def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:
     """"Showing 50 of 9,812 records", or "12 records" when all are shown:
     the count line every index page carries, as vendor/fha-index.js
@@ -11864,10 +11940,12 @@ class _SiteBuilder:
         self.place_meta: dict[str, sqlite3.Row] = {}
         self.place_names: dict[str, str] = {}   # id → display name (token rendering)
         self.place_alts: dict[str, list[str]] = {}   # id → its other names (`_place_trail`)
-        # The words the registry's trails end in, folded (`_place_top_key`).
-        self._trail_tops: set[str] = set()
-        # The whole paths a shared build prints no word for (`_held_place_paths`).
-        self._held_paths: frozenset = frozenset()
+        # Names of registered places with nothing above them that are spelled
+        # like a country and are not one (`_place_top_key`).
+        self._not_countries: set[str] = set()
+        # (the places held back, the places with a page) by whole path, on a
+        # shared build that holds one back (`_index_place_paths`); else None.
+        self._place_paths: tuple[_PlacePaths, _PlacePaths] | None = None
         # pid -> its open '## Q:' blocks (issue #117), built once in prepare()
         # by _load_open_questions - only when self.linked (see
         # build_person_page for why this never reaches a public/standalone
@@ -12346,10 +12424,7 @@ class _SiteBuilder:
                 'SELECT place_id, alt_name FROM place_names ORDER BY place_id, alt_name'):
             if alt:
                 self.place_alts.setdefault(lid, []).append(str(alt))
-        for lid in self.place_meta:
-            above = self._place_trail(lid)[1]
-            if above:
-                self._trail_tops.add(self._place_key(above[-1]))
+        self._not_countries = self._towns_named_as_countries()
 
     def _add_missing_people(self) -> None:
         """Count every person whose record is missing as living, on a shared
@@ -12783,7 +12858,7 @@ class _SiteBuilder:
         self.shared_place_names = SharedPlaceNames(self.conn, self.place_restrictions)
         self.place_pages.update(lid for lid in self.place_meta
                                 if lid not in self.place_restrictions)
-        self._held_paths = self._held_place_paths()
+        self._place_paths = self._index_place_paths()
         # A town registered before any house inside it reads as an address,
         # so the run names every place the address rule held back: that is
         # where the owner notices a town gone from the shared site.
@@ -18549,7 +18624,7 @@ class _SiteBuilder:
             meta = self.place_meta[lid]
             name = self.place_names.get(lid) or fmt_id_display(lid)
             places.append({
-                'id': lid, 'name': name, 'label': meta['hierarchy'] or name,
+                'id': lid, 'name': name, 'label': self._shared_hierarchy_text(lid) or name,
                 'lat': meta['lat'], 'lon': meta['lon'],
                 'href': (_rel_href(self.places_dir / _page_filename(lid), page_dir)
                          if lid in self.place_pages else ''),
@@ -23552,7 +23627,23 @@ class _SiteBuilder:
         name), so the build record keeps the town every claim's place reads
         as (`row:town`), and a quick build rebuilds the page of everyone
         whose records' town changed."""
-        return self._town_shared(self._towns().town_of(place_id, place_text), place_text)
+        return self._town_shared(self._town_by_trail(
+            place_id, self._towns().town_of(place_id, place_text)), place_text)
+
+    def _town_by_trail(self, place_id: str | None, town: site_towns.Town) -> site_towns.Town:
+        """`town`, the reader's answer for a registered place, unless the
+        reader took it from a word of the place's `hierarchy:` a shared build
+        leaves out (`_shared_hierarchy_parts`): a cemetery on a private farm
+        is then in the town the rest of its trail names, not in the farm."""
+        lid = normalize_id(str(place_id or ''))
+        if self._place_paths is None or lid not in self.place_meta:
+            return town
+        above = self._place_trail(([lid] + self._place_chain(lid))[-1])[1]
+        shown = self._shared_hierarchy_parts(above[::-1])[::-1]
+        cut = {_place_loose_key(w) for w in above[:len(above) - len(shown)]}
+        if not cut & {_place_loose_key(w) for w in (town.name, town.county, town.state) if w}:
+            return town
+        return self._towns().town_of(None, ', '.join(shown))
 
     def _lone_town(self, place_text: str | None) -> site_towns.Town | None:
         """A lone name ("Madison") as the place boxes read it
@@ -23577,7 +23668,7 @@ class _SiteBuilder:
             return reader.read_words(place_text)
         public = self._public_place(held)
         if public:
-            return reader.town_of(public)
+            return self._town_by_trail(public, reader.town_of(public))
         if place_text and str(place_text).strip():
             return reader.read_words(place_text)
         return site_towns.coarser(town)
@@ -30198,13 +30289,8 @@ class _SiteBuilder:
                 'first_year': min((lo for lo, _hi in all_spans), default=None),
                 'last_year': max((hi for _lo, hi in all_spans), default=None)}
 
-    def _place_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
-        """The place's breadcrumb, outermost first: "Places", then the parts
-        of the hierarchy above the outermost registered place it sits
-        `within:` ("USA", "Kansas", "Breton County"), then those registered
-        places, each linked when it has a page. The place itself is not in
-        it: its name is the heading under it. Hierarchy words are shown as
-        written and never matched to a place by name."""
+    def _place_chain(self, lid: str) -> list[str]:
+        """The registered places a place sits `within:`, nearest first."""
         chain: list[str] = []
         seen = {lid}
         up = self.place_meta[lid]['within']
@@ -30215,6 +30301,16 @@ class _SiteBuilder:
             seen.add(up)
             chain.append(up)
             up = self.place_meta[up]['within']
+        return chain
+
+    def _place_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
+        """The place's breadcrumb, outermost first: "Places", then the parts
+        of the hierarchy above the outermost registered place it sits
+        `within:` ("USA", "Kansas", "Breton County"), then those registered
+        places, each linked when it has a page. The place itself is not in
+        it: its name is the heading under it. Hierarchy words are shown as
+        written and never matched to a place by name."""
+        chain = self._place_chain(lid)
         top = chain[-1] if chain else lid
         crumbs = [{'label': 'Places',
                    'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
@@ -30234,56 +30330,52 @@ class _SiteBuilder:
                            'href': href})
         return crumbs
 
-    def _place_above(self, lid: str) -> list[tuple[str, str, str | None]]:
+    def _place_above(self, lid: str) -> list[tuple[str, str]]:
         """The places above a place, nearest first, as its trail names them
         (`_place_crumbs`): the registered places it sits `within:`, then the
         parts of the outermost one's `hierarchy:` above it. A shared build
         leaves out a place it holds back, as the trail does. Each is (the
-        name shown, the word a `hierarchy:` uses for it, its id when it is a
-        registered place): the words differ for a town registered as "New
-        York City", also called "New York", whose hierarchy opens "New
-        York"."""
-        chain: list[str] = []
-        seen = {lid}
-        up = self.place_meta[lid]['within']
-        while up:
-            up = normalize_id(str(up))
-            if up in seen or up not in self.place_meta:
-                break
-            seen.add(up)
-            chain.append(up)
-            up = self.place_meta[up]['within']
+        name shown, the word a `hierarchy:` uses for it): the two differ for
+        a town registered as "New York City", also called "New York", whose
+        hierarchy opens "New York"."""
+        chain = self._place_chain(lid)
         top = chain[-1] if chain else lid
-        within = [(str(self.place_meta[u]['name'] or ''), self._place_trail(u)[0], u) for u in chain
+        within = [(str(self.place_meta[u]['name'] or ''), self._place_trail(u)[0]) for u in chain
                   if not self._withholds(lambda: self._public_place(u) != u)]
         above = list(reversed(self._shared_hierarchy_parts(
             list(reversed(self._place_trail(top)[1])))))
-        return [step for step in within if step[0]] + [(p, p, None) for p in above]
+        return [step for step in within if step[0]] + [(p, p) for p in above]
 
-    @staticmethod
-    def _place_key(word: object) -> str:
-        """One word of a place's trail as two trails are compared: case,
-        accents, apostrophes and spacing folded. The Places tree and the
-        check for a private address (`_held_place_paths`) both use it, so a
-        spelling the tree reads as one place is one place to the check."""
-        return ' '.join(_index_plain(word).split())
+    def _place_top_key(self, word: str) -> str:
+        """`_place_word_key` for the outermost word of a trail, where "USA"
+        and "United States" are one country. A town registered as Holland
+        with nothing above it is not the Netherlands: where the registry has
+        a place of that very name at the top and it is no country, the word
+        means that place, in its own trail and in every other
+        (`_towns_named_as_countries`)."""
+        plain = _place_word_key(word)
+        return plain if plain in self._not_countries else (_place_country_key(word) or plain)
 
-    def _place_top_key(self, word: object, lid: str | None = None) -> str:
-        """`_place_key` for the outermost word of a trail, where "USA" and
-        "United States" are one country. `lid` is the registered place the
-        word names when it is that place's own name with nothing above it: a
-        town called Holland is not the Netherlands, so the country spellings
-        apply to it only when its `kind:` is country, or when it has no kind
-        and either says it is the top of its own trail (`hierarchy: USA`) or
-        has a name other trails end in."""
-        plain = self._place_key(word)
-        if lid is not None:
-            meta = self.place_meta[lid]
+    def _towns_named_as_countries(self) -> set[str]:
+        """The names, folded, that a country's spelling must not be read
+        into: those of registered places with nothing above them, none of
+        which is a country. One is a country when its `kind:` says so, or
+        when it has no kind and either is written as the top of its own trail
+        (`hierarchy: USA`) or has a name another trail ends in."""
+        ends = {_place_word_key(above[-1]) for lid in self.place_meta
+                if (above := self._place_trail(lid)[1])}
+        towns: set[str] = set()
+        countries: set[str] = set()
+        for lid, meta in self.place_meta.items():
+            own, above = self._place_trail(lid)
+            if above or (meta['within'] and normalize_id(str(meta['within'])) in self.place_meta):
+                continue
             kind = place_kind_key(str(meta['kind'] or '').strip())
-            if kind != 'country' and (kind or not (
-                    str(meta['hierarchy'] or '').strip() or plain in self._trail_tops)):
-                return plain
-        return _written_country(str(word)) or plain
+            for plain in {_place_word_key(w) for w in (own, str(meta['name'] or '')) if w}:
+                country = kind == 'country' or (not kind and (
+                    bool(str(meta['hierarchy'] or '').strip()) or plain in ends))
+                (countries if country else towns).add(plain)
+        return towns - countries
 
     def _place_trail(self, lid: str) -> tuple[str, list[str]]:
         """(the word a hierarchy uses for this place, the words above it,
@@ -30300,73 +30392,88 @@ class _SiteBuilder:
         own = name or fmt_id_display(lid)
         if not parts:
             return own, []
-        names = {self._place_key(n) for n in (name, name.split(',')[0], *self.place_alts.get(lid, ()))}
+        names = {_place_word_key(n) for n in (name, name.split(',')[0], *self.place_alts.get(lid, ()))}
         # "USA" for a country registered as "United States".
         same_country = (len(parts) == 1 and _written_country(name)
                         and _written_country(name) == _written_country(parts[0])
                         and place_kind_key(str(meta['kind'] or '').strip()) in (None, 'country'))
-        if not name or self._place_key(parts[0]) in names or same_country:
+        if not name or _place_word_key(parts[0]) in names or same_country:
             return parts[0], parts[1:]
         return own, parts
 
-    def _held_place_paths(self) -> frozenset:
-        """Every whole path (largest first, as the Places tree compares
-        them) that leads to a place the shared site holds back and to no
-        place with a page: `_shared_hierarchy_parts` prints no word standing
-        at one.
+    def _index_place_paths(self) -> tuple[_PlacePaths, _PlacePaths] | None:
+        """The places a shared build holds back and the places with a page,
+        each by every whole path that leads to it, for
+        `_shared_hierarchy_parts`. None when nothing is held back.
 
-        A place can be written several ways, and each is a path to it: by its
-        name, by its other names, through each name of the places it sits
-        `within:`, and by its own `hierarchy:`. A private place whose
-        hierarchy opens with a word that is not its name ("Hartley Home",
-        `9 Hidden Lane, Millbrook, Kansas, USA`) is taken to be at that word,
-        since that is how an address is written; a country, a state or a
-        county there is not an address and keeps its word."""
-        known: dict[str, set[tuple[str, ...]]] = {}
+        A place's path is its `hierarchy:` with its name, the name up to a
+        comma or one of its other names at the end, and the same words
+        inside the place it sits `within:`. A private place whose hierarchy
+        opens with a street address that is not its name ("Hartley Home",
+        `9 Hidden Lane, Millbrook, Kansas, USA`; an address has a number in
+        it) is at that address too. Any other first word is a place above
+        it, and none of its business: a private house written `Riverton,
+        Ash County, Kansas, USA` leaves Riverton its name. A private place
+        is compared more loosely (`_place_loose_key`) than one with a page:
+        a doubt keeps the address off the site."""
+        held = [lid for lid in self.place_restrictions if lid in self.place_meta]
+        if not held:
+            return None
 
-        def spelled(largest_first: list[str]) -> tuple[str, ...]:
-            return tuple(self._place_key(w) if i else self._place_top_key(w)
-                         for i, w in enumerate(largest_first))
+        def parent(lid: str) -> str | None:
+            within = self.place_meta[lid]['within']
+            up = normalize_id(str(within)) if within else ''
+            return up if up in self.place_meta else None
 
-        def division(parts: list[str]) -> bool:
-            words = fold_place_words(parts[0])
-            return (len(parts) == 1 and bool(_written_country(parts[0]))
-                    or len(parts) <= 2 and bool(_written_state(parts[0]))
-                    or bool(words and {words[0], words[-1]} & PLACE_DIVISION_WORDS))
+        def looped(lid: str) -> bool:
+            seen = set()
+            up: str | None = lid
+            while up:
+                if up in seen:
+                    return True
+                seen.add(up)
+                up = parent(up)
+            return False
 
-        def paths(lid: str, seen: frozenset) -> set[tuple[str, ...]]:
-            if lid in known:
-                return known[lid]
-            meta = self.place_meta[lid]
-            own, above = self._place_trail(lid)
-            name = str(meta['name'] or '')
-            words = [w for w in (own, name, name.split(',')[0], *self.place_alts.get(lid, ()))
-                     if w.strip()]
-            within = normalize_id(str(meta['within'])) if meta['within'] else ''
-            if within in self.place_meta and within not in seen:
-                over = paths(within, seen | {lid})
-            else:
-                over = {spelled(list(reversed(above)))}
-            out = {path + (self._place_key(w),) if path else (self._place_top_key(w, lid),)
-                   for path in over for w in words}
-            parts = [x.strip() for x in str(meta['hierarchy'] or '').split(',') if x.strip()]
-            if parts and (own == parts[0] or (lid in self.place_restrictions and not division(parts))):
-                out.add(spelled(list(reversed(parts))))
-            if not seen:      # a loop of `within:` reads differently from each end
-                known[lid] = out
-            return out
+        def index(lids, key) -> _PlacePaths:
+            paths = _PlacePaths(key, self._place_top_key)
+            for lid in lids:
+                meta = self.place_meta[lid]
+                own, above = self._place_trail(lid)
+                name = str(meta['name'] or '')
+                words = list({key(w): w for w in (own, name, name.split(',')[0],
+                                                  *self.place_alts.get(lid, ())) if key(w)}.values())
+                parts = [x.strip() for x in str(meta['hierarchy'] or '').split(',') if x.strip()]
+                up = parent(lid)
+                if up:
+                    for w in words:
+                        paths.add_within(up, w, lid)
+                if parts or not up or looped(lid):
+                    trails = [above]
+                    if (lid in self.place_restrictions and len(above) == len(parts) and parts
+                            and re.search(r'\d', parts[0])):
+                        paths.add_text(lid, parts[::-1])
+                        trails.append(parts[1:])
+                        if up:
+                            paths.add_within(up, parts[0], lid)
+                    for trail in trails:
+                        for w in words:
+                            paths.add_text(lid, trail[::-1] + [w])
+            return paths
 
-        held = {path for lid in self.place_restrictions if lid in self.place_meta
-                for path in paths(lid, frozenset())}
-        if held:
-            for lid in self.place_pages:
-                held -= paths(lid, frozenset())
-        return frozenset(held)
+        # The places a private one sits within lead to it, public or not.
+        chain = dict.fromkeys(held)
+        for lid in held:
+            up = parent(lid)
+            while up and up not in chain:
+                chain[up] = None
+                up = parent(up)
+        return index(chain, _place_loose_key), index(sorted(self.place_pages), _place_word_key)
 
     def _place_where(self, lid: str) -> list[str]:
         """The names of the places above a place, nearest first
         (`_place_above`)."""
-        return [name for name, _word, _lid in self._place_above(lid)]
+        return [name for name, _word in self._place_above(lid)]
 
     def _place_kind_line(self, lid: str) -> str:
         """What a place is, under its name on its page: its `kind:` word with
@@ -37364,33 +37471,49 @@ class _SiteBuilder:
     def _shared_hierarchy_parts(self, largest_first: list[str]) -> list[str]:
         """Hierarchy words, largest first, as a shared build may print them:
         a part whose whole path (it and every part above it) is a place the
-        build holds back, with no page of its own at that path, is dropped
-        (SPEC §15: no private address on the shared site). Matched by path,
-        never by name alone, so a public town that shares a private
-        farmhouse's name keeps its words; and read the way the Places tree
-        reads a trail (`_held_place_paths`), so another spelling of the
-        country, an apostrophe or an accent does not let an address through.
-        The owner's own copies keep every part (`_withholds`: in `fha site
-        --both` a part dropped makes the page differ)."""
-        def held_back(i: int) -> bool:
-            return bool(self._held_paths) and tuple(
-                self._place_key(w) if j else self._place_top_key(w)
-                for j, w in enumerate(largest_first[:i + 1])) in self._held_paths
+        build holds back, with no page of its own at that path, is dropped,
+        and so is every part written below it, which is inside the private
+        place (SPEC §15: no private address on the shared site). Matched by
+        path, never by name alone, so a public town that shares a private
+        farmhouse's name keeps its words (`_index_place_paths` says what
+        counts as a place's path). A trail that leaves out a level the
+        registry has (no county, no country) is another path, and is not
+        matched. The owner's own copies keep every part (`_withholds`: in
+        `fha site --both` a part dropped makes the page differ)."""
+        def first_held() -> int | None:
+            if self._place_paths is None:
+                return None
+            private, public = self._place_paths
+            shown = None
+            for i, at in enumerate(private.walk(largest_first)):
+                if any(lid in self.place_restrictions for lid in at):
+                    shown = public.walk(largest_first) if shown is None else shown
+                    if not any(lid in self.place_pages for lid in shown[i]):
+                        return i
+            return None
 
-        return [largest_first[i] for i in range(len(largest_first))
-                if not self._withholds(lambda: held_back(i), 'private address')]
+        cut: list[int] = []
+
+        def held_back() -> bool:
+            i = first_held()
+            if i is not None:
+                cut.append(i)
+            return i is not None
+
+        return largest_first[:cut[0]] if self._withholds(held_back, 'private address') else largest_first
 
     def _shared_hierarchy_text(self, lid: str) -> str:
-        """A place's `hierarchy:` as a shared build may print it: the word for
-        the place itself as written, when it opens with one (`_place_trail`),
-        then the parts above it that `_shared_hierarchy_parts` keeps. "Family
-        Cemetery, 214 N 5th St, Fairview, …" reads "Family Cemetery,
-        Fairview, …" when the house is held back."""
-        parts = [x.strip() for x in str(self.place_meta[lid]['hierarchy'] or '').split(',')
-                 if x.strip()]
-        above = self._place_trail(lid)[1]
-        shown = list(reversed(self._shared_hierarchy_parts(list(reversed(above)))))
-        return ', '.join(parts[:len(parts) - len(above)] + shown)
+        """Where a place is, in one line, as this build may print it: the
+        word its `hierarchy:` opens with when that is the place itself, else
+        its name, then the parts above it that `_shared_hierarchy_parts`
+        keeps. "Family Cemetery, 214 N 5th St, Fairview, …" reads "Family
+        Cemetery, Fairview, …" when the house is held back, and Riverton
+        written `Ash County, Kansas, USA` reads "Riverton, Ash County,
+        Kansas, USA". Empty for a place with no hierarchy."""
+        if not str(self.place_meta[lid]['hierarchy'] or '').strip(' ,'):
+            return ''
+        own, above = self._place_trail(lid)
+        return ', '.join([own, *reversed(self._shared_hierarchy_parts(above[::-1]))])
 
     def _place_rows(self) -> list[dict]:
         """The Places list's rows (plan W1), A to Z: every place with a page,
@@ -37473,12 +37596,12 @@ class _SiteBuilder:
         other = []
         for r in rows:
             above = list(reversed(self._place_above(r['lid'])))
-            steps = above + [(r['name'], self._place_trail(r['lid'])[0], r['lid'])]
+            steps = above + [(r['name'], self._place_trail(r['lid'])[0])]
             node = root
-            for i, (name, word, lid) in enumerate(steps):
+            for i, (name, word) in enumerate(steps):
                 # Below the country, words are the same place only when
                 # spelled the same.
-                key = self._place_key(word) if i else self._place_top_key(word, lid)
+                key = _place_word_key(word) if i else self._place_top_key(word)
                 node = node['inside'].setdefault(key, new())
                 if i < len(above):
                     node['spelled'][name] += 1
