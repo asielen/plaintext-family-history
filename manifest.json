@@ -20,7 +20,7 @@
     {
       "path": ".agents/skills/capture-source/SKILL.md",
       "category": "operating",
-      "sha256": "95788a2f814f29f07b4ff1b68de54e8e815be9f6707f8498e2181c6dce97fe82",
+      "sha256": "e6d12dd9b5681b89d2327cc178909d327c64d0f8012340431cc999e4dc053991",
       "spec_version": "2.104",
       "src": ".claude/skills/capture-source/SKILL.md"
     },
@@ -167,7 +167,7 @@
     {
       "path": ".agents/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "12bb5758ec68d5e17faf9601e6a98c5bfff5e642b59d23921484b2794a15d2f3",
+      "sha256": "898428f0e8df86445f36ff3159aa2a7b7fb8f434247d722f8237eac6604958f9",
       "spec_version": "2.104",
       "src": ".claude/skills/process-source/already-held.md"
     },
@@ -382,7 +382,7 @@
     {
       "path": ".claude/skills/capture-source/SKILL.md",
       "category": "operating",
-      "sha256": "95788a2f814f29f07b4ff1b68de54e8e815be9f6707f8498e2181c6dce97fe82",
+      "sha256": "e6d12dd9b5681b89d2327cc178909d327c64d0f8012340431cc999e4dc053991",
       "spec_version": "2.104"
     },
     {
@@ -508,7 +508,7 @@
     {
       "path": ".claude/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "12bb5758ec68d5e17faf9601e6a98c5bfff5e642b59d23921484b2794a15d2f3",
+      "sha256": "898428f0e8df86445f36ff3159aa2a7b7fb8f434247d722f8237eac6604958f9",
       "spec_version": "2.104"
     },
     {
@@ -1914,7 +1914,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "623103e9fb009087feda977ee5d461981cc9d890fb780c53c1cd3ab6e5ff368f",
+      "sha256": "60a2a5552b410f0f9b5099cc2600b3a8fe28e32b8caef0b46529c01ce0bcdf5e",
       "spec_version": "2.104",
       "src": "tools/claim.py"
     },
@@ -2348,7 +2348,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "093bc88bed50640fd6f7fb247d58a17830b7288011cdd2f8f3d2efc64a6c9928",
+      "sha256": "e1bd076de2c5aa9f71e84a232d6aa678ebff4d31a89570139d47424990f8ae2d",
       "spec_version": "2.104",
       "src": "tools/serve.py"
     },
@@ -3237,7 +3237,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "4f8d5b988a7ff1fa3568c96d71c9bed6da16ba56a93d51faa8a2b7bc0f0186ab",
+      "sha256": "84fe9b8c5749633814a60e1809418e95d27e9969de51ee751c98ff5eeacddf54",
       "spec_version": "2.104",
       "src": "tools/templates/workbench/workbench.js"
     },
@@ -3321,7 +3321,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "b5400091493055c22cac8166c3620a1d6da90a961ab01fa39217e7f2df584cfd",
+      "sha256": "ef78b93cac2310e006c489711e0adde4d09c3ea1b55c6f7f6ea777622673ef95",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a40475ea53ab06ffe982d831eb7bb014721f33474f3bc9abde483b8b67bb8bfa",
+      "sha256": "d0c282025b15c8cb76309740e331f960de203aaa581a4c24421ef06a264dba35",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

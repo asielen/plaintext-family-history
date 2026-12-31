@@ -283,6 +283,9 @@ fha source set-primary <s-id> --file NAME          make the named photo the sour
 fha source set <s-id> --date … --type … --citation … --repository … --add-person <p-id>   correct a
                             source's header without opening it; --type moves the record and
                             its documents too; prints the undo command
+fha source set <s-id> --add-link URL                record another web address for the same item,
+                            so Seen It and the capture add-on know it is held when he meets
+                            it there
 fha source set-title <s-id> "TITLE"                 change a source record's title
 fha source set-display-title|set-display-note <s-id> "TEXT" [--clear]   the title and the sentence a
                             relative reads on the site (title: stays the filing title)

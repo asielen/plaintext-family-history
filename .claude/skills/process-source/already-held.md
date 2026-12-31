@@ -70,6 +70,12 @@ Show him both, say why they are the same, and ask. Nothing below happens without
 
 In the last two, the two sources are one piece of evidence, and their claims never back each other up.
 
+**The same item at another address** (a copy someone attached to an online tree, the same clipping on another site): record that address on the source that is there, so Seen It and the capture add-on show it as held the next time he meets it. The address is in the new capture's notes file, or he gives it to you. Do this whether or not there is a new picture to attach.
+```
+fha source set <s-id> --add-link "<address>" --dry-run
+fha source set <s-id> --add-link "<address>"
+```
+
 Afterwards, look for anything one picture shows that the other does not (a margin note, the back, a line cut off) and add it to the transcript or `## Notes`. Claims that now say the same thing twice from one record are his to settle in `review-claims`.
 
 ## If it is a picture of a record the archive does not hold
