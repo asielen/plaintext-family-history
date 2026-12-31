@@ -2472,7 +2472,9 @@
     const data = {
       note: 'Captured from FamilySearch by the archive capture extension. This is where the image sits on its ' +
         'film, as FamilySearch describes it: a missing value was not found, not guessed.',
-      image: info,
+      // Whether this capture holds the picture (a screen capture is a stand-in):
+      // Seen It tells him he holds the image only on this.
+      image: Object.assign({}, info, { imageSaved: hasImage && !provisional }),
       citation: got.citation,
     };
     assets.push({
@@ -2518,8 +2520,8 @@
     }
     return {
       key: 'fsimg:' + imageId,
-      // An image, not an indexed record: no fsId, so the record-only batch
-      // ledger never files it as a 1:1 record (PR #427 Codex 4660023408).
+      // An image, not an indexed record: no fsId, so the batch ledger keeps
+      // it as an image, never as a 1:1 record (PR #427 Codex 4660023408).
       record: { imageId, name: title },
       bundle: st.bundle, where: st.where,
       imageKey: hasImage ? 'fsimg:' + imageId : null,
@@ -3917,8 +3919,8 @@
     // The record this capture is of: the one the form was filled for.
     const recordUrl = state.prefilledUrl;
     const recordCapture = wantEvidence && !evidenceUrl() &&
-      ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fagRecord ||
-        state.wvImage || state.wtPage || state.iaPage);
+      ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImagePage ||
+        state.fagRecord || state.wvImage || state.wtPage || state.iaPage);
     // A batch saves a record page's own files only, never a file dropped
     // into the panel meanwhile or a page that is not a record.
     if (opts.batch && state.droppedAsset) {

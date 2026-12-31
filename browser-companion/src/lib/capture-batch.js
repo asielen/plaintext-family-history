@@ -45,7 +45,8 @@
 //   loadSteps / slowPageWords / slowSkipsLine   the three check-ins on a slow page, and its words
 //   ancMediaUrl               an Ancestry gallery item's viewer address, checked
 //   SITES                     each site's ledger name, keys and record address
-//                             (Ancestry's: records, and a person's gallery items)
+//                             (Ancestry's: records, and a person's gallery items;
+//                             FamilySearch's: records, and film images)
 //   newLedger                 an empty ledger (the archive copy's shape)
 //   addRecords                queue records; a done one stays done
 //   addClippings              queue the member's own Newspapers.com clippings
@@ -211,6 +212,8 @@
     return 'https://www.ancestry.com/mediaui-viewer/' + m[1].toLowerCase() + 'media/' + m[2].toLowerCase();
   }
 
+  const fsImageKey = (it) => 'fsimg:' + String(it.imageId).toUpperCase();
+
   const SITES = {
     newspapers: {
       name: 'Newspapers.com',
@@ -237,15 +240,21 @@
         : 'https://www.ancestry.com/search/collections/' + it.dbId + '/records/' + it.recordId),
       fields: ['dbId', 'recordId', 'mediaId', 'url'],
     },
+    // An indexed record ({ fsId }, keyed by its id) or a film image with no
+    // index entry ({ imageId }, a deed book page or tax list, keyed as Seen It
+    // knows it, "fsimg:{imageId}"): the two kinds of key never meet.
     familysearch: {
       name: 'FamilySearch',
       storageKey: 'fsBatchLedger',
       ledgerFile: '_familysearch-batch-ledger.json',
-      keyOf: (r) => (r && FS_ID.test(String(r.fsId || '')) ? String(r.fsId).toUpperCase() : null),
-      seenIt: (it) => 'fsrec:' + String(it.fsId).toUpperCase(),
-      captureKey: (it) => 'fsrec:' + String(it.fsId).toUpperCase(),
-      urlOf: (it) => 'https://www.familysearch.org/ark:/61903/1:1:' + String(it.fsId).toUpperCase(),
-      fields: ['fsId'],
+      keyOf: (r) => (r && r.imageId
+        ? (FS_ID.test(String(r.imageId)) ? fsImageKey(r) : null)
+        : r && FS_ID.test(String(r.fsId || '')) ? String(r.fsId).toUpperCase() : null),
+      seenIt: (it) => (it.imageId ? fsImageKey(it) : 'fsrec:' + String(it.fsId).toUpperCase()),
+      captureKey: (it) => (it.imageId ? fsImageKey(it) : 'fsrec:' + String(it.fsId).toUpperCase()),
+      urlOf: (it) => 'https://www.familysearch.org/ark:/61903/' +
+        (it.imageId ? '3:1:' + String(it.imageId).toUpperCase() : '1:1:' + String(it.fsId).toUpperCase()),
+      fields: ['fsId', 'imageId'],
     },
     findagrave: {
       name: 'Find a Grave',
@@ -315,7 +324,7 @@
     for (const p of list) if (entry.foundFor.indexOf(p) < 0) entry.foundFor.push(p);
   }
 
-  // Queue records ({ dbId, recordId } | { fsId } | { memorialId, slug },
+  // Queue records ({ dbId, recordId } | { fsId } | { imageId } | { memorialId, slug },
   // with optional persons, foundFor and title). An entry already there is
   // never reset: a done record stays done however often it is queued again.
   function addRecords(siteName, L, records, from) {
@@ -334,7 +343,8 @@
       }
       const entry = { key };
       for (const f of site.fields) if (r[f] != null && r[f] !== '') entry[f] = String(r[f]);
-      if (siteName === 'familysearch') entry.fsId = key;
+      if (entry.fsId) entry.fsId = entry.fsId.toUpperCase();
+      if (entry.imageId) entry.imageId = entry.imageId.toUpperCase();
       if (entry.mediaId) entry.mediaId = entry.mediaId.toLowerCase();
       if (entry.slug && !SLUG.test(entry.slug)) delete entry.slug;
       entry.url = site.urlOf(entry);
@@ -716,7 +726,7 @@
   const SLOWDOWN_RE = /slow down|HTTP 429|HTTP 503|too many requests/i;
   const RECORD_RE = new RegExp([
     'HTTP 404', 'HTTP 410', 'no memorial at this address', 'no record at this address', 'not the one queued',
-    'is not a record page', 'is not a photo or document page', 'not one the batch can save', 'marks no area',
+    'is not a record page', 'is not a photo or document page', 'is not a film image page', 'not one the batch can save', 'marks no area',
     'tick at least one of your clippings', 'none of the clippings on this page are yours', 'restricted to a FamilySearch center',
   ].join('|'), 'i');
   const RUN_RE = new RegExp([
@@ -733,7 +743,7 @@
   // Details appearing after the panel read the page, its Details not drawn
   // yet (never saved as a bare photo), or its picture not there yet.
   const RETRY_RE = new RegExp(['shows no memorial',
-    'could not read the (Ancestry record|FamilySearch record|Find a Grave memorial)',
+    'could not read the (Ancestry record|FamilySearch (?:record|image)|Find a Grave memorial)',
     'have not caught up', 'more details on the page', 'details have not appeared', 'has not appeared on the page',
     // A document the viewer draws whose file the page does not name (#901):
     // once more at the end of the queue (the page may not have finished),
@@ -879,8 +889,8 @@
   // every address it visits from that id (SITES[…].urlOf).
 
   const LIST_NOT_UNDERSTOOD = '# not understood:';
-  const LIST_SITES_WORDS = 'an Ancestry record or gallery item, a FamilySearch record (ark:/61903/1:1:…), ' +
-    'a Find a Grave memorial or a Newspapers.com clipping';
+  const LIST_SITES_WORDS = 'an Ancestry record or gallery item, a FamilySearch record (ark:/61903/1:1:…) or film image ' +
+    '(ark:/61903/3:1:…), a Find a Grave memorial or a Newspapers.com clipping';
 
   // One address -> { site, record } or { error }. `record` holds only the
   // fields its site's keyOf checks (and Newspapers.com's own clipping address,
@@ -914,7 +924,14 @@
     if (/(^|\.)familysearch\.org$/.test(host)) {
       const m = /^\/ark:\/61903\/1:1:([A-Z0-9]+(?:-[A-Z0-9]+)+)\/?$/i.exec(u.pathname);
       if (m) return { site: 'familysearch', record: { fsId: m[1].toUpperCase() } };
-      return bad('a FamilySearch page that is not an indexed record (a record address has /ark:/61903/1:1:)');
+      const img = /^\/ark:\/61903\/3:1:([A-Z0-9]+(?:-[A-Z0-9]+)+)\/?$/i.exec(u.pathname);
+      if (img) {
+        // The image viewer opened from an indexed record is that record.
+        const p = /1:1:([A-Z0-9]+(?:-[A-Z0-9]+)+)/i.exec(u.searchParams.get('personArk') || '');
+        return { site: 'familysearch', record: p ? { fsId: p[1].toUpperCase() } : { imageId: img[1].toUpperCase() } };
+      }
+      return bad('a FamilySearch page that is not an indexed record or a film image (a record address has ' +
+        '/ark:/61903/1:1:, a film image /ark:/61903/3:1:)');
     }
     if (/(^|\.)findagrave\.com$/.test(host)) {
       const m = /^\/(?:[a-z]{2}\/)?memorial\/(\d+)(?:\/([A-Za-z0-9_-]{1,120}))?/.exec(u.pathname);

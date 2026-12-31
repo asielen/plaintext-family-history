@@ -1250,6 +1250,31 @@ class FilmImagesKnownByPlace(_TempHome):
         self.assertEqual(host._keys_from_site_data({'image': dict(self.IMAGE, dgs='008000011')}),
                          ['fsfilm:8000011:11'])
 
+    def test_a_film_image_is_held_only_when_its_picture_is(self):
+        # The batch skips an image it is told he holds, so a deed saved with
+        # its link alone, or as a screen capture, must not count.
+        saved = lambda roles: 'record' in roles
+        self.assertIn('fsimg:HRT1-FLM1', host._keys_from_site_data({'image': self.IMAGE}, saved))
+        self.assertNotIn('fsimg:HRT1-FLM1', host._keys_from_site_data({'image': self.IMAGE}, lambda roles: False))
+        for flag in (True, False):
+            keys = host._keys_from_site_data({'image': dict(self.IMAGE, imageSaved=flag)}, lambda roles: not flag)
+            self.assertEqual('fsimg:HRT1-FLM1' in keys, flag)
+
+    def test_a_deed_filed_or_waiting_in_the_inbox_is_held_by_its_own_id(self):
+        archive = self.make_archive()
+        deeds = archive / 'documents' / 'deeds'
+        _json(deeds / ('deeds-image-11-site-data_%s.json' % SID_A), {'image': self.IMAGE})
+        items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertNotIn('fsimg:HRT1-FLM1', items)
+        _write(deeds / ('deeds-image-11_%s.jpg' % SID_A), 'jpg')
+        bundle = archive / 'inbox' / 'deed-12'
+        _json(bundle / 'record-data.json', {'image': dict(self.IMAGE, imageId='HRT1-FLM2', imageNumber=12)})
+        _json(bundle / 'capture.json', {'assets': [{'file': 'record.jpg', 'role': 'record'}]})
+        _write(bundle / 'record.jpg', 'jpg')
+        items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertEqual(items['fsimg:HRT1-FLM1'], {'state': 'filed', 'where': 'deeds', 'sid': SID_A})
+        self.assertEqual(items['fsimg:HRT1-FLM2']['state'], 'captured')
+
     def test_a_film_image_whose_place_was_not_found_is_known_by_nothing(self):
         # fsImageInfoFrom leaves a value it did not find as null, never a guess
         for image in (dict(self.IMAGE, dgs=None), dict(self.IMAGE, imageNumber=None),

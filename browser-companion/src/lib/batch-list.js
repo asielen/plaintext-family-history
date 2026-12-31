@@ -82,8 +82,9 @@
     if (siteName === 'newspapers') return 'Newspapers.com clipping';
     if (siteName === 'findagrave') return 'Find a Grave memorial';
     if (siteName === 'ancestry') return it && it.mediaId ? 'Ancestry photo or document' : 'Ancestry record';
-    return 'FamilySearch record';
+    return isFilmImage(siteName, it) ? 'FamilySearch film image' : 'FamilySearch record';
   }
+  const isFilmImage = (siteName, it) => siteName === 'familysearch' && !!(it && it.imageId);
 
   function rowOf(CB, siteName, key, it) {
     const people = names(it.foundFor);
@@ -91,7 +92,10 @@
     return {
       key,
       group: groupOf(it.state),
-      title: text(it.title).trim() || kindOf(siteName, it) + ' ' + key,
+      title: text(it.title).trim() || kindOf(siteName, it) + ' ' + (isFilmImage(siteName, it) ? it.imageId : key),
+      // Said under a titled film image: its title ("Deed book, 1871") does not
+      // tell her there is only a picture to read, no index of who is in it.
+      kind: isFilmImage(siteName, it) && text(it.title).trim() ? kindOf(siteName, it) : '',
       url: linkOf(CB, siteName, key, it),
       people,
       tries: Number(it.tries) > 0 ? Number(it.tries) : 0,
@@ -162,6 +166,7 @@
       el(doc, 'span', { textContent: row.title }, head);
       el(doc, 'div', { className: 'detail', textContent: 'No link: its record number is not one the add-on can open.' }, li);
     }
+    if (row.kind) el(doc, 'div', { className: 'detail', textContent: row.kind }, li);
     if (row.people.length) el(doc, 'div', { className: 'detail', textContent: 'Queued for: ' + row.people.join(', ') }, li);
     if (row.tries) el(doc, 'div', { className: 'detail', textContent: 'Tried ' + plural(row.tries, 'time', 'times') }, li);
     if (row.lastError) {

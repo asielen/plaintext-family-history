@@ -620,6 +620,7 @@ test('a bare film image saves the image, its film, DGS and image number, and a c
   assert.strictEqual(data.image.imageNumber, 11);
   assert.strictEqual(data.image.imageCount, 689);
   assert.strictEqual(data.image.filmNote, 'Deeds, v. 1-3 1785-1809');
+  assert.strictEqual(data.image.imageSaved, true);
   assert.ok(!(await everything(b)).includes(TOKEN));
 });
 
@@ -641,6 +642,8 @@ test('a bare film image FamilySearch will not hand over still saves its film and
   assert.deepStrictEqual(b.captureJson.assets.map((a) => a.role), ['webpage', 'site-data']);
   assert.match(b.captureJson.citation, LIVE_CITATION);
   assert.match(b.captureJson.notes, /could not be downloaded/);
+  // Seen It must not tell him he holds this image.
+  assert.strictEqual((await recordData(b)).image.imageSaved, false);
 });
 
 test('FamilySearch saying slow down at Capture still saves the file she dropped in, with the image\'s link', async () => {
@@ -659,16 +662,18 @@ test('FamilySearch saying slow down at Capture still saves the file she dropped 
   }
 });
 
-test('with batch downloads on, a bare film image saved by hand never joins the record batch (Codex 4660023408)', async () => {
-  // The record batch knows indexed records (1:1) only: an image id there would
-  // be retried as a 1:1 address that does not exist.
-  for (const over of [{}, { 'dist.jpg': 503 }]) {
+test('with batch downloads on, a bare film image saved by hand joins the queue as an image, never as a record (Codex 4660023408)', async () => {
+  // An image id queued as a record would be retried as a 1:1 address that does not exist.
+  for (const [over, state] of [[{}, 'done'], [{ 'dist.jpg': 503 }, 'partial']]) {
     const p = await open(FILM_IMAGE, { over, storage: { batchDownloads: true } });
     await p.capture();
     await settle();
     assert.strictEqual(p.written.length, 1, p.result());
     const L = p.storage.fsBatchLedger;
-    assert.ok(!L || !Object.keys(L.items || {}).length, JSON.stringify(L));
+    assert.deepStrictEqual(L.order, ['fsimg:' + LIVE_ID]);
+    const it = L.items['fsimg:' + LIVE_ID];
+    assert.deepStrictEqual([it.state, it.fsId, it.url],
+      [state, undefined, 'https://www.familysearch.org/ark:/61903/3:1:' + LIVE_ID]);
   }
   // ...while a record saved by hand still does.
   const r = await open(CALVIN, { storage: { batchDownloads: true } });
