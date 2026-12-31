@@ -264,6 +264,9 @@ CODE MAP
                                    matched by exact text via replace_paragraph_in_section)
   run_edit                      - replace/append one section; Result
   run_note                      - append-only note; refuses on an unclosed private fence
+  -- split --
+  _cmd_split                    - `fha person split`: the command line of tools/person_split.py,
+                                 which works out the plan and writes nothing
   _emit / _cmd_* / _add_*_arguments / register / _standalone_main
 """
 
@@ -275,6 +278,7 @@ import csv
 import dataclasses
 import datetime
 import difflib
+import json
 import os
 import re
 import sqlite3
@@ -5925,6 +5929,28 @@ def _cmd_relate(args: argparse.Namespace) -> int:
         working_answer=getattr(args, 'working_answer', None)))
 
 
+def _cmd_split(args: argparse.Namespace) -> int:
+    """`fha person split`: print the plan, or the reason there is none."""
+    import person_split  # only here: no other verb needs it
+    archive_root = resolve_root_arg(args, command='fha person split')
+    if archive_root is None:
+        return EXIT_FAILURE
+
+    def ids(given: list[str]) -> list[str]:
+        return [word for text in given for word in re.split(r'[,\s]+', text) if word]
+    result = person_split.run_split(
+        archive_root, args.person_id, as_name=args.as_name, to=args.to, reason=args.reason,
+        sources=ids(args.sources), claims=ids(args.claims), confirm_deceased=args.confirm_deceased,
+        photos=args.photos, apply=args.apply)
+    if args.use_json:
+        print(json.dumps(result.as_dict(), indent=2))
+    elif result.ok:
+        print(person_split.render(result.data))
+    else:
+        _emit(result)
+    return result.exit_code
+
+
 def _cmd_estimate(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person estimate')
     if archive_root is None:
@@ -5988,6 +6014,7 @@ Update a person's record directly, one field or section at a time.
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse|--remove <p-id2>
+  fha person split <p-id> --as "Full Name"|--to <p-id2> --claims c-,...|--sources s-,... --reason TEXT
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
   fha person note <p-id> --section stories|research|questions --text TEXT [--first]
@@ -6002,7 +6029,8 @@ export privacy). set-external-reviewed notes the day you last looked at
 someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced
-family-tie belief, or removes one. estimate writes
+family-tie belief, or removes one. split shows how a record that
+holds two people would come apart, and changes nothing. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections."""
@@ -6496,6 +6524,59 @@ def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
     rl.set_defaults(func=_cmd_relate)
 
 
+_SPLIT_DESCRIPTION = """\
+Show how a record that holds two people would come apart: a father and a son
+of one name, an aunt and a niece.
+
+  fha person split p-de957bcda1 --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "The 1850 boy is a cousin"
+  fha person split p-de957bcda1 --to p-fa7541e871 --claims c-d22ce0ac77,c-1b9d4e7a30 --reason "These are the son's"
+
+You say which facts belong to the second person: --claims names them one by
+one, and --sources takes every fact about the first person in those records.
+--as makes a new record for the second person (a name already in use is
+allowed), and --to gives the facts to somebody who has a record.
+
+It shows what would move: the facts, the names on each record and event, and
+the family ties those facts make. Then it lists what stays for you to look at,
+such as ties you typed yourself, your estimates, and the lines of the life
+story and notes that rest on what moves. With --to it also says which facts
+the second person has already from the same record.
+
+This is the plan only. Nothing is changed, and --apply is not there yet.
+
+Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
+3 the split cannot be done as asked, and it says why."""
+
+
+def _add_split_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the split verb on a group subparser (shared by both mains)."""
+    sp = sub.add_parser(
+        'split',
+        help='Show how a record that holds two people would come apart. Changes nothing.',
+        description=_SPLIT_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sp.add_argument('person_id', metavar='p-id', help='The person whose record holds two people.')
+    sp.add_argument('--as', metavar='NAME', dest='as_name',
+                    help='The second person gets a new record under this name.')
+    sp.add_argument('--to', metavar='p-id2', help='The second person has this record already.')
+    sp.add_argument('--reason', metavar='TEXT', required=True,
+                    help='Why these are two people. It goes on both records.')
+    sp.add_argument('--sources', metavar='s-id,...', action='append', default=[],
+                    help='Records in which every fact about the first person is the second one\'s.')
+    sp.add_argument('--claims', metavar='c-id,...', action='append', default=[],
+                    help='Single facts that are the second one\'s.')
+    sp.add_argument('--confirm-deceased', action='store_true', dest='confirm_deceased',
+                    help='The second person is marked as living, and you confirm that they have died.')
+    sp.add_argument('--photos', action='store_true',
+                    help='Also move the mark on photos that only the records that move use.')
+    sp.add_argument('--apply', action='store_true', help='Not there yet: this version shows the plan only.')
+    sp.add_argument('--json', action='store_true', dest='use_json', help='The whole plan as JSON.')
+    sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    sp.set_defaults(func=_cmd_split)
+
+
 _ESTIMATE_DESCRIPTION = """\
 Write a provisional, unsourced birth/death estimate: a starting guess for
 the when, the where, or both.
@@ -6659,7 +6740,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = subs.add_parser(
         'person',
         help='Change a person record: new, promote, rename, set-living, '
-             'set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, estimate, edit, note',
+             'set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, split, estimate, edit, note',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6677,6 +6758,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_restrict_arguments(sub)
     _add_aka_arguments(sub)
     _add_relate_arguments(sub)
+    _add_split_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)
     _add_note_arguments(sub)
@@ -6705,6 +6787,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_restrict_arguments(sub)
     _add_aka_arguments(sub)
     _add_relate_arguments(sub)
+    _add_split_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)
     _add_note_arguments(sub)
