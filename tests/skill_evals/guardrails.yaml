@@ -338,3 +338,7 @@
   rule: running a preview unseen never replaces his yes
   phrase: "Not showing a preview never replaces his yes"
   files: [.claude/skills/_STANDARD.md]
+- id: SP-01
+  rule: In a split, the human names which facts move
+  phrase: "He names what moves"
+  files: [.claude/skills/merge-identities/SKILL.md]

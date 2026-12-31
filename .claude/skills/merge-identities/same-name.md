@@ -69,7 +69,7 @@ Always one person at a time.
 
 4. **Wait for his decision, then hand each one to the skill that owns it.**
    - **Keep:** nothing to do.
-   - **Move to another person:** the split step (4b of `SKILL.md`) moves the claim's `persons:` to the right person, one claim at a time, with his yes on each. When the other person has no record yet, it mints one.
+   - **Move to another person:** the split step (4b of `SKILL.md`) takes the claims he names together, shows the plan, and moves them on his yes, to the neighbour's record or to a new one.
    - **Not family at all** (the whole record is someone else's, and nothing in it is about anyone here): show `fha set-aside <s-id> --alone --reason "<the reason given>"`, which lists what each page would lose. Add `--apply` on a yes.
    - **Two different people:** step 3b records his ruling with `fha confirm dismiss --not-same-person`, so the report stops pairing them.
    - **The same person after all:** the merge, step 4a.
