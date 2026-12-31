@@ -29,7 +29,7 @@ workbench never read it (SPEC §21).
 `--format html` writes a twelve-month wall calendar for one year to
 generated/views/calendar_{year}.html: a private page to print and hang up.
 It names living relatives too, so it carries the private-companion banner;
-sharing goes through the site's calendar page, not this file.
+sharing goes through the site's calendar pages, not this file.
 
 The module is not called `calendar.py`: that name would shadow Python's own
 `calendar` module, which `_lib` imports.

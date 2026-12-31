@@ -3903,9 +3903,10 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* A Key facts line prints every record number and town, with no "and 11 more" to click. */
   .fn-extra { display: inline; }
   .fn-more { display: none; }
-  /* A month of the family calendar: the grid whole on a sheet, then the list. */
+  /* A month of the family calendar: the grid under its title, then the
+     list. A busy month's grid can be taller than a sheet, so it may run on to
+     the next one, between weeks: a week's row is kept whole (table tr, above). */
   .wall-nav { display: none; }
-  .wall-month { break-inside: avoid; }
   .wall-month td { height: 4rem; }
   /* People list on paper: the open name flows across pages, buttons and chevrons
      stay off, a family name's small map stays small. */

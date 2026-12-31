@@ -521,6 +521,25 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertFalse((self.out / 'calendar').exists())
         self.assert_matches_full()
 
+    def test_a_quick_build_takes_a_person_made_private_off_the_calendar(self) -> None:
+        """Calvin asks to be left off: his wedding day is gone from the
+        month's page, the year's count and the panel's data at once, without
+        waiting for a full build."""
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        self.changed_build()
+        april = self.out / 'calendar' / '04.html'
+        self.assertIn('Calvin George Hartley', april.read_text(encoding='utf-8'))
+        self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
+        self.changed_build()
+        files = [self.out / 'calendar.html', *sorted((self.out / 'calendar').iterdir()),
+                 self.out / 'data' / 'calendar-data.js']
+        self.assertEqual(len(files), 14)
+        quick = {p: p.read_bytes() for p in files}
+        for path, data in quick.items():
+            self.assertNotIn(b'Calvin George Hartley', data, path.name)
+        self.full_build()
+        self.assertEqual(quick, {p: p.read_bytes() for p in files})
+
     def test_a_stub_page_follows_a_quick_build(self) -> None:
         """Calvin is a stub with his own page; a corrected wedding date
         reaches it in a quick build, as it would a curated person's."""

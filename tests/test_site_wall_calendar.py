@@ -122,7 +122,10 @@ class WallCalendarTests(_Base):
         self.assertNotIn('Ada Example', july)
         self.assertIn('Nothing on file for January yet.', self.page('calendar/01.html'))
 
-    def test_the_grid_is_first_then_the_list_the_undated_and_the_legend(self):
+    def test_the_grid_is_first_then_the_legend_the_list_and_the_undated(self):
+        # The legend explains the short forms the grid uses, and on a busy
+        # month the list below runs for many screens: it comes before the
+        # list, so a phone, which hides the grid, still opens with it.
         self.seed_ada()
         self.person(OTHER, 'Fern Example')
         self.claim('c-2222222222', 's-1111111111', 'death', '1921-06', [OTHER])
@@ -130,9 +133,18 @@ class WallCalendarTests(_Base):
         self.build()
         html = self.page(JUNE)
         at = [html.index(part) for part in (
-            '<h1', '<table class="wall-month">', '<div class="wall-list">',
-            'Also in June, day not recorded:', '<p class="wall-legend">')]
+            '<h1', '<table class="wall-month">', '<p class="wall-legend">',
+            '<h2>June, day by day</h2>', '<div class="wall-list">',
+            'Also in June, day not recorded:')]
         self.assertEqual(at, sorted(at))
+        self.assertEqual(html.count('class="wall-legend"'), 1)
+
+    def test_a_busy_month_prints_its_grid_under_its_title(self):
+        # A grid taller than a sheet, told not to split, leaves the first
+        # sheet with the title alone. Only its rows are kept whole.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertIsNone(re.search(r'\.wall-month\s*\{[^}]*break-inside', css))
+        self.assertTrue(re.search(r'table tr,[^{}]*\{\s*break-inside:\s*avoid', css))
 
     def test_every_event_is_in_the_list_once_and_and_more_links_its_day(self):
         self.person(ME, 'Ada Example')
@@ -144,7 +156,8 @@ class WallCalendarTests(_Base):
         self.build()
         html = self.page(JUNE)
         grid = html.split('<table class="wall-month">', 1)[1].split('</table>', 1)[0]
-        self.assertIn('<a href="#d-14">and 2 more</a>', grid)
+        # Read aloud on its own, the link still says which day it opens.
+        self.assertIn('<a href="#d-14" aria-label="and 2 more on 14 June">and 2 more</a>', grid)
         self.assertNotIn('#d-30', grid)           # nothing more to see that day
         listed = day_list(html)
         for year in ('1850', '1851', '1852', '1853', '1854', '1921'):
@@ -351,9 +364,11 @@ class WallCalendarTests(_Base):
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
         (self.root / 'fha.yaml').write_text(
             'roots:\n  photos: photos\n' + ON, encoding='utf-8')
-        self.build()
-        self.assertIn('class="wall-face"', self.page(JUNE))
-        self.assert_links_resolve(JUNE)
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.build(linked=linked)
+                self.assertIn('class="wall-face"', self.page(JUNE))
+                self.assert_links_resolve(JUNE)
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
     def test_a_chosen_portrait_that_also_shows_a_living_person_is_used_with_a_warning(self):

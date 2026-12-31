@@ -41131,7 +41131,8 @@ def _wall_grid_html(year: int, month: int, days: dict, person=None,
     """One month as a table of day squares, Sunday first, as lines of HTML.
     A square shows its first `WALL_LINES_PER_DAY` events, then "and 2 more";
     `link_days` makes that a link to the day's group in the list on the same
-    page (`#d-14`), which paper has no use for."""
+    page (`#d-14`), which paper has no use for. The link's name for a screen
+    reader adds the day ("and 2 more on 14 June")."""
     out = ['<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']
@@ -41148,7 +41149,8 @@ def _wall_grid_html(year: int, month: int, days: dict, person=None,
             if len(events) > WALL_LINES_PER_DAY:
                 more = f'and {len(events) - WALL_LINES_PER_DAY} more'
                 if link_days:
-                    more = f'<a href="#d-{day}">{more}</a>'
+                    more = (f'<a href="#d-{day}" aria-label="{more} on {day} '
+                            f'{calendar.month_name[month]}">{more}</a>')
                 cell.append(f'<span class="wall-line">{more}</span>')
             out.append('<td>' + ''.join(cell) + '</td>')
         out.append('</tr>')
@@ -41190,8 +41192,9 @@ def wall_month_html(year: int, entry: dict) -> str:
 
 def wall_month_page_html(year: int, entry: dict, person=None) -> str:
     """One month as the family site shows it, on a page of its own (the page
-    has the heading): the grid, every dated event once in a list grouped by
-    day, the events known only to the month, then the legend.
+    has the heading): the grid, the legend, every dated event once in a list
+    grouped by day, then the events known only to the month. The legend comes
+    before the list because a busy month's list runs for many screens.
 
     Each day's group has the id `d-14`, so the grid's "and 2 more" can link
     to it. A phone shows the list in place of the grid, whose squares are too
@@ -41202,6 +41205,8 @@ def wall_month_page_html(year: int, entry: dict, person=None) -> str:
     name = calendar.month_name[month]
     out = [f'<div class="wall-month-block{"" if days else " wall-no-days"}">',
            *_wall_grid_html(year, month, days, person, link_days=True)]
+    if days or entry['month_only']:
+        out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
     if days:
         out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
         for day in sorted(days):
@@ -41210,8 +41215,6 @@ def wall_month_page_html(year: int, entry: dict, person=None) -> str:
                     '</ul>', '</section>']
         out.append('</div>')
     out += _wall_undated_html(entry, person)
-    if days or entry['month_only']:
-        out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
     out.append('</div>')
     return '\n'.join(out)
 

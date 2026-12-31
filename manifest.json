@@ -1249,7 +1249,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "3821a80429b561bf566feb4c45d0baa4c6663534c48c44b7f74c3ac58eaa909e",
+      "sha256": "b0ef8a9a59449e722cbcc58a7121e7e2917b3f38e2dd0bdb8911c9d17ddacf9b",
       "spec_version": "2.104",
       "src": "design/styles.css"
     },
@@ -1746,14 +1746,14 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "ce5398d2e28ecb7649b08f5f6d43a4e89642df1bd43a9fa59bbeca18b03406fd",
+      "sha256": "8650a62640dff73b916a44683d5ca036882abe39fd6d2ee3a28212be9c6f9e47",
       "spec_version": "2.104",
       "src": "tools/_lib.py"
     },
     {
       "path": ".fha/tools/anniversaries.py",
       "category": "operating",
-      "sha256": "d4c9c4b92c78c7760ed83929903dbc6f83f922e9e54815c00e9d31ec7aa047be",
+      "sha256": "5512fb251bedc646ffc238b98cd3cd4b5db650f71d4d4a8420d597b534da8272",
       "spec_version": "2.104",
       "src": "tools/anniversaries.py"
     },
@@ -2026,7 +2026,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "9dafd8892a451ae9d65daef32492e873f0b58e9222ba0146b9c9e04a6a5e10db",
+      "sha256": "4406438d74c3d09f99230c84eb9f82907997c1652ecd6c070b5ede670adb0704",
       "spec_version": "2.104",
       "src": "tools/index_code.json"
     },
@@ -3420,7 +3420,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3d90d617978d8e1658f8f6a3d063aad7d8b89a82ef82110958e56dd4f8f7e820",
+      "sha256": "50b8855a463ef521d11e31fbcadd087349514127bc7a4eabe2a2fe9766ee3d30",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

@@ -2702,7 +2702,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   .fn-extra { display: inline; }
   .fn-more { display: none; }
   .wall-nav { display: none; }
-  .wall-month { break-inside: avoid; }
   .wall-month td { height: 4rem; }
   .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
   .index-embedded[data-print-limit] .rrows > li:nth-child(n+51) { display: none; }
