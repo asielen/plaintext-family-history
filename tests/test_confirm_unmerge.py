@@ -52,6 +52,7 @@ from test_merge_note import (  # noqa: E402
     JOHN, NANCY, STEMS, THOMAS, THOS, build, merge, old_record, tree)
 
 CENSUS = 'sources/census/1880-census-lakeside_s-eeeeeeeeee.md'
+FAMILY_NOTES = 'sources/other/family-notes_s-gggggggggg.md'
 NANCY_RECORD = f'people/connections/{STEMS[NANCY]}.md'
 JOHN_RECORD = f'people/connections/{STEMS[JOHN]}.md'
 THOMAS_RECORD = f'people/040 Thomas/{STEMS[THOMAS]}.md'
@@ -903,6 +904,45 @@ class TheNoteHasEveryLine(_TempArchive):
                     edit(root, rel, was, now)
                     self.assert_back_except(root, before, rel, (was, now))
 
+    def test_spaces_at_the_end_of_a_noted_line_are_no_change(self) -> None:
+        root, before = self.merged()
+        for rel, line in ((CENSUS, f'    head: {THOMAS}\n'), (CENSUS, f'    spouse: [{THOMAS}, {NANCY}]\n'),
+                          (JOHN_RECORD, f'  - to: "[[{THOMAS}|Thos. Hartley]]"\n')):
+            edit(root, rel, line, line[:-1] + '  \n')
+        result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, said(result))
+        self.assertEqual({rel: re.sub(rb' +\n', b'\n', data) for rel, data in tree(root).items()},
+                         {rel: re.sub(rb' +\n', b'\n', data) for rel, data in before.items()})
+
+    def test_a_line_that_differs_only_in_the_spaces_before_it_says_so(self) -> None:
+        root, _before = self.merged()
+        edit(root, JOHN_RECORD, f'  - to: "[[{THOMAS}|Thos. Hartley]]"\n    type: friend\n    claims: [',
+             f'   - to: "[[{THOMAS}|Thos. Hartley]]"\n     type: friend\n     claims: [')
+        self.assert_refused(root, 'changed-since', JOHN_RECORD, 'the same words, with other spaces')
+
+    def test_the_kept_man_was_renamed_since(self) -> None:
+        # The line before the merge named the old man's file, whatever the kept man's is called now.
+        root, _before = self.merged(obsidian=True)
+        new = f'hartley__tom_e_{THOMAS}'
+        (root / THOMAS_RECORD).rename(root / THOMAS_RECORD.replace(STEMS[THOMAS], new))
+        for path in root.rglob('*.md'):
+            if not path.name.startswith('MERGED-INTO-'):
+                path.write_bytes(path.read_bytes().replace(STEMS[THOMAS].encode(), new.encode()))
+        text = self.assert_refused(root, 'changed-since', STEMS[THOS])
+        self.assertIn(f'Before the merge: - "[[{STEMS[THOS]}|Thos. Hartley]]"', text)
+
+    def test_a_new_fact_about_a_man_off_the_people_list_is_named(self) -> None:
+        # The list had only Thos., so it goes back to him alone.
+        root, _before = self.merged()
+        edit(root, FAMILY_NOTES, '- value: Tommy and John were friends\n',
+             f'- value: Thomas was a miller\n  id: c-ff0000000c\n  type: occupation\n'
+             f'  persons: [{THOMAS}]\n  status: suggested\n\n- value: Tommy and John were friends\n')
+        result = unmerge(root)
+        # The list is as it was, so this is an offer and no "Please check".
+        self.assertEqual(result.exit_code, EXIT_CLEAN, said(result))
+        self.assertIn('c-ff0000000c', said(result))
+        self.assertIn(f'fha source set s-gggggggggg --add-person {THOMAS}', said(result))
+
     def test_two_noted_lines_that_read_the_same(self) -> None:
         # Thos. was the head and the informant, each on a line of his own.
         root = build(self.tmp / 'arc')
@@ -922,15 +962,12 @@ class TheNoteHasEveryLine(_TempArchive):
                             'wrote 2 of them')
 
     def test_a_part_the_kept_man_has_too(self) -> None:
-        # Thomas was a head and Thos. a member, written alike.
+        # Thomas was a head and Thos. a member, written alike: the note has one such line.
         root = build(self.tmp / 'arc')
         edit(root, CENSUS, f'    head: {THOS}\n    household_member: [{NANCY}, {THOMAS}]\n',
              f'    head:\n      - {THOMAS}\n    household_member:\n      - {THOS}\n')
-        before = tree(root)
         merge(root)
-        note = '    # the clerk\n    # wrote fast\n'
-        edit(root, CENSUS, '    head:\n', f'{note}    head:\n')
-        self.assert_back_except(root, before, CENSUS, ('    head:\n', f'{note}    head:\n'))
+        self.assert_refused(root, 'cannot-tell', CENSUS, 'c-ff00000005', 'there 2 times')
 
     def test_a_line_the_merge_took_out_that_could_go_into_two_parts(self) -> None:
         # Thomas is a head and a member, and so was Thos. a member: no words are left of him.
@@ -943,15 +980,20 @@ class TheNoteHasEveryLine(_TempArchive):
             self.assert_refused(root, 'cannot-tell', CENSUS, 'c-ff00000005', 'head, household_member')
 
     def test_a_father_and_a_son_of_one_name_on_the_mothers_record(self) -> None:
+        # Two ties start with the same line, and the note has that line once.
         root = build(self.tmp / 'arc')
         edit(root, NANCY_RECORD, '|Thos. Hartley]]"   # from the 1880 census\n    type: spouse',
              '|Thomas Edward Hartley]]"\n    type: child')
-        before = tree(root)
         merge(root)
-        # As many lines as one tie takes up: by its number the father's tie would go.
-        above = 'relationships:\n  # one\n  # two\n  # three\n'
-        edit(root, NANCY_RECORD, 'relationships:\n', above)
-        self.assert_back_except(root, before, NANCY_RECORD, ('relationships:\n', above))
+        self.assert_refused(root, 'cannot-tell', NANCY_RECORD, 'relationships', 'there 2 times',
+                            'wrote 1 of them')
+
+    def test_two_links_of_the_same_words_on_other_lines(self) -> None:
+        root = build(self.tmp / 'arc', obsidian=True)
+        edit(root, NANCY_RECORD, '|Thos. Hartley]], or', '|Thomas]], or')
+        merge(root)
+        self.assert_refused(root, 'cannot-tell', NANCY_RECORD, f'[[{STEMS[THOMAS]}|Thomas]]',
+                            'there 2 times')
 
     def test_a_tie_that_was_folded_away_never_lands_inside_another(self) -> None:
         root = build(self.tmp / 'arc')
@@ -1005,6 +1047,140 @@ class TheNoteHasEveryLine(_TempArchive):
         lost = re.sub(r'    lines:\n      - in: relationships\n.*\n.*\n', '', text[at:], count=1)
         (root / rel).write_text(text[:at] + lost, encoding='utf-8', newline='\n')
         self.assert_refused(root, 'changed-since', JOHN_RECORD)
+
+
+class AFactAcceptedSinceTheMerge(_TempArchive):
+    """He merged the two, then accepted "Thos. is John's father". The tie the
+    tool wrote for it says Thomas. It may not stay his with nothing said."""
+
+    CLAIM = 'c-ff0000000a'
+
+    def father(self, name: str = 'arc', *, obsidian: bool = False) -> tuple[Path, dict[str, bytes]]:
+        root = build(self.tmp / name, obsidian=obsidian)
+        edit(root, FAMILY_NOTES, '- value: Tommy and John were friends\n',
+             f'- value: Thos. was the father of John\n  id: {self.CLAIM}\n  type: relationship\n'
+             f'  subtype: biological\n  persons: [{THOS}, {JOHN}]\n  roles:\n    parent: {THOS}\n'
+             f'    child: {JOHN}\n  status: suggested\n\n- value: Tommy and John were friends\n')
+        before = tree(root)
+        self.assertEqual(merge(root).data['status'], 'ok')
+        return root, before
+
+    def run_fha(self, root: Path, *words: str) -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(out):
+            fha.main([*words, '--root', str(root)])
+        return out.getvalue()
+
+    def ties(self, root: Path, rel: str) -> list[tuple[str, str, tuple[str, ...]]]:
+        return [(re.search('p-[0-9a-z]{10}', t['to']).group(), t['type'],
+                 tuple(re.search('c-[0-9a-z]{10}', c).group() for c in t.get('claims', ())))
+                for t in noted.header(root / rel)['relationships']]
+
+    def test_the_ties_the_tool_wrote_go_with_the_fact(self) -> None:
+        for obsidian in (False, True):
+            with self.subTest(obsidian=obsidian):
+                root, _before = self.father(f'arc-{obsidian}', obsidian=obsidian)
+                self.run_fha(root, 'claim', self.CLAIM, '--status', 'accepted')
+                self.assertIn((JOHN, 'child', (self.CLAIM,)), self.ties(root, THOMAS_RECORD))
+                self.assertIn((THOMAS, 'parent', (self.CLAIM,)), self.ties(root, JOHN_RECORD))
+                accepted = tree(root)
+                preview = unmerge(root, dry_run=True)
+                self.assertEqual(tree(root), accepted)
+                result = unmerge(root)
+                for each in (preview, result):
+                    self.assertEqual((each.exit_code, each.data['check']), (EXIT_CLEAN, []), said(each))
+                    self.assertIn(f'The tie between Thomas Edward Hartley and John Reed came from '
+                                  f'{self.CLAIM}, which goes back to Thos. Hartley, so it goes with it',
+                                  said(each))
+                self.assertNotIn(JOHN, [t[0] for t in self.ties(root, THOMAS_RECORD)])
+                self.assertEqual([t for t in self.ties(root, JOHN_RECORD) if t[1] == 'parent'],
+                                 [(THOS, 'parent', (self.CLAIM,))])
+                self.assertIn((JOHN, 'child', (self.CLAIM,)),
+                              self.ties(root, f'people/stubs/{STEMS[THOS]}.md'))
+
+    def test_it_ends_as_if_the_fact_was_accepted_without_the_merge(self) -> None:
+        for obsidian in (False, True):
+            with self.subTest(obsidian=obsidian):
+                root, before = self.father(f'arc-{obsidian}', obsidian=obsidian)
+                self.run_fha(root, 'claim', self.CLAIM, '--status', 'accepted')
+                self.assertEqual(unmerge(root).exit_code, EXIT_CLEAN)
+                other = self.tmp / f'never-merged-{obsidian}'
+                for rel, data in before.items():
+                    (other / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (other / rel).write_bytes(data)
+                self.run_fha(other, 'claim', self.CLAIM, '--status', 'accepted')
+                self.assertEqual({k: v for k, v in tree(root).items() if k in before},
+                                 {k: v for k, v in tree(other).items() if k in before})
+
+    def test_a_record_the_merge_never_touched(self) -> None:
+        # Nothing on Nancy's sister names either man before the fact is accepted.
+        root, _before = self.father()
+        rel = f'people/stubs/hartley__tom_{THIRD}.md'
+        third = root / rel
+        self.assertEqual(unmerge(root).exit_code, EXIT_CLEAN)
+        third_man(root, 'Ida Hartley')
+        third.write_text(third.read_text(encoding='utf-8').replace(
+            'living: false\n', 'living: false\nrelationships: []\n'), encoding='utf-8', newline='\n')
+        text = (root / FAMILY_NOTES).read_text(encoding='utf-8')
+        at = text.index('- value: Thos. was the father')
+        end = text.index('- value: Tommy and John')
+        (root / FAMILY_NOTES).write_text(text[:at] + text[at:end].replace(JOHN, THIRD) + text[end:],
+                                         encoding='utf-8', newline='\n')
+        merge(root)
+        self.assertNotIn(rel, [e['file'] for e in noted.header(old_record(root))['merge_moved']])
+        self.run_fha(root, 'claim', self.CLAIM, '--status', 'accepted')
+        result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, said(result))
+        self.assertEqual(self.ties(root, rel), [(THOS, 'parent', (self.CLAIM,))])
+        self.assertIn(str(third), result.changed)
+
+    def test_a_tie_with_his_own_hand_in_it_stays_and_is_named(self) -> None:
+        for number, (rel, was, now) in enumerate((
+                (JOHN_RECORD, 'type: parent\n', 'type: parent\n    note: so Ida said\n'),
+                (THOMAS_RECORD, 'type: child\n', 'type: child   # his eldest\n'))):
+            with self.subTest(rel=rel):
+                root, _before = self.father(f'arc-{number}')
+                self.run_fha(root, 'claim', self.CLAIM, '--status', 'accepted')
+                edit(root, rel, was, now)
+                result = unmerge(root)
+                self.assertEqual(result.exit_code, EXIT_WARNINGS, said(result))
+                self.assertIn('Please check: the tie between Thomas Edward Hartley and John Reed',
+                              said(result))
+                self.assertIn(f'person relate {THOMAS} --remove {JOHN}', said(result))
+                self.assertIn(now, (root / rel).read_text(encoding='utf-8'))
+                # The command it names does what it says.
+                self.run_fha(root, 'person', 'relate', THOMAS, '--remove', JOHN)
+                self.run_fha(root, 'lint', '--fix-applied')
+                self.assertNotIn(JOHN, [t[0] for t in self.ties(root, THOMAS_RECORD)])
+                self.assertEqual([t for t in self.ties(root, JOHN_RECORD) if t[1] == 'parent'],
+                                 [(THOS, 'parent', (self.CLAIM,))])
+
+    def test_a_tie_he_typed_on_a_fact_that_goes_back_is_named(self) -> None:
+        root, _before = self.father()
+        edit(root, JOHN_RECORD, 'created: 2026-01-01\n', f'  - to: {THOMAS}\n    type: sibling\n'
+             f'    claims: [{self.CLAIM}]\ncreated: 2026-01-01\n')
+        result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_WARNINGS, said(result))
+        self.assertIn(f'(sibling in {JOHN_RECORD}) rests on {self.CLAIM}', said(result))
+        self.assertIn((THOMAS, 'sibling', (self.CLAIM,)), self.ties(root, JOHN_RECORD))
+
+    def test_a_tie_of_the_kept_man_that_gained_the_fact_is_named(self) -> None:
+        # Thomas was married to Nancy already. A new fact about Thos. and her joined that tie.
+        root = build(self.tmp / 'arc')
+        edit(root, NANCY_RECORD, f'  - to: "[[{THOS}|Thos. Hartley]]"   # from the 1880 census\n'
+             '    type: spouse\n    claims: ["[[c-ff00000002]]"]\n', '')
+        path = root / f'people/stubs/{STEMS[THOS]}.md'
+        text = path.read_text(encoding='utf-8')
+        path.write_text(re.sub(r'  - to: "\[\[p-c.*\n.*\n.*\n\n', '', text), encoding='utf-8', newline='\n')
+        edit(root, CENSUS, '    spouse: [p-bbbbbbbbbb, p-cccccccccc]\n  status: accepted',
+             '    spouse: [p-bbbbbbbbbb, p-cccccccccc]\n  status: suggested')
+        merge(root)
+        self.run_fha(root, 'claim', 'c-ff00000002', '--status', 'accepted')
+        self.assertIn((THOMAS, 'spouse', ('c-ff00000001', 'c-ff00000002')), self.ties(root, NANCY_RECORD))
+        result = unmerge(root)
+        self.assertEqual(result.exit_code, EXIT_WARNINGS, said(result))
+        self.assertIn('cites c-ff00000002, which goes back to Thos. Hartley, beside other facts',
+                      said(result))
 
 
 class NothingIsLeftHalfDone(_TempArchive):

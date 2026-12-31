@@ -159,7 +159,6 @@ CODE MAP
     _add_name_lines               - the preview/report lines for those names
     _merge_line_places, _merge_named_people,
     _links_changed, _links_found,
-    _edits_told_apart,
     _merge_note_entry, _merge_note,
     _add_merge_note               - the old record's note of what the merge moved
 
@@ -171,6 +170,7 @@ CODE MAP
                                     the lines and links the note has
     _put_lines_back               - the same for an older note, which has no `lines:`;
                                     so are _check_links, _check_ties and _check_parts
+    _ties_after_claims            - ties written since from a claim that goes back
     _people_facts                 - who a record names, and as what
     _plan_unmerge                 - every file as it was, or a refusal
     _whose_words, _name_words     - whose name a link shows
@@ -193,7 +193,6 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
-import collections
 import contextlib
 import datetime
 import difflib
@@ -203,7 +202,7 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 import yaml
 
@@ -287,6 +286,15 @@ from _lib import (
     link_field_refs,
     load_cooccur_dismissed,
     load_not_same_person,
+    LinkWriter,
+    link_mode,
+    claim_person_pids,
+    claim_relationship_nature,
+    relationship_entry_support,
+    relationship_entry_target,
+    plan_relationship_entries,
+    _drop_tool_entries,
+    _tie_entry_lines,
     MERGE_NOTE_FIELD,               # merge_moved:, what a merge changed (SPEC §9)
     merge_note_has_lines,
     merge_note_problem,
@@ -3797,9 +3805,12 @@ def _merge_named_people(text: str, alias_map: dict[str, str] | None) -> dict[str
 
 
 def _lines_reading(lines: list[str], places: list[str], place: str, words: list[str]) -> list[int]:
-    """Where `words` stand, line for line, in one claim or header field ('' for prose)."""
+    """Where `words` stand, line for line, in one claim or header field (''
+    for prose). Spaces at the end of a line say nothing, so they do not count."""
     n = len(words)
-    return [i for i in range(len(lines) - n + 1) if lines[i:i + n] == words
+    ends = [line.rstrip() for line in lines]
+    words = [line.rstrip() for line in words]
+    return [i for i in range(len(lines) - n + 1) if ends[i:i + n] == words
             and (place in places[i:i + n] if place else not any(places[i:i + n]))]
 
 
@@ -3844,40 +3855,6 @@ class _Edit(NamedTuple):
     b2: int
 
 
-def _edits_told_apart(edits: list[_Edit], new: list[str], places: list[str]) -> list[_Edit]:
-    """The edits, each with as many unchanged lines beside it as it takes for
-    its words to stand in one place only.
-
-    A father and son of one name, both on the mother's record, leave
-    `- to: "[[p-...|Thomas Hartley]]"` on two ties once they are merged. With
-    the `type:` line below it, the words say which tie was the son's. In a claim
-    the lines above say it: they lead up to the part's own name (`head:`).
-    """
-    edits = sorted(edits, key=lambda e: e.b1)
-    k = 0
-    while k < len(edits):
-        e = edits[k]
-        words = new[e.b1:e.b2]
-        noted = {x.b1 for x in edits if x.place == e.place and new[x.b1:x.b2] == words}
-        if not words or set(_lines_reading(new, places, e.place, words)) <= noted:
-            k += 1
-            continue
-        up = id_type_of(e.place) == 'C' or e.b2 == len(new)
-        beside = k - 1 if up else k + 1
-        other = edits[beside] if 0 <= beside < len(edits) else None
-        if other and (other.b2 == e.b1 if up else other.b1 == e.b2):
-            first, last = (other, e) if up else (e, other)
-            edits[min(k, beside):max(k, beside) + 1] = [
-                _Edit(e.place, first.a1, last.a2, first.b1, last.b2)]
-            k = min(k, beside)
-        elif up and not e.b1:
-            k += 1
-        else:
-            edits[k] = e._replace(a1=e.a1 - 1, b1=e.b1 - 1) if up else \
-                e._replace(a2=e.a2 + 1, b2=e.b2 + 1)
-    return edits
-
-
 def _merge_note_entry(
     file: str, before: str, after: str, merged_id: str, survivor_id: str,
     alias_map: dict[str, str] | None, stems: tuple[str, str], *, by_line: bool = True,
@@ -3919,8 +3896,8 @@ def _merge_note_entry(
     swapped = [put_back(line) if i in naming and places[i] in moved - both else line
                for i, line in enumerate(new)]
     kinds = _link_line_kinds(new)
-    links: list[int] = []
-    relinked: list[tuple[_Edit, list[tuple[str, str]]]] = []
+    links: list = []
+    link_items: list[dict] = []
     edits: list[_Edit] = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, swapped).get_opcodes():
         if tag == 'equal':
@@ -3939,7 +3916,7 @@ def _merge_note_entry(
                 pairs = _links_changed(was[0], now[0], survivor_id) if len(was) == len(now) == 1 \
                     and b1 not in naming and kinds[b1] != 'skip' else []
                 if pairs:
-                    relinked.append((edit, pairs))
+                    link_items += [{'line': b1 + 1, 'was': o, 'now': n} for o, n in pairs]
                     continue
             elif place not in moved and was == [put_back(line) for line in now]:
                 links.append(b1 + 1)
@@ -3952,14 +3929,12 @@ def _merge_note_entry(
         lines = [{'in': places[i], 'line': i + 1, 'now': new[i]} for i in sorted(naming)
                  if places[i] in moved and survivor_re.search(new[i])
                  and (i in written or swapped[i] != new[i])]
-        # A link that reads like one the merge left alone goes with its whole line.
-        count = collections.Counter(now for _edit, pairs in relinked for _was, now in pairs)
-        found_links = _links_found(new, naming)
-        same = {link for link, n in count.items() if len(found_links[link]) != n}
-        edits += [e for e, pairs in relinked if same & {now for _was, now in pairs}]
-        links = [{'line': e.b1 + 1, 'was': link_was, 'now': link_now} for e, pairs in relinked
-                 if e not in edits for link_was, link_now in pairs]
-        edits = _edits_told_apart(edits, new, places)
+        # A link on a line that is kept whole, since more than the link changed there.
+        link_items += [{'line': i + 1, 'was': o, 'now': n} for e in edits for i in range(e.b1, e.b2)
+                       if i not in naming and new[i] not in old[e.a1:e.a2]
+                       for o, n in next(filter(None, (_links_changed(line, new[i], survivor_id)
+                                                      for line in old[e.a1:e.a2])), [])]
+        links = sorted(link_items, key=lambda x: x['line'])
     changed = [{**({'in': e.place} if e.place else {}), 'line': e.b1 + 1,
                 **({'was': '\n'.join(old[e.a1:e.a2])} if e.a2 > e.a1 else {}),
                 **({'now': '\n'.join(new[e.b1:e.b2])} if e.b2 > e.b1 else {})} for e in edits]
@@ -5086,8 +5061,8 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     places, naming = _merge_line_places(lines)
     survivor_re = _person_token_re(survivor_id)
     changed = [(c, c['now'].split('\n') if 'now' in c else []) for c in entry.get('changed', [])]
-    noted_words = {ln for _c, now in changed for ln in now} | {
-        x['now'] for x in entry.get('lines', []) + entry.get('links', [])}
+    noted_words = {ln.rstrip() for _c, now in changed for ln in now} | {
+        x['now'].rstrip() for x in entry.get('lines', []) + entry.get('links', [])}
     edits: list[tuple[int, int, list[str]]] = []
     found_at: list[tuple[int, int]] = []     # (its line in the note, and in the file now)
     used: set[int] = set()
@@ -5095,7 +5070,8 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     def by_words(items: list[dict]) -> list[list[dict]]:
         groups: dict[tuple, list[dict]] = {}
         for item in items:
-            groups.setdefault((item.get('in', ''), item['now']), []).append(item)
+            words = '\n'.join(ln.rstrip() for ln in item['now'].split('\n'))
+            groups.setdefault((item.get('in', ''), words), []).append(item)
         # The longest first: a short one may read like a line inside a long one.
         return sorted(groups.values(), key=lambda g: -g[0]['now'].count('\n'))
 
@@ -5112,15 +5088,19 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
                                     f'wrote {len(items)} of them: {now}')
         # The line that stands where the noted words part from the file, or for
         # a first line that is gone, the one most like it.
-        words = item['now'].split('\n')
+        words = [ln.rstrip() for ln in item['now'].split('\n')]
+        others = [ln.rstrip() for ln in others]
         near = next((others[i + k:i + k + 1] for k in range(len(words) - 1, 0, -1)
                      for i in range(len(others) - k) if others[i:i + k] == words[:k]), None) \
             or difflib.get_close_matches(words[0], [ln for ln in others if ln not in noted_words],
                                          1, 0.5)
+        shown = near[0].strip() if near else 'it is not there'
+        if near and shown in map(str.strip, words):
+            shown += ' (the same words, with other spaces before them)'
         raise _changed_since(
             rel, f'{where}a line the merge changed reads differently. Before the merge: '
                  f'{" / ".join(ln.strip() for ln in was.split(chr(10))) or "(no such line)"}. As the '
-                 f'merge left it: {now}. Now: {near[0].strip() if near else "it is not there"}')
+                 f'merge left it: {now}. Now: {shown}')
 
     for group in by_words([c for c, now in changed if now]):
         now, place = group[0]['now'].split('\n'), group[0].get('in', '')
@@ -5132,22 +5112,26 @@ def _put_noted_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
             found_at.append((item['line'] - 1, i))
             used.update(range(i, i + len(now)))
 
-    # A line that is also kept word for word under `changed` is done.
+    # A line or a link on one that is also kept word for word under `changed` is done.
     whole = {c['line'] + k for c, now in changed for k in range(len(now))}
     for group in by_words([x for x in entry.get('lines', []) if x['line'] not in whole]):
         place, now = group[0]['in'], group[0]['now']
-        was = survivor_re.sub(fmt_id_display(merged_id), now.replace(*stems))
+        # The kept man's file may have another name by now, so the whole name before
+        # the ID goes, and not only the one he has today.
+        was = survivor_re.sub(fmt_id_display(merged_id), re.sub(
+            rf'(?<=\[\[)[^\[\]|#]*_{re.escape(survivor_id)}(?![0-9a-z])', lambda _m: stems[1], now))
         here = [i for i in sorted(naming) if places[i] == place and i not in used]
-        for item, i in paired(group, [i for i in here if lines[i] == now], was,
+        for item, i in paired(group, [i for i in here if lines[i].rstrip() == now.rstrip()], was,
                               [lines[i] for i in here]):
-            edits.append((i, i + 1, [was]))
+            edits.append((i, i + 1, [survivor_re.sub(fmt_id_display(merged_id),
+                                                     lines[i].replace(*stems))]))
             found_at.append((item['line'] - 1, i))
 
     all_links = {link: [at for at in spots if at[0] not in used]
                  for link, spots in _links_found(lines, naming).items()}
     to_him = [link for link in all_links if _links_on(link)[0][1] == survivor_id]
     relinked: dict[int, list[tuple[tuple[int, int], str]]] = {}
-    for group in by_words(entry.get('links', [])):
+    for group in by_words([x for x in entry.get('links', []) if x['line'] not in whole]):
         for item, (i, span) in paired(group, all_links.get(group[0]['now'], []), group[0]['was'],
                                       to_him):
             relinked.setdefault(i, []).append((span, item['was']))
@@ -5371,6 +5355,141 @@ def _check_ties(
     return unproved
 
 
+def _ties_after_claims(
+    archive_root: Path, planned: dict[Path, tuple[str, str]], note: list[dict],
+    metas: dict[str, dict], paths: dict[str, Path], record: Path, merged_id: str,
+    survivor_id: str, alias_map: dict[str, str], read: Callable[[Path], str],
+) -> tuple[list[str], list[str]]:
+    """The kept person's ties that cite a claim going back to the old person.
+
+    He merged the two, then accepted "Thos. is John's father", and `fha claim`
+    wrote the tie on both records, as Thomas's. The note cannot list it, since
+    the merge did not write it. Left there with nothing said, the tree shows
+    John as the wrong man's son.
+
+    An entry that says, line for line, what the tools write for that claim is
+    the claim's and goes with it: it comes off, and the ties the claim makes
+    are written for the old person as on an accept (`plan_relationship_entries`),
+    where a record keeps a list. That goes into `planned`. Any other entry has
+    his hand in it, so it stays and is named with the command that takes it
+    off. Returns (what went along, what to check), in words."""
+    turned: dict[str, tuple[dict, dict]] = {}       # {claim: (as it is, as it was)}
+    stems = {pid: path.stem for pid, path in paths.items()}
+    homes: dict[str, str] = {}
+    for (now, was), entry in zip(list(planned.values()), note):
+        if not entry.get('claims'):
+            continue
+        source_id = normalize_id(str((parse_frontmatter_strict(was) or {}).get('id') or ''))
+        stems[source_id] = Path(entry['file']).stem
+        is_now, was_then = ({normalize_id(str(c.get('id') or '')): c for c in claims_in_text(text) or []
+                             if isinstance(c, dict)} for text in (now, was))
+        for cid in map(normalize_id, entry['claims']):
+            if cid in is_now and cid in was_then:
+                turned[cid], homes[cid] = (is_now[cid], was_then[cid]), source_id
+
+    def says_less(cid: str, pid: str, entry: dict) -> bool:
+        now, was = turned[cid]
+        return survivor_id not in claim_person_pids(was, alias_map) \
+            or relationship_entry_support(was, pid, entry, alias_map) \
+            < relationship_entry_support(now, pid, entry, alias_map)
+
+    people = {pid: (paths[pid], meta) for pid, meta in metas.items()}
+    links = LinkWriter(archive_root, link_mode(load_fha_yaml(archive_root)), stems=stems,
+                       survivors={}, claim_sources=homes)
+
+    def by_the_tools(entry: dict) -> list[str]:
+        cited = relationship_entry_claim_ids(entry)
+        other = relationship_entry_target(entry, alias_map)
+        kind = str(entry.get('type') or '').strip().lower()
+        if len(cited) != 1 or cited[0] not in turned or other is None \
+                or kind not in ('parent', 'child', 'spouse'):
+            return []
+        now = turned[cited[0]][0]
+        return _tie_entry_lines(people, other, kind, claim_relationship_nature(now, kind),
+                                cited[0], links)
+
+    texts: dict[Path, str] = {}
+    gone: dict[str, set[str]] = {}                  # {claim: whose ties went with it}
+    kept: dict[tuple[str, tuple[str, ...], bool], list[str]] = {}
+    for pid, (path, meta) in people.items():
+        block = meta.get('relationships')
+        if pid == merged_id or is_merged_meta(meta) or not isinstance(block, list):
+            continue
+
+        def about(entry: object, pid: str = pid) -> list[str]:
+            """The claims going back that this entry of the kept person cites."""
+            if not isinstance(entry, dict):
+                return []
+            other = relationship_entry_target(entry, alias_map)
+            if other in (None, pid) or survivor_id not in (pid, other):
+                return []
+            return [c for c in relationship_entry_claim_ids(entry)
+                    if c in turned and says_less(c, pid, entry)]
+
+        if not any(map(about, block)):
+            continue
+        text = (planned[path][1] if path in planned else read(path)).replace('\r\n', '\n')
+        after, dropped = _drop_tool_entries(text, lambda e: by_the_tools(e) if about(e) else [])
+        if dropped and frontmatter_edit_problem(
+                after, before_meta=parse_frontmatter_strict(text),
+                changed_keys={'relationships'}) is None:
+            texts[path] = after
+            for entry in dropped:
+                other = relationship_entry_target(entry, alias_map)
+                gone.setdefault(about(entry)[0], set()).add(other if pid == survivor_id else pid)
+            block = (parse_frontmatter_strict(after) or {}).get('relationships') or []
+        for entry in block:
+            if cited := about(entry):
+                other = relationship_entry_target(entry, alias_map)
+                whole = set(cited) == set(relationship_entry_claim_ids(entry))
+                kept.setdefault((other if pid == survivor_id else pid, tuple(cited), whole), []).append(
+                    f'{str(entry.get("type") or "family").strip()} in '
+                    f'{path.relative_to(archive_root).as_posix()}')
+
+    def name(pid: str) -> str:
+        return str(metas[pid].get('name') or fmt_id_display(pid)) if pid in metas \
+            else fmt_id_display(pid)
+
+    old, stays = name(merged_id), name(survivor_id)
+    # On the records as they are by now, so that a claim's tie for him joins
+    # the entry he has, as when a claim is accepted.
+    seen = {pid: (path, (parse_frontmatter_strict(texts[path]) or meta) if path in texts else meta)
+            for pid, (path, meta) in people.items()}
+    owed = plan_relationship_entries(
+        [turned[cid][1] for cid in gone], seen, alias_map, claim_sources=homes, links=links,
+        only={(pid, cid) for cid, others in gone.items() for pid in (*others, merged_id)},
+        read_text=lambda path: texts[path] if path in texts else (
+            planned[record if path == paths[merged_id] else path][1]
+            if (record if path == paths[merged_id] else path) in planned
+            else read(path)).replace('\r\n', '\n'))
+    texts.update((path, edit['after']) for path, edit in owed['edits'].items())
+    for path, text in texts.items():
+        at = record if path == paths[merged_id] else path
+        planned[at] = (planned[at][0] if at in planned else read(at), text)
+    follow = [f'The tie between {stays} and {name(other)} came from {fmt_id_display(cid)}, which goes '
+              f'back to {old}, so it goes with it.' for cid, others in gone.items()
+              for other in sorted(others)]
+    check = list(owed['problems'])
+    launch = fha_launcher()
+    for (other, cited, whole), where in kept.items():
+        facts = ', '.join(map(fmt_id_display, cited))
+        tie = f'the tie between {stays} and {name(other)} ({", ".join(where)})'
+        goes = 'goes' if len(cited) == 1 else 'go'
+        if whole:
+            check.append(
+                f'{tie} rests on {facts}, which {goes} back to {old}, and it was not written by the '
+                f'tools alone, so it stays. If it is {old}\'s, take it off both records afterwards: '
+                f'{launch} person relate {fmt_id_display(survivor_id)} --remove '
+                f'{fmt_id_display(other)}. Then `{launch} lint --fix-applied` writes what the '
+                f'accepted facts say of {old}.')
+        else:
+            check.append(
+                f'{tie} cites {facts}, which {goes} back to {old}, beside other facts that stay. '
+                f'Take {facts} out of its claims: there. Then `{launch} lint --fix-applied` writes '
+                f'what the accepted facts say of {old}.')
+    return follow, check
+
+
 _ROLES_SHOWN = 20     # a live unmerge lists the roles that went back, up to this many
 
 
@@ -5382,6 +5501,9 @@ class _UnmergePlan(NamedTuple):
     check: list[str]                       # what goes back with no proof, for him to look at
     parts: list[tuple[str, str, str]]      # (claim, part, file) that went back by a bare ID
     whole: dict[Path, set[str]]            # {path: claims and fields that go back whole}
+    follow: list[str]                      # ties written since that go with a claim, in words
+    noted: int                             # how many files the merge changed
+    offers: list[str]                      # what he may want to do afterwards, and need not
 
 
 def _check_parts(rel: str, text: str, entry: dict, survivor_id: str,
@@ -5571,7 +5693,9 @@ def _plan_unmerge(
     A note that has the lines and links themselves (`by_line`) needs neither
     those checks nor the comparison: whatever it does not list was not the
     merge's (SPEC §9). There the text must only name the old person wherever
-    the note says it did, and the same people in the same parts as now.
+    the note says it did, and the same people in the same parts as now. What
+    was written since on the strength of a claim that goes back is looked at
+    afterwards (`_ties_after_claims`).
     """
     pending = pending or {}
 
@@ -5624,6 +5748,8 @@ def _plan_unmerge(
 
     check: list[str] = []
     parts: list[tuple[str, str, str]] = []
+    follow: list[str] = []
+    offers: list[str] = []
     whole = {} if by_line else {
         path: {*entry.get('claims', []), *entry.get('fields', [])} - {*entry.get('named_both', [])}
         for path, entry in zip(planned, note)}
@@ -5662,10 +5788,9 @@ def _plan_unmerge(
         if not all_back or not sound:
             raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
                                                 'left them')
-        if by_line:
-            continue
-        _check_list_places(entry['file'], left[path], entry, merged_id, survivor_id)
-        parts += _check_parts(entry['file'], left[path], entry, survivor_id, his, kept)
+        if not by_line:
+            _check_list_places(entry['file'], left[path], entry, merged_id, survivor_id)
+            parts += _check_parts(entry['file'], left[path], entry, survivor_id, his, kept)
         # Off a source's list, though a claim in it names him: it may have been
         # so before the merge, or the claim may be new.
         source_id = normalize_id(str((parse_frontmatter_strict(was) or {}).get('id') or ''))
@@ -5673,17 +5798,30 @@ def _plan_unmerge(
                 and 'people' not in entry.get('named_both', []):
             still = sorted({fmt_id_display(f[0]) for f in _people_facts(was, alias_map, {})
                             if id_type_of(f[0]) == 'C' and f[-1] == survivor_id})
-            if still:
+            add = f'fha source set {fmt_id_display(source_id)} --add-person {fmt_id_display(survivor_id)}'
+            still = [c for c in still if not by_line or normalize_id(c) not in entry.get('claims', [])]
+            if still and by_line:    # the list is as it was: that he is off it is no fault
+                offers.append(
+                    f'The people list of {entry["file"]} is as it was before the merge, without '
+                    f'{fmt_id_display(survivor_id)}, and {", ".join(still)} there '
+                    f'{"names" if len(still) == 1 else "name"} that person. If you wrote '
+                    f'{"it" if len(still) == 1 else "one of them"} since the merge, this puts the '
+                    f'name on the list: {add}')
+            elif still:
                 kept_disp = fmt_id_display(survivor_id)
                 check.append(
                     f'the people list of {entry["file"]} no longer names {kept_disp}, and '
                     f'{", ".join(still)} there does. The note does not say whether the list left '
-                    f'them out before the merge. To put them on it: fha source set '
-                    f'{fmt_id_display(source_id)} --add-person {kept_disp}')
-    if not by_line:
+                    f'them out before the merge. To put them on it: {add}')
+    if by_line:
+        follow, unmoved = _ties_after_claims(
+            archive_root, planned, note, metas, {**paths, merged_id: home}, record, merged_id,
+            survivor_id, alias_map, read)
+        check += unmoved
+    else:
         check += _check_ties(metas, paths, archive_root, note, merged_id, survivor_id, alias_map,
                              his, kept)
-    return _UnmergePlan(planned, home, _index_name_map(metas), check, parts, whole)
+    return _UnmergePlan(planned, home, _index_name_map(metas), check, parts, whole, follow, len(note), offers)
 
 
 def _merge_to_take_apart_first(
@@ -5849,7 +5987,7 @@ def run_confirm_unmerge(
     result.data['renamed_to'] = str(home)
     result.data['check'] = plan.check
     result.data['parts'] = plan.parts
-    stays = (f'{"Everything else" if plan.parts else "What was"} written about {ps_disp} since the '
+    stays = (f'{"Everything else" if plan.parts or plan.follow else "What was"} written about {ps_disp} since the '
              'merge {} with them' + (', apart from anything listed under "Please check".'
                                      if plan.check else '.'))
 
@@ -5888,7 +6026,11 @@ def run_confirm_unmerge(
                            'old record.')
         result.add('info', f'[dry-run] Would rename {record.name} -> {home.name}')
         say_parts()
+        for line in plan.follow:
+            result.add('info', f'[dry-run] {line}')
         result.add('info', '[dry-run] ' + stays.format('would stay'))
+        for line in plan.offers:
+            result.add('info', f'[dry-run] {line}')
         for line in plan.check:
             result.add('warning', f'[dry-run] Please check: {line}')
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
@@ -5932,12 +6074,16 @@ def run_confirm_unmerge(
             result.note_changed(path)
     result.note_changed(home)
     result.data['status'] = 'ok'
-    result.add('info', f'Took the merge of {pm_disp} into {ps_disp} apart. {len(planned)} '
-                       f'record(s) have back what it changed, and the old record has its name '
+    result.add('info', f'Took the merge of {pm_disp} into {ps_disp} apart. '
+                       f'{plan.noted} record(s) have back what it changed, and the old record has its name '
                        f'back: {home.name}.', path=home)
     say_parts()
+    for line in plan.follow:
+        result.add('info', line)
     result.add('info', stays.format('stays') + f' If a fact of it belongs to {pm_disp}, move it '
                        'with `fha claim <c-id> --persons`.')
+    for line in plan.offers:
+        result.add('info', line)
     for line in plan.check:
         result.add('warning', f'Please check: {line}')
     if plan.check:

@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "9586fcdd503b41d574a0264c97fd565124784de47a40fc0e95d9321653c44f57",
+      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
       "spec_version": "2.106",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
@@ -454,7 +454,7 @@
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
-      "sha256": "9586fcdd503b41d574a0264c97fd565124784de47a40fc0e95d9321653c44f57",
+      "sha256": "b81d5f087289f9f07b041e7f0f5895ef7f26cb3b353cd7a1c4c3122c1dbe322f",
       "spec_version": "2.106"
     },
     {
@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "e4b15db20d6512c5bda7054e743200e7206d78478b9cebd3a9b677543283bb3d",
+      "sha256": "c61b861260345fc36de0f0734254137146db56b52b4e562701991ae3dfae6b95",
       "spec_version": "2.106",
       "src": "tools/confirm.py"
     },
@@ -3385,7 +3385,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "77b76725e8ffb6ee6030eb95c2eac61896dc6ff187196b5be9e342627f05242b",
+      "sha256": "ec56c3a5e018016eb5beb4a36bb91eb092a4a4e0775db1cea4e13d23d7acba47",
       "spec_version": "2.106"
     },
     {
@@ -3427,21 +3427,21 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "d1f5777d6150dc678e6520215e1ff8c518341bff040d1721c66a8b7d166f5eb3",
+      "sha256": "281474d3ac138d25408c304bcc1efdb2c35c62f2d90f5f7bba2806fff163efaf",
       "spec_version": "2.106",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "da3bf321e84cb68caf77f7f4d8728a41c418a6d409190bb9db87561977b054de",
+      "sha256": "f0c19daf2697f4bd72e2c2c2938f4054a697ac0ad5aa8acbec21ddd2aa1fc2c1",
       "spec_version": "2.106",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "2491eb8a62a62f35b82ea38554b75454dfe8efde6a38bb6e4dac8e0c6f9f6ed2",
+      "sha256": "1795fab782e7aa70e76252b4b886f8a64170b41e61f21b79b3a9ff018fac785f",
       "spec_version": "2.106"
     },
     {

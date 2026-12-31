@@ -603,20 +603,19 @@ class NoteReadsLikeANote(_TempArchive):
         self.assertEqual(kinds, {'sources': {'c-', 'pe', 'link'}, 'people': {'re', 'link'},
                                  'events': {'su', 'pe', 'link'}, 'notes': {'pe', 'link'}})
 
-    def test_a_link_that_reads_like_another_goes_with_its_line(self) -> None:
-        # Both men are "Thomas" in Nancy's story, so only the sentence says which was which.
+    def test_every_link_is_listed_also_one_that_reads_like_another(self) -> None:
+        # Both men are "Thomas" in Nancy's story. SPEC: a link that is not listed was not changed.
         root = build(self.tmp / 'obsidian', obsidian=True)
         path = root / f'people/connections/{STEMS[NANCY]}.md'
         text = path.read_text(encoding='utf-8').replace('|Thos. Hartley]], or', '|Thomas]], or')
         path.write_text(text, encoding='utf-8', newline='\n')
-        before = tree(root)
         merge(root)
-        nancy = self.assert_note_rebuilds(root, before, THOS)[f'people/connections/{STEMS[NANCY]}.md']
-        self.assertNotIn('links', nancy)
-        self.assertTrue(nancy['changed'][-1]['was'].startswith('Nancy married [[hartley__thos_'))
+        nancy = next(e for e in header(old_record(root))['merge_moved'] if 'webb__nancy' in e['file'])
+        self.assertEqual([(x['was'], x['now']) for x in nancy['links']],
+                         [(f'[[{STEMS[THOS]}|Thomas]]', f'[[{STEMS[THOMAS]}|Thomas]]')])
 
-    def test_two_ties_that_read_alike_are_told_apart(self) -> None:
-        # A father and a son of one name: `- to:` alone does not say which tie was whose.
+    def test_changed_has_only_lines_that_changed(self) -> None:
+        # A father and a son of one name: the `type:` line under the tie did not change.
         root = build(self.tmp / 'arc2')
         path = root / f'people/connections/{STEMS[NANCY]}.md'
         text = path.read_text(encoding='utf-8')
@@ -628,8 +627,8 @@ class NoteReadsLikeANote(_TempArchive):
         nancy = self.assert_note_rebuilds(root, before, THOS)[f'people/connections/{STEMS[NANCY]}.md']
         self.assertEqual(nancy['changed'], [{
             'in': 'relationships', 'line': 10,
-            'was': '  - to: "[[p-bbbbbbbbbb|Thomas Edward Hartley]]"\n    type: child',
-            'now': '  - to: "[[p-aaaaaaaaaa|Thomas Edward Hartley]]"\n    type: child'}])
+            'was': '  - to: "[[p-bbbbbbbbbb|Thomas Edward Hartley]]"',
+            'now': '  - to: "[[p-aaaaaaaaaa|Thomas Edward Hartley]]"'}])
 
 
 class NoteIsOnlyANote(_TempArchive):
