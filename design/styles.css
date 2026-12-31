@@ -702,6 +702,7 @@ blockquote.citation cite { display: block; font-family: var(--font-sans); font-s
                      font-family: var(--font-sans); font-size: max(1rem, 16px); color: var(--ink);
                      background: transparent; border: 0; }
 .site-search input:focus { outline: none; }
+.site-search button { border: 0; padding: 0; background: none; }
 /* The menu stays in the middle of the line while there is room and moves
    left before it would touch the box; past that its links wrap. The box is
    never so narrow that its hint is cut short. With search
@@ -743,10 +744,13 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 @media (min-width: 64rem) { .site-search .combo-list { left: auto; width: 26rem; } }
 /* A phone's masthead takes about half what it did of the first screen: the
    archive's name on one line and smaller, the search box and the menu
-   tighter, nothing taken away. */
+   tighter, nothing taken away. The sheet starts sooner under them, so a
+   chart's person and both parents still fit on a small phone's first screen. */
 @media (max-width: 40rem) {
-  .site-header { padding-top: var(--space-2); }
-  .site-header .home-link { font-size: 1.5rem; line-height: 1.2; padding: var(--space-1) var(--space-2) 0; }
+  :root { --sheet-pad-top: calc(1.25rem * var(--space-scale)); }
+  main { margin-top: var(--space-2); }
+  .site-header { padding-top: var(--space-1); }
+  .site-header .home-link { font-size: 1.5rem; line-height: 1.2; padding: 0 var(--space-2); }
   .site-nav { margin-top: var(--space-1); padding: var(--space-1) 0; gap: 0 var(--space-4);
               font-size: var(--text-sm); }
   .site-nav a { padding: 3px 0; }
