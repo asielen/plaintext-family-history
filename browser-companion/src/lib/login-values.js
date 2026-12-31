@@ -43,8 +43,8 @@ function isLoginParam(name, value) {
  *
  * `text` is an address, or any text holding some: HTML (attributes, srcset,
  * styles), JSON, Markdown, plain notes. An address may be plain, written with
- * `&amp;`, escaped for JSON, or percent-encoded inside another. Only the login's
- * own `name=value` goes; everything else stays as written. The same value
+ * `&amp;`, escaped for JSON, or percent-encoded inside another, and any of these
+ * twice over (`&amp;amp;` in a page inside a page). Only the login's own `name=value` goes; everything else stays as written. The same value
  * anywhere else in the text goes too, as does `known`, the page's own login.
  */
 function stripLoginValues(text, known) {
@@ -65,13 +65,18 @@ function stripLoginValues(text, known) {
     note(value);
     return keepsStart.test(sep) ? sep + GONE : '';
   };
-  const and = '&amp;|&#38;|&#x26;|\\\\u0026|&';
-  s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)(?:=|\\\\u003d)((?:\\\\/|\\\\u002[bf]|\\\\u003d|[^&"\'`\\s<>()#\\\\,;])*)', 'gi'),
+  // An `&` or `=` as written, escaped any number of times.
+  const and = '(?:&|\\\\{1,7}u0026)(?:amp;|#38;|#x26;)*';
+  const eq = '(?:=|\\\\{1,7}u003d|&(?:amp;)*#(?:61|x3d);)';
+  s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)' + eq + '((?:\\\\{1,7}/|\\\\{1,7}u002[bf]|\\\\{1,7}u003d|[^&"\'`\\s<>()#\\\\,;])*)', 'gi'),
     drop(/^[?#]$/));
   s = s.replace(new RegExp('[?#]' + GONE + '(?:(?:' + and + ')|)', 'gi'), (m) => (m.length > 2 ? m[0] : ''));
-  // An address inside another address.
-  s = s.replace(/(%3F|%23|%26)([A-Za-z][\w.-]*)%3D((?:%25|%2B|%2F|[^%&"'`\s<>()#\\,;])*)/gi, drop(/^%(?:3F|23)$/i));
-  s = s.replace(new RegExp('%(?:3F|23)' + GONE + '(?:%26)?', 'gi'), (m) => (m.length > 4 ? m.slice(0, 3) : ''));
+  // An address inside another address, up to three deep: `%26`, `%2526`, `%252526`.
+  for (const p of ['%', '%25', '%2525']) {
+    s = s.replace(new RegExp('(' + p + '(?:3F|23|26))([A-Za-z][\\w.-]*)' + p + '3D((?:' + p + '(?:25|2B|2F)|[^%&"\'`\\s<>()#\\\\,;])*)', 'gi'),
+      drop(/(?:3F|23)$/i));
+    s = s.replace(new RegExp('(' + p + '(?:3F|23))' + GONE + '(' + p + '26)?', 'gi'), (m, start, next) => (next ? start : ''));
+  }
   s = s.replace(/;jsessionid=[\w.!-]+/gi, '');
   for (const v of found) s = s.split(v).join('');
   return s;

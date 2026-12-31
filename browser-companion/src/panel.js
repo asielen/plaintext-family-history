@@ -1455,8 +1455,7 @@
       { filename: 'annotated.jpg', blob: combinedBlob, role: 'annotated', mode: 'newspapers-derived' },
       {
         filename: 'clipping-data.json',
-        blob: new Blob([JSON.stringify(npClipData(clip, np, o.texts.get(clip.id)), null, 2) + '\n'],
-          { type: 'application/json' }),
+        blob: writtenFile(JSON.stringify(npClipData(clip, np, o.texts.get(clip.id)), null, 2) + '\n', 'application/json'),
         role: 'site-data',
         mode: 'newspapers-page-data',
       },
@@ -1764,7 +1763,7 @@
     };
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'ancestry-page-data',
     });
@@ -2071,7 +2070,7 @@
     };
     assets.push({
       filename: 'photo-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'ancestry-media-data',
     });
@@ -2218,7 +2217,7 @@
     const text = String(got.text).replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;');
     const body = '<!-- AI-DRAFT FamilySearch machine transcription, unchecked, captured ' + accessed + ' -->\n\n' +
       text + '\n';
-    return { filename: 'transcript.md', blob: new Blob([body], { type: 'text/markdown' }),
+    return { filename: 'transcript.md', blob: writtenFile(body, 'text/markdown'),
       role: 'transcript', mode: 'familysearch-fulltext' };
   }
 
@@ -2353,7 +2352,7 @@
     };
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'familysearch-record-data',
     });
@@ -2507,7 +2506,7 @@
     };
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'familysearch-image-data',
     });
@@ -2614,7 +2613,7 @@
     };
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'wvculture-data',
     });
@@ -2717,7 +2716,7 @@
         const text = '# ' + (h.caption || h.spaceName) + '\n\nThe text of the WikiTree free-space page ' + h.pageUrl +
           ' as it read on ' + accessed + '. A cited source on ' + rec.name + '’s page; a copy of whatever it ' +
           'transcribes, not the original.\n\n' + (h.text || '') + '\n';
-        assets.push({ filename: h.file, blob: new Blob([text], { type: 'text/markdown' }), role: 'source-' + h.n,
+        assets.push({ filename: h.file, blob: writtenFile(text, 'text/markdown'), role: 'source-' + h.n,
           mode: 'wikitree-source' });
         continue;
       }
@@ -2746,9 +2745,8 @@
     if (info.bioText && info.bioText.trim()) {
       pageText = {
         filename: 'page.md',
-        blob: new Blob(['# ' + rec.name + (rec.wikitreeId ? ' (WikiTree ' + rec.wikitreeId + ')' : '') + '\n\n' +
-          'The text of ' + rec.pageUrl + ' as WikiTree showed it on ' + accessed + '.\n\n' + info.bioText.trim() + '\n'],
-        { type: 'text/markdown' }),
+        blob: writtenFile('# ' + rec.name + (rec.wikitreeId ? ' (WikiTree ' + rec.wikitreeId + ')' : '') + '\n\n' +
+          'The text of ' + rec.pageUrl + ' as WikiTree showed it on ' + accessed + '.\n\n' + info.bioText.trim() + '\n', 'text/markdown'),
         role: 'transcript',
         mode: 'wikitree-text',
       };
@@ -2785,7 +2783,7 @@
     if (info.bioWiki) data.biographyWikiText = info.bioWiki;
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'wikitree-data',
     });
@@ -2892,13 +2890,13 @@
     };
     const assets = [];
     if (pageCopy) assets.push({ filename: pageCopy.filename, blob: pageCopy.blob, role: 'webpage', mode: 'singlefile' });
-    assets.push({ filename: 'collaborate.md', blob: new Blob([info.text], { type: 'text/markdown' }),
+    assets.push({ filename: 'collaborate.md', blob: writtenFile(info.text, 'text/markdown'),
       role: 'transcript', mode: 'familysearch-collaborate', primary: true });
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record', mode: 'manual', provisional });
     }
     assets.push({ filename: 'record-data.json', role: 'site-data', mode: 'familysearch-collaborate-data',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }) });
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json') });
 
     const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
     const saved = plural(info.notes.length, 'note') + ' and ' + plural(info.discussions.length, 'discussion');
@@ -3084,7 +3082,7 @@
     if (!galleryOk || partList) data.photosPartial = true;
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'findagrave-record-data',
     });
@@ -3351,7 +3349,7 @@
       const body = withText.map((lf) => (withText.length > 1 ? '## ' + names(lf) + '\n\n' : '') +
         (lf.text.trim() || '(the OCR found no text on this page)')).join('\n\n');
       const text = '<!-- AI-DRAFT Internet Archive OCR, unchecked, captured ' + accessed + ' -->\n\n' + body + '\n';
-      assets.push({ filename: 'transcript.md', blob: new Blob([text], { type: 'text/markdown' }),
+      assets.push({ filename: 'transcript.md', blob: writtenFile(text, 'text/markdown'),
         role: 'transcript', mode: 'internet-archive-ocr' });
     }
 
@@ -3399,7 +3397,7 @@
     };
     assets.push({
       filename: 'record-data.json',
-      blob: new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }),
+      blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json'),
       role: 'site-data',
       mode: 'internet-archive-record-data',
     });
@@ -3466,15 +3464,23 @@
     };
   }
 
+  // A text file this panel writes itself (a page copy, a data file, a transcript).
+  // Only these have their addresses cleaned. Every other file is an original,
+  // fetched or dropped in, and is saved byte for byte in its own encoding.
+  const writtenHere = new WeakSet();
+  function writtenFile(text, type) {
+    const blob = new Blob([text], { type });
+    writtenHere.add(blob);
+    return blob;
+  }
+
   // A bundle's files with no login value in any address: the page, capture.json
-  // (its address, citation and notes), and every text file made here. A file she
-  // dropped in is hers and is kept byte for byte.
+  // (its address, citation and notes), and every file written here.
   const strip = (text) => FHA.loginValues.stripLoginValues(text);
   async function withoutLogins(pageHtml, cap, assets) {
     const out = [];
     for (const a of assets) {
-      const written = a.mode !== 'manual' && /^(?:text\/|application\/json)/.test((a.blob && a.blob.type) || '');
-      out.push(written ? Object.assign({}, a, { blob: new Blob([strip(await a.blob.text())], { type: a.blob.type }) }) : a);
+      out.push(writtenHere.has(a.blob) ? Object.assign({}, a, { blob: new Blob([strip(await a.blob.text())], { type: a.blob.type }) }) : a);
     }
     return { pageHtml: strip(pageHtml), cap: JSON.parse(strip(JSON.stringify(cap))), assets: out };
   }
@@ -3486,7 +3492,7 @@
   // ledger, to be swept in by `fha capture --ingest` in chunks the owner
   // chooses, rather than filing hundreds of stubs into the inbox unasked. The
   // files are the same either way.
-  // Every file goes through withoutLogins first: no bundle holds a sign-in.
+  // The files written here go through withoutLogins first; originals are not touched.
   async function stageBundle(bundleName, rawHtml, rawCap, rawAssets, opts = {}) {
     const { pageHtml, cap, assets } = await withoutLogins(rawHtml, rawCap, rawAssets);
     let hostWarning = null;
@@ -3766,7 +3772,7 @@
       throw new Error((resp && resp.error) || 'could not build the page copy');
     }
     return {
-      blob: new Blob([resp.html], { type: 'text/html' }),
+      blob: writtenFile(resp.html, 'text/html'),
       filename: 'page-snapshot.html',
     };
   }
