@@ -230,6 +230,16 @@ class IngestTestCase(unittest.TestCase):
         folder = next(p for p in (self.archive / 'inbox').iterdir() if p.is_dir())
         self.assertNotIn('attach_to', (folder / 'notes.md').read_text(encoding='utf-8'))
 
+    def test_an_attach_to_of_none_reaches_the_notes_so_it_is_filed_by_itself(self) -> None:
+        self._film_bundle('deed-image-12', 12, attach_to='none')
+        err = io.StringIO()
+        with mock.patch('sys.stderr', err):
+            self.assertEqual(self._ingest().exit_code, EXIT_CLEAN)
+        folder = next(p for p in (self.archive / 'inbox').iterdir() if p.is_dir())
+        self.assertIn('attach_to: none\n', (folder / 'notes.md').read_text(encoding='utf-8'))
+        self.assertNotIn('attach', err.getvalue())
+        self._process_inbox_folder()
+
     def test_an_attach_to_that_is_not_a_source_id_is_dropped_with_a_warning(self) -> None:
         # Whatever the add-on sent, filing it as a new source is the safe answer.
         self._film_bundle('deed-image-12', 12, attach_to='the deed before')

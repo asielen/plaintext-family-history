@@ -387,10 +387,10 @@
     return added;
   }
 
-  // Queue clippings found on Ancestry ({ id, url, title, persons, foundFor }): a
-  // clipping a tree person's gallery holds a copy of, or one their sources
-  // link. Whoever made it (the owner: any clipping found through Ancestry
-  // that she chooses to save is included), but only at an address that
+  // Queue clippings found through a tree ({ id, url, title, persons, foundFor }):
+  // a clipping a person's Ancestry gallery holds a copy of, or one their
+  // Ancestry or FamilySearch sources link. Whoever made it (the owner: any
+  // clipping found this way that she chooses to save is included), but only at an address that
   // names that same clipping. One already queued or done stays as it is;
   // the people it was found for are added to it (`foundFor`), and the panel
   // ticks them when it is saved, so the clipping keeps its tie to the tree

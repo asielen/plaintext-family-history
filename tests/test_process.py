@@ -3972,8 +3972,18 @@ class ProcessTestCase(unittest.TestCase):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     self.assertEqual(self._run([str(bundle)]), EXIT_ERRORS)
-                self.assertIn('would lose that mark', err.getvalue())
+                self.assertIn('would no longer be kept as private', err.getvalue())
                 self.assertEqual(self._snapshot_tree(self.archive), before)
+
+    def test_an_unrestricted_film_image_joins_a_restricted_source_and_he_is_told(self) -> None:
+        self.assertEqual(self._run([str(self._film_bundle(11, 'restricted: true\n'))]), EXIT_CLEAN)
+        [record] = (self.archive / 'sources' / 'land-record').glob('*_s-*.md')
+        sid = read_record(record)['meta']['id']
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(self._film_bundle(12, f'attach_to: {sid}\n'))]), EXIT_CLEAN)
+        self.assertIn(f'takes on the mark of {sid}, `restricted: true`', out.getvalue())
+        self.assertEqual(read_record(record)['meta']['restricted'], 'true')
 
     def test_attach_to_with_type_or_date_is_refused(self) -> None:
         # --type and --date describe a NEW source; the one these files join
