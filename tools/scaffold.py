@@ -3022,6 +3022,8 @@ def run_update_tools(
         return Result(exit_code=EXIT_CLEAN, data={
             'dry_run': True, 'added': n_added, 'stock': n_stock,
             'customized': n_custom, 'retired': n_retired, 'current': n_current,
+            # Never delivered before: a file of his own deleting is not new.
+            'new_files': [ap for ap in plan_added_paths if ap not in recorded_checksums],
         })
 
     # Apply. Each action is individually guarded; a single OSError is reported and
@@ -3418,6 +3420,9 @@ def run_update_tools(
         'added': n_added_ok, 'stock': n_stock_ok, 'customized': n_custom_ok,
         'retired': n_retired_ok, 'current': n_current,
         'external_roots_pruned': sorted({alias for alias, _folder in pruned_external}),
+        # Delivered for the first time; a deleted file put back is not new.
+        'new_files': [ap for ap in plan_added_paths
+                      if ap in installed_ok and ap not in recorded_checksums],
     }
     if failures:
         print(file=sys.stderr)
@@ -3520,6 +3525,32 @@ def _warn_unmatched_style_rules(archive_root: Path) -> None:
         print('`fha lint` shows the same lines (W208) whenever you want to check again.')
 
 
+def _report_new_pages(archive_root: Path, helper: Path, new_files: list[str], *,
+                      dry_run: bool) -> None:
+    """Name each optional site page among `new_files` and whether it is on in
+    this archive. `helper` is the new version's `site_optional.py` (the
+    installed one, or the clone's for a dry run), because the updater running
+    now may be older than the page. Its words are printed as they are; a
+    missing or failing helper says nothing and never fails the update. `-B`
+    keeps a dry run from writing bytecode."""
+    import subprocess
+    if not new_files or not helper.is_file():
+        return
+    command = [sys.executable, '-B', str(helper), '--root', str(archive_root)]
+    if dry_run:
+        command.append('--dry-run')
+    try:
+        done = subprocess.run([*command, '--', *new_files],
+                              capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=120,
+                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    except (OSError, subprocess.SubprocessError):
+        return
+    if done.returncode == 0 and done.stdout.strip():
+        print()
+        print(done.stdout.rstrip())
+
+
 def _cmd_update_tools(args: argparse.Namespace) -> int:
     """argparse bridge for `fha update-tools`."""
     repo_arg = getattr(args, 'repo', None)
@@ -3564,16 +3595,19 @@ def _cmd_update_tools(args: argparse.Namespace) -> int:
     repo_root = _resolve_repo_root(repo_arg)
     try:
         dry = bool(getattr(args, 'dry_run', False))
-        code = run_update_tools(
+        result = run_update_tools(
             archive_root,
             repo_root,
             dry_run=dry,
             verbose=bool(getattr(args, 'verbose', False)),
             ask=_terminal_ask(),
-        ).exit_code
+        )
+        helper = (repo_root / 'tools' if dry else archive_root / VENDOR_DIR / 'tools')
+        _report_new_pages(archive_root, helper / 'site_optional.py',
+                          result.data.get('new_files', []), dry_run=dry)
         if not dry:
             _warn_unmatched_style_rules(archive_root)
-        return code
+        return result.exit_code
     except ScaffoldError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return EXIT_FAILURE
