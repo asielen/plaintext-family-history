@@ -551,19 +551,47 @@ class RecordCardTests(_Records):
         self.build()
         self.assertTrue(self.card('Longest life').endswith('Cleo Hale and 2 others'))
 
-    def test_no_longest_life_when_a_loosely_dated_one_may_be_longer(self):
-        # Born about 1800 and died in 1905: more than 100, but no one age.
+    def three_lives(self) -> None:
         for n, died in (('Ada', '1850-02-01'), ('Bea', '1860-02-01'), ('Cleo', '1870-02-01')):
             self.person(f'{n} Hale', born='1800-01-10', died=died)
-        about = self.person('Dora Hale', born='1800~', died='1905')
-        self.build()
-        self.assertEqual(self.card('Longest life'), '')
-        # Born about 1800 and died in 1860 is under 70 whatever the birth was.
-        self.conn.execute("UPDATE claims SET date_edtf = '1860', date_min = '1860-01-01', "
-                          "date_max = '1860-12-31' WHERE type = 'death' AND id IN "
-                          "(SELECT claim_id FROM claim_persons WHERE person_id = ?)", (about,))
+
+    def test_a_loosely_dated_life_is_ranked_by_the_age_surely_reached(self):
+        for born, died, reads in (
+                ('1800~', '1905', 'at least 103 years'),       # born by the end of 1801
+                ('[..1800]', '1905', 'at least 104 years'),    # born by the end of 1800
+                ('1800', '[1890..]', 'at least 89 years'),     # died in 1890 or later
+                ('1800/1803', '1890-06-01', 'at least 86 years')):
+            with self.subTest(born=born, died=died):
+                self.tearDown()
+                self.setUp()
+                self.three_lives()
+                self.person('Dora Hale', born=born, died=died)
+                self.build()
+                self.assertEqual(self.card('Longest life'), f'Longest life {reads} Dora Hale')
+
+    def test_a_loose_life_that_surely_reached_less_does_not_win(self):
+        # Dora may have been 100, but only 60 is sure.
+        self.three_lives()
+        self.person('Dora Hale', born='1800/1840', died='1901-01-01')
         self.build()
         self.assertEqual(self.card('Longest life'), 'Longest life 70 years Cleo Hale')
+
+    def test_dates_that_give_no_sure_age_or_an_absurd_one_are_ignored(self):
+        self.three_lives()
+        self.person('Dora Hale', born='[1800..]', died='1905')      # born who knows when
+        self.person('Edna Hale', born='1800', died='[..1905]')      # died who knows when
+        self.person('Flora Hale', born='[..1700]', died='1905')     # over 200
+        self.person('Greta Hale', born='1850', died='1840')         # died before she was born
+        self.build()
+        self.assertEqual(self.card('Longest life'), 'Longest life 70 years Cleo Hale')
+
+    def test_an_exact_age_and_a_loose_one_tie_on_what_is_sure(self):
+        self.three_lives()
+        self.person('Dora Hale', born='1799/1800-01-10', died='1870-02-01')     # 70 or 71
+        self.person('Edna Hale', born='1790/1800-01-10', died='1870-02-01')     # 70 to 80
+        self.build()
+        self.assertEqual(self.card('Longest life'),
+                         'Longest life at least 70 years Cleo Hale Dora Hale Edna Hale')
 
     def test_someone_with_no_death_date_does_not_take_the_card_away(self):
         for n, died in (('Ada', '1850-02-01'), ('Bea', '1860-02-01'), ('Cleo', '1870-02-01')):

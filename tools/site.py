@@ -9498,10 +9498,11 @@ def _stats_most(counts: dict) -> tuple[list, int] | None:
 
 
 def _stats_age_span(birth, death) -> tuple[int, int] | None:
-    """The youngest and oldest whole years someone can have reached, by the
-    dates given, or None when either is missing or unreadable or no age up to
-    `_STATS_MAX_AGE` fits. "About 1800" to 1905 is (103, 106), and an open
-    date ("before 1800") has no far end."""
+    """The whole years someone surely reached (the earliest death less the
+    latest birth) and the most they can have, by the dates given. None when a
+    date is missing or unreadable, or when no age is sure: the first figure
+    is negative ("before 1905" gives no earliest death) or past
+    `_STATS_MAX_AGE`. "About 1800" to 1905 is (103, 106)."""
     if not birth or not death:
         return None
     try:
@@ -9510,9 +9511,7 @@ def _stats_age_span(birth, death) -> tuple[int, int] | None:
         lo, hi = _whole_years_between(b_hi, d_lo), _whole_years_between(b_lo, d_hi)
     except (ValueError, TypeError):
         return None
-    if hi < 0 or lo > _STATS_MAX_AGE:
-        return None
-    return max(lo, 0), hi
+    return (lo, hi) if 0 <= lo <= _STATS_MAX_AGE else None
 
 
 def _stats_one_wedding_each(records: list) -> list[list]:
@@ -37825,11 +37824,11 @@ class _SiteBuilder:
         """The record holders at the top of the page: {'label', 'figure',
         'lines' (HTML)} each. A card with nothing sound to say is left out.
 
-        The longest life is ranked by the age surely reached, so someone who
-        was 90 and someone who was 90 or 91 share it ("90 or 91 years"). Only
-        an age known to within a year ("89 or 90", from years alone) is
-        given, and the card is left out when anyone whose two dates are
-        looser than that may have lived longer."""
+        The longest life is ranked by the age surely reached
+        (`_stats_age_span`), so loose dates take part and nobody is named for
+        years they may not have lived. Someone who was 90 and someone who was
+        90 or 91 share it ("90 or 91 years"); dates looser than that read "at
+        least 103 years"."""
         cards: list[dict] = []
 
         def link(pid: str) -> str:
@@ -37843,23 +37842,19 @@ class _SiteBuilder:
             shown = [self._markup(x) for x in lines[:_STATS_CARD_NAMES]]
             return shown + ([f'and {more} other{"" if more == 1 else "s"}'] if more > 0 else [])
 
-        known: list[tuple[int, int, str]] = []
-        may_have_reached = 0
+        lives: list[tuple[int, int, str]] = []
         for pid in pids:
             vitals = self._vitals_cached(pid)
             span = _stats_age_span(vitals.get('birth'), vitals.get('death'))
-            if span is None:
-                continue
-            if span[1] - span[0] <= 1:
-                known.append((*span, pid))
-            else:
-                may_have_reached = max(may_have_reached, min(span[1], _STATS_MAX_AGE))
-        reached = max((lo for lo, _hi, _p in known), default=0)
-        oldest = max((hi for lo, hi, _p in known if lo == reached), default=0)
-        if len(known) >= _STATS_MIN_PEOPLE and reached > 0 and may_have_reached <= oldest:
-            cards.append({'label': 'Longest life', 'figure': f'{age_phrase((reached, oldest))} years',
+            if span is not None:
+                lives.append((*span, pid))
+        reached = max((lo for lo, _hi, _p in lives), default=0)
+        if len(lives) >= _STATS_MIN_PEOPLE and reached > 0:
+            oldest = max(hi for lo, hi, _p in lives if lo == reached)
+            age = age_phrase((reached, oldest)) if oldest - reached <= 1 else f'at least {reached}'
+            cards.append({'label': 'Longest life', 'figure': f'{age} years',
                           'lines': holders([link(p) for p in sorted(
-                              (p for lo, _hi, p in known if lo == reached), key=by_name)])})
+                              (p for lo, _hi, p in lives if lo == reached), key=by_name)])})
 
         most = max(families.values(), default=0)
         if len(families) >= _STATS_MIN_PEOPLE and most > 1:
