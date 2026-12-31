@@ -18,8 +18,8 @@
  * year): [month-day, year, title, paper, date as words, excerpt, page
  * address]; up to three whose month-day falls in the same window are shown
  * as cards, today's first, then the nearest to today. It also points the
- * calendar link at this month. Without it the section is its heading and
- * the link.
+ * calendar link at this month's page (calendar/06.html). Without it the
+ * section is its heading and the link to the whole year.
  *
  * Plain script, no network beyond the site's own files. Text is set with
  * textContent, never as HTML. */
@@ -211,13 +211,18 @@
     return li;
   }
 
+  /* The calendar page of the month `today` is in. */
+  function monthHref(today) {
+    return 'calendar/' + ('0' + (today.getMonth() + 1)).slice(-2) + '.html';
+  }
+
   function calendar() {
     var parsed = root.FHA_CALENDAR;
     var box = document.getElementById('cal-week');
     if (!parsed || !box) return;
     var now = new Date();
     var link = document.querySelector('.family-calendar [data-cal-link]');
-    if (link) link.setAttribute('href', 'calendar.html#m-' + (now.getMonth() + 1));
+    if (link) link.setAttribute('href', monthHref(now));
     var shown = calendarWeek(parsed, now);
     var note = document.querySelector('.family-calendar [data-cal-empty]');
     // The week's clippings, as cards under the dates; no clipping, no box.
@@ -289,7 +294,7 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { idOf: idOf, relatedHref: relatedHref,
                        familyNote: familyNote, calendarWeek: calendarWeek, newsWeek: newsWeek,
-                       calendarDate: calendarDate, CALENDAR_WORDS: CALENDAR_WORDS };
+                       calendarDate: calendarDate, monthHref: monthHref, CALENDAR_WORDS: CALENDAR_WORDS };
   }
   if (typeof document !== 'undefined') {
     var start = function () { family(); calendar(); };
