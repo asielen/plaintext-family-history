@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "cd568822b41242803a99278e9b751c1316b48bb5f50a22deb341bfbc09929a45",
+      "sha256": "313db8a3541da38e465b89e9a1b2fa4b67ba8054c49d485a7ad3ce2dd7567666",
       "spec_version": "2.108",
       "src": "browser-companion/src/content.js"
     },
@@ -829,7 +829,7 @@
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
-      "sha256": "3b43005d5e5a84f1d7e8f1f7b4dcd3e78d046ac66feae3c3482792f033a4d6fb",
+      "sha256": "3c812106e23b980031116b3dbf289f8e54732955a976db67cb6d5ac6a5b8ec91",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },

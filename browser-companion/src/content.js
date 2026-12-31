@@ -3023,7 +3023,7 @@
     let story = null;
     let proven = same === true || !!(page && fsAskedOnly(entries, memoryId, d.requestLimit));
     if (!proven && same === null && file && file.story && !drawn.stored && (!a || agrees)) {
-      if (!fsNewestIsSure(entries, d)) {
+      if (!page && !fsNewestIsSure(entries, d)) { // an address names its own number
         return { ok: false, error: 'could not make sure which item is open: the page has asked for more than the browser ' +
           'keeps track of, so nothing was saved' + reopen };
       }

@@ -728,6 +728,12 @@ test('with the browser\'s list full before the panel opened, a story is saved on
   assert.strictEqual(p.written.length, 1, p.result());
 });
 
+test('a story at its own address is saved however full the list of requests is', async () => {
+  const many = Array.from({ length: 250 }, (x, i) => ({ name: 'https://www.familysearch.org/a' + i, startTime: 20 + i }));
+  const r = await read({ href: ITEM, site: site(storyItem), html: storyPage(), entries: asked(5550001, 10).concat(many) });
+  assert.strictEqual(r.ok, true, r.error);
+});
+
 test('a story changed to a longer one of the same title while it is saved is not saved', async () => {
   const p = await open({ site: site(storyItem), html: storyPage(), after: (msg, page) => {
     if (msg.action === 'familysearchMemoryFile') page.html = storyPage(STORY + 'He kept the beams.\n');
