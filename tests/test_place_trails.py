@@ -41,13 +41,16 @@ BORDER = [
     (411, 'Riverton', 'Riverton', '', 37.05, -94.55, 'P', 'PPL', 'MO', '009', '', 900)]
 # Two countries whose names are two words, each with a state written two ways.
 FAR_INFO = 'CZ\tCZE\t203\tEZ\tCzechia\tPrague\nNZ\tNZL\t554\tNZ\tNew Zealand\tWellington\n'
-FAR_ADMIN1 = 'CZ.78\tSouth Moravian\tSouth Moravian\t500\nNZ.F7\tOtago\tOtago\t600\n'
+FAR_ADMIN1 = 'CZ.78\tSouth Moravian\tSouth Moravian\t500\nNZ.F7\tOtago\tOtago\t600\n'\
+    'NZ.F1\tNelson\tNelson\t602\n'
 FAR = {
     'CZ': [(501, 'Czechia', 'Czechia', 'Czech Republic', 49.7, 15.5, 'A', 'PCLI', '00', '', '', 9),
            (500, 'South Moravian', 'South Moravian', 'Jihomoravský kraj,South Moravia',
             49.0, 16.6, 'A', 'ADM1', '78', '', '', 9),
            (502, 'Millbrook', 'Millbrook', '', 49.1, 16.6, 'P', 'PPL', '78', '', '', 9)],
     'NZ': [(601, 'New Zealand', 'New Zealand', '', -42.0, 174.0, 'A', 'PCLI', '00', '', '', 9),
+           (602, 'Nelson', 'Nelson', 'Nelson Region', -41.3, 173.3, 'A', 'ADM1', 'F1', '', '', 9),
+           (603, 'Nelson', 'Nelson', '', -41.3, 173.3, 'P', 'PPL', 'F1', '', '', 9),
            (600, 'Otago', 'Otago', 'Otago Region', -45.0, 170.0, 'A', 'ADM1', 'F7', '', '', 9)]}
 LAKESIDE = (401, 'Lakeside', 'Lakeside', '', 38.7, -99.3, 'P', 'PPL', 'KS', '165', '', 3000)
 
@@ -304,6 +307,20 @@ class TwoSpellingsTests(_Registry):
             self.assertEqual(self._lint('PL008'), [])
         self._write([{'hierarchy': 'New York, USA'}, {'hierarchy': 'Easton, New York State, USA'}])
         self.assertEqual(len(self._lint('PL008')), 1)
+
+    def test_a_town_by_two_of_its_names_is_still_one(self) -> None:
+        self._geonames()
+        self._write([{'hierarchy': f'{house}, {city}, New York County, New York, USA'}
+                     for house, city in (('House', 'New York City'), ('Mill', 'NYC'))])
+        self.assertEqual(len(self._lint('PL008')), 1)
+
+    def test_a_town_with_a_house_in_it_is_not_its_region(self) -> None:
+        for with_geonames in (False, True):
+            if with_geonames:
+                self._geonames(far=True)
+            self._write([{'hierarchy': 'House, Nelson, New Zealand'},
+                         {'hierarchy': 'Farm, Nelson Region, New Zealand'}])
+            self.assertEqual(self._lint('PL008'), [])
 
     def test_a_spelling_geonames_lacks_joins_the_one_it_has(self) -> None:
         self._geonames(admin2="US.KS.141\tO'Brien County\tO'Brien County\t9\n")
@@ -601,6 +618,144 @@ class TrailFromCoordinatesTests(_Registry):
                           'Kansas, Westbank, Kansas County, Kansas, United States', None])
         self.assertIn('GeoNames has no "Marsh" there', self.out)
 
+    def test_a_parish_or_borough_that_is_the_county_level_is_not_a_small_unit(self) -> None:
+        self._geonames(us=[(460, 'Millbrook', 'Millbrook', '', 30.2, -92.4, 'P', 'PPL', 'LA', '001', '', 9),
+                           (461, 'Coldbay', 'Coldbay', '', 60.0, -150.0, 'P', 'PPL', 'AK', '001', '', 9)],
+                       admin1='US.LA\tLouisiana\tLouisiana\t7\nUS.AK\tAlaska\tAlaska\t8\n',
+                       admin2='US.LA.001\tAcadia Parish\tAcadia Parish\t9\n'
+                              'US.AK.001\tEast Census Area\tEast Census Area\t10\n'
+                              'US.AK.002\tWest Borough\tWest Borough\t11\n')
+        self._each({'Farm, Marsh Parish, Louisiana': ('no "Marsh Parish" there',),
+                    'St. Landry Parish, Louisiana': ('no "St. Landry Parish" there',),
+                    'Farm, Acadia Parish, Louisiana':
+                        'Farm, Acadia Parish, Louisiana, United States'}, [30.2, -92.4])
+        self._each({'Farm, Marsh Borough, Alaska': ('no "Marsh Borough" there',)}, [60.0, -150.0])
+        self._each({'Farm, Marsh Borough, Kansas': f'Farm, Marsh Borough, {self.BRETON}'}, self.FAIRVIEW)
+
+    def test_a_kommune_geonames_names_only_among_its_other_spellings(self) -> None:
+        self._geonames(admin1='PL.KS\tKrosna\tKrosna\t9\n', admin2='PL.KS.1\tBerg\tBerg\t20\n', pl=[
+            (472, 'Berg', 'Berg', 'Berg kommune', 50.0, 21.0, 'A', 'ADM2', 'KS', '1', '', 9),
+            (473, 'Eastend', 'Eastend', '', 50.0, 21.0, 'P', 'PPL', 'KS', '1', '', 9)])
+        self._each({'Farm, Marsh kommune, Krosna': ('no "Marsh kommune" there',)}, [50.0, 21.0])
+
+    def test_county_before_a_name_is_the_county_where_there_is_one(self) -> None:
+        self._geonames(
+            admin1='PL.KS\tMunster\tMunster\t9\n',
+            admin2='PL.KS.C\tCounty Cork\tCounty Cork\t20\nPL.KS.G\tGalway City\tGalway City\t21\n'
+                   'PL.KS.H\tCounty Galway\tCounty Galway\t22\n',
+            pl=[(470, 'Cork', 'Cork', '', 50.0, 21.0, 'P', 'PPL', 'KS', 'C', '', 9),
+                (471, 'Galway', 'Galway', '', 51.0, 21.0, 'P', 'PPL', 'KS', 'G', '', 9)])
+        self._each({'County Cork': 'County Cork, Munster, Poland',
+                    'Co. Cork': 'Co. Cork, Munster, Poland',
+                    'House, Co. Cork': 'House, Co. Cork, Munster, Poland',
+                    'Cork': 'Cork, County Cork, Munster, Poland',
+                    'County Line Church': 'County Line Church, Cork, County Cork, Munster, Poland',
+                    }, [50.0, 21.0])
+        self._each({'House, County Galway': ('no "County Galway" there',)}, [51.0, 21.0])
+
+    def test_a_small_unit_geonames_has_elsewhere_is_not_one_it_lacks(self) -> None:
+        self._geonames(
+            pl=[(485, 'Berga', 'Berga', '', 53.0, 23.1, 'A', 'ADM3', '81', '2002', '200298', 9),
+                (480, 'Gmina Inna', 'Gmina Inna', '', 53.0, 23.0, 'A', 'ADM3', '81', '2002', '200299', 9)],
+            us=[(481, 'Marsh Township', 'Marsh Township', '', 41.0, -74.0, 'A', 'ADM3', 'NY', '061', '1', 9),
+                (482, 'Township of Coles', 'Township of Coles', '', 42.9, -76.1, 'A', 'ADM3', 'NY', '017',
+                 '2', 9)])
+        self._each({'Wola, gmina Inna, Podlasie': ('no "gmina Inna" there',),
+                    'Wola, Gemeinde Berga, Podlasie': ('no "Gemeinde Berga" there',)}, [53.2, 22.77])
+        # A township of another state, and a county of that name, are neither.
+        self._each({f'Farm, {unit}, Kansas': f'Farm, {unit}, {self.BRETON}'
+                    for unit in ('Marsh Township', 'Lakeside Parish')}, self.FAIRVIEW)
+        carrow = 'Carrow County, New York, United States'
+        self._each({'Farm, Marsh Township, New York': ('no "Marsh Township" there',),
+                    'Farm, Marsh Twp., New York': ('no "Marsh Twp." there',),
+                    'Farm, Township of Marsh, New York': ('no "Township of Marsh" there',),
+                    'Farm, Coles Twp., New York': f'Farm, Coles Twp., {carrow}',
+                    'Farm, Other Township, New York': f'Farm, Other Township, {carrow}'}, [42.98, -76.1])
+
+    def test_a_township_the_nearest_town_is_in_is_found_however_written(self) -> None:
+        self._geonames(us=[
+            (483, 'Township of Coles', 'Township of Coles', '', 41.5, -76.1, 'A', 'ADM3', 'NY', '017', '2', 9),
+            (484, 'Millbrook', 'Millbrook', '', 41.5, -76.1, 'P', 'PPL', 'NY', '017', '2', 9)])
+        self._each({'Farm, Coles Township': 'Farm, Coles Township, Carrow County, New York, United States'},
+                   [41.5, -76.1])
+
+    def test_near_a_county_line_only_his_words_say_which(self) -> None:
+        self._geonames(us=[
+            (442, 'Ashgrove', 'Ashgrove', '', 39.602, -95.1216, 'P', 'PPL', 'KS', '165', '', 9)])
+        line = ('nearest Ashgrove, City and County of Lakeside', 'near a county line',
+                'with Fairview, Breton County, Kansas')
+        self._each({'Hartley farm': line, 'Hartley farm, Kansas': line,
+                    'Hartley farm, Shawnee Township, Kansas': line,
+                    'Hartley farm, Lakeside County':
+                        'Hartley farm, Lakeside County, Kansas, United States',
+                    'Ashgrove': 'Ashgrove, City and County of Lakeside, Kansas, United States',
+                    'Breton Co.': 'Breton Co., Kansas, United States',
+                    'Kansas': 'Kansas, United States'}, [39.583, -95.1216])
+
+    def test_a_town_on_both_sides_of_a_line_needs_his_word(self) -> None:
+        self._geonames(admin1=BORDER_ADMIN1, admin2=BORDER_ADMIN2 + (
+            'US.KS.022\tMarsh County\tMarsh County\t30\nUS.MO.022\tMarsh County\tMarsh County\t31\n'), us=[
+            (490, 'Texarkana', 'Texarkana', '', 37.05, -94.62, 'P', 'PPL', 'KS', '022', '', 9),
+            (491, 'Texarkana', 'Texarkana', '', 37.05, -94.60, 'P', 'PPL', 'MO', '022', '', 9)])
+        both = ('nearest Texarkana, Marsh County, Kansas', 'with Texarkana, Marsh County, Missouri',
+                'near a state or country line')
+        self._each({'Texarkana': both, 'House, Texarkana': both, 'Marsh Co.': both,
+                    'House, Texarkana, Kansas':
+                        'House, Texarkana, Marsh County, Kansas, United States'}, [37.05, -94.6105])
+
+    def test_the_district_of_columbia_is_written_once(self) -> None:
+        self._geonames(us=[(495, 'Washington', 'Washington', '', 38.9, -77.0, 'P', 'PPLC', 'DC', '001', '', 9)],
+                       admin1='US.DC\tDistrict of Columbia\tDistrict of Columbia\t7\n',
+                       admin2='US.DC.001\tDistrict of Columbia\tDistrict of Columbia\t8\n')
+        self._each({'Washington, D.C.': 'Washington, D.C., United States',
+                    'Washington': 'Washington, District of Columbia, United States'}, [38.9, -77.0])
+
+    def test_other_coordinates_are_offered_only_for_a_whole_hierarchy(self) -> None:
+        self._border()
+        new_jersey = [40.3687, -74.0471]
+        self._each({'Fairview, Kansas, USA': ('They do not agree', 'is in Kansas'),
+                    'Fairview, Breton County, Kansas, USA': ('They do not agree', 'is in Kansas'),
+                    'Riverton, Kansas, USA': ('They do not agree', 'is in Kansas')}, new_jersey)
+        self._each({'Riverton, USA': ('The town of its name is 13.3 km from them',)}, [37.05, -94.70])
+        # Whole, and in the right state: a wrong pin may be put right.
+        self._write_text('- id: l-0000000000\n  name: Fairview\n  coords: [37.05, -94.75]\n'
+                         '  hierarchy: Fairview, Breton County, Kansas, USA\n')
+        _result, prompts, _out = self._geocode(place_id='l-0000000000', answer=False)
+        self.assertIn('replaces 37.05, -94.75', prompts[0])
+
+    def test_a_former_village_is_the_place_itself(self) -> None:
+        # 4.4 km from Fairview, 4.8 km from the former village.
+        self._each({'Ashby': f'Ashby, {self.BRETON}'}, [39.5855, -95.1645])
+        # The living Fairview, not the neighbourhood of that name nearer by.
+        self._write([{'name': 'Fairview', 'coords': [39.56, -95.12]}])
+        _result, prompts, _out = self._geocode(answer=False)
+        self.assertIn('0.4 km away', prompts[0])
+
+    def test_a_town_never_lends_its_name_to_the_state(self) -> None:
+        self._geonames(admin1='PL.KS\tKrosna Voivodeship\tKrosna Voivodeship\t9\n', pl=[
+            (431, 'Krosna Voivodeship', 'Krosna Voivodeship', 'Krosna', 50.0, 21.0, 'A', 'ADM1', 'KS', '',
+             '', 9),
+            (432, 'Krosna', 'Krosna', '', 50.2, 21.0, 'P', 'PPL', 'KS', '', '', 9),
+            (433, 'Eastend', 'Eastend', '', 50.0, 21.0, 'P', 'PPL', 'KS', '', '', 9)])
+        self._write([{'hierarchy': 'Eastend, Poland', 'coords': [50.0, 21.0]},
+                     {'hierarchy': 'House, Krosna, Poland'}])
+        self._geocode(place_id='l-0000000000')
+        self.assertEqual(self._entry()['hierarchy'], 'Eastend, Krosna Voivodeship, Poland')
+
+    def test_a_country_that_cannot_be_added_now_is_not_called_damaged(self) -> None:
+        self._geonames(far=True)
+        path = self.root / '.cache' / 'geonames' / 'gazetteer.sqlite'
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("DELETE FROM loaded WHERE cc = 'CZ'")
+            conn.commit()
+        self._write([{'hierarchy': 'Millbrook, Czech Republic'}])
+        os.chmod(path, 0o444)
+        self.addCleanup(os.chmod, path, 0o666)
+        _result, _prompts, out = self._geocode()
+        self.assertIn('in use by another program or cannot be written to', out)
+        self.assertIn('Try again later', out)
+        self.assertNotIn('Delete', out)
+
     def test_a_town_named_like_a_region_is_a_town(self) -> None:
         self._each({'Moravia, New York': 'Moravia, Carrow County, New York, United States'},
                    [42.98, -76.1])
@@ -838,6 +993,12 @@ class NewPlaceSpellingTests(unittest.TestCase):
         self.registry.write_text('- id: l-0000000000\n  name: Otago\n'
                                  '  hierarchy: Otago, New Zealand\n', encoding='utf-8')
         self.assertTrue(self._place('Millbrook, Otago Region, New Zealand', dry_run=True).ok)
+
+    def test_a_region_is_not_offered_the_town_with_a_house_in_it(self) -> None:
+        self._geonames(far=True)
+        self.registry.write_text('- id: l-0000000000\n  name: House\n'
+                                 '  hierarchy: House, Nelson, New Zealand\n', encoding='utf-8')
+        self.assertTrue(self._place('Farm, Nelson Region, New Zealand', dry_run=True).ok)
 
     def test_another_unit_of_the_same_name_is_not_offered(self) -> None:
         self._geonames()

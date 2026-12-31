@@ -37734,6 +37734,7 @@ class PlaceLevels:
     def __init__(self, rows: Iterable[dict], gazetteer: Path | None = None) -> None:
         self._conn: sqlite3.Connection | None = None
         self._found: dict[tuple, tuple[object, _GazetteerSpot | None] | None] = {}
+        self._towns: dict[tuple[str, str], bool] = {}
         # The names down to a level, spaces gone -> its GeoNames entry, so
         # "OBrien" is the county GeoNames knows only as "O'Brien".
         self._resolved: dict[tuple[str, ...], tuple[object, _GazetteerSpot | None]] = {}
@@ -37800,13 +37801,26 @@ class PlaceLevels:
             # A town's own bare name may be its county's or region's too, so
             # it is not looked up: Breton is no second spelling of Breton
             # County, nor Nelson of Nelson Region. "Kansas" is the state.
-            bare = itself and not _level_words(text)[1] and fold not in _PLACE_STATES
+            bare = not _level_words(text)[1] and fold not in _PLACE_STATES and (
+                itself or (depth == 1 and spot is not None and self._is_town(fold, spot.cc)))
             if self._conn is not None and (depth == 0 or not bare):
                 key, spot = self._look_up(fold, unit, spot, depth, plain)
             else:
                 spot = None
             path += (key,)
             yield path, text, squeezed, itself, spot
+
+    def _is_town(self, fold: str, cc: str) -> bool:
+        """Whether a country has a town of this name: "Nelson" just under New
+        Zealand may be the town, so it is not read as Nelson Region."""
+        if (fold, cc) not in self._towns:
+            try:
+                self._towns[fold, cc] = self._conn.execute(
+                    'SELECT 1 FROM names n JOIN features f ON f.gid = n.gid WHERE n.key = ? '
+                    "AND n.cc = ? AND f.fclass = 'P' LIMIT 1", (place_part_key(fold), cc)).fetchone() is not None
+            except sqlite3.Error:
+                self._towns[fold, cc] = False
+        return self._towns[fold, cc]
 
     def _look_up(self, fold: str, unit: str, spot: _GazetteerSpot | None, depth: int,
                  plain: tuple[str, ...]) -> tuple[object, _GazetteerSpot | None]:

@@ -1248,6 +1248,11 @@ _CACHE_UNAVAILABLE = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED,
                                 sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN})
 
 
+def _cache_unavailable(e: Exception) -> bool:
+    """Whether the saved data is only read-only or in use, not damaged."""
+    return (getattr(e, 'sqlite_errorcode', 0) & 0xff) in _CACHE_UNAVAILABLE
+
+
 def _open_gazetteer_db(path: Path) -> sqlite3.Connection:
     """Open (or create) the gazetteer cache; a cache from another schema
     version, or one SQLite cannot read, is deleted and started fresh, since
@@ -1273,7 +1278,7 @@ def _open_gazetteer_db(path: Path) -> sqlite3.Connection:
             if row[0] == _GAZETTEER_SCHEMA:
                 return conn
         except sqlite3.DatabaseError as e:
-            if (getattr(e, 'sqlite_errorcode', 0) & 0xff) in _CACHE_UNAVAILABLE:
+            if _cache_unavailable(e):
                 if conn is not None:
                     conn.close()
                 raise
@@ -1363,7 +1368,10 @@ def _import_country(conn: sqlite3.Connection, zip_path: Path, cc: str) -> str | 
             conn.rollback()
         except sqlite3.Error:
             pass
-        return f'{zip_path.name} could not be read ({e})'
+        if _cache_unavailable(e):
+            return (f'The places in {zip_path.name} could not be added to the saved GeoNames data, '
+                    f'which is in use by another program or cannot be written to ({e}). Try again later')
+        return f'{zip_path.name} could not be read ({e}). Delete it and run the command again to fetch it fresh'
     return None
 
 
@@ -1390,6 +1398,7 @@ class _Gazetteer:
         # hierarchy uses before GeoNames' (`_registry_country_spellings`).
         self.division_labels: dict[tuple[str, int, str], str] = {}
         self._admin_labels: dict[tuple[str, int, str], str | None] = {}
+        self._county_units: dict[tuple[str, str], set[str]] = {}
 
     def country_keys(self, cc: str) -> set[str]:
         return {k for k, c in self.country_names.items() if c == cc}
@@ -1428,6 +1437,21 @@ class _Gazetteer:
             sql += ' AND f.a2 = ?'
             args.append(geo.admin2)
         return self.conn.execute(sql + ' LIMIT 1', args).fetchone() is not None
+
+    def has_county(self, cc: str, key: str) -> bool:
+        """Whether a country has a county-level division of this name."""
+        return self.conn.execute('SELECT 1 FROM admin_keys WHERE key = ? AND level = 2 AND cc = ? '
+                                 'LIMIT 1', (key, cc)).fetchone() is not None
+
+    def county_units(self, cc: str, state: str) -> set[str]:
+        """The unit words a state's counties carry: parish in Louisiana."""
+        if (cc, state) not in self._county_units:
+            self._county_units[cc, state] = {
+                _own_unit(name) for table, name_col in (('admin_labels', 'label'), ('admin_keys', 'key'))
+                for (name,) in self.conn.execute(
+                    f'SELECT {name_col} FROM {table} WHERE cc = ? AND level = 2 '
+                    'AND substr(code, 1, ?) = ?', (cc, len(state) + 1, state + '.'))}
+        return self._county_units[cc, state]
 
     def towns_near(self, lat: float, lon: float, km: float) -> list[tuple[float, GeoRow]]:
         """The towns and villages within `km` of a point, neighbourhoods and
@@ -1782,6 +1806,9 @@ def _filled_hierarchy(name: str, hierarchy: str | None, match: _PlaceMatch,
         code = '.'.join(codes)
         label = (gaz.division_labels.get((geo.country, level, code))
                  or gaz.admin_label(geo.country, level, code))
+        if rank == _RANK_ADMIN2 and label and _fold(gaz.admin_label(geo.country, level, code) or label) == _fold(
+                gaz.admin_label(geo.country, 1, geo.admin1) or ''):
+            continue    # the District of Columbia is its own county
         # A city-state is its own state: "Berlin, Germany" gains no second
         # "Berlin". Only a city with no county between it and the state;
         # New York City keeps New York State.
@@ -1838,6 +1865,25 @@ def _own_unit(text: str) -> str:
         words[1] == 'of' and words[0] in _UNIT_WORDS) else ''
 
 
+def _unit_there(text: str, cc: str, gaz: _Gazetteer) -> str:
+    """`_own_unit`, and "County Cork" or "Co. Cork" is a county too where the
+    country has a county Cork. "County Line Church" is none."""
+    words = _fold(text)
+    return _own_unit(text) or ('county' if len(words) > 1 and words[0] in ('county', 'co')
+                               and gaz.has_county(cc, _geo_key(text)) else '')
+
+
+def _small_unit_keys(text: str) -> set[str]:
+    """The ways GeoNames may key a small unit: "Marsh Twp." as Marsh, Marsh
+    Township or Township of Marsh."""
+    words, unit = _fold(text), _own_unit(text)
+    if _UNIT_SHORT.get(words[-1], words[-1]) == unit:
+        bare = ' '.join(words[:-1])
+    else:
+        bare = ' '.join(words[2 if words[1] == 'of' else 1:])
+    return {_geo_key(k) for k in (bare, f'{bare} {unit}', f'{unit} of {bare}')}
+
+
 def _is_country_itself(row, gaz: _Gazetteer) -> bool:
     """Whether a place is a country or a historic region, which its
     coordinates say nothing about: its kind says so, or its name is one and
@@ -1853,14 +1899,15 @@ def _levels_named(text: str, town: GeoRow, gaz: _Gazetteer) -> set[int]:
     name names, by any spelling GeoNames has. A state may be shortened
     ("Mo.") and a country in its own language. The unit must fit: powiat
     Tykwin is not the commune of Tykwin."""
-    key, unit = _geo_key(text), _own_unit(text)
+    key, unit = _geo_key(text), _unit_there(text, town.country, gaz)
     says = 1 if unit in PLACE_STATE_UNITS else 3 if unit in _SMALL_UNITS else 2
     out: set[int] = set()
     codes = (town.admin1, town.admin2, town.admin3)
     for level in (_RANK_ADMIN1, _RANK_ADMIN2, _RANK_ADMIN3):
         code = '.'.join(codes[:level])
         if key in (names := gaz.admin_keys(town.country, level, code)) or (
-                level == _RANK_ADMIN1 and _written_state(text) in names):
+                level == _RANK_ADMIN1 and _written_state(text) in names) or (
+                level == says == _RANK_ADMIN3 and names & _small_unit_keys(text)):
             theirs = _own_unit(gaz.admin_label(town.country, level, code) or '')
             if unit in ('', theirs) or level == says or (says == 3 and not theirs):
                 out.add(level)
@@ -1879,8 +1926,9 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
     GeoNames holds points and no borders, so the nearest living town says
     the county, state and country. A hierarchy is offered only when every
     word he wrote is found there, and only the missing levels are added
-    (`_filled_hierarchy`). Anything else is not sure: he is told where the
-    coordinates are and nothing is offered. No other town is tried, except
+    (`_filled_hierarchy`). Anything else is not sure, and so is a town of
+    another county about as near that fits his words too: he is told where
+    the coordinates are and nothing is offered. No other town is tried, except
     the one the place itself is, or one in the county or state it is.
 
     `country` (a code) keeps to that country's towns; `again` is the command
@@ -1903,13 +1951,13 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
                 'the country they are in: it fetches that country\'s data once and looks again'}
 
     lookup, parts, context = _place_name_and_context(row['name'], row['hierarchy'])
-    kind, unit = place_kind_key(row['kind']), _own_unit(lookup)
+    kind, unit = place_kind_key(row['kind']), _unit_there(lookup, towns[0][1].country, gaz)
 
-    def unsure(reason: str) -> dict:
+    def unsure(reason: str, conflict: bool = False) -> dict:
         return {'why': f'its coordinates are nearest {gaz.describe(towns[0][1])} '
                        f'({towns[0][0]:.1f} km away), and '
                        + (f'its hierarchy says "{row["hierarchy"]}"' if row['hierarchy'] else
-                          'it has no hierarchy') + f'. {reason}. Nothing was changed', 'unsure': True}
+                          'it has no hierarchy') + f'. {reason}. Nothing was changed', 'unsure': True, 'conflict': conflict}
 
     def county(g: GeoRow) -> tuple[str, str, str]:
         return g.country, g.admin1, g.admin2
@@ -1919,56 +1967,77 @@ def _trail_from_coords(row, gaz: _Gazetteer, *, country: str | None = None,
         gids = {g.gid for g in gaz.features_named(_geo_key(text), sorted({g.country for _, g in among}))}
         return [n for n in among if n[1].gid in gids]
 
+    def small_units(text: str) -> list[GeoRow]:
+        """The small units of this name GeoNames has in the state."""
+        if _own_unit(text) not in _SMALL_UNITS:
+            return []
+        return [g for k in _small_unit_keys(text) for g in gaz.features_named(k, [town.country])
+                if g.fclass == 'A' and g.admin1 == town.admin1 and _feature_rank(g) >= _RANK_ADMIN3]
+
+    def found_at(at: GeoRow) -> list[set]:
+        """The levels each part names at a town, none for a part not there."""
+        out = []
+        for p in context:
+            r = _levels_named(p, at, gaz)
+            if not _unit_there(p, at.country, gaz) and any(county(g) == county(at) for _, g in called(p, near)):
+                r.add(_RANK_TOWN)     # "Oak Hill Cemetery, Fairview, Kansas"
+            # A town with no commune in GeoNames: a township of its county will do.
+            if not at.admin3 and any(county(g) == county(at) for g in small_units(p)):
+                r.add(_RANK_ADMIN3)
+            out.append(r)
+        return out
+
     km, town = towns[0]
     itself = None         # the place as GeoNames has it: a town, or a division
-    namesake: list = []
-    if not unit and kind in (None, 'town', 'township', 'district'):
-        namesake = called(lookup, towns)[:1]
-        for n in namesake:
-            if n[0] <= _IN_TOWN_KM or county(n[1]) == county(town):
-                (km, town), itself = n, n[1]
+    namesakes = [] if unit or kind not in (None, 'town', 'township', 'district') else called(lookup, near)
+    here = [n for n in namesakes if n[0] <= _IN_TOWN_KM or county(n[1]) == county(town)]
+    if here:
+        # A living town before a former village or a neighbourhood.
+        km, town = min(here, key=lambda n: (n[1].fcode in _NOT_CURRENT_CODES, n[0]))
+        itself = town
     levels = {None: {1, 2, 3}, 'state': {1}, 'county': {2}, 'township': {3}, 'district': {3}}.get(kind, set())
     # Only a name that says what it is may be a county the nearest town is not in.
     for n in () if itself else towns if unit or kind else towns[:1]:
         if mine := _levels_named(lookup, n[1], gaz) & levels:
             (km, town), itself = n, replace(n[1], fclass='A', fcode=f'ADM{min(mine)}')
             break
-    if not itself and namesake:
-        return unsure(f'The town of its name is {namesake[0][0]:.1f} km from them')
-
-    ranks: list[set] = []
-    for p in context:
-        r = _levels_named(p, town, gaz)
-        if not _own_unit(p) and any(
-                county(g) == county(town) for _, g in called(p, near)):
-            r.add(_RANK_TOWN)     # "Oak Hill Cemetery, Fairview, Kansas"
-        ranks.append(r)
+    ranks = found_at(town)
     unlisted = [p for p, r in zip(context, ranks) if not r]
     if unlisted and all(r == {_RANK_COUNTRY} for r in ranks[context.index(unlisted[-1]) + 1:]):
         # A state or country none of these towns is in is the one real conflict.
         last = unlisted[-1]
         if (_written_state(last) or _country_code(last, gaz)) and not any(
                 _levels_named(last, g, gaz) for _, g in towns):
-            return unsure(f'They do not agree: no town {around} is in {last}. Correct whichever is wrong')
+            return unsure(f'They do not agree: no town {around} is in {last}. Correct whichever is wrong',
+                          conflict=True)
+    if not itself and namesakes:
+        return unsure(f'The town of its name is {namesakes[0][0]:.1f} km from them')
     if not itself and (kind in ('state', 'county') or unit):
         unlisted.insert(0, lookup)
     for p in unlisted:
-        if _own_unit(p) not in _SMALL_UNITS or not ranks or not ranks[-1]:
+        # GeoNames may lack a township. Not one it has elsewhere in the state,
+        # nor a parish where the parishes are the counties.
+        if _own_unit(p) not in _SMALL_UNITS or not ranks or not ranks[-1] or small_units(p) or (
+                _own_unit(p) in gaz.county_units(town.country, town.admin1)):
             return unsure(f'GeoNames has no "{p}" there')
-    ranks = [r or {_RANK_UNLISTED} for r in ranks]
     below: float = _feature_rank(itself or town)
-    for r in ranks:
+    for r in (r or {_RANK_UNLISTED} for r in ranks):
         below = max((x for x in r if x < below), default=-1)
     if below < 0:
         return unsure('The hierarchy does not run in order from the place up to the country')
-    if not itself and not any(r & {1, 2, 3, 4} for r in ranks):
-        for far, g in towns:
-            if far <= _RIVAL_DISTANCE * km and (g.country, g.admin1) != (town.country, town.admin1):
-                return unsure(f'That is near a state or country line, with {gaz.describe(g)} about as '
-                              f'near ({far:.1f} km)')
+    level = min(_feature_rank(itself or town), _RANK_ADMIN2) + 1
+    for far, g in namesakes if itself is town else towns:
+        if far > _RIVAL_DISTANCE * km or county(g)[:level] == county(town)[:level] or not all(
+                there for r, there in zip(ranks, found_at(g)) if r):
+            continue
+        if itself and itself is not town and not _levels_named(lookup, g, gaz) & {_feature_rank(itself)}:
+            continue     # "Breton Co." is not the county of that one
+        line = 'county' if (g.country, g.admin1) == (town.country, town.admin1) else 'state or country'
+        return unsure(f'That is near a {line} line, with {gaz.describe(g)} about as near ({far:.1f} km)')
 
     full = _filled_hierarchy(row['name'], row['hierarchy'],
-                             _PlaceMatch('hit', hit=itself or town, part_ranks=ranks), gaz)
+                             _PlaceMatch('hit', hit=itself or town,
+                                         part_ranks=[r or {_RANK_UNLISTED} for r in ranks]), gaz)
     if not full:
         return {'why': 'GeoNames has nothing to add to its hierarchy'}
     if not (itself or parts or kind in _SETTLED_KINDS) and km <= _IN_TOWN_KM:
@@ -2286,7 +2355,7 @@ def _prepare_gazetteer(
     except (OSError, UnicodeDecodeError, ValueError, sqlite3.DatabaseError) as e:
         if conn is not None:
             conn.close()
-        if (getattr(e, 'sqlite_errorcode', 0) & 0xff) in _CACHE_UNAVAILABLE:
+        if _cache_unavailable(e):
             notes.append(f'The saved GeoNames data in {gdir} is in use by another program or '
                          f'cannot be written to ({e}). Nothing was changed; try again later.')
             return None, notes
@@ -2330,7 +2399,7 @@ def _load_countries(gaz: _Gazetteer, gdir: Path, rows: list, *, offline: bool,
         progress(f'Reading the GeoNames places of {label}...')
         err = _import_country(conn, zip_path, cc)
         if err:
-            notes.append(f'{err}. Delete it and run the command again to fetch it fresh.')
+            notes.append(f'{err}.')
             continue
         gaz.loaded.add(cc)
     if not gaz.loaded and wanted:
@@ -2593,7 +2662,7 @@ def run_geocode(
                     continue
                 stays = trail['why']
                 report['unsure'] = report['unsure'] or 'unsure' in trail
-                if r['id'] in short:
+                if r['id'] in short or trail.get('conflict'):
                     report['unmatched'].append({
                         'place_id': pid_disp, 'name': r['name'],
                         'where': r['hierarchy'] or r['name'], 'reason': stays})
@@ -2604,6 +2673,10 @@ def run_geocode(
                 report['general'].append(pid_disp)
             elif pinned and match.status != 'hit':
                 # He gave these coordinates: no other ones are put forward.
+                report['unmatched'].append({'place_id': pid_disp, 'name': r['name'],
+                                            'where': where, 'reason': stays})
+            elif pinned and not r['within'] and _filled_hierarchy(r['name'], r['hierarchy'], match, gaz):
+                # Other coordinates are only put forward for a whole hierarchy.
                 report['unmatched'].append({'place_id': pid_disp, 'name': r['name'],
                                             'where': where, 'reason': stays})
             elif match.status == 'hit':
