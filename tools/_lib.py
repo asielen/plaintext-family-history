@@ -15376,7 +15376,7 @@ def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
     return words, warning
 
 
-# ── The `site:` settings of fha.yaml (SPEC §12.4) ─────────────────────────────
+# ── The `site:` settings of fha.yaml (TOOLING §12) ────────────────────────────
 # The one list of the settings the site build reads, shared by `fha site set`
 # (site_settings.py checks what is typed against it) and lint W206 (a name in
 # fha.yaml that is not on it). tests/test_site_settings.py fails when
