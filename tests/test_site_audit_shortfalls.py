@@ -304,10 +304,24 @@ class QuietStatisticsTests(unittest.TestCase):
                 ratio = _contrast(_token(block, token, name), _token(block, '--paper', name))
                 self.assertGreaterEqual(ratio, 3.0, f'{name}: {ratio:.2f}')
 
+    def test_the_birthday_squares_stand_out_and_an_empty_day_has_no_fill(self):
+        # Every filled square is outlined in the full colour, so even the
+        # palest is a shape of at least 3:1 in every theme.
+        self.assertRegex(CSS, r'\.heat-day\s*\{[^}]*stroke:\s*var\(--heat\)')
+        self.assertRegex(CSS, r'\.heat-0\s*\{\s*fill:\s*none')
+        shades = [float(re.search(rf'\.heat-{i}\s*\{{\s*fill-opacity:\s*([\d.]+)', CSS).group(1))
+                  for i in range(1, 6)]
+        self.assertEqual(shades, sorted(set(shades)))
+        for name, block in _themes().items():
+            with self.subTest(name):
+                last = re.findall(r'--heat:\s*(#[0-9a-f]{6}|var\((--[\w-]+)\))', block)[-1]
+                heat = _token(block, last[1], name) if last[1] else last[0]
+                self.assertGreaterEqual(_contrast(heat, _token(block, '--paper', name)), 3.0)
+
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
         self.assertNotIn('<table class="claims">', tpl)
-        self.assertEqual(tpl.count('<table class="claims stats-table">'), 4)
+        self.assertEqual(tpl.count('<table class="claims stats-table">'), 6)
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 

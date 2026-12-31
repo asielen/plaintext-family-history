@@ -1430,6 +1430,12 @@ def clean_role_word(role: Any) -> str:
     return _C0_RE.sub('', str(role or '')).strip()
 
 
+def role_word(role: Any) -> str:
+    """A role word as `fha claim` writes it: `Household member` ->
+    `household_member`."""
+    return re.sub(r'[\s-]+', '_', clean_role_word(role).lower())
+
+
 # SPEC §8.3 "Synonyms": the kin words a transcriber naturally writes off a
 # birth or marriage record, read exactly as the role they name. A certificate
 # copied as `mother:` and `father:` is right as written, and its parents must
@@ -1547,6 +1553,19 @@ def claim_role_pairs(rows: Iterable[tuple[str, Any]]) -> list[tuple[str, str | N
                 seen.add(pair)
                 out.append(pair)
     return out
+
+
+def claim_role_lines(rows: Iterable[tuple[str, Any]]) -> list[str]:
+    """`claim_persons` `(person_id, role)` rows -> `['child:p-a',
+    'parent:p-b,p-c']`: who is who on a claim, in the form `--role` takes.
+
+    The workbench opens "Correct the claim" with these, so each person's part
+    is already chosen, and sends them back in the same form."""
+    people: dict[str, list[str]] = {}
+    for pid, role in claim_role_pairs(rows):
+        if role and fmt_id_display(pid) not in people.setdefault(role_word(role), []):
+            people[role_word(role)].append(fmt_id_display(pid))
+    return [f'{word}:{",".join(ids)}' for word, ids in people.items()]
 
 
 def roles_by_person(

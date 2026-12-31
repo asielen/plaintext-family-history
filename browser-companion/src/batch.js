@@ -27,6 +27,10 @@
 // is done; otherwise the clipping goes to the Newspapers.com batch, which
 // saves the original at full size. A person's sources that link a clipping
 // are queued there too, by "Add the sources of the person in front of you".
+// That button also queues the Find a Grave memorials among a person's sources
+// (on Ancestry or FamilySearch) in the Find a Grave batch, and the Ancestry
+// records among a FamilySearch person's sources in the Ancestry batch, ticked
+// for the person the same way.
 // Either way the clipping keeps the person it was found for (its
 // `foundFor`, apart from the people any other queueing adds): the
 // Newspapers.com batch ticks them on the clipping's form when it saves it.
@@ -1309,21 +1313,13 @@
           'gallery: ' + (r.person || tab.url), whose + ', page ' + (r.page || 1), next);
         return;
       }
-      // The clippings a person's Ancestry sources link: the Newspapers.com
-      // batch saves them, whoever made them, ticked for this person.
-      let clipLine = '';
-      if (siteName === 'ancestry' && Array.isArray(r.clippings) && r.clippings.length) {
-        const NL = {};
-        const [n] = await apply('newspapers', NL, [['addFound',
-          r.clippings.map((c) => Object.assign({ persons: r.person ? [r.person] : [], foundFor: r.person ? [r.person] : [] }, c)),
-          'page: ' + (r.person || tab.url), (r.person || 'This page') + '’s sources']], true);
-        const k = r.clippings.length;
-        clipLine = k + ' Newspapers.com clipping' + (k === 1 ? '' : 's') + ' found, ' + n +
-          ' new to the Newspapers.com queue (press Start there to download ' + (k === 1 ? 'it' : 'them') + ').';
-        if (!r.sources.length) {
-          say(siteName, who + ' has no Ancestry records to queue. ' + clipLine, n ? 'ok' : '');
-          return;
-        }
+      // Gravestones, Ancestry records and clippings among a tree person's
+      // sources are saved by their own batches, ticked for this person.
+      const elsewhere = await queueElsewhere(r, tab.url);
+      if (!r.sources.length && elsewhere.said) {
+        say(siteName, who + ' has no ' + CB().SITES[siteName].name + ' records to queue' +
+          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + elsewhere.said, elsewhere.added ? 'ok' : '');
+        return;
       }
       if (!r.sources.length) {
         say(siteName, r.sectionFound === false
@@ -1336,7 +1332,67 @@
         return;
       }
       await queueRecords(siteName, r.sources.map((s) => Object.assign({ persons: r.person ? [r.person] : [] }, s)),
-        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), clipLine);
+        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), elsewhere.said);
+    }
+
+    // Queue what a tree person's sources hold for the other batches (`r`, as
+    // the page reader answered it), each item with that person's name; one
+    // already queued is not queued again, and one already saved is left as it
+    // is, so she is told its name is not ticked each time (as for a list).
+    // Answers what to tell her (`said`, empty when there was nothing) and how
+    // many were new (`added`).
+    async function queueElsewhere(r, url) {
+      const names = r.person ? [r.person] : [];
+      const said = [];
+      let added = 0;
+      let savedNamed = 0;
+      for (const [site, found, what] of [['ancestry', r.ancestry, 'Ancestry record'],
+        ['findagrave', r.memorials, 'Find a Grave memorial'], ['newspapers', r.clippings, 'Newspapers.com clipping']]) {
+        if (!Array.isArray(found) || !found.length) continue;
+        const L = await refresh(site);
+        const send = [];
+        let saved = 0;
+        let aside = 0;
+        for (const x of found) {
+          const prev = L.items[CB().SITES[site].keyOf(x)];
+          if (prev && CB().isDone(prev)) {
+            saved++;
+            if (names.some((p) => (prev.foundFor || []).indexOf(p) < 0)) savedNamed++;
+            continue;
+          }
+          if (prev && prev.state === 'failed') aside++;
+          send.push(Object.assign({ persons: names, foundFor: names }, x));
+        }
+        let n = 0;
+        if (send.length) {
+          [n] = await apply(site, null, [[site === 'newspapers' ? 'addFound' : 'addRecords', send,
+            'page: ' + (r.person || url), (r.person || 'This page') + '’s sources']], true);
+        }
+        added += n;
+        const k = found.length;
+        said.push(plural(k, what, what + 's') + ' found' + (n
+          ? ', ' + n + ' new to the ' + CB().SITES[site].name + ' queue (press Start there to download ' +
+            (n === 1 ? 'it' : 'them') + ').'
+          : alreadyWords(site, k, saved, send.length - aside, aside)));
+      }
+      if (savedNamed) said.push(savedNamedWords(savedNamed, 'page'));
+      return { said: said.join(' '), added };
+    }
+
+    // The end of "3 … found" when none of them is new.
+    function alreadyWords(site, k, saved, queued, aside) {
+      const kinds = [[saved, 'already saved'], [queued, 'already in the ' + CB().SITES[site].name + ' queue'],
+        [aside, 'set aside' + (queued ? ' there' : ' in the ' + CB().SITES[site].name + ' queue')]].filter((x) => x[0]);
+      if (kinds.length === 1) return ', ' + (k > 1 ? 'all ' : '') + kinds[0][1] + '.';
+      return ': ' + kinds.map((x) => x[0] + ' ' + x[1]).join(', ') + '.';
+    }
+
+    // A person named for records that were already saved (`from`: 'list' or
+    // 'page'): a saved record cannot be ticked any more.
+    function savedNamedWords(n, from) {
+      return n === 1
+        ? '1 record was saved before this ' + from + ' named a person for it, so that name is not ticked on it.'
+        : n + ' records were saved before this ' + from + ' named a person for them, so those names are not ticked on them.';
     }
 
     // A Capture by hand that met a "slow down" (saved or not) holds that
@@ -1582,12 +1638,7 @@
       if (bad.length) skips.push(plural(bad.length, 'line', 'lines') + ' not understood');
       if (skips.length) text += ' Skipped ' + (skips.length > 1 ? skips.slice(0, -1).join(', ') + ' and ' + skips[skips.length - 1] : skips[0]) + '.';
       if (total) text += ' Press Start to download them.';
-      if (savedNamed) {
-        text += savedNamed === 1
-          ? ' 1 record was saved before this list named a person for it, so that name is not ticked on it.'
-          : ' ' + savedNamed + ' records were saved before this list named a person for them, so those names are not ' +
-            'ticked on them.';
-      }
+      if (savedNamed) text += ' ' + savedNamedWords(savedNamed, 'list');
       text += seenNote;
       for (const s of skipped || []) text += ' ' + s.name + ' was not read: ' + s.reason + '.';
       if (canWrite) {

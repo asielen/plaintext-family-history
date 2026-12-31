@@ -49,6 +49,12 @@ Only these last may back each other up with `corroborates:`, and not when one wa
 
 **Not sure?** Then they stay apart. Tell him what you compared and the one thing that would settle it, such as the page number cut off the clipping.
 
+## Another person on a census page the archive holds
+
+The capture add-on downloads a census page once. When he captures another person on it, `fha process` finds the source that has the page and adds that person's entry to it: the preview says so and names the source. Let it. The entry can say more than the head's table does (a birthplace, a birth date), so read its data file and draft what is new, on that source. Add `attach_to: none` just below the first `---` line of the folder's `notes.md`, never above it, only when he wants a source of its own. When the output says two sources have the page, show him both: they may need merging first.
+
+On any other shared page (a parish register, a newspaper) each entry gets a source of its own, because two baptisms or two obituaries are two records. Leave them apart. Only when he says that the two are one record, add the `attach_to: s-…` line the preview gives, in the same place. An entry more restricted than the source is kept apart too; never change a mark to make them fit. One that is less restricted takes on the source's mark: pass that line on to him. An entry of another household on the same census sheet joins the same source, and `attach_to: none` keeps one apart. When the output says that a source has this entry already, he captured it twice: tell him, and delete the folder only on his yes.
+
 ## If the archive holds it already
 
 Show him both, say why they are the same, and ask. Nothing below happens without his yes.
@@ -69,6 +75,12 @@ Show him both, say why they are the same, and ask. Nothing below happens without
 - **It is the document itself, and the archive has only the index entry** (the certificate he sent for has come). File it as a source of its own and draft from it in full. The index entry names it, `obtained: s-…` under its `original:`, and it leaves his list of records to get ([`questions.md`](questions.md)).
 
 In the last two, the two sources are one piece of evidence, and their claims never back each other up.
+
+**The same item at another address** (a copy someone attached to an online tree, the same clipping on another site): record that address on the source that is there, so Seen It and the capture add-on show it as held the next time he meets it. The address is in the new capture's notes file, or he gives it to you. Do this whether or not there is a new picture to attach.
+```
+fha source set <s-id> --add-link "<address>" --dry-run
+fha source set <s-id> --add-link "<address>"
+```
 
 Afterwards, look for anything one picture shows that the other does not (a margin note, the back, a line cut off) and add it to the transcript or `## Notes`. Claims that now say the same thing twice from one record are his to settle in `review-claims`.
 

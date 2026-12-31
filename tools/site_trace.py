@@ -359,7 +359,8 @@ TRACE: dict[str, dict[str, Trace]] = {
     },
     'statistics': {
         name: _t(TOOLS_EDIT, Feed(TOOLS, 'counted', 'counted from the accepted claims'))
-        for name in ('how-long-they-lived', 'age-at-marriage', 'children-per-family',
+        for name in ('record-holders', 'birthdays', 'when-they-married',
+                     'how-long-they-lived', 'age-at-marriage', 'children-per-family',
                      'common-names', 'generations')
     },
     'questions': {

@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -380,24 +381,49 @@ class LongPagesTests(_Many):
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     asked: list = []
     lost = ''
+    slow = ''
 
     def do_GET(self):   # noqa: N802
         self.asked.append(self.path)
+        if self.slow and self.slow in self.path:
+            self.in_two_pieces()
+            return
         if self.lost and self.lost in self.path:
             self.send_error(503)
             return
         super().do_GET()
 
+    def in_two_pieces(self):
+        """The page as a slow line brings it: for a moment it is open with
+        its list not there yet."""
+        page = Path(self.translate_path(self.path)).read_bytes()
+        cut = page.index(b'<article')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(page)))
+        self.end_headers()
+        self.wfile.write(page[:cut])
+        self.wfile.flush()
+        time.sleep(0.5)
+        self.wfile.write(page[cut:])
+
     def log_message(self, *args):
         pass
+
+
+class _Host(http.server.ThreadingHTTPServer):
+    # A page asks for a dozen parts at once. Python lets five connections
+    # wait, and Windows refuses the rest, as if those parts were lost.
+    request_queue_size = 128
 
 
 @contextlib.contextmanager
 def served(folder):
     """The site from a plain web host: (address, handler); the handler's
-    `asked` lists what was fetched, `lost` is a path it refuses."""
-    handler = type('_Handler', (_Quiet,), {'asked': [], 'lost': ''})
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(handler, directory=str(folder)))
+    `asked` lists what was fetched, `lost` is a path it refuses, `slow` a page
+    it sends in two pieces."""
+    handler = type('_Handler', (_Quiet,), {'asked': [], 'lost': '', 'slow': ''})
+    server = _Host(('127.0.0.1', 0), functools.partial(handler, directory=str(folder)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -409,7 +435,8 @@ def served(folder):
 
 _ROWS = "Array.from(document.querySelectorAll('[data-index-list] a')).map(function (a) { return a.textContent; })"
 _COUNT = "document.querySelector('[data-index-count]').textContent"
-_DRAWN = "document.querySelector('[data-index]').hasAttribute('data-drawn')"
+# False, never an error, while a page is still arriving and has no list yet.
+_DRAWN = "!!document.querySelector('[data-index][data-drawn]')"
 
 
 @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
@@ -555,6 +582,7 @@ class InTheBrowserTests(_Many):
             self.cdp.value("location.hash = 'page=4'")
             self.cdp.wait_for("!!document.querySelector('.list-stuck:not([hidden])')", 20, 'the button')
             self.assertEqual(self.cdp.value(_COUNT), 'The list has changed since this page was opened.')
+            handler.slow = '/sources.html'
             self.cdp.value("window.before = true; document.querySelector('.list-stuck button').click()")
             self.cdp.wait_for(f"!window.before && {_DRAWN} && {_COUNT}.indexOf('Showing 151 to 180 of 180') === 0", 20, 'the new list')
         # The scripts are asked for under the build's own mark, so a copy the
@@ -578,15 +606,15 @@ class InTheBrowserTests(_Many):
     def test_a_search_result_that_is_gone_is_left_out_of_the_box(self):
         with served(self.cut) as (address, _handler):
             self.see(address + 'sources.html')
-            got = self.cdp.value("""new Promise(function (done) {
-              FhaParts.work(function () { FhaParts.suggestions('hartley'); }, null);
-              setTimeout(function () {
-                Object.keys(FhaParts.got).forEach(function (n) {
-                  if (/^find\\/people-/.test(n)) FhaParts.got[n] = { s: '', e: [] };
-                });
-                var out = FhaParts.suggestions('hartley');
-                done(JSON.stringify(out.map(function (o) { return o.kind || 'x'; })));
-              }, 1500); })""")
+            self.cdp.value("FhaParts.work(function () { FhaParts.suggestions('hartley'); window.allIn = true; }, null)")
+            self.cdp.wait_for('window.allIn === true', 20, 'the suggestions and all they need')
+            got = self.cdp.value("""(function () {
+              Object.keys(FhaParts.got).forEach(function (n) {
+                if (/^find\\/people-/.test(n)) FhaParts.got[n] = { s: '', e: [] };
+              });
+              var out = FhaParts.suggestions('hartley');
+              return JSON.stringify(out.map(function (o) { return o.kind || 'x'; }));
+            })()""")
             self.assertTrue(json.loads(got))
 
     def test_only_the_parts_shown_are_fetched_from_the_web(self):

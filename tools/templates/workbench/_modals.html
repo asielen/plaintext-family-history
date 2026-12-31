@@ -4,6 +4,14 @@
    reloads. Copy that teaches is lifted from the plan-17 wireframes verbatim;
    the CLI echo and diff are no longer mocked - they come from the engines. #}
 
+{# --- under a claim's People: each person with a list of the parts they can have
+   on a record. workbench.js fills it from the field (`renderParts`) and sends
+   what is chosen as `roles`; the lists carry no name, so they are never sent
+   as fields of their own. --- #}
+{% macro who_is_who() -%}
+<div class="wb-parts" data-wb-parts hidden></div>
+{%- endmacro %}
+
 {# --- generic confirm shell (direct modals fill it from the dry run) --- #}
 <template id="tpl-confirm"><div class="wb-step"></div></template>
 
@@ -64,6 +72,7 @@
         <input type="text" class="wb-lookup-q" placeholder="Search people&hellip;" data-wb-kind="person">
         <ul class="wb-lookup-results"></ul>
       </div>
+      {{ who_is_who() }}
     </div>
     <div class="wb-field">
       <label>Status</label>
@@ -328,6 +337,7 @@
         <input type="text" class="wb-lookup-q" placeholder="Search people&hellip;" data-wb-kind="person">
         <ul class="wb-lookup-results"></ul>
       </div>
+      {{ who_is_who() }}
     </div>
     <p class="wb-hint">No record at all? Then it isn't a timeline event yet - put it in
       Research Notes (or a hypothesis) until a source backs it. That rule is what keeps every
@@ -375,6 +385,7 @@
         <input type="text" class="wb-lookup-q" placeholder="Search people&hellip;" data-wb-kind="person">
         <ul class="wb-lookup-results"></ul>
       </div>
+      {{ who_is_who() }}
     </div>
     <div class="wb-field">
       <label>Status</label>
