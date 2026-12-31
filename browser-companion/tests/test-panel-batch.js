@@ -340,7 +340,7 @@ function familysearchSite(calls, over) {
     }
     return { ok: false, status: 404, text: async () => '' };
   };
-  return async (msg, tab) => {
+  const answer = async (msg, tab) => {
     const deps = { fetch, base: tab.url, token: TOKEN, toBase64: async (b) => Buffer.from(await b.arrayBuffer()).toString('base64') };
     const rec = fsr.fsParseRecordPage(tab.url);
     switch (msg.action) {
@@ -364,6 +364,7 @@ function familysearchSite(calls, over) {
       default: return { ok: false, error: 'unexpected ' + msg.action };
     }
   };
+  return Object.assign(answer, { fetch });
 }
 
 // A record whose image description points off FamilySearch (a moved CDN, a
@@ -2737,6 +2738,298 @@ test('the FamilySearch button queues the gravestone, Ancestry record and clippin
   assert.doesNotMatch(said, /links to (findagrave|ancestry|newspapers)/);
 });
 
+// ── FamilySearch film images: a deed or tax list with no index entry ────────
+
+const filmArk = (id) => 'https://www.familysearch.org/ark:/61903/3:1:' + id;
+const DEED = '3QS7-L9ZZ-ZZZ1';
+const TAX = '3QS7-L9ZZ-ZZZ2';
+const FS_TREE_CALVIN = 'https://www.familysearch.org/tree/person/details/KWHR-T01';
+const FILM_ANSWERS = {
+  'image-data': { dgsNum: '008000011' },
+  'film-data': { dgsNum: '008000011', images: [filmArk(DEED) + '/image.xml', filmArk(TAX) + '/image.xml'],
+    catalogs: [{ path: '/search/catalog/100001', data: { title: 'Deeds, 1865-1880',
+      film_note: [{ digital_film_no: '8000011', filmno: '27833', text: 'Deeds, v. 1' }] } }] },
+};
+for (const id of [DEED, TAX]) {
+  FIX.images[id] = JSON.parse(JSON.stringify(FIX.images['HRT1-IMG1']).replace(/HRT1-IMG1/g, id));
+}
+
+// FamilySearch with film images, as content.js composes the lib on one: every
+// request is recorded in `calls`. `sendsOn`: { address asked for: address shown }.
+function filmSite(calls, { over, sendsOn } = {}) {
+  const base = familysearchSite(calls, (url) => {
+    const o = over && over(url);
+    if (o) return o;
+    const film = /\/search\/filmdatainfo\/(image-data|film-data)$/.exec(url);
+    return film ? { ok: true, status: 200, text: async () => JSON.stringify(FILM_ANSWERS[film[1]]) } : null;
+  });
+  const ask = (url, init) => base.fetch(url, init);
+  let cache = null; // the description content.js keeps between the check and the fetch
+  return async (msg, tab) => {
+    if (sendsOn && sendsOn[tab.url]) tab.url = sendsOn[tab.url];
+    const page = fsr.fsParseImagePage(tab.url);
+    if (!page) return base(msg, tab);
+    const deps = { fetch: ask, base: tab.url, token: TOKEN,
+      toBase64: async (b) => Buffer.from(await b.arrayBuffer()).toString('base64') };
+    switch (msg.action) {
+      case 'prefill':
+        return { ok: true, prefill: { url: tab.url, title: 'Deeds, 1865-1880', people: [], recipeHint: 'familysearch',
+          familysearchRecord: false, familysearchImagePage: true, familysearchImageViewer: true,
+          familysearchImageId: page.imageId } };
+      case 'familysearchImageCheck':
+        cache = await fsr.fsImageDescription(page.imageId, deps);
+        return Object.assign({ record: false, filmImage: true }, await fsr.fsImageCheck(page.imageId, deps, cache));
+      case 'familysearchImageInfo': {
+        const film = await fsr.fsFilmData(page.imageId, deps);
+        const info = fsr.fsImageInfoFrom(page.imageId, film, {});
+        return { ok: true, info, title: fsr.fsImageTitle(info), citation: fsr.fsImageCitation(info, msg.accessed),
+          warning: film.error ? 'the film and image number were not saved: ' + film.error : null, slowDown: film.slowDown };
+      }
+      case 'familysearchImage': return fsr.fsImage(msg.imageId, deps, cache);
+      default: return base(msg, tab);
+    }
+  };
+}
+function filmLedger(ids, L) {
+  L = L || fsLedger([]);
+  require('../src/lib/capture-batch.js').addRecords('familysearch', L, ids.map((imageId) => ({ imageId,
+    persons: ['Calvin Hartley'], foundFor: ['Calvin Hartley'] })), 'page: Calvin Hartley');
+  return L;
+}
+const openFilm = (L, calls, opts, more) => openPanel(Object.assign({ url: ark('HRT1-CEN2'), respond: filmSite(calls, opts),
+  storage: Object.assign({}, ON, { fsBatchLedger: L }) }, more));
+
+test('a queued deed image is saved as Capture by hand saves it, for its person, with the same requests and no more', async () => {
+  const handCalls = [];
+  const hand = await openPanel({ url: filmArk(DEED), respond: filmSite(handCalls) });
+  await hand.capture();
+  assert.strictEqual(hand.written.length, 1, hand.result());
+  const calls = [];
+  const p = await openFilm(filmLedger([DEED]), calls);
+  quick(p);
+  calls.length = 0;
+  assert.deepStrictEqual(p.navigations, [], 'nothing is opened before Start');
+  await start(p, 'fs');
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+  assert.strictEqual(p.written.length, 1, p.batchEl('fs-status').textContent);
+  const [want, got] = [await snapshot(hand.written[0]), await snapshot(p.written[0])];
+  assert.deepStrictEqual(got.captureJson.people, ['Calvin Hartley']);
+  delete got.captureJson.people;
+  delete want.captureJson.people;
+  assert.deepStrictEqual(got, want);
+  assert.deepStrictEqual(calls, handCalls);
+  assert.strictEqual(got.captureJson.title, 'Deeds, 1865-1880, image 1');
+  assert.ok(p.files(p.written[0]).includes('record.jpg'));
+  const it = p.storage.fsBatchLedger.items['fsimg:' + DEED];
+  assert.deepStrictEqual([it.state, it.bundle], ['done', p.written[0].bundleName]);
+});
+
+test('a deed image the archive holds is marked done without opening it; the next one is still saved', async () => {
+  const calls = [];
+  const p = await openFilm(filmLedger([DEED, TAX]), calls, {},
+    { seenIt: { ['fsimg:' + DEED]: { state: 'filed', sid: 'S-0a1b2c3d4e' } } });
+  quick(p);
+  calls.length = 0;
+  await start(p, 'fs');
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(TAX)]);
+  assert.ok(!calls.some((c) => c.url.includes(DEED)), 'the held image was asked for');
+  const L = p.storage.fsBatchLedger;
+  assert.strictEqual(L.items['fsimg:' + DEED].bundle, '(already in the archive, source S-0a1b2c3d4e)');
+  assert.strictEqual(L.items['fsimg:' + TAX].state, 'done');
+});
+
+test('a film image is paced as a record is: the same gap after it, counted toward the same breaks', async () => {
+  const gap = 60 * 1000;
+  for (const [L, first] of [[fsLedger(['HRT1-CEN1', 'HRT1-DTH1']), ark('HRT1-CEN1')],
+    [filmLedger([DEED, TAX]), filmArk(DEED)]]) {
+    const calls = [];
+    const p = await openFilm(L, calls);
+    const P = quick(p);
+    P.set('betweenMs', [gap, gap]);
+    const t0 = Date.now();
+    const run = p.batchEl('fs-start').fire('click');
+    await until(() => /^Pausing before the next one/.test(p.batchEl('fs-status').textContent), 'the gap');
+    const asked = calls.length;
+    await settle();
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [first], 'the next was opened inside the gap');
+    assert.strictEqual(calls.length, asked, 'FamilySearch was asked something inside the gap');
+    const pc = p.storage.fsBatchLedger.pacing;
+    assert.deepStrictEqual([pc.resumeReason, pc.sinceShort], ['between', 1]);
+    assert.ok(pc.resumeAt >= t0 + gap);
+    await p.batchEl('fs-pause').fire('click');
+    await run;
+  }
+});
+
+test('a "slow down" on a film image stops the run and takes the long break; the image is tried again later', async () => {
+  const calls = [];
+  const p = await openFilm(filmLedger([DEED, TAX]), calls, { over: (u) => (/dist\.jpg$/.test(u) ? 429 : null) });
+  quick(p);
+  await start(p, 'fs');
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+  const L = p.storage.fsBatchLedger;
+  assert.strictEqual(L.items['fsimg:' + TAX].state, 'queued');
+  assert.strictEqual(L.items['fsimg:' + DEED].state, 'queued');
+  assert.strictEqual(p.written.length, 0, 'the link alone was saved');
+  assert.ok(L.pacing.resumeAt > Date.now() + 25 * 60 * 1000);
+});
+
+test('a "slow down" on a film image\'s film details: nothing more is asked, and the image stays queued', async () => {
+  for (const [part, status] of [['image-data', 429], ['film-data', 429], ['film-data', 503]]) {
+    const calls = [];
+    const p = await openFilm(filmLedger([DEED, TAX]), calls, { over: (u) => (u.endsWith('/filmdatainfo/' + part) ? status : null) });
+    quick(p);
+    calls.length = 0;
+    await start(p, 'fs');
+    assert.match(calls[calls.length - 1].url, new RegExp('/filmdatainfo/' + part + '$'), 'FamilySearch was asked again after it said slow down');
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+    assert.strictEqual(p.written.length, 0);
+    const L = p.storage.fsBatchLedger;
+    assert.deepStrictEqual(L.order.map((k) => L.items[k].state), ['queued', 'queued']);
+    assert.ok(L.pacing.resumeAt > Date.now() + 25 * 60 * 1000);
+    assert.match(p.batchEl('fs-status').textContent, /^Stopped: FamilySearch asked us to slow down/);
+  }
+});
+
+const RESTRICTED_WORDS = 'restricted to a FamilySearch center; it can be saved from a computer there';
+test('a film image whose picture cannot be saved is set aside with the reason, never counted as saved', async () => {
+  const small = { ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(1024)], { type: 'image/jpeg' }) };
+  const isDeed = (u) => u.includes(DEED) && /dist\.jpg$/.test(u);
+  const noLink = { ok: true, status: 200, text: async () => '{}' };
+  for (const [over, why] of [
+    [(u) => (isDeed(u) ? 403 : null), RESTRICTED_WORDS],
+    [(u) => (u.endsWith('/ark:/61903/3:1:' + DEED) ? noLink : null), RESTRICTED_WORDS],
+    [(u) => (isDeed(u) ? 404 : null), 'FamilySearch has no image at this address (HTTP 404)'],
+    [(u) => (isDeed(u) ? small : null), 'the image came back too small to be the full record (1 KB)'],
+  ]) {
+    const p = await openFilm(filmLedger([DEED, TAX]), [], { over });
+    quick(p);
+    await start(p, 'fs');
+    const L = p.storage.fsBatchLedger;
+    assert.deepStrictEqual([L.items['fsimg:' + DEED].state, L.items['fsimg:' + DEED].lastError], ['failed', why]);
+    assert.strictEqual(L.items['fsimg:' + TAX].state, 'done', 'the run goes on');
+    assert.strictEqual(p.written.length, 1);
+    assert.match(p.batchEl('fs-status').textContent, /1 done, 0 to go, 1 set aside/);
+    const again = await addFsSources([filmArk(DEED)], JSON.parse(JSON.stringify(L)));
+    assert.strictEqual(again.said, NO_FS_RECORDS + '1 FamilySearch film image found, set aside in the FamilySearch queue.');
+  }
+});
+
+test('FamilySearch in trouble or out of reach at a film image\'s picture stops the run with the image still queued', async () => {
+  for (const status of [500, 401]) {
+    const p = await openFilm(filmLedger([DEED, TAX]), [], { over: (u) => (/dist\.jpg$/.test(u) ? status : null) });
+    quick(p);
+    await start(p, 'fs');
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [filmArk(DEED)]);
+    assert.strictEqual(p.written.length, 0);
+    assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'queued');
+  }
+});
+
+test('a film image whose picture breaks off every time never holds up the queue: 3 tries, then set aside', async () => {
+  const broken = { ok: true, status: 200, blob: async () => { throw new TypeError('network error'); } };
+  const p = await openFilm(filmLedger([DEED, TAX]), [], { over: (u) => (u.includes(DEED) && /dist\.jpg$/.test(u) ? broken : null) });
+  quick(p);
+  await start(p, 'fs');
+  const L = p.storage.fsBatchLedger;
+  assert.strictEqual(L.items['fsimg:' + TAX].state, 'done', p.batchEl('fs-status').textContent);
+  assert.strictEqual(p.navigations.filter((n) => n.url === filmArk(DEED)).length, 3);
+  assert.strictEqual(p.written.length, 1);
+  const it = L.items['fsimg:' + DEED];
+  assert.deepStrictEqual([it.state, it.lastError], ['failed', 'the picture did not finish downloading from FamilySearch']);
+});
+
+test('a film image saved by hand without its picture, however often, is still downloaded by the next Start', async () => {
+  for (const how of ['screen capture', 'the site in trouble']) {
+    let trouble = how !== 'screen capture';
+    const p = await openPanel({ url: filmArk(DEED), storage: Object.assign({}, ON),
+      respond: filmSite([], { over: (u) => (trouble && /dist\.jpg$/.test(u) ? 500 : null) }) });
+    for (let i = 0; i < 4; i++) {
+      if (how === 'screen capture') {
+        const shot = Object.assign(new Blob(['shot'], { type: 'image/png' }), { name: 'shot.png' });
+        p.$('dropzone').listeners.drop[0]({ preventDefault() {}, dataTransfer: { files: [shot] } });
+        p.$('f-provisional').checked = true;
+      }
+      await p.capture();
+      await settle();
+      const last = p.written[p.written.length - 1];
+      const data = JSON.parse(await last.assets.find((f) => f.filename === 'record-data.json').blob.text());
+      assert.strictEqual(data.image.imageSaved, false);
+      assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'partial', how + ', capture ' + (i + 1));
+    }
+    assert.strictEqual(p.written.length, 4, p.result());
+    trouble = false;
+    quick(p);
+    await start(p, 'fs');
+    assert.strictEqual(p.written.length, 5, p.batchEl('fs-status').textContent);
+    assert.ok(p.files(p.written[4]).includes('record.jpg'));
+    assert.strictEqual(p.storage.fsBatchLedger.items['fsimg:' + DEED].state, 'done');
+  }
+});
+
+test('a film image saved without its film details says so in the queue', async () => {
+  const p = await openFilm(filmLedger([DEED]), [], { over: (u) => (/film-data$/.test(u) ? 500 : null) });
+  quick(p);
+  await start(p, 'fs');
+  const it = p.storage.fsBatchLedger.items['fsimg:' + DEED];
+  assert.strictEqual(it.state, 'done');
+  assert.match(it.note, /the film and image number were not saved/);
+});
+
+test('an image address FamilySearch sends on to another image or to a record saves nothing and is set aside', async () => {
+  const p = await openFilm(filmLedger([DEED, TAX]), [], { sendsOn: {
+    [filmArk(DEED)]: filmArk(TAX) + '?i=1',
+    [filmArk(TAX)]: filmArk(TAX) + '?personArk=%2Fark%3A%2F61903%2F1%3A1%3AHRT1-CEN1',
+  } });
+  quick(p);
+  await start(p, 'fs');
+  const L = p.storage.fsBatchLedger;
+  assert.strictEqual(p.written.length, 0);
+  assert.deepStrictEqual(L.order.map((k) => L.items[k].state), ['failed', 'failed']);
+  assert.match(L.items['fsimg:' + DEED].lastError, /not the one queued/);
+  assert.match(L.items['fsimg:' + TAX].lastError, /not a film image page/);
+});
+
+// The FamilySearch button on a tree person whose sources are these.
+async function addFsSources(abouts, L) {
+  const fetch = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.endsWith('/sources')
+    ? { sourceDescriptions: abouts.map((about) => ({ about, titles: [{ value: 'Fairview deed book' }] })) }
+    : { persons: [{ display: { name: 'Ethel Hartley' } }] }) });
+  const p = await openPanel({ url: FS_TREE_CALVIN, storage: Object.assign({}, ON, L ? { fsBatchLedger: L } : {}),
+    respond: (msg, tab) => (msg.action === 'familysearchPersonSources'
+      ? BS.batchFsPersonSources(tab.url, { fetch, base: tab.url, token: TOKEN }) : { ok: false, error: 'unexpected' }) });
+  await p.batchEl('fs-page').fire('click');
+  await settle();
+  assert.deepStrictEqual(p.navigations, [], 'nothing is opened until Start');
+  return { said: p.batchEl('fs-status').textContent, L: p.storage.fsBatchLedger };
+}
+const NO_FS_RECORDS = 'Ethel Hartley has no FamilySearch records to queue. ';
+
+test('the FamilySearch button queues a person\'s film images with their name, and says how many are new', async () => {
+  const one = await addFsSources([filmArk(DEED)]);
+  assert.strictEqual(one.said, NO_FS_RECORDS + '1 FamilySearch film image found, 1 new to the FamilySearch queue ' +
+    '(press Start to download it).');
+  const it = one.L.items['fsimg:' + DEED];
+  assert.deepStrictEqual([it.title, it.persons, it.foundFor], ['Fairview deed book', ['Ethel Hartley'], ['Ethel Hartley']]);
+  const both = await addFsSources([ark('HRT1-CEN1'), filmArk(DEED), filmArk(TAX)]);
+  assert.deepStrictEqual(both.L.order.slice().sort(), ['HRT1-CEN1', 'fsimg:' + DEED, 'fsimg:' + TAX]);
+  assert.strictEqual(both.said, 'Ethel Hartley: 1 found, 1 new to the queue. 0 done, 3 to go. Press Start to download ' +
+    'them. 2 FamilySearch film images found, 2 new to the FamilySearch queue (press Start to download them).');
+});
+
+test('film images already saved or already queued are said to be, never offered for Start', async () => {
+  const L = filmLedger([DEED, TAX]);
+  const queued = await addFsSources([filmArk(DEED), filmArk(TAX)], JSON.parse(JSON.stringify(L)));
+  assert.strictEqual(queued.said, NO_FS_RECORDS + '2 FamilySearch film images found, all already in the FamilySearch queue.');
+  assert.deepStrictEqual(queued.L.items['fsimg:' + DEED].foundFor, ['Calvin Hartley', 'Ethel Hartley']);
+  L.items['fsimg:' + DEED].state = 'done';
+  const saved = await addFsSources([filmArk(DEED)], JSON.parse(JSON.stringify(L)));
+  assert.strictEqual(saved.said, NO_FS_RECORDS + '1 FamilySearch film image found, already saved. 1 record was saved ' +
+    'before this page named a person for it, so that name is not ticked on it.');
+  const mixed = await addFsSources([filmArk(DEED), filmArk(TAX)], L);
+  assert.match(mixed.said, /2 FamilySearch film images found: 1 already saved, 1 already in the FamilySearch queue\./);
+});
+
 // ── Find a Grave Index entries: the memorial is saved, not the entry ────────
 
 const ANC_IDX = 'https://www.ancestry.com/search/collections/60525/records/4321';
@@ -2946,7 +3239,7 @@ const HARTLEY_LIST = [
   'https://www.newspapers.com/article/fairview-gazette-hartley-wedding/303/',
   '',
   '# to look at again',
-  'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567',
+  'https://www.familysearch.org/search/film/008000011',
   'not an address',
 ].join('\n') + '\n';
 
@@ -2973,7 +3266,7 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
   // What is left of the list: the two lines to fix, each with its reason.
   const left = lists['batch-add-hartleys.txt'];
   assert.deepStrictEqual(left.split('\n').filter((l) => !l.startsWith('# not understood')), [
-    '# found for the Hartleys', '', '# to look at again', 'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567',
+    '# found for the Hartleys', '', '# to look at again', 'https://www.familysearch.org/search/film/008000011',
     'not an address', '']);
   assert.strictEqual(left.split('\n').filter((l) => l.startsWith('# not understood: ')).length, 2);
   assert.strictEqual(lists['notes.txt'], 'not a list');

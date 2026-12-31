@@ -353,7 +353,8 @@ CODE MAP
       ._calendar_event_is_shown - the site's own privacy rules, per event
       ._calendar_event_entry   - one calendar line, people linked
       .build_wall_calendar_pages - site.calendar: calendar/01.html to 12.html,
-          a wall calendar page a month, a small face beside each name, and
+          a page a month (its squares: birthdays and wedding anniversaries
+          of the last site.calendar_box_years), a small face beside each name, and
           calendar.html, the year's front page
       ._workbench_week         - workbench only: "This week in the family",
                                  the next seven days, everyone named
@@ -484,6 +485,7 @@ from _lib import (
     family_calendar_week,
     family_calendar_year,
     calendar_date_parts,
+    WALL_BOX_YEARS,
     wall_month_page_html,
     person_completeness,
     PARKED_CLAIM_SQL,
@@ -4525,6 +4527,29 @@ def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
         return _FEATURED_MIN_WORDS_DEFAULT, (
             f'WARNING: fha.yaml site.featured_article_min_words {raw!r} is not a whole number '
             f'of 1 or more; using the default of {_FEATURED_MIN_WORDS_DEFAULT} words.')
+    return value, None
+
+
+def _calendar_box_years(site_cfg: dict) -> tuple[int, str | None]:
+    """fha.yaml `site: calendar_box_years`: how many years back the day squares
+    of the family calendar show birthdays and wedding anniversaries. Left out
+    or left blank is the default of 150; 0 is no limit. Anything that is not a
+    whole number of 0 or more uses the default with a warning naming the
+    setting, as the other `site:` numbers do.
+
+    Returns (years, warning or None)."""
+    raw = site_cfg.get('calendar_box_years')
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return WALL_BOX_YEARS, None
+    value = raw
+    if isinstance(raw, str) and raw.strip().isascii() and raw.strip().isdigit():
+        value = int(raw.strip())
+    elif isinstance(raw, float) and math.isfinite(raw) and raw == int(raw):
+        value = int(raw)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return WALL_BOX_YEARS, (
+            f'WARNING: fha.yaml site.calendar_box_years {raw!r} is not a whole number of years '
+            f'(0 for no limit); using the default of {WALL_BOX_YEARS}.')
     return value, None
 
 
@@ -11923,6 +11948,7 @@ class _SiteBuilder:
                             'family site: the "how well documented" ring is shown only in '
                             'your workbench (`fha serve`). You can delete the line.')
         self.show_calendar, calendar_warning = _site_switch(site_cfg, 'calendar')
+        self.calendar_box_years, box_years_warning = _calendar_box_years(site_cfg)
         # The search box at the top of every page: on unless fha.yaml says
         # `search: false` (TOOLING §12, "Search").
         self.show_search, search_warning = _site_switch(site_cfg, 'search', default=True)
@@ -11965,7 +11991,7 @@ class _SiteBuilder:
         self.ancestry_by_source: dict[str, dict[str, str]] | None = None
         # Other sites' pages about people the shared site does not show.
         self._private_profile_keys: set[str] | None = None
-        self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
+        self._switch_warnings = [w for w in (ring_warning, calendar_warning, box_years_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
                                              featured_warning, ancestry_warning,
@@ -36577,7 +36603,7 @@ class _SiteBuilder:
         the year's dated events, once and small, for the script that shows the week around
         today. The events come from the shared engine
         (`_lib.family_calendar_events`, accepted claims only), so the panel,
-        the wall calendar page and `fha calendar` cannot disagree about
+        the calendar's month pages and `fha calendar` cannot disagree about
         whose event a record is or which day it fell on.
 
         The site is a snapshot and cannot know today, so the page writes no
@@ -36588,11 +36614,11 @@ class _SiteBuilder:
         (`[name, page address]`) and one of places (the town
         a private address reads as, `_calendar_event_place`) and of event pages
         (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
-        is its heading and its link to the calendar page. An event
-        known only to its month cannot sit in a week and is left to the
-        calendar page. Each event is checked against this site's own privacy
+        is its heading and its link to the calendar. An event
+        known only to its month cannot sit in a week and is left to that
+        month's page. Each event is checked against this site's own privacy
         rules (`_calendar_event_is_shown`), not the engine's flags alone, so
-        what the page carries is what the calendar page may show. No one is
+        what the page carries is what the month pages may show. No one is
         marked or ranked by how near they are to the root person: the week
         reads the same whoever the archive was started from.
 
@@ -36675,7 +36701,10 @@ class _SiteBuilder:
         `_lib.family_calendar_year`'s (accepted claims, dates recorded to the
         month or day), each held to `_calendar_event_is_shown` like the home
         page's week, so the counts on the front page are of shown events only.
-        The grid is the private printed calendar's (`_lib._wall_grid_html`).
+        The day squares show the birthdays and wedding anniversaries of the
+        last `site: calendar_box_years` years, and link the rest of the day in
+        the list (`_lib.wall_month_page_html`); the filter comes first, so
+        "2 more on this day" never counts a withheld event.
         The year is the build's own (`_today`): the site is a snapshot, and a
         rebuild next January makes next year's. A 29 February moves to the
         28th in a year without one, as on the printed calendar."""
@@ -36693,6 +36722,9 @@ class _SiteBuilder:
             return (f'<img class="wall-face" src="{_escape(href)}" alt="" '
                     f'width="28" height="28" loading="lazy"> {link}')
 
+        def mark(kind: str) -> str | None:
+            return self._symbol_href(timeline_mark(kind), page_dir)
+
         # The site holds one year, so December's next month is its January.
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
@@ -36709,7 +36741,8 @@ class _SiteBuilder:
                 'root_prefix': '..', 'year': year, 'name': names[at]['label'],
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
-                'body': self._markup(wall_month_page_html(year, month, person))})
+                'body': self._markup(wall_month_page_html(
+                    year, month, person, mark, self.calendar_box_years))})
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
                           'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
