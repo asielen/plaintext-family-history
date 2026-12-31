@@ -1848,7 +1848,7 @@ Take a wrong merge apart: both people get their own facts and records back
 
 ## `fha person`
 
-Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, estimate, edit, note
+Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, split, estimate, edit, note
 
 ```text
 Update a person's record directly, one field or section at a time.
@@ -1863,6 +1863,7 @@ Update a person's record directly, one field or section at a time.
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse|--remove <p-id2>
+  fha person split <p-id> --as "Full Name"|--to <p-id2> --claims c-,...|--sources s-,... --reason TEXT
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
   fha person note <p-id> --section stories|research|questions --text TEXT [--first]
@@ -1877,7 +1878,8 @@ export privacy). set-external-reviewed notes the day you last looked at
 someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced
-family-tie belief, or removes one. estimate writes
+family-tie belief, or removes one. split shows how a record that
+holds two people would come apart, and changes nothing. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections.
@@ -2229,6 +2231,48 @@ named instead, since that is where it is corrected.
 | `--working-answer` `h-id` | The working answer this guess rests on (the h- id of its question entry); written as the entry's hypothesis: line. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change(s) without writing. |
+
+### `fha person split`
+
+Show how a record that holds two people would come apart. Changes nothing.
+
+```text
+Show how a record that holds two people would come apart: a father and a son
+of one name, an aunt and a niece.
+
+  fha person split p-de957bcda1 --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "The 1850 boy is a cousin"
+  fha person split p-de957bcda1 --to p-fa7541e871 --claims c-d22ce0ac77,c-1b9d4e7a30 --reason "These are the son's"
+
+You say which facts belong to the second person: --claims names them one by
+one, and --sources takes every fact about the first person in those records.
+--as makes a new record for the second person (a name already in use is
+allowed), and --to gives the facts to somebody who has a record.
+
+It shows what would move: the facts, the names on each record and event, and
+the family ties those facts make. Then it lists what stays for you to look at,
+such as ties you typed yourself, your estimates, and the lines of the life
+story and notes that rest on what moves. With --to it also says which facts
+the second person has already from the same record.
+
+This is the plan only. Nothing is changed, and --apply is not there yet.
+
+Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
+3 the split cannot be done as asked, and it says why.
+```
+
+| Argument | What it does |
+|---|---|
+| `p-id` | The person whose record holds two people. |
+| `--as` `NAME` | The second person gets a new record under this name. |
+| `--to` `p-id2` | The second person has this record already. |
+| `--reason` `TEXT` | Why these are two people. It goes on both records. |
+| `--sources` `s-id,...` | Records in which every fact about the first person is the second one's. |
+| `--claims` `c-id,...` | Single facts that are the second one's. |
+| `--confirm-deceased` | The second person is marked as living, and you confirm that they have died. |
+| `--photos` | Also move the mark on photos that only the records that move use. |
+| `--apply` | Not there yet: this version shows the plan only. |
+| `--json` | The whole plan as JSON. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ### `fha person estimate`
 
