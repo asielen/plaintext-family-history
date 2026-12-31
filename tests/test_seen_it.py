@@ -1164,6 +1164,19 @@ class RecordsFiledByTheArchiveTools(_TempHome):
         # a record merely mentioned in the notes is not filed
         self.assertNotIn('rec:7602:9999', items)
 
+    def test_a_saved_familysearch_collaborate_page_is_known_by_its_person(self):
+        archive = self.make_archive()
+        page = 'https://www.familysearch.org/%stree/person/%s/%s'
+        _write(archive / 'sources' / 'websites' / ('calvin-hartley-notes_%s.md' % SID_A),
+               '---\nid: %s\nexternal_links:\n  - url: %s\n---\n' % (SID_A, page % ('', 'collaborate', 'KWCB-X7M')))
+        _json(archive / 'inbox' / 'a' / 'capture.json', {'url': page % ('en/', 'collaborate', 'KWCB-X7N')})
+        _json(archive / 'inbox' / 'b' / 'capture.json', {'url': page % ('en/', 'details', 'KWCB-X7P')})
+        items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertEqual(items['fscollab:KWCB-X7M'], {'state': 'filed', 'where': 'websites', 'sid': SID_A})
+        self.assertEqual(items['fscollab:KWCB-X7N']['state'], 'captured')
+        # another tab of a person's page is not their notes and discussions
+        self.assertNotIn('fscollab:KWCB-X7P', items)
+
     def test_inbox_stubs_from_capture_ingest_count_as_captured(self):
         archive = self.make_archive()
         _write(archive / 'inbox' / 'hartley-obit.notes.md',
