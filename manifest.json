@@ -731,28 +731,28 @@
     {
       "path": ".fha/browser-companion/src/batch-list.html",
       "category": "operating",
-      "sha256": "c8b3325d50f03495d557c734c47dec3ea6f04a66cf50e7db0089cf5616da8b2f",
+      "sha256": "df95386bc268130210391fc0c5542def452710699a58191ee601cf39a133c890",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch-list.html"
     },
     {
       "path": ".fha/browser-companion/src/batch-list.js",
       "category": "operating",
-      "sha256": "df369f2ee7726881cc9bffb23011e072b16e9efc244ded99e6e4c27b5d3341ac",
+      "sha256": "e9d553c66c80dcfd33ee01a3eb9f76257cdfbce7c09a5db645cdbd43e785b28c",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "dab5f226a02123ebf61b3c26c0fee7cd037dd52b31bfcb135fff862731b12160",
+      "sha256": "cfd535eca16a98d3d246a2db12ff723c94505a2c788a5c6a26dcd3f91ef4ea99",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "50b0ecfcbba5e2220bfd4a03e419298124534686e7137f67440b36af7ca5d5ee",
+      "sha256": "e075ce01bc2e8957e3fe9ca9f6a3c586af7fe31c2d10a81b49d4f61690e2b27c",
       "spec_version": "2.108",
       "src": "browser-companion/src/content.js"
     },
@@ -773,21 +773,21 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-list.js",
       "category": "operating",
-      "sha256": "82e2b44cd7dfdf17bbb143aa2977a35d4d192fc8b075fe054ed5678a7425dded",
+      "sha256": "f88b4a000f76e6c0dcb91fc07e71d83a47eec4884b3eb05d31c868148c054bb5",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
-      "sha256": "5abe8ad5b7bb0b489fcde697fbab4cb621a76b07937ae18ec71ef1ab15c5fa3f",
+      "sha256": "edd293a6fef280a0df1482a021afe0efd8822d37cfd2275756d51090a8aa2ac5",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-sources.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-store.js",
       "category": "operating",
-      "sha256": "a668ff1641edfabb857aaeb65dcf025f9035c6394c8aa1b66f2001484030952a",
+      "sha256": "edc01161a6928099f3ac0f630744ab6b4642cfb7e1ecc0466624c48ba4a210a3",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-store.js"
     },
@@ -801,7 +801,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "7001efa5c4751e6af2538ded89fc3d5fb5f966263581f647dcdb3608bebec716",
+      "sha256": "3b940583c90f20358f95729e1cb75152e878a90415eacc509526436a4d712c82",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -899,7 +899,7 @@
     {
       "path": ".fha/browser-companion/src/lib/tree-leads.js",
       "category": "operating",
-      "sha256": "5658420aadb6fae7bb2094a07c1d08ffb0a715f9fcbd57bcfd8fdfe56e008990",
+      "sha256": "2827a5b65d6092b59b793fbae3c7aab3b78a6c6cc93504167241bb615abeb4d1",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/tree-leads.js"
     },
@@ -941,7 +941,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "fa9410403dac26036250b0cb53985dde0615e30814af2fba910327e6d0469c17",
+      "sha256": "e11b8fdeec94b586353b47ceaceb02d39dfd1e19d68f497023ca3418cc34818d",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.js"
     },
@@ -1788,7 +1788,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "ad28eaba0bfcf60588738b9fd4996fe1d4c7ed1c50bdc24ffd6e19d1f190cc6f",
+      "sha256": "4e850ef37f7a006a4426f95d760cbd3f89a78bf805745db43bb4cbe1bc557281",
       "spec_version": "2.108",
       "src": "tools/capture.py"
     },

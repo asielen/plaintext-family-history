@@ -370,19 +370,46 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
 });
 
 test('batchFsPersonSources: only a tree site\'s own tree is a family tree citation; a tree on paper is one to check', async () => {
-  const read = async (title) => {
-    const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [{ titles: [{ value: title }] }] },
+  const read = async (title, citation) => {
+    const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [
+      { titles: [{ value: title }], citations: [{ value: citation }] }] },
       '/platform/tree/persons/KWHR-T01': {} });
     return (await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN })).citations.length;
   };
   for (const t of ['Ancestry Family Trees', 'Ancestry Family Tree', 'Public Member Trees', 'Ancestry.com, One World Tree (sm)',
     'MyHeritage Family Trees', 'Geni World Family Tree', 'Ancestral File', 'Pedigree Resource File']) {
     assert.strictEqual(await read(t), 0, t);
+    assert.strictEqual(await read('', t), 0, 'no title, ' + t);
   }
   for (const t of ['Hartley family tree, drawn by Margaret Cole', 'Family tree in the Hartley Bible', 'The Hartleys of Fairview, p. 12',
-    'Private papers of Ethel Hartley']) {
+    'Private papers of Ethel Hartley', 'Private family tree', 'Obituary of Calvin Hartley, attached to an Ancestry family tree']) {
     assert.strictEqual(await read(t), 1, t);
   }
+  assert.strictEqual(await read('Hartley family Bible', 'Pictures posted in Ancestry Public Member Trees'), 1,
+    'a title of its own says what it is');
+  assert.strictEqual(await read('', 'Obituary of Calvin Hartley, attached to an Ancestry family tree'), 1);
+});
+
+test('the kept links: a page saved by hand is known under any spelling of its address, and only its own title goes', () => {
+  const TL = require('../src/lib/tree-leads.js');
+  const list = (...links) => {
+    const S = TL.repair(null);
+    TL.add(S, links.map(([link, title]) => ({ person: 'Calvin Hartley', personPage: '', link, title })), Date.now());
+    return S;
+  };
+  const left = (S, link, title) => {
+    TL.drop(S, [{ link, title }]);
+    return S.links.map((x) => x.title);
+  };
+  for (const a of ['https://www.example.org/hartleys/', 'http://example.org/hartleys', 'https://example.org/hartleys']) {
+    assert.deepStrictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'The Hartleys'), [], a);
+  }
+  for (const a of ['https://example.org/hartleys?page=2', 'https://example.org/hartleys#page/2', 'https://example.net/hartleys']) {
+    assert.strictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'county history').length, 1, a);
+  }
+  const register = [['https://example.org/register', 'page 4'], ['https://example.org/register', 'page 9']];
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Page  4'), ['page 9']);
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Fairview register'), ['page 4', 'page 9']);
 });
 
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {

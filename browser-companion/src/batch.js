@@ -57,7 +57,7 @@
 //
 // ── SWITCHED OFF unless this browser is told otherwise ──────────────────────
 // Batch downloads are a power tool. Nothing about them is shown in the panel
-// or described in the owner's README (README-ARCHIVE.md), and with the switch off this file
+// or described in the add-on's READMEs, and with the switch off this file
 // builds nothing, reads no ledger and sends nothing: panel.js does not even
 // call it, and content.js refuses its questions.
 //
@@ -111,8 +111,9 @@
 // is written beside the bundles, `_{site}-batch-ledger.json`.
 //
 // The links among a tree person's sources that no batch can save, the
-// citations with no link (a book, a family Bible), and the set-aside records that name a person, are kept in one list she can come back
-// to, `_tree-leads.json` beside the bundles (lib/tree-leads.js). It is written
+// citations with no link (a book, a family Bible), and the set-aside records
+// that name a person, are kept in one list she can come back to,
+// `_tree-leads-{day it was started}.json` beside the bundles (lib/tree-leads.js). It is written
 // when a page is read, when a run ends, and when something leaves the list. A
 // link the archive already has is left out, when the archive connection is on.
 //
@@ -822,6 +823,8 @@
         // about and captured again now.
         L = {};
         await apply(siteName, L, [['start']], false);
+        // What was set aside before this run is not this run's to report.
+        const asideBefore = new Set(L.order.filter((k) => L.items[k].state === 'failed'));
         // The back-off: after a "slow down", no request before the break is over.
         if (L.pacing.resumeAt > Date.now()) {
           await sleepUntil(siteName, L, L.pacing.resumeAt, breakLabel(siteName, L.pacing.resumeReason));
@@ -872,11 +875,13 @@
         const c = CB().counts(L);
         const kept = await treeLeads({}, true).catch(() => null);
         leadsWritten = true;
+        const added = FHA.treeLeads.setAsideLeads(CB(), { [siteName]: { items: L.items,
+          order: L.order.filter((k) => !asideBefore.has(k)) } }, FHA.loginValues.stripLoginValues).length;
         say(siteName, 'Finished. ' + countsLine(L) +
           (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
           (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : '') +
-          (kept && kept.count && kept.file ? ' ' + plural(kept.count, 'source', 'sources') + ' of your tree’s people that could not be ' +
-            'saved ' + (kept.count === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : ''),
+          (added && kept && kept.file ? ' ' + plural(added, 'record', 'records') + ' this run could not save ' +
+            (added === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : ''),
           c.failed ? 'warn' : 'ok');
       } catch (e) {
         if (e instanceof Stop && e.kind === 'storage') {
@@ -1300,7 +1305,7 @@
 
     // Write the list of links no batch could save, after `change` ({ add,
     // drop }) to its stored half. Unless `always`, only when it has grown or
-    // shrunk since it was last written. Answers how many it holds and where it is.
+    // shrunk since it was last written. Answers its stored links and where it is.
     async function treeLeads(change, always) {
       const TL = FHA.treeLeads;
       const send = async (msg) => {
@@ -1312,43 +1317,54 @@
       const ledgers = {};
       for (const site of Object.keys(CB().SITES)) ledgers[site] = await refresh(site);
       const links = TL.whole(CB(), r.links, ledgers, FHA.loginValues.stripLoginValues);
-      const file = (links.length || r.listed) && (always || links.length !== r.listed)
-        ? writeJson(TL.FILE, TL.fileBody(links)) : '';
+      if (!(links.length || r.listed) || !(always || links.length !== r.listed)) return { links: r.links, file: '' };
+      const name = r.file || (await send({ start: true })).file;
+      const file = writeJson(name, TL.fileBody(links));
       if (file && links.length !== r.listed) await send({ listed: links.length });
-      return { count: links.length, file };
+      return { links: r.links, file };
+    }
+
+    // What `asked` answers, or null if it has not by `until`.
+    function answerBy(until, asked) {
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, until - Date.now())); });
+      return Promise.race([asked, late]).finally(() => clearTimeout(timer));
     }
 
     // The links of `r` (a page reader's answer) that no batch can save go in
     // the list, less those the archive already has. Answers what to tell her.
-    // Looking in the archive takes a moment a link, so it stops after
-    // LOOK_MS and the rest are kept.
-    const LOOK_MS = 15000;
+    // The archive's helper may be slow, or never answer: what it has not
+    // answered by PACING.archiveLookMs is kept.
     async function keepLeads(r, url) {
-      const leads = FHA.treeLeads.leadsFromPage(r, url, FHA.loginValues.stripLoginValues);
+      const TL = FHA.treeLeads;
+      const leads = TL.leadsFromPage(r, url, FHA.loginValues.stripLoginValues);
       if (!leads.length) return '';
       const nh = FHA.nativeHost;
       const held = new Set();
-      if (nh && nh.checkUrl && (await nh.isAvailable())) {
-        const until = Date.now() + LOOK_MS;
-        for (const link of new Set(leads.map((x) => x.link).filter(Boolean))) {
-          if (Date.now() > until) break;
-          // The archive is asked by site and path only: an address with a
-          // query could be taken for another page of the same site.
-          if (/\?/.test(link)) continue;
-          const a = await nh.checkUrl(link);
-          if (a && a.ok && a.known) held.add(link);
+      const until = Date.now() + CB().PACING.archiveLookMs;
+      if (nh && nh.checkUrl && (await answerBy(until, nh.isAvailable()))) {
+        for (const x of leads.filter((y) => y.link)) {
+          // The archive knows a page by its site and path only. It cannot
+          // answer for an address whose `?` or `#` part says which page it is,
+          // nor for one address the tree gives under two titles.
+          if (/[?#]/.test(x.link) || leads.some((y) => y !== x && TL.pageKey(y.link) === TL.pageKey(x.link))) continue;
+          const a = await answerBy(until, nh.checkUrl(x.link));
+          if (!a) break;
+          if (a.ok && a.known) held.add(x);
         }
       }
-      const add = leads.filter((x) => !held.has(x.link));
-      const cited = add.filter((x) => !x.link);
-      const n = add.length - cited.length;
-      const had = leads.length - add.length;
+      const add = leads.filter((x) => !held.has(x));
+      const had = held.size;
       const inArchive = had ? plural(had, 'link is', 'links are') + ' already in your archive.' : '';
       try {
-        const { file } = await treeLeads({ add, drop: [...held] }, true);
+        const { links, file } = await treeLeads({ add, drop: [...held] }, true);
+        // One she took off the list before is not put back, or said to be.
+        const now = add.filter((x) => links.some((y) => TL.same(x, y)));
+        const cited = now.filter((x) => !x.link);
+        const n = now.length - cited.length;
         const what = [n ? plural(n, 'link', 'links') + ' the batch cannot save' : '',
           cited.length ? plural(cited.length, 'citation', 'citations') + ' to check' : ''].filter(Boolean).join(' and ');
-        return [what && file ? what + (add.length === 1 ? ' is' : ' are') + ' kept in ' + file + '.' : '',
+        return [what && file ? what + (now.length === 1 ? ' is' : ' are') + ' kept in ' + file + '.' : '',
           citedLine(cited), inArchive].filter(Boolean).join(' ');
       } catch (e) {
         return 'The links the batch cannot save were not kept: ' + e.message + '.';
@@ -1369,9 +1385,9 @@
     }
 
     // A page she saved by hand leaves the list, and so does a set-aside record.
-    async function leadSaved(url) {
+    async function leadSaved(url, title) {
       const link = FHA.treeLeads.cleanLink(url, FHA.loginValues.stripLoginValues);
-      await treeLeads({ drop: link ? [link] : [] });
+      await treeLeads({ drop: link ? [{ link, title }] : [] });
     }
 
     // Read the page she is looking at (any tab, not the batch's own while it
@@ -1424,10 +1440,24 @@
       // sources are saved by their own batches, ticked for this person; film
       // images by the FamilySearch batch, and said apart from its records.
       const elsewhere = await queueElsewhere(siteName, r, tab.url);
-      const also = [elsewhere.said, await keepLeads(r, tab.url)].filter(Boolean).join(' ');
-      if (!r.sources.length && also) {
+      await queueOwn(siteName, r, tab, who, elsewhere);
+      // Only now the links no batch can save: the archive is asked about them,
+      // and her records never wait for its answer.
+      const status = ui[siteName].status;
+      const said = status.textContent;
+      const cls = status.className;
+      const kept = await keepLeads(r, tab.url);
+      if (kept && status.textContent === said) {
+        status.textContent = said + ' ' + kept;
+        status.className = cls;
+      }
+    }
+
+    // The records of the batch whose button was pressed, queued and said.
+    async function queueOwn(siteName, r, tab, who, elsewhere) {
+      if (!r.sources.length && elsewhere.said) {
         say(siteName, who + ' has no ' + CB().SITES[siteName].name + ' records to queue' +
-          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + also, elsewhere.added ? 'ok' : '');
+          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + elsewhere.said, elsewhere.added ? 'ok' : '');
         return;
       }
       if (!r.sources.length) {
@@ -1441,7 +1471,7 @@
         return;
       }
       await queueRecords(siteName, r.sources.map((s) => Object.assign({ persons: r.person ? [r.person] : [] }, s)),
-        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), also);
+        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), elsewhere.said);
     }
 
     // Queue what a tree person's sources hold beside the records of the batch

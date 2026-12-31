@@ -17,27 +17,6 @@ Developing the extension is a workshop-repo activity like any other tool-buildin
 
 ---
 
-## The list of links a batch could not save
-
-With batch downloads switched on (`src/batch.js` says how; they are off in every ordinary install and `README-ARCHIVE.md` does not mention them), "Add the sources of the person in front of you" also reads the links no batch can save. Those links, and the set-aside records that name a person, are kept in `Downloads/<folder>/_tree-leads.json`:
-
-```json
-{
-  "person": "Calvin Hartley",
-  "personPage": "https://www.ancestry.com/family-tree/person/tree/90000001/person/90000002/facts",
-  "link": "https://example.org/hartleys",
-  "title": "county history",
-  "why": "the batch cannot save pages from example.org",
-  "day": "2026-12-31"
-}
-```
-
-A FamilySearch citation with no link (a book, a family Bible, "personal knowledge") is listed as well, with an empty `link` and the tree's own text in `citation`, and the panel names the first few. A citation of another member's tree ("Ancestry Family Trees") is only counted. On an Ancestry person, sources with no link are not read.
-
-The same entries are on the page "Open the list of records still to save" opens, where each link can be clicked. A link leaves the list once its page is captured by hand, or once its set-aside record is saved or queued again. A citation with no link stays. The working copy is in the add-on's storage (`lib/tree-leads.js`), so removing the add-on from the browser loses it, and the next batch starts a new file. Every address goes through `lib/login-values.js` first.
-
----
-
 ## What it produces
 
 Every capture writes one **staged bundle** to `Downloads/<folder>/<slug>-<timestamp>-<token>/` (folder defaults to `fha-inbox`). The trailing `<token>` is six random characters. The slug and the timestamp make the folder read well and sort chronologically, but two captures can share both (two side panels, or a clock adjustment). The browser resolves a folder clash by renaming the FILES inside it rather than the folder, which would leave one merged folder whose `capture.json` names assets belonging to the other capture. The token keeps each folder unique.

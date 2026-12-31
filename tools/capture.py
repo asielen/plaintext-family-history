@@ -2035,7 +2035,7 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 _LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
 # The add-on's own files about batch downloads: the record of each site's queue
 # (`_{site}-batch-ledger.json`) and the list of links it could not save
-# (`_tree-leads.json`).
+# (`_tree-leads-{day}.json`).
 _BATCH_OWN_RE = re.compile(r'^_(?:.+-batch-ledger|tree-leads).*\.json$', re.I)
 # A file changed this recently may still be being copied in: it is looked at
 # twice, this far apart, before it is read.

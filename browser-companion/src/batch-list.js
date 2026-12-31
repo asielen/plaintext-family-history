@@ -3,8 +3,9 @@
 // What it shows and why is in lib/batch-list.js.
 //
 // It reads the add-on's own storage and nothing else: the switch, then each
-// site's ledger and the kept links as stored. It writes nothing, sends no message and makes no
-// request. With the switch off it reads no ledger at all.
+// site's ledger and the kept links as stored. It writes nothing itself and makes
+// no request. "Remove" beside a kept link asks the service worker, the one writer,
+// to take it off. With the switch off the page reads no ledger at all.
 //
 // Classic script, loaded after lib/capture-batch.js and lib/batch-list.js.
 
@@ -34,7 +35,14 @@
   }
 
   function draw() {
-    BL.render(document, rootEl, lists, !!(showDone && showDone.checked), leads);
+    BL.render(document, rootEl, lists, !!(showDone && showDone.checked), leads, remove);
+  }
+
+  // The page is drawn again when the change reaches storage (onChanged below).
+  function remove(lead, failed) {
+    chrome.runtime.sendMessage({ type: 'fha-batch-leads', remove: lead }, (r) => {
+      if (chrome.runtime.lastError || !r || !r.ok) failed();
+    });
   }
 
   async function load() {
