@@ -29291,6 +29291,25 @@ SUMMARY_NOTICE = (
 SUMMARY_LABEL_RE = re.compile(r'\*\*(Born|Died|Married|Parents|Children):\*\*')
 
 
+def hand_summary_parts(text: str) -> Iterator[tuple[int, str, str]]:
+    """The summary lines a person wrote at the top of a page (SPEC §16), part
+    by part: (line from 0, the label it stands under, its words). They end at
+    the first `##` heading; a region the tools write is left out. A part runs
+    on over the next lines until another label begins, and words before the
+    first label are given with an empty one."""
+    lines = text.splitlines()
+    span = frontmatter_fence_span(lines)
+    in_region, label = generated_region_line_mask(lines), ''
+    for i in range(span[1] + 1 if span else 0, len(lines)):
+        if lines[i].startswith('## '):
+            return
+        at = 0
+        for m in () if in_region[i] else (*SUMMARY_LABEL_RE.finditer(lines[i]), None):
+            yield i, label, lines[i][at:m.start() if m else None]
+            if m:
+                label, at = m.group(1), m.end()
+
+
 def _region_marker_res(region_name: str) -> tuple[re.Pattern, re.Pattern]:
     name = re.escape(region_name)
     return (re.compile(r'^\s*<!--\s*GENERATED-BEGIN\s+' + name + r'(\s|-->)'),

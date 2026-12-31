@@ -9,9 +9,12 @@ one of `test_person_split_plan`.
 
 import contextlib
 import difflib
+import importlib.util
 import io
 import json
 import re
+import shutil
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -30,13 +33,20 @@ from _lib import (  # noqa: E402
     EXIT_WARNINGS,
     apply_private_fence,
     claims_in_text,
+    export_privacy,
     link_field_refs,
     parse_frontmatter_strict,
     read_household,
 )
 from test_person_split_plan import (  # noqa: E402
-    BIRTH, CENSUS, CERT, DEATH, DNA, ETHEL, FILES, HOME, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
+    BIRTH, CALEB, CENSUS, CERT, CHILD, DEATH, DNA, ETHEL, FILES, HOME, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
     ROSTER, THOMAS, THOMAS_JR, WED, WORK, PlanCase, claim, source, tree)
+
+# Python has a module of its own named `site`, so this one is read by its file.
+_spec = importlib.util.spec_from_file_location('fha_site_split', ROOT / 'tools' / 'site.py')
+site = importlib.util.module_from_spec(_spec)
+sys.modules['fha_site_split'] = site
+_spec.loader.exec_module(site)
 
 FATHER = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'
 WIFE = 'people/stubs/cole__margaret_p-dddddddddd.md'
@@ -496,6 +506,159 @@ class TestTheCommandCarriesItOut(ApplyCase):
         self.split(claims=[BIRTH], as_name='Thomas Hartley')
         self.index()
         self.assertEqual({c for c, _line in found()} - codes, {'W112'})
+
+
+PARENTAGE = 'c-c000000000'
+CALEB_FILE = 'people/stubs/hartley__caleb_p-cccccccccc.md'
+ETHEL_FILE = 'people/stubs/hartley__ethel_p-eeeeeeeeee.md'
+FAMILY_FILE = 'sources/other/family_s-ffffffffff.md'
+SON_OF_CALEB = f'  subtype: biological\n  roles: {{child: {THOMAS}, parent: {CALEB}}}\n'
+
+
+class TestSomebodyKeptOutOfWhatIsShared(ApplyCase):
+    def shared(self):
+        """The words of every page of the site he shares, and who `fha export` leaves out."""
+        out = self.root / '.cache' / 'site'
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            site.run_site(self.root, out, linked=False)
+        pages = '\n'.join(p.read_text('utf-8', 'replace') for p in out.rglob('*')
+                          if p.suffix in ('.html', '.js', '.json', '.xml', '.txt'))
+        shutil.rmtree(out)
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn:
+            return pages, export_privacy(conn, self.root).restricted_persons
+
+    def split_the_dead(self):
+        done = self.split(claims=[DEATH, CHILD, WORK], as_name='Zebulon Quill')
+        self.assertIn('living: false', self.text(self.new_file))
+        self.index()
+        return done
+
+    def test_nothing_of_either_becomes_public(self):
+        for mark, written in (('by-request', 'by-request'), ('true', 'true'), ("'asked: by letter'", None),
+                              ('[a, b]', 'true')):
+            with self.subTest(mark):
+                self.setUp()
+                self.change(FATHER, 'living: false\n', f'living: false\nrestricted: {mark}\n')
+                done = self.split_the_dead()
+                old, now = self.meta(FATHER)['restricted'], self.meta(self.new_file)['restricted']
+                self.assertEqual(now, old if written != 'true' else True)
+                self.assertEqual(done['moves']['restricted'], written or 'asked: by letter')
+                pages, left_out = self.shared()
+                self.assertLessEqual({THOMAS, self.new}, left_out)
+                for word in 'Zebulon', 'Quill', self.new, 'Thomas Hartley died':
+                    self.assertNotIn(word, pages)
+
+    def test_the_same_split_of_somebody_who_is_shared(self):
+        """What the test above looks for is there when nobody is kept out."""
+        done = self.split_the_dead()
+        self.assertIsNone(done['moves']['restricted'])
+        self.assertNotIn('restricted', self.meta(self.new_file))
+        self.assertIn('Zebulon', self.shared()[0])
+        self.assertNotIn('kept out', person_split.render(done.data))
+
+    def test_a_record_merged_into_theirs_that_was_kept_out(self):
+        self.write('people/stubs/MERGED-INTO-p-aaaaaaaaaa__hartley__tom_p-gggggggggg.md', (
+            f'---\nid: p-gggggggggg\nname: Tom\nliving: false\nrestricted: by-request\nstatus: merged\n'
+            f'merged_into: {THOMAS}\ntier: stub\n---\n'))
+        self.index()
+        self.split_the_dead()
+        self.assertLessEqual({THOMAS, self.new}, self.shared()[1])
+
+    def test_what_he_reads(self):
+        self.change(FATHER, 'living: false\n', 'living: false\nrestricted: true\n')
+        plan = person_split.render(self.plan(claims=[WORK], as_name='Tom Hartley').data)
+        self.assertIn('Thomas Hartley is kept out of everything you share (`restricted: true`), so the new record '
+                      'would get the same line, and Tom Hartley is kept out too.', plan)
+        self.assertIn('fha person restrict <new id> --off', plan)
+        done = person_split.render(self.split(claims=[WORK], as_name='Tom Hartley').data)
+        self.assertIn('so the new record has the same line', done)
+        self.assertIn(f'fha person restrict {self.new} --off', done)
+        self.command('person', 'restrict', self.new, '--off', code=0)
+        # No command takes off a word he put there, so none is named.
+        self.change(FATHER, 'restricted: true\n', 'restricted: by-request\n')
+        plan = person_split.render(self.plan(claims=[BIRTH], as_name='Tim Hartley').data)
+        self.assertIn('open the new record afterwards and take that line out', plan)
+        self.assertNotIn('--off', plan)
+
+
+class TestTheLinesHeKeepsAtTheTopOfAPage(ApplyCase):
+    files = {FAMILY_FILE: source('s-ffffffffff', 'Family notes', [THOMAS, CALEB], [
+        claim(PARENTAGE, 'relationship', 'Thomas is a child of Caleb', [THOMAS, CALEB], extra=SON_OF_CALEB)], 'other')}
+
+    def setUp(self):
+        super().setUp()
+        for rel, lines in {
+                FATHER: f'**Born:** 1840 [[{CENSUS}]] **Died:** 1915 [[{CERT}]]\n**Married:** 1871 [[{MARGARET}|Margaret]] '
+                        f'[[{WED}]]\n**Parents:** [[{CALEB}|Caleb]] [[s-ffffffffff]]\n**Children:** [[{ETHEL}|Ethel]]\n',
+                CALEB_FILE: f'**Children:** [[{THOMAS}|Thomas]]\n', ETHEL_FILE: f'**Parents:** [[{THOMAS}|Thomas]]\n'}.items():
+            text = self.text(rel).replace('tier: stub', 'tier: curated')
+            head, title, rest = text.partition('Hartley\n\n' if rel == FATHER else '\n# ')
+            self.write(rel, f'{head}{title}{lines}\n{rest}' if rel == FATHER else f'{text}\n{lines}')
+        self.index()
+
+    def reported(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            lint._standalone_main(['--root', str(self.root)])
+        return {(m[2].replace('\\', '/'), m[3]) for m in
+                re.finditer(r'\b(E013|W104) (\S+?\.md): Summary \*\*(\w+):', out.getvalue())}
+
+    def test_every_line_lint_will_report_is_listed_before_and_after(self):
+        for claims in ([PARENTAGE], [CHILD], [WED], [DEATH, CHILD], [BIRTH], [WORK],
+                       [PARENTAGE, CHILD, WED, DEATH, BIRTH]):
+            with self.subTest(claims):
+                self.setUp()
+                before = self.reported()
+                plan = self.plan(claims=claims, as_name='Tom Hartley')
+                done = self.split(claims=claims, as_name='Tom Hartley')
+                self.index()
+                new = self.reported() - before
+                for data in plan, done:
+                    listed = data['stays']['summary_lines']
+                    self.assertEqual({(x['path'], x['text'].split(':')[0]) for x in listed}, new)
+                    self.assertTrue(all(x['lint'] for x in listed))
+                self.assertEqual(bool(new), claims != [WORK])
+                for x in done['stays']['summary_lines']:
+                    self.assertIn(f'**{x["text"].split(":")[0]}:**', self.text(x['path']).splitlines()[x['line'] - 1])
+
+    def test_they_stand_apart_from_the_rest_he_wrote(self):
+        data = self.plan(EXIT_WARNINGS, claims=[PARENTAGE, WED], as_name='Tom Hartley').data
+        said = person_split.render(data)
+        self.assertIn('Lines you keep at the top of a page that would no longer be right. They are yours, so the split '
+                      'leaves them as they are, and `fha lint` reports them until you change them:', said)
+        self.assertIn('Children: lists Thomas Hartley', said)
+        self.assertIn('Married: cites Marriage notice, 1871 [s-bbbbbbbbbb]', said)
+        self.assertFalse({(n['path'], n['line']) for n in data['stays']['notes']}
+                         & {(x['path'], x['line']) for x in data['stays']['summary_lines']})
+
+    def test_a_page_lint_does_not_check_is_said_to_be_one(self):
+        self.change(CALEB_FILE, 'tier: curated', 'tier: stub')
+        data = self.plan(claims=[PARENTAGE], as_name='Tom Hartley').data
+        self.assertEqual([x['lint'] for x in data['stays']['summary_lines'] if x['path'] == CALEB_FILE], [False])
+        self.assertIn('`fha lint` does not report these:', person_split.render(data))
+
+    def test_the_folders_named_after_a_child_who_changes(self):
+        """A parent's folder names the first person; theirs names their child."""
+        for old, folder in (CALEB_FILE, '080 Caleb Hartley [Thomas]'), (FATHER, '040 Thomas Hartley [Ethel]'):
+            text = self.text(old)
+            (self.root / old).unlink()
+            self.write(f'people/{folder}/{old.rsplit("/", 1)[1]}', text)
+        self.index()
+
+        def said(claims, name='Edwin Hartley'):
+            return ' '.join(x['text'] for x in self.plan(claims=claims, as_name=name)['look_first'] if x['about'] == 'folder')
+        self.assertIn('080 Caleb Hartley [Thomas]', said([PARENTAGE]))
+        self.assertNotIn('040', said([PARENTAGE]))
+        both = said([PARENTAGE, CHILD])
+        self.assertTrue('040 Thomas' in both and '080 Caleb' in both, both)
+        self.assertEqual(said([WORK]), '')
+        self.assertEqual(said([PARENTAGE], 'Thomas Hartley'), '', 'the name in the folder is still right')
+        done = self.apply(claims=[PARENTAGE, CHILD], as_name='Edwin Hartley')
+        self.assertIn('fha views brackets --fix', person_split.render(done.data))
+        self.index()
+        self.command('views', 'brackets', '--fix', '--yes')
+        self.assertTrue((self.root / 'people/080 Caleb Hartley [Edwin]').is_dir())
+        self.assertTrue((self.root / 'people/040 Thomas Hartley').is_dir())
 
 
 if __name__ == '__main__':

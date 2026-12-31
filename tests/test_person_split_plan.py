@@ -1131,9 +1131,9 @@ class TestTheCommand(PlanCase):
         data = json.loads(out)['data']
         self.assertEqual(sorted(data), ['counts', 'dates', 'lives', 'look_first', 'moves', 'names', 'not_same_person', 'person',
                                         'reason', 'second', 'status', 'stays'])
-        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'ties'])
+        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'restricted', 'ties'])
         self.assertEqual(sorted(data['stays']), ['events', 'links', 'notes', 'own_fields', 'photos',
-                                                 'photos_known', 'ties'])
+                                                 'photos_known', 'summary_lines', 'ties'])
         self.assertEqual((data['status'], data['person']['id'], data['second']['new']), ('planned', THOMAS, True))
         self.assertNotIn(person_split.NEW_PERSON, out)
 
