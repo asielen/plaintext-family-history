@@ -30,7 +30,7 @@ import index  # noqa: E402
 import person  # noqa: E402
 import person_split  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, claims_in_text  # noqa: E402
-from _lib import load_fha_yaml, parse_frontmatter_strict, shell_quote  # noqa: E402
+from _lib import fha_launcher, load_fha_yaml, parse_frontmatter_strict, shell_quote  # noqa: E402
 
 THOMAS, THOMAS_JR = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'
 CALEB, MARGARET, ETHEL, SUSAN = 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'
@@ -523,11 +523,16 @@ class TestWhatStays(PlanCase):
         self.assertEqual(self.photos(), (['photos/a.jpg'], ['photos/b.jpg', 'photos/c.jpg']))
 
     def test_the_commands_for_a_photo_that_is_likely_the_sons(self):
-        self.catalog(self.marked("photos/the farm/a.jpg", CENSUS, THOMAS))
-        out, _err = self.shown('--sources', CENSUS, '--to', THOMAS_JR, '--reason', 'x', '--photos')
-        name = shell_quote('photos/the farm/a.jpg')
-        self.assertIn(f'fha photoindex untag-person {name} {THOMAS}\n', out)
-        self.assertIn(f'fha photoindex tag-person {THOMAS_JR} --paths {name}\n', out)
+        """Whole lines that PowerShell runs as pasted, whatever is in the file's name."""
+        for path in 'photos/a.jpg', 'photos/the farm/a.jpg', 'photos/a&b.jpg', 'photos/cost $5 ride.jpg':
+            with self.subTest(path):
+                self.catalog(self.marked(path, CENSUS, THOMAS))
+                out, _err = self.shown('--sources', CENSUS, '--to', THOMAS_JR, '--reason', 'x', '--photos')
+                name, fha = shell_quote(path), fha_launcher()
+                for command in (f'    {fha} photoindex', f'      {fha} photoindex untag-person {name} {THOMAS}',
+                                f'      {fha} photoindex tag-person {THOMAS_JR} --paths {name}'):
+                    self.assertIn(command, out.splitlines())
+        self.assertIn('it reads only photos that changed', out)
         self.assertIn('The split changes no photo.', out)
         self.assertNotIn('The mark on', out)
 
@@ -572,8 +577,8 @@ class TestWhatStays(PlanCase):
         stays = self.plan(sources=[CENSUS], photos=True, to=THOMAS_JR)['stays']
         self.assertEqual(stays['photos'], ['photos/c.jpg'])
         self.assertEqual(stays['photos_likely_theirs'], [{'path': 'photos/a.jpg', 'commands': [
-            f'fha photoindex untag-person photos/a.jpg {OLD}',
-            f'fha photoindex tag-person {THOMAS_JR} --paths photos/a.jpg']}])
+            f'{fha_launcher()} photoindex untag-person {shell_quote("photos/a.jpg")} {OLD}',
+            f'{fha_launcher()} photoindex tag-person {THOMAS_JR} --paths {shell_quote("photos/a.jpg")}']}])
 
     def test_photos_asked_for_with_no_photo_list(self):
         out, _err = self.shown('--sources', CENSUS, '--as', 'Thomas Hartley Jr', '--reason', 'x', '--photos')

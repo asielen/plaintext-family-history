@@ -34,9 +34,11 @@ from _lib import (  # noqa: E402
     apply_private_fence,
     claims_in_text,
     export_privacy,
+    fha_launcher,
     link_field_refs,
     parse_frontmatter_strict,
     read_household,
+    shell_quote,
 )
 from test_person_split_plan import (  # noqa: E402
     BIRTH, CALEB, CENSUS, CERT, CHILD, DEATH, DNA, ETHEL, FILES, HOME, JR_WORK, KIT, MARGARET, MEMBER, NOTICE, REJECTED,
@@ -474,9 +476,10 @@ class TestPhotosWithTheSplit(ApplyCase):
                 self.assertEqual([p.read_bytes() for p in kept], before)
                 said = person_split.render(done.data)
                 # The split changes records, and the two commands refuse a photo list older than those.
-                self.assertRegex(said, r'(?s)\n    fha photoindex\n.*photoindex untag-person')
-                self.assertIn(f'fha photoindex untag-person photos/a.jpg {THOMAS}\n', said)
-                self.assertIn(f'fha photoindex tag-person {self.new} --paths photos/a.jpg\n', said)
+                name, fha = shell_quote('photos/a.jpg'), fha_launcher()
+                at = [said.index(f' {fha} photoindex{rest}\n') for rest in (
+                    '', f' untag-person {name} {THOMAS}', f' tag-person {self.new} --paths {name}')]
+                self.assertEqual(at, sorted(at))
                 self.assertIn('Until you run them, such a photo still shows under Thomas Hartley', said)
 
     def test_one_undo(self):

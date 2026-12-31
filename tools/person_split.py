@@ -141,6 +141,7 @@ from _lib import (
     extract_token_ids,
     extract_wikilinks,
     family_problems,
+    fha_launcher,
     fmt_id_display,
     frontmatter_fence_span,
     frontmatter_key_line_indexes,
@@ -1188,10 +1189,10 @@ class _Split:
             for path, (group, words) in marked.items():
                 shown = self._rel(path).removeprefix('MISSING:')
                 if self.with_photos and shown == self._rel(path) and self._only_used_by(catalog, path, group, gone):
-                    name = shell_quote(shown)
+                    name, fha = shell_quote(shown), f'{fha_launcher()} photoindex'
                     out['photos_likely_theirs'].append({'path': shown, 'commands': [
-                        *(f'fha photoindex untag-person {name} {fmt_id_display(pid)}' for pid in sorted(words)),
-                        f'fha photoindex tag-person {fmt_id_display(self.second)} --paths {name}']})
+                        *(f'{fha} untag-person {name} {fmt_id_display(pid)}' for pid in sorted(words)),
+                        f'{fha} tag-person {fmt_id_display(self.second)} --paths {name}']})
                 else:
                     out['photos'].append(shown)
         out['photos'].sort()
@@ -2647,8 +2648,8 @@ def _render_stays(data: dict) -> list[str]:
     if theirs:
         out.append(f'  {_count(len(theirs), "photo")} marked with {first}, used only by records that '
                    f'{"went" if done else "go"} to {second}. The split changes no photo. '
-                   f'{"Run" if done else "After the split, run"} this first, so that the photo list knows the split:')
-        out += ['    fha photoindex', f'  Then, for each photo that shows {second}, run its commands:']
+                   f'{"Run" if done else "After the split, run"} this first, so that the photo list knows the split (it reads only photos that changed):')
+        out += [f'    {fha_launcher()} photoindex', f'  Then, for each photo that shows {second}, run its commands:']
         for photo in theirs:
             out += [f'    {photo["path"]}', *(f'      {command}' for command in photo['commands'])]
         out.append(f'  Until you run them, such a photo still shows under {first}.')

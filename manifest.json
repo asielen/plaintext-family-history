@@ -2096,7 +2096,7 @@
     {
       "path": ".fha/tools/person_split.py",
       "category": "operating",
-      "sha256": "60ad4d6cb130d06a481ba762ef22a63203b03bfb3951bb60f2c6020588417fbc",
+      "sha256": "bff78f2c024fb6561c6e7252578faf8cf06388ace74f923313ab1e12eed1bc68",
       "spec_version": "2.108",
       "src": "tools/person_split.py"
     },
