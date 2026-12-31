@@ -351,6 +351,7 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
     { fsId: 'HRT1-DTH1', title: '' },
   ]);
   assert.strictEqual(r.other, 2);
+  assert.deepStrictEqual(r.unsaved, [{ link: 'https://example.org/hartleys', title: '' }]);
   assert.strictEqual(svc.calls.length, 2);
   for (const c of svc.calls) {
     assert.match(c.url, /^https:\/\/www\.familysearch\.org\/platform\/tree\/persons\/KWHR-T01/);
@@ -379,6 +380,7 @@ test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a 
   assert.deepStrictEqual(r.memorials.map((m) => m.memorialId), ['900000001']);
   assert.deepStrictEqual([r.other, r.otherWhat],
     [3, 'links to findagrave.com (2), links to findagrave.com.evil.example']);
+  assert.deepStrictEqual(r.unsaved.map((x) => x.title), ['cemetery', 'not the site', 'no memorial']);
 });
 
 test('memorial number 0 is no memorial: no reader lists it for the Find a Grave batch', async () => {

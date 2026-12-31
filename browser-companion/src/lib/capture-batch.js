@@ -491,6 +491,7 @@
     it.tries = (it.tries || 0) + 1;
     it.state = 'failed';
     it.lastError = String(reason || '').slice(0, 400);
+    it.setAsideAt = new Date(now || Date.now()).toISOString();
     logEvent(L, 'SET ASIDE ' + key + ': ' + it.lastError, now);
   }
 

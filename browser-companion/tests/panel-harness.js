@@ -584,6 +584,11 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
       return { ok: true, folder: '/dl/fha-inbox', files: all.slice(0, max),
         skipped: all.slice(max).map((f) => ({ name: f.name, reason: 'more lists than one check reads; it is read at the next check' })) };
     },
+    // `host.held` lists the addresses the archive already has a page from.
+    async checkUrl(url) {
+      listCalls.push({ action: 'checkUrl', url });
+      return { ok: true, known: !!(host.held && host.held.includes(url)) };
+    },
     async rewriteBatchList(spec) {
       listCalls.push(Object.assign({ action: 'batchListRewrite' }, spec));
       if (host.rewriteFails) return { ok: false, error: 'the disk is full' };
@@ -609,6 +614,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   // The batch downloads' two scripts, loaded as panel.html loads them: they
   // do nothing until panel.js installs them (switched on only).
   new Function('window', read('lib/capture-batch.js'))(window);
+  new Function('window', read('lib/tree-leads.js'))(window);
   new Function('window', 'document', 'chrome', read('batch.js'))(window, doc, chrome);
   if (beforePanel) beforePanel(window);
   const decoded = [];

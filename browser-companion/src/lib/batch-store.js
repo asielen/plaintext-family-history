@@ -21,7 +21,10 @@
 // storage write as the change they record.
 //
 // The run lease ({ type: 'fha-batch-lease', action, owner, site }) is kept
-// here too: one batch at a time across every panel window.
+// here too: one batch at a time across every panel window. So is the stored
+// half of the list of links no batch could save (lib/tree-leads.js), changed
+// by { type: 'fha-batch-leads', add, drop, listed } and answered { ok, links,
+// listed }; the same change sent twice changes nothing the second time.
 //
 // Classic script (self.FHA.batchStore in the service worker) and CommonJS
 // module (tests/test-capture-batch.js).
@@ -33,7 +36,7 @@
   // intent within seconds, so a few dozen is plenty.
   const APPLIED_MAX = 50;
 
-  // `deps`: { captureBatch, get(key) -> value, set({key: value}), remove(key),
+  // `deps`: { captureBatch, treeLeads, get(key) -> value, set({key: value}), remove(key),
   // now() }. get/set/remove answer promises and reject with the browser's
   // own reason when it refuses.
   function create(deps) {
@@ -317,10 +320,31 @@
       return { ok: false, error: 'the batch does not know the lease action "' + msg.action + '"' };
     }
 
+    async function leadsIntent(msg) {
+      const TL = deps.treeLeads;
+      let S;
+      try {
+        S = TL.repair(await deps.get(TL.STORAGE_KEY));
+      } catch (e) {
+        return storageError('read', e);
+      }
+      const was = JSON.stringify(S);
+      TL.drop(S, msg.drop);
+      TL.add(S, msg.add, now());
+      if (typeof msg.listed === 'number') S.listed = msg.listed;
+      try {
+        if (JSON.stringify(S) !== was) await deps.set({ [TL.STORAGE_KEY]: S });
+      } catch (e) {
+        return storageError('save', e);
+      }
+      return Object.assign({ ok: true }, S);
+    }
+
     function handle(msg) {
       if (!msg || typeof msg !== 'object') return Promise.resolve({ ok: false, error: 'no intent' });
       if (msg.type === 'fha-batch') return serial(() => applyIntent(msg));
       if (msg.type === 'fha-batch-lease') return serial(() => leaseIntent(msg));
+      if (msg.type === 'fha-batch-leads') return serial(() => leadsIntent(msg));
       return Promise.resolve({ ok: false, error: 'not a batch intent' });
     }
 

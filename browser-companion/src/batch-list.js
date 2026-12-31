@@ -3,7 +3,7 @@
 // What it shows and why is in lib/batch-list.js.
 //
 // It reads the add-on's own storage and nothing else: the switch, then each
-// site's ledger as stored. It writes nothing, sends no message and makes no
+// site's ledger and the kept links as stored. It writes nothing, sends no message and makes no
 // request. With the switch off it reads no ledger at all.
 //
 // Classic script, loaded after lib/capture-batch.js and lib/batch-list.js.
@@ -17,6 +17,7 @@
   const rootEl = document.getElementById('batch-list');
   const showDone = document.getElementById('show-done');
   let lists = [];
+  let leads = null;
 
   function say(words) {
     while (rootEl.lastChild) rootEl.removeChild(rootEl.lastChild);
@@ -33,7 +34,7 @@
   }
 
   function draw() {
-    BL.render(document, rootEl, lists, !!(showDone && showDone.checked));
+    BL.render(document, rootEl, lists, !!(showDone && showDone.checked), leads);
   }
 
   async function load() {
@@ -48,13 +49,14 @@
       return;
     }
     if (showDone) showDone.disabled = false;
-    const keys = SITE_ORDER.map((s) => CB.SITES[s].storageKey);
+    const keys = SITE_ORDER.map((s) => CB.SITES[s].storageKey).concat([BL.LEADS_KEY]);
     const stored = await get(keys);
     if (!stored) {
       say('The browser would not give back the batch’s progress. Close this tab and open the list again.');
       return;
     }
     lists = SITE_ORDER.map((s) => BL.siteList(CB, s, stored[CB.SITES[s].storageKey]));
+    leads = stored[BL.LEADS_KEY];
     draw();
   }
 
@@ -64,7 +66,7 @@
   if (chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes) return;
-      const keys = ['batchDownloads'].concat(SITE_ORDER.map((s) => CB.SITES[s].storageKey));
+      const keys = ['batchDownloads', BL.LEADS_KEY].concat(SITE_ORDER.map((s) => CB.SITES[s].storageKey));
       if (keys.some((k) => k in changes)) load();
     });
   }

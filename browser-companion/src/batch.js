@@ -57,7 +57,7 @@
 //
 // ── SWITCHED OFF unless this browser is told otherwise ──────────────────────
 // Batch downloads are a power tool. Nothing about them is shown in the panel
-// or described in the add-on's READMEs, and with the switch off this file
+// or described in the owner's README (README-ARCHIVE.md), and with the switch off this file
 // builds nothing, reads no ledger and sends nothing: panel.js does not even
 // call it, and content.js refuses its questions.
 //
@@ -110,6 +110,12 @@
 // stored, so no window's change can be lost to another's. A copy for reading
 // is written beside the bundles, `_{site}-batch-ledger.json`.
 //
+// The links among a tree person's sources that no batch can save, and the
+// set-aside records that name a person, are kept in one list she can come back
+// to, `_tree-leads.json` beside the bundles (lib/tree-leads.js). It is written
+// when a page is read, when a run ends, and when something leaves the list. A
+// link the archive already has is left out, when the archive connection is on.
+//
 // Classic script; attaches FHA.batchPanel = { install(hooks) }. panel.js
 // calls install only with the switch on.
 //
@@ -130,6 +136,9 @@
 //                          helper, or a file she picks), then take the queued lines
 //                          out of the file
 //   recordManual           a record saved by hand joins its ledger
+//   treeLeads / keepLeads / leadSaved
+//                          the list of links no batch could save: written, added to,
+//                          and one she saved by hand taken off it
 //   askClear / clearQueue  "Clear the records still to save", asked first, never
 //                          while a batch runs
 //   install                build the box and wire it (switch on only), with the
@@ -338,17 +347,17 @@
       }
     }
 
-    function writeMirror(siteName, L) {
+    const writeMirror = (siteName, L) => writeJson(CB().SITES[siteName].ledgerFile, CB().ledgerFileBody(siteName, L));
+
+    // `body` as a JSON file at the top of the download folder, over the last
+    // one of that name. Answers where it goes, or '' when it cannot be written:
+    // these files are for reading, and nothing depends on them.
+    function writeJson(name, body) {
       try {
-        if (!chrome.downloads || !chrome.downloads.download) return;
-        const body = JSON.stringify(CB().ledgerFileBody(siteName, L), null, 2) + '\n';
-        const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
-        chrome.downloads.download({
-          url,
-          filename: String(hooks.folder() || 'fha-inbox').replace(/\/+$/, '') + '/' + CB().SITES[siteName].ledgerFile,
-          conflictAction: 'overwrite',
-          saveAs: false,
-        }, (id) => {
+        if (!chrome.downloads || !chrome.downloads.download) return '';
+        const filename = String(hooks.folder() || 'fha-inbox').replace(/\/+$/, '') + '/' + name;
+        const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2) + '\n'], { type: 'application/json' }));
+        chrome.downloads.download({ url, filename, conflictAction: 'overwrite', saveAs: false }, (id) => {
           void chrome.runtime.lastError;
           setTimeout(() => URL.revokeObjectURL(url), 30000);
           // Keep the downloads list readable: forget the entry (never the file).
@@ -356,8 +365,9 @@
             setTimeout(() => chrome.downloads.erase({ id }, () => void chrome.runtime.lastError), 5000);
           }
         });
+        return filename;
       } catch (e) {
-        /* the reading copy is a convenience */
+        return '';
       }
     }
 
@@ -802,6 +812,7 @@
       // has to say).
       let downloaded = false;
       active.onCapture = () => { downloaded = true; };
+      let leadsWritten = false;
       try {
         // The first renewal too is the run's: if it fails, the run ends as
         // any run does - its lease let go, Start free again.
@@ -859,13 +870,18 @@
         }
         await apply(siteName, L, [['clearGap'], ['log', 'finished: ' + countsLine(L)]], true);
         const c = CB().counts(L);
+        const kept = await treeLeads({}, true).catch(() => null);
+        leadsWritten = true;
         say(siteName, 'Finished. ' + countsLine(L) +
           (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
-          (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : ''),
+          (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : '') +
+          (kept && kept.count && kept.file ? ' ' + plural(kept.count, 'link', 'links') + ' on your tree’s people that could not be ' +
+            'saved ' + (kept.count === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : ''),
           c.failed ? 'warn' : 'ok');
       } catch (e) {
         if (e instanceof Stop && e.kind === 'storage') {
           // Nothing more is downloaded, and nothing more is written.
+          leadsWritten = true;
           say(siteName, (downloaded ? 'Stopped: ' + e.message + ', so nothing more was downloaded. The last record ' +
             'may have been saved without being noted; if so, the next Start saves it again. '
             : 'Did not start: ' + e.message + ', so nothing was downloaded. ') +
@@ -893,6 +909,8 @@
         }
       } finally {
         if (leaseTimer) clearInterval(leaseTimer);
+        // Paused or stopped: what was set aside so far joins the list too.
+        if (L && !leadsWritten) await treeLeads({}, true).catch(() => {});
         active = null;
         hooks.setDriving(false);
         buttons();
@@ -1280,6 +1298,66 @@
       await queueRecords(siteName, recs, 'file: ' + f.name, f.name);
     }
 
+    // Write the list of links no batch could save, after `change` ({ add,
+    // drop }) to its stored half. Unless `always`, only when it has grown or
+    // shrunk since it was last written. Answers how many it holds and where it is.
+    async function treeLeads(change, always) {
+      const TL = FHA.treeLeads;
+      const send = async (msg) => {
+        const r = await ask(Object.assign({ type: 'fha-batch-leads' }, msg));
+        if (!r.ok) throw storageFailed(r.what === 'read' ? 'read' : 'save', r.error);
+        return r;
+      };
+      const r = await send(change);
+      const ledgers = {};
+      for (const site of Object.keys(CB().SITES)) ledgers[site] = await refresh(site);
+      const links = TL.whole(CB(), r.links, ledgers, FHA.loginValues.stripLoginValues);
+      const file = (links.length || r.listed) && (always || links.length !== r.listed)
+        ? writeJson(TL.FILE, TL.fileBody(links)) : '';
+      if (file && links.length !== r.listed) await send({ listed: links.length });
+      return { count: links.length, file };
+    }
+
+    // The links of `r` (a page reader's answer) that no batch can save go in
+    // the list, less those the archive already has. Answers what to tell her.
+    // Looking in the archive takes a moment a link, so it stops after
+    // LOOK_MS and the rest are kept.
+    const LOOK_MS = 15000;
+    async function keepLeads(r, url) {
+      const leads = FHA.treeLeads.leadsFromPage(r, url, FHA.loginValues.stripLoginValues);
+      if (!leads.length) return '';
+      const nh = FHA.nativeHost;
+      const held = new Set();
+      if (nh && nh.checkUrl && (await nh.isAvailable())) {
+        const until = Date.now() + LOOK_MS;
+        for (const link of new Set(leads.map((x) => x.link))) {
+          if (Date.now() > until) break;
+          // The archive is asked by site and path only: an address with a
+          // query could be taken for another page of the same site.
+          if (/\?/.test(link)) continue;
+          const a = await nh.checkUrl(link);
+          if (a && a.ok && a.known) held.add(link);
+        }
+      }
+      const add = leads.filter((x) => !held.has(x.link));
+      const n = add.length;
+      const had = leads.length - n;
+      const inArchive = had ? plural(had, 'link is', 'links are') + ' already in your archive.' : '';
+      try {
+        const { file } = await treeLeads({ add, drop: [...held] }, true);
+        return [n && file ? plural(n, 'link', 'links') + ' the batch cannot save ' + (n === 1 ? 'is' : 'are') +
+          ' kept in ' + file + '.' : '', inArchive].filter(Boolean).join(' ');
+      } catch (e) {
+        return 'The links the batch cannot save were not kept: ' + e.message + '.';
+      }
+    }
+
+    // A page she saved by hand leaves the list, and so does a set-aside record.
+    async function leadSaved(url) {
+      const link = FHA.treeLeads.cleanLink(url, FHA.loginValues.stripLoginValues);
+      await treeLeads({ drop: link ? [link] : [] });
+    }
+
     // Read the page she is looking at (any tab, not the batch's own while it
     // runs) for what to queue. `gallery`: the items on a person's Ancestry
     // Gallery page, one page of it at a time - she opens the next page.
@@ -1330,9 +1408,10 @@
       // sources are saved by their own batches, ticked for this person; film
       // images by the FamilySearch batch, and said apart from its records.
       const elsewhere = await queueElsewhere(siteName, r, tab.url);
-      if (!r.sources.length && elsewhere.said) {
+      const also = [elsewhere.said, await keepLeads(r, tab.url)].filter(Boolean).join(' ');
+      if (!r.sources.length && also) {
         say(siteName, who + ' has no ' + CB().SITES[siteName].name + ' records to queue' +
-          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + elsewhere.said, elsewhere.added ? 'ok' : '');
+          (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + also, elsewhere.added ? 'ok' : '');
         return;
       }
       if (!r.sources.length) {
@@ -1346,7 +1425,7 @@
         return;
       }
       await queueRecords(siteName, r.sources.map((s) => Object.assign({ persons: r.person ? [r.person] : [] }, s)),
-        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), elsewhere.said);
+        'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), also);
     }
 
     // Queue what a tree person's sources hold beside the records of the batch
@@ -1718,28 +1797,12 @@
     // (which the panel cannot change). Its name does not start with
     // batch-add, so it is never read as a list. Answers where it went, or ''.
     function writeNotImported(items) {
-      try {
-        if (!chrome.downloads || !chrome.downloads.download) return '';
-        const folder = String(hooks.folder() || 'fha-inbox').replace(/\/+$/, '');
-        const name = 'not-imported.json';
-        const body = JSON.stringify({
-          note: 'Lines the capture add-on did not queue from the lists it last read, each with the reason. ' +
-            'Replaced by the next import.',
-          written: new Date().toISOString(),
-          items,
-        }, null, 2) + '\n';
-        const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
-        chrome.downloads.download({ url, filename: folder + '/' + name, conflictAction: 'overwrite', saveAs: false }, (id) => {
-          void chrome.runtime.lastError;
-          setTimeout(() => URL.revokeObjectURL(url), 30000);
-          if (id != null && chrome.downloads.erase) {
-            setTimeout(() => chrome.downloads.erase({ id }, () => void chrome.runtime.lastError), 5000);
-          }
-        });
-        return folder + '/' + name;
-      } catch (e) {
-        return '';
-      }
+      return writeJson('not-imported.json', {
+        note: 'Lines the capture add-on did not queue from the lists it last read, each with the reason. ' +
+          'Replaced by the next import.',
+        written: new Date().toISOString(),
+        items,
+      });
     }
 
     // The lists in the download folder, through the archive's helper. `auto`
@@ -1859,6 +1922,7 @@
         throw r.storage ? storageFailed('save', r.error) : new Error(r.error);
       }
       writeMirror(siteName, r.L);
+      await treeLeads({}).catch(() => {});
       const c = r.results[0];
       const kept = c.kept ? c.kept + (c.kept === 1 ? ' record' : ' records') + ' added since you pressed Clear ' +
         (c.kept === 1 ? 'was' : 'were') + ' kept. ' : '';
@@ -1963,6 +2027,7 @@
         if (active) return say(siteName, 'Pause the batch first, then press this again.', 'warn');
         const L = {};
         const [n] = await apply(siteName, L, [['requeueSetAside']], true);
+        await treeLeads({}).catch(() => {});
         say(siteName, (n ? n + ' set-aside record' + (n === 1 ? ' is' : 's are') + ' queued again; press Start to try them. '
           : 'Nothing is set aside. ') + countsLine(L), n ? 'ok' : '');
       }));
@@ -2030,7 +2095,7 @@
       await checkLists(true);
     })().catch(() => {});
 
-    return { recordManual, recordSlowDown, run, box };
+    return { recordManual, recordSlowDown, leadSaved, run, box };
   }
 
   FHA.batchPanel = { install };

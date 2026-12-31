@@ -34,6 +34,8 @@
 //   siteList      one site's ledger, grouped; done ones apart
 //   totals        the counts over every site
 //   render        the page, built with createElement and textContent only
+//   renderLeads   the links on her tree's people that no batch can save
+//                 (lib/tree-leads.js), listed after the four sites
 
 (function (root) {
   // `waiting` holds the ledger's `queued` and `retry` (tried once, tried
@@ -185,7 +187,26 @@
   // Build the page into `rootEl` from `lists` (siteList answers). `showDone`
   // adds the records already saved. Text only: nothing from a ledger is ever
   // read as markup.
-  function render(doc, rootEl, lists, showDone) {
+  const LEADS_KEY = 'treeLeads';
+  function renderLeads(doc, rootEl, stored) {
+    const links = ((stored && Array.isArray(stored.links) && stored.links) || []).filter(
+      (x) => x && /^https?:\/\//i.test(text(x.link)));
+    if (!links.length) return;
+    const sec = el(doc, 'section', { className: 'site' }, rootEl);
+    el(doc, 'h2', { textContent: 'Other links on your tree’s people' }, sec);
+    el(doc, 'p', { className: 'counts', textContent: plural(links.length, 'link', 'links') + ' the batch cannot save. ' +
+      'Open one and press Capture there to save it; it then leaves this list.' }, sec);
+    const ul = el(doc, 'ul', { className: 'rows leads' }, sec);
+    for (const x of links) {
+      const li = el(doc, 'li', { className: 'row' }, ul);
+      el(doc, 'a', { href: x.link, target: '_blank', rel: 'noopener noreferrer', textContent: text(x.title) || x.link },
+        el(doc, 'div', { className: 'title' }, li));
+      if (text(x.person)) el(doc, 'div', { className: 'detail', textContent: 'On: ' + x.person }, li);
+      el(doc, 'div', { className: 'detail', textContent: 'Why: ' + text(x.why) + ' (' + text(x.day) + ')' }, li);
+    }
+  }
+
+  function render(doc, rootEl, lists, showDone, leads) {
     clear(rootEl);
     const all = totals(lists);
     const outstanding = all.waiting + all.setAside + all.partial;
@@ -207,9 +228,10 @@
         for (const row of rows) renderRow(doc, row, ul);
       }
     }
+    renderLeads(doc, rootEl, leads);
   }
 
-  const api = { GROUPS, groupOf, linkOf, rowOf, siteList, totals, countsLine, render };
+  const api = { GROUPS, groupOf, linkOf, rowOf, siteList, totals, countsLine, render, LEADS_KEY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {
     root.FHA = root.FHA || {};

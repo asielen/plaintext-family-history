@@ -260,6 +260,22 @@ test('the page lists every site’s queue from the add-on’s storage, and follo
   assert.match(p.root.textContent, /Fair results/);
 });
 
+test('the kept links are listed after the four sites, as words, and only web addresses are links', async () => {
+  assert.strictEqual(BL.LEADS_KEY, require('../src/lib/tree-leads.js').STORAGE_KEY);
+  const lead = (link, title) => ({ person: 'Calvin Hartley', link, title, why: 'the batch cannot save pages from example.org',
+    day: '2026-12-30' });
+  const p = await openListPage({ batchDownloads: true,
+    treeLeads: { links: [lead('https://example.org/hartleys', '<b>county history</b>'), lead('javascript:alert(1)', 'bad')] } });
+  assert.deepStrictEqual(headings(p.root, 'h2').slice(4), ['Other links on your tree’s people']);
+  assert.deepStrictEqual(links(p.root).map((a) => [a.href, a.textContent, a.target, a.rel]),
+    [['https://example.org/hartleys', '<b>county history</b>', '_blank', 'noopener noreferrer']]);
+  assert.match(p.root.textContent, /1 link the batch cannot save\..*On: Calvin HartleyWhy: the batch cannot save pages from example\.org \(2026-12-30\)$/);
+  delete p.store.treeLeads;
+  for (const f of p.listeners) f({ treeLeads: {} }, 'local');
+  await settle();
+  assert.strictEqual(headings(p.root, 'h2').length, 4);
+});
+
 test('switched off, the page reads no queue and says why', async () => {
   for (const sw of [{}, { batchDownloads: false }, { batchDownloads: 'true' }]) {
     const p = await openListPage(Object.assign({ npBatchLedger: newspapers() }, sw));

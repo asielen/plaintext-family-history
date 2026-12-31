@@ -2703,7 +2703,100 @@ test('an Ancestry person with a gravestone and a web link but no records: the gr
   assert.deepStrictEqual(p.storage.fagBatchLedger.order, ['900000001']);
   assert.strictEqual(p.batchEl('anc-status').textContent,
     'Calvin Hartley has no Ancestry records to queue (links to example.org). 1 Find a Grave memorial found, 1 new to ' +
-    'the Find a Grave queue (press Start there to download it).');
+    'the Find a Grave queue (press Start there to download it). ' + ONE_KEPT);
+});
+
+// ── the links no batch can save are kept in one list ────────────────────────
+
+const LEADS = 'fha-inbox/_tree-leads.json';
+const ONE_KEPT = '1 link the batch cannot save is kept in ' + LEADS + '.';
+async function leadsFile(p) {
+  const d = p.downloads.filter((x) => x.filename === LEADS).pop();
+  return d ? JSON.parse(await (await fetch(d.url)).text()) : null;
+}
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+const linkPage = (links) => '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
+  links.map(([href, title]) => '<a href="' + href + '">' + title + '</a>').join('') + '</section></body></html>';
+
+test('a link on a tree person that no batch can save is kept in the list, once, with who, what, why and the day', async () => {
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(TREE_HTML) });
+  assert.strictEqual(await leadsFile(p), null);
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.ok(p.batchEl('anc-status').textContent.endsWith(' ' + ONE_KEPT), p.batchEl('anc-status').textContent);
+  const want = [{ person: 'Calvin Hartley', personPage: TREE_FACTS, link: 'https://example.org/hartleys',
+    title: 'county history', why: 'the batch cannot save pages from example.org', day: today() }];
+  assert.deepStrictEqual((await leadsFile(p)).links, want);
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  const file = await leadsFile(p);
+  assert.deepStrictEqual([file.count, file.links], [1, want]);
+  assert.strictEqual(p.downloads.filter((x) => x.filename === LEADS).pop().conflictAction, 'overwrite');
+});
+
+test('no sign-in value reaches the list, in the file or in the add-on\'s storage', async () => {
+  const pass = 'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWJjIn0.c2lnbmF0dXJlMTIz';
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond: ancestryTree(linkPage([
+    ['https://reader:hunter2@example.org/view?page=4&amp;sessionid=AB12CD34EF56GH78IJ', 'register, page 4'],
+    ['https://example.net/deed?t=' + pass, 'deed ' + pass]])) });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  const file = await leadsFile(p);
+  assert.deepStrictEqual(file.links.map((x) => x.link), ['https://example.org/view?page=4', 'https://example.net/deed']);
+  for (const kept of [JSON.stringify(file), JSON.stringify(p.storage.treeLeads)]) {
+    assert.doesNotMatch(kept, /hunter2|AB12CD34|eyJ/);
+  }
+});
+
+test('a link the archive already has is not kept; one the archive cannot tell apart is', async () => {
+  const respond = ancestryTree(linkPage([['https://example.org/hartleys', 'county history'],
+    ['https://example.org/register?page=4', 'register']]));
+  const p = await openPanel({ url: TREE_FACTS, storage: ON, respond, host: { held: ['https://example.org/hartleys'] } });
+  await p.batchEl('anc-page').fire('click');
+  await settle();
+  assert.ok(p.batchEl('anc-status').textContent.endsWith(ONE_KEPT + ' 1 link is already in your archive.'),
+    p.batchEl('anc-status').textContent);
+  assert.deepStrictEqual((await leadsFile(p)).links.map((x) => x.title), ['register']);
+  assert.deepStrictEqual(p.listCalls.filter((c) => c.action === 'checkUrl').map((c) => c.url), ['https://example.org/hartleys']);
+});
+
+test('a record that failed joins the list when the run ends, the end line says so, and it leaves once queued again', async () => {
+  const p = await openFilm(filmLedger([DEED, TAX]), [], { over: (u) => (u.includes(DEED) && /dist\.jpg$/.test(u) ? 404 : null) });
+  quick(p);
+  await start(p, 'fs');
+  assert.match(p.batchEl('fs-status').textContent,
+    /^Finished\. .* 1 link on your tree’s people that could not be saved is listed in fha-inbox\/_tree-leads\.json\.$/);
+  assert.deepStrictEqual((await leadsFile(p)).links, [{ person: 'Calvin Hartley', personPage: '', link: filmArk(DEED), title: '',
+    why: 'FamilySearch has no image at this address (HTTP 404)', day: today() }]);
+  await p.batchEl('fs-retry').fire('click');
+  await settle();
+  assert.deepStrictEqual((await leadsFile(p)).links, []);
+});
+
+test('a run with nothing left over says nothing of a list and writes none', async () => {
+  const p = await openFilm(filmLedger([DEED]), []);
+  quick(p);
+  await start(p, 'fs');
+  assert.match(p.batchEl('fs-status').textContent, /^Finished\./);
+  assert.doesNotMatch(p.batchEl('fs-status').textContent, /tree-leads/);
+  assert.strictEqual(await leadsFile(p), null);
+});
+
+test('a kept link saved by hand with Capture leaves the list', async () => {
+  const page = 'https://example.org/hartleys';
+  const p = await openPanel({ url: page, storage: Object.assign({}, ON, { treeLeads: { listed: 1, links: [
+    { person: 'Calvin Hartley', personPage: TREE_FACTS, link: page, title: 'county history', why: 'x', day: '2026-11-01' }] } }),
+  respond: (msg) => (msg.action === 'prefill' ? { ok: true, prefill: { url: page, title: 'county history', people: [] } }
+    : msg.action === 'pagehtml' ? { ok: true, html: '<html></html>' } : { ok: false, error: 'unexpected' }) });
+  p.$('cb-pagecopy').checked = false;
+  p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.deepStrictEqual(p.storage.treeLeads, { links: [], listed: 0 });
+  assert.deepStrictEqual((await leadsFile(p)).links, []);
 });
 
 test('the FamilySearch button queues the gravestone, Ancestry record and clipping too, each with the person', async () => {

@@ -1262,6 +1262,20 @@ class IngestTestCase(unittest.TestCase):
             self.assertEqual(path.read_bytes(), body)
         self.assertFalse(any('ledger' in p.name for p in (self.archive / 'inbox').rglob('*')))
 
+    def test_the_list_of_links_no_batch_could_save_is_never_filed_or_complained_of(self) -> None:
+        # The add-on keeps the links on a tree person it cannot save in one
+        # list beside the captures. It is his to come back to: a sweep neither
+        # files it nor ends in a warning because it is there.
+        self._two_clean_bundles()
+        names = ['_tree-leads.json', '_tree-leads (1).json']
+        for name in names:
+            (self.staging / name).write_text('{"links": []}', encoding='utf-8')
+        res = self._ingest()
+        self.assertEqual(res.exit_code, EXIT_CLEAN)
+        self.assertEqual(res.data['ingested'], 2)
+        self.assertEqual([n for n in names if (self.staging / n).is_file()], names)
+        self.assertEqual(len(self._stubs()), 2)
+
     def test_doctor_warns_on_pending_bundles(self) -> None:
         import doctor
         self._two_clean_bundles()
