@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.105, 2026-12-30**
+**Version 2.106, 2026-12-31**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -931,6 +931,8 @@ rows:
 A single `places/places.yaml` holds all places and every structured fact about them; they are tiny and number in the hundreds. A place that gathers prose may also have a **place page** (below), which holds the prose and never the facts. The place notes Obsidian link mode generates (below) are views of this file, not records.
 
 **One record per physical location.** Names and jurisdictions change over time; the physical location does not. `coords` anchor a place's identity (one l-id per physical place, forever), and a dated `history:` (Appendix A.9) carries what it was called and governed by over time. Claims always reference the single l-id (recording the source's wording in the claim's own `place_text`); the claim's date lets tools render the period-correct jurisdiction.
+
+**Where it is now.** `hierarchy:` is the place's modern location, written from the place itself up to its country, each level spelled the same way in every place that names it. A place needs either a hierarchy that reaches a country or `coords`, from which the rest can be looked up; a place `within:` another is where that one is and needs neither. Earlier jurisdictions belong in `history:`, never in `hierarchy:`.
 
 ```yaml
 - id: l-baba9801fa

@@ -7,7 +7,7 @@ and confirmed decisions (AGENTS.md, TOOLING §14a / §14a2 / §14a3 / §15a).
   fha confirm cooccur   <p-a> <p-b> --source <s-id> --subtype friend|associate|neighbor
                                     [--accept [--reviewed DATE]] [--dry-run]
   fha confirm dismiss   <P-a> <P-b> [--dry-run]
-  fha confirm place     <C-id> [<C-id> …] (--name NAME [--hierarchy H] | --into <L-id>) [--dry-run]
+  fha confirm place     <C-id> [<C-id> …] (--name NAME [--hierarchy H [--keep-spelling]] | --into <L-id>) [--dry-run]
   fha confirm event     <C-id|YYYY-MM-DD> --title T --subjects P-…|none [--kind K]
                                           [--date D] [--place L] [--dry-run]
   fha confirm event     <C-id|YYYY-MM-DD> --dismiss|--undismiss [--dry-run]
@@ -343,6 +343,7 @@ from _lib import (
     find_event_record_path,
     place_page_path,
     places_registry_edit_problem,
+    PlaceLevels,
     read_places_registry,
     load_not_events,
     write_new_event,
@@ -1519,9 +1520,15 @@ def run_list_dismissed(archive_root: Path) -> Result:
 
 def run_confirm_place(
     archive_root: Path, *, claim_ids: list[str], name: str | None = None,
-    hierarchy: str | None = None, into: str | None = None, dry_run: bool = False,
+    hierarchy: str | None = None, into: str | None = None, keep_spelling: bool = False,
+    dry_run: bool = False,
 ) -> Result:
     """Register a place-text cluster into the registry and relink its claims.
+
+    A `hierarchy` naming a county or country the archive already writes
+    another way (`_other_spellings`) is refused with both commands: the
+    archive's spelling, or the one typed with `keep_spelling`. He chooses;
+    nothing is respelled for him.
 
     `data` is {'status', 'place_id', 'name', 'into', 'relinked', 'missing'}.
     With `--into L-id` the named claims are relinked to an existing place; else a
@@ -1582,6 +1589,21 @@ def run_confirm_place(
                          'These claims were not found in any source record: '
                          + ', '.join(result.data['missing'])
                          + '. Fix the C-ids and retry (no changes written).')
+
+    if into is None and hierarchy and not keep_spelling:
+        offers = _other_spellings(archive_root, name, hierarchy)
+        if offers:
+            ours = {typed: kept for typed, kept, _n in offers}
+            parts = [' '.join(p.split()) for p in hierarchy.split(',') if p.strip()]
+            command = (f'{fha_launcher()} confirm place {" ".join(map(fmt_id_display, norm_claims))} '
+                       f'--name {shell_quote(name)} --hierarchy ')
+            return _fail(result, 'other-spelling', '\n'.join([
+                *(f'You wrote "{typed}". The archive already writes that place "{kept}" '
+                  f'({n} place{"" if n == 1 else "s"}).' for typed, kept, n in offers),
+                'Nothing was written. To use the spelling already in the archive:',
+                '  ' + command + shell_quote(', '.join(ours.get(p, p) for p in parts)),
+                'To keep yours:',
+                '  ' + command + shell_quote(hierarchy) + ' --keep-spelling']))
 
     places_yaml = archive_root / 'places' / 'places.yaml'
     new_block_lines = _place_block_lines(place_id, name, hierarchy) if into is None else None
@@ -1727,6 +1749,16 @@ def run_confirm_place(
         result.add('info', 'Reminder: run `fha index` so the place link enters the query surface.',
                    next_step='fha index')
     return result
+
+
+def _other_spellings(archive_root: Path, name: str, hierarchy: str) -> list[tuple[str, str, int]]:
+    """The levels of a new place's hierarchy that the archive writes another
+    way: (as typed, the archive's spelling, how many places use it). Asked
+    only when the GeoNames data `fha places geocode` saves is there, which is
+    what knows that two names are one county; nothing is downloaded."""
+    rows, _error = read_places_registry(archive_root)
+    with PlaceLevels(rows, archive_root / '.cache' / 'geonames' / 'gazetteer.sqlite') as levels:
+        return levels.offers(name, hierarchy) if levels.has_gazetteer else []
 
 
 def _place_exists(archive_root: Path, place_id: str) -> bool:
@@ -5776,6 +5808,7 @@ def _cmd_place(args: argparse.Namespace) -> int:
     return _emit_write('fha confirm place', args, archive_root, run_confirm_place(
         archive_root, claim_ids=args.claim_ids, name=getattr(args, 'name', None),
         hierarchy=getattr(args, 'hierarchy', None), into=getattr(args, 'into', None),
+        keep_spelling=bool(getattr(args, 'keep_spelling', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
@@ -5930,8 +5963,11 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     pl_p = subs.add_parser('place', help='Add a place that claims name to the list of places, and link those claims to it')
     pl_p.add_argument('claim_ids', metavar='c-id', nargs='+', help='Claim(s) to relink to the place.')
     pl_p.add_argument('--name', metavar='NAME', help='Name for a new place (required unless --into).')
-    pl_p.add_argument('--hierarchy', metavar='TEXT', help='Optional hierarchy, e.g. "Topeka, Kansas, USA".')
+    pl_p.add_argument('--hierarchy', metavar='TEXT', help='The full place up to its country, e.g. "Topeka, Shawnee County, Kansas, USA".')
     pl_p.add_argument('--into', metavar='l-id', help='Merge into this existing place instead of minting.')
+    pl_p.add_argument('--keep-spelling', action='store_true', dest='keep_spelling',
+                      help='Write the hierarchy as you typed it, though other places write '
+                           'one of its names another way.')
     pl_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview the change without writing.')
     root_arg(pl_p)
@@ -6049,7 +6085,7 @@ Write down a suggestion you've decided to accept.
   fha confirm cooccur <p-a> <p-b> --source <s-id> --subtype friend|associate|neighbor
   fha confirm dismiss <p-a> <p-b> [--not-same-person]
   fha confirm undismiss <p-a> <p-b> [--not-same-person]   (or: --list)
-  fha confirm place <c-id...> (--name NAME | --into <l-id>)
+  fha confirm place <c-id...> (--name NAME [--hierarchy H] | --into <l-id>)
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable

@@ -1198,6 +1198,7 @@ Check places/places.yaml + claims.place_id for registry hygiene
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--all` | List every place that does not say its country and every name written two ways, not only the first 10 of each. |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha places candidates`
@@ -1232,14 +1233,14 @@ Link claims written before their place was registered. A claim is linked when it
 Fill in coordinates, missing county/state/country and spellings from GeoNames
 
 ```text
-Match places without coordinates against GeoNames, the free world gazetteer: towns, villages, counties, states and countries. The data is downloaded once into .cache/geonames/ (only the countries your places name). Every match is shown in one table and nothing is written until you answer yes. Places that could be more than one GeoNames entry are listed with the command that settles each.
+Match places without coordinates against GeoNames, the free world gazetteer: towns, villages, counties, states and countries. The data is downloaded once into .cache/geonames/ (only the countries your places name). Every match is shown in one table and nothing is written until you answer yes. A place that has coordinates and whose hierarchy stops before a country keeps them and gets the county, state and country of the nearest town. Places that could be more than one GeoNames entry are listed with the command that settles each.
 ```
 
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--place` `l-id` | Geocode only this place. |
-| `--all` | Geocode every registry place lacking coordinates. |
+| `--all` | Every place with no coordinates, or with a hierarchy that stops before a country. |
 | `--offline` | Never download; match only against GeoNames data already saved. |
 | `--dry-run` | Show the same table without asking or writing. |
 
@@ -1681,7 +1682,7 @@ Write down a suggestion you've decided to accept.
   fha confirm cooccur <p-a> <p-b> --source <s-id> --subtype friend|associate|neighbor
   fha confirm dismiss <p-a> <p-b> [--not-same-person]
   fha confirm undismiss <p-a> <p-b> [--not-same-person]   (or: --list)
-  fha confirm place <c-id...> (--name NAME | --into <l-id>)
+  fha confirm place <c-id...> (--name NAME [--hierarchy H] | --into <l-id>)
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
@@ -1758,8 +1759,9 @@ Add a place that claims name to the list of places, and link those claims to it
 |---|---|
 | `c-id [c-id ...]` | Claim(s) to relink to the place. |
 | `--name` `NAME` | Name for a new place (required unless --into). |
-| `--hierarchy` `TEXT` | Optional hierarchy, e.g. "Topeka, Kansas, USA". |
+| `--hierarchy` `TEXT` | The full place up to its country, e.g. "Topeka, Shawnee County, Kansas, USA". |
 | `--into` `l-id` | Merge into this existing place instead of minting. |
+| `--keep-spelling` | Write the hierarchy as you typed it, though other places write one of its names another way. |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 

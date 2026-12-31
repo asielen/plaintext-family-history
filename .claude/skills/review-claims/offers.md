@@ -45,7 +45,7 @@ Search the cluster's own town and its obvious variant (drop a "City"/"Township" 
 - **One hit whose `detail` (that place's `hierarchy:`) is the same town** → "'San Diego, California' turns up in 22 facts that aren't tied to the San Diego already on the archive's list of places. Want me to tie them to it?"
 - **Several hits, or one whose hierarchy is a different county or state** → put the candidates to him and let him pick, exactly as for an ambiguous person name. A bare town name is not an identification.
 
-**Only on his explicit yes**, write it the way `place-research` does (never hand-write `places.yaml`): merge into the place that is already there, else mint one, with the settlement as `--name` and the full string as `--hierarchy`. A second `l-id` for one town is the duplicate `fha places lint` reports as **PL002**.
+**Only on his explicit yes**, write it the way `place-research` does (never hand-write `places.yaml`): merge into the place that is already there, else mint one, with the settlement as `--name` and its whole modern location, up to the country, as `--hierarchy` (when the county or country is not known, run `fha places geocode --place <l-id>` afterwards). When the preview stops because the archive already writes the county another way, read him both spellings and run the command he picks. A second `l-id` for one town is the duplicate `fha places lint` reports as **PL002**.
 ```
 fha confirm place <c-id> <c-id> … --into <l-id> --dry-run                # already registered: merge
 fha confirm place <c-id> <c-id> … --name "…" --hierarchy "…" --dry-run   # new place
