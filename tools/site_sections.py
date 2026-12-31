@@ -101,6 +101,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'key-facts': 'What the place is, who was there, what it holds',
         'elsewhere': 'The place on other websites',
         'who-was-here': 'Who was here, and when',
+        'places-inside': 'The places inside this one',
         'timeline': 'What happened there, by decade',
         'history': 'The place\'s history',
         'stories': 'Stories that mention the place',
