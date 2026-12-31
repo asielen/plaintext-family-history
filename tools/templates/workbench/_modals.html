@@ -50,8 +50,8 @@
     <div class="wb-field" data-wb-showif="claim_type:relationship">
       <p class="wb-hint">This page cannot change what kind of relationship a claim records (adoptive, step,
         half and so on): the kind it has stays, and with none a parent and child are read as by birth. For
-        another kind, or for friends, associates and neighbors, use "Add a claim" on the record's page and
-        set this claim to rejected. Or open the record's file and change the word after <code>subtype:</code>
+        another kind, or for friends, associates, neighbors and members of a group, use "Add a claim" on the
+        record's page and set this claim to rejected. Or open the record's file and change the word after <code>subtype:</code>
         under this claim.</p>
     </div>
     <div class="wb-field">
@@ -374,8 +374,8 @@
     <div class="wb-field" data-wb-showif="claim_type:relationship">
       <label>Kind of relationship</label>
       {# `subtype`, in plain words. data-wb-needs: the parts that kind is recorded
-         with, which stand first in the lists under People. A kind with no value
-         is one the archive writes no word for: the parts say it all. #}
+         with, which stand first in the lists under People. The archive writes no
+         word for `sibling` and `spouse` (serve drops them): the parts say it all. #}
       <select name="subtype">
         <option value="">Choose one&hellip;</option>
         <optgroup label="Parent and child">
@@ -391,11 +391,11 @@
           <option value="donor-egg" data-wb-needs="child,parent">egg donor and child</option>
         </optgroup>
         <optgroup label="Brothers and sisters">
-          <option value="" data-wb-needs="sibling">brothers and sisters</option>
+          <option value="sibling" data-wb-needs="sibling">brothers and sisters</option>
           <option value="half" data-wb-needs="sibling">half-brothers and half-sisters</option>
         </optgroup>
         <optgroup label="Husband and wife">
-          <option value="" data-wb-needs="spouse">a married couple (for the wedding itself, choose marriage above)</option>
+          <option value="spouse" data-wb-needs="spouse">a married couple (for the wedding itself, choose marriage above)</option>
         </optgroup>
         <optgroup label="Outside the family">
           <option value="friend" data-wb-needs="friend">friends</option>

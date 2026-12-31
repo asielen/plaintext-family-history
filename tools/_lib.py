@@ -579,6 +579,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 line for line what a tool writes (_tie_entry_lines)
 #    relationship_plan_ties: each tie a claim makes, in words, and what a plan does about it on
 #                                 each person record (_tie_word: "father", "stepmother"): the preview
+#    relationship_no_tie: the sentence for a relationship claim that ties nobody to anybody
 #    relationship_plan_lines: the plain lines that say which records changed (_ties_taken:
 #                                 what the command it prints takes away)
 #
@@ -22464,9 +22465,41 @@ def _tie_word(entry_type: str, nature: str, meta: dict) -> str:
     sex = {'he': 'M', 'she': 'F'}.get(person_pronouns(meta)[0], '')
     if entry_type == 'spouse' or nature in ('', 'biological'):
         return _kin_hop_label(entry_type, sex)
+    if nature == 'social':
+        return f'{_kin_hop_label(entry_type, sex)} by upbringing'
     if nature in _KIN_SOCIAL_PARENT_WORDS:
         return _kin_social_word(nature, sex, parent=entry_type == 'parent')
     return f'{entry_type} ({nature.replace("-", " ")})'
+
+
+def relationship_no_tie(claim: dict, name: Callable[[str], str],
+                        alias_map: dict[str, str] | None = None) -> str | None:
+    """The one sentence for a `relationship` claim that ties nobody to anybody,
+    or None when it makes a tie (or is another type). A slave schedule that
+    names the enslaver alone is a true record, and so is a man's lodge, but
+    somebody who meant to record a tie must see that there is none."""
+    if str(claim.get('type') or '') != 'relationship':
+        return None
+    status = str(claim.get('status') or '').strip().lower()
+    if status != 'accepted':
+        return ('No tie is made until this claim is accepted.' if status in ('', 'suggested') else
+                'No tie is made, because this claim is not accepted.')
+    if claim.get('negated') in (True, 'true'):
+        return 'No tie is made: this claim records that there was no such relationship.'
+    if (relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map),
+                                       relationship_nature_word(claim.get('subtype')))
+            or len(claim_pids_in_role(claim, 'sibling', alias_map)) > 1):
+        return None
+    for part, said, other in (
+            ('enslaver', 'the enslaver', 'nobody as the person enslaved'),
+            ('enslaved', 'the person enslaved', 'nobody as the enslaver'),
+            ('employee', 'the employee', 'nobody as the employer'),
+            ('employer', 'the employer', 'nobody as the employee'),
+            ('member', 'a member', 'the group only in its wording')):
+        if people := sorted(claim_pids_in_role(claim, part, alias_map)):
+            return ('No tie is made, because the other side is not named: this claim has '
+                    f'{" and ".join(map(name, people))} as {said}, and {other}.')
+    return 'No tie is made, because the parts chosen here do not join two people.'
 
 
 def relationship_plan_ties(
@@ -22484,7 +22517,9 @@ def relationship_plan_ties(
     on. `record` is what happens to the first person's record: `will-list`,
     `already-lists`, `unchanged` (it keeps no list, or this tie never goes on
     one), `not-changed` (it could not be read or edited, and a warning says why),
-    `no-longer-lists` or `still-lists`. `text` is the one plain sentence for it."""
+    `no-longer-lists` or `still-lists`. `text` is the one plain sentence for it.
+    A relationship claim that makes no tie has one item with the tie `none`, which
+    says so (`relationship_no_tie`)."""
     sources = {normalize_id(k): v for k, v in (claim_sources or {}).items()}
     out: list[dict] = []
 
@@ -22519,7 +22554,7 @@ def relationship_plan_ties(
             path, meta = people.get(pid, (None, {}))
             their = {'he': 'his', 'she': 'her'}.get(person_pronouns(meta)[0], 'their')
             word = _tie_word(tie, nature, people.get(other, (None, {}))[1])
-            by_claim = f"{name(other)} is {name(pid)}'s {word} by this claim."
+            by_claim = f"By this claim, {name(other)} is {name(pid)}'s {word}."
             block = meta.get('relationships')
             if path is None:
                 add(pid, other, tie, 'not-changed',
@@ -22549,8 +22584,11 @@ def relationship_plan_ties(
                 add(pid, other, tie, 'not-changed',
                     f"{by_claim} {name(pid)}'s record could not be changed to say so; the warning says why.")
 
-        if (str(claim.get('type') or '') != 'relationship' or claim.get('negated') in (True, 'true')
-                or str(claim.get('status') or '').strip().lower() != 'accepted'):
+        if str(claim.get('type') or '') != 'relationship':
+            continue
+        if none := relationship_no_tie(claim, name, alias_map):
+            out.append({'people': [fmt_id_display(p) for p in order], 'tie': 'none',
+                        'record': 'unchanged', 'text': none})
             continue
         apart = 'A record lists only parents, children and spouses, so theirs stay unchanged.'
         nature = relationship_nature_word(claim.get('subtype'))
@@ -22564,7 +22602,7 @@ def relationship_plan_ties(
                 for low, label, high, _label in ids:
                     verb = _POWER_IN_WORDS['employee' if label == 'employee' else 'enslaved']
                     add(low, high, 'employer' if label == 'employee' else 'enslaver', 'unchanged',
-                        f'{name(low)} {verb} {name(high)} by this claim. {apart}')
+                        f'By this claim, {name(low)} {verb} {name(high)}. {apart}')
                 continue
             ids = list(dict.fromkeys(ids))
             if len(ids) < 2:
@@ -22574,7 +22612,7 @@ def relationship_plan_ties(
             *first, last = map(name, ids)
             out.append({'people': [fmt_id_display(p) for p in ids],
                         'tie': kind if kind == 'sibling' else nature, 'record': 'unchanged',
-                        'text': f'{", ".join(first)} and {last} are {words} by this claim. {apart}'})
+                        'text': f'By this claim, {", ".join(first)} and {last} are {words}. {apart}'})
     return out
 
 

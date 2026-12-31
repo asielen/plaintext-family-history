@@ -81,6 +81,7 @@ Code map:
 from __future__ import annotations
 
 import argparse
+import functools
 import contextlib
 import dataclasses
 import datetime
@@ -140,7 +141,15 @@ from _lib import (  # noqa: E402
     Result,
     VENDOR_DIR,
     write_text_exact_atomic,
-    yaml_inline,)
+    yaml_inline,
+    RELATIONSHIP_NATURES,
+    SOCIAL_TIE_SUBTYPES,
+    claim_person_pids,
+    claim_persons_with_roles,
+    record_display_names,
+    relationship_claim_records_tie,
+    relationship_no_tie,
+)
 from _lib import (  # noqa: E402 - one long run at a time
     heavy_run_busy_text, heavy_run_lock_or_busy, heavy_run_lock_or_refusal)
 from _lib import (  # noqa: E402 - a look at the lock file, never taking it
@@ -2204,10 +2213,106 @@ def _no_part_left(state, kw: dict, found: tuple[Path, dict] | None) -> Result:
     return result
 
 
+# The parts that tie people together, and those each kind of relationship can be
+# saved with from the page. "sibling" and "spouse" are kinds the page has and the
+# archive writes no word for: the parts say it all.
+_FAMILY_PARTS = {'child', 'parent', 'spouse', 'sibling'}
+_POWER_PARTS = {'enslaver', 'enslaved', 'employer', 'employee'}
+_TIE_PARTS = _FAMILY_PARTS | _POWER_PARTS | SOCIAL_TIE_SUBTYPES | {'member'}
+_NO_WORD_KINDS = ('sibling', 'spouse')
+
+
+def _kind_problem(root: Path, said: dict, kind: str | None = None, *, new: bool = False) -> str | None:
+    """Why the page will not save this relationship claim, or None.
+
+    The engine takes any parts with any kind, and reports what makes no tie. On
+    the page somebody chose the kind from one list and the parts from another,
+    so two that do not agree are a slip: "friends" with a parent and a child
+    would be written on both records as a parent who is a friend. The same goes
+    for one friend alone, and for friends with no kind, which tie nobody. `kind`
+    is what the page calls it when the claim has no word for it. A claim that
+    names only an enslaver, an employee or a member is whole, and is saved."""
+    word = kind or claim.relationship_nature_word(said.get('subtype'))
+    find = claim._name_finder(root)
+    who: dict[str, set[str]] = {}
+    for part, ids in claim._written_roles(said, find, names=True).items():
+        if (meaning := claim.role_meaning(part)) in _TIE_PARTS:
+            who.setdefault(meaning, set()).update(ids)
+    end = 'Nothing was changed.'
+
+    def label(part: str) -> str:
+        return f'"{claim._PAGE_PARTS.get(part, part)}"'
+
+    if not word:
+        if new:
+            return f'What kind of relationship is it? Choose one from the list under "Kind of relationship". {end}'
+        loose = [p for p in ('friend', 'associate', 'neighbor', 'member') if p in who]
+        if loose:
+            chosen = {'member': 'member of a lodge, church, unit or other group'}.get(loose[0], loose[0] + 's')
+            return (f'With the part {label(loose[0])} this claim would tie nobody together, because it does not '
+                    'say what kind of relationship it is, and this page cannot give a kind to a claim that is '
+                    'already here. On the page of its record, press "Add a claim", choose relationship and the '
+                    f'kind "{chosen}", and save that. Then set this claim to rejected. {end}')
+        return None
+    if not (who or new):
+        return None     # only words of his own (uncle, host): the preview says it makes no tie
+    if word in _NO_WORD_KINDS or word in RELATIONSHIP_NATURES:
+        needs = (word,) if word in _NO_WORD_KINDS else claim.relationship_kind_parts(word)
+        if word in SOCIAL_TIE_SUBTYPES:
+            fits = SOCIAL_TIE_SUBTYPES
+        elif needs == ('child', 'parent'):
+            fits = _FAMILY_PARTS        # "Ann, daughter of Cara, married Bob" (SPEC §8.3)
+        else:
+            fits = set(needs)
+        astray = sorted(set(who) - set(fits))
+        whole = who.keys() & fits if needs != ('child', 'parent') else (
+            {'child', 'parent'} <= who.keys() or 'sibling' in who)
+        if astray or not whole:
+            wrong = f'but somebody here is {label(astray[0])}' if astray else 'and nobody here has them'
+            other = (', or choose another kind.' if new else
+                     '. This page cannot change the kind: for another one, use "Add a claim" and set this claim '
+                     'to rejected.')
+            several = f'the part{"s" if len(needs) > 1 else ""} {" and ".join(map(label, needs))}'
+            return f'This kind of relationship goes with {several}, {wrong}. Change the parts beside the names{other} {end}'
+        alone = who.keys() & SOCIAL_TIE_SUBTYPES
+        if (alone and len(set().union(*(who[p] for p in alone))) == 1
+                and not relationship_claim_records_tie(claim_persons_with_roles(said), word)):
+            part = label(min(alone))
+            return (f'This names one person as {min(alone)} and nobody beside them, so it would record no tie. '
+                    f'Add the other person under People, choose {part} beside their name, and preview again. {end}')
+    return None
+
+
+def _refused_kind(result: Result, problem: str) -> Result:
+    """The engine's trial of a claim, turned into the page's refusal of it."""
+    refused = Result(ok=False, exit_code=EXIT_FAILURE, data={
+        **{k: result.data.get(k) for k in ('claim_id', 'source_id')}, 'status': 'failed'})
+    refused.add('error', problem)
+    return refused
+
+
+def _say_no_tie(root: Path, result: Result, said: dict) -> None:
+    """Say in the preview that this relationship makes no tie, where the engine
+    had no ties to look at: a claim left suggested, or one with a date put right."""
+    if not result.ok or result.data.get('ties'):
+        return
+    if str(said.get('status') or '').lower() == 'accepted' and claim._names_with_a_part(said):
+        return      # given by name: the engine finds who that is when it writes
+    names = record_display_names(root, claim_person_pids(said))
+    text = relationship_no_tie(said, lambda pid: names.get(normalize_id(pid)) or fmt_id_display(pid))
+    if text:
+        result.data['ties'] = [{'people': [fmt_id_display(p) for p in claim_person_pids(said)],
+                                'tie': 'none', 'record': 'unchanged', 'text': text}]
+
+
 def _echo_parts(kw: dict) -> list[str]:
     """`--role child:p-a --role parent:p-b,p-c`, as `fha claim` takes it."""
     return [word for part in kw.get('roles') or ()
             for word in ('--role', part if re.fullmatch(r'[\w:,-]+', part) else _q(part))]
+
+
+def _is_relationship(said: dict) -> bool:
+    return str(said.get('type') or '').strip().lower() == 'relationship'
 
 
 def _verb_claim_review(state, kw, dry_run):
@@ -2227,6 +2332,12 @@ def _verb_claim_review(state, kw, dry_run):
         return refused
     claim_ids = kw.get('claim_ids')
     if claim_ids:
+        for each in claim_ids if kw.get('status') == 'accepted' else ():
+            held = claim._find_claim_record(state.archive_root, each) if is_valid_id(each) else None
+            if held and _is_relationship(held[1]) and held[1].get('status') != 'accepted':
+                problem = _kind_problem(state.archive_root, held[1])
+                if problem:
+                    return _refused_kind(Result(data={'claim_id': each}), f'{fmt_id_display(each)}: {problem}')
         return _asked_on_the_page(claim.run_claim_batch(
             state.archive_root, claim_ids=list(claim_ids),
             status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
@@ -2248,7 +2359,34 @@ def _verb_claim_review(state, kw, dry_run):
                              'was changed.')
         return refused
 
+    held = found or (claim._find_claim_record(state.archive_root, cid) if is_valid_id(cid) else None)
+    was = held[1] if held else {}
+    if _is_relationship(was) and str(kw.get('claim_type') or '').strip().lower() == 'relationship':
+        # The type it has, sent with the rest of the form, is no change of type:
+        # the date of a claim that names one side only can be put right.
+        del kw['claim_type']
+
     def run(roles: dict[str, list[str]] | None) -> Result:
+        if not (_is_relationship(was) if kw.get('claim_type') is None else
+                _is_relationship({'type': kw['claim_type']})):
+            return engine(roles)
+        trial = engine(roles, _trial=claim._name_finder(state.archive_root))
+        said = trial.data.get('claim')
+        if not trial.ok or said is None:
+            return engine(roles)        # refused, and it says why
+        # What he did not touch is not questioned: only new parts, people or
+        # type, or accepting it.
+        if (any(was.get(f) != said.get(f) for f in claim._TIE_FIELDS)
+                or said.get('status') == 'accepted' != was.get('status')):
+            problem = _kind_problem(state.archive_root, said)
+            if problem:
+                return _refused_kind(trial, problem)
+        result = engine(roles)
+        if dry_run:
+            _say_no_tie(state.archive_root, result, said)
+        return result
+
+    def engine(roles: dict[str, list[str]] | None, **more) -> Result:
         return claim.run_claim(
             state.archive_root, claim_id=cid,
             status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
@@ -2258,7 +2396,7 @@ def _verb_claim_review(state, kw, dry_run):
             evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
             dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
             confirm_deceased=bool(kw.get('confirm_deceased', False)),
-            _record_hint=found[0] if found else None)
+            _record_hint=held[0] if held else None, **more)
 
     result = run(roles)
     named = claim._names_with_a_part(found[1]) if found else []
@@ -2325,7 +2463,12 @@ def _verb_claim_new(state, kw, dry_run):
     roles, refused = _parts_given(state, kw)
     if refused is not None:
         return refused
-    return _asked_on_the_page(claim.run_claim_new(
+    tie = _is_relationship({'type': kw.get('claim_type')})
+    # A couple and full brothers and sisters are kinds on the page, but the
+    # archive has no word for them, so none is written or echoed.
+    kind = kw.pop('subtype') if tie and kw.get('subtype') in _NO_WORD_KINDS else None
+    run = functools.partial(
+        claim.run_claim_new,
         state.archive_root, source_id=kw.get('source_id', ''),
         claim_type=kw.get('claim_type', ''), value=kw.get('value', ''),
         date=kw.get('date'), place=kw.get('place'), place_text=kw.get('place_text'),
@@ -2348,7 +2491,18 @@ def _verb_claim_new(state, kw, dry_run):
         # only for this verb's own round-trip.
         claim_id=kw.get('claim_id'),
         keep_living=bool(kw.get('keep_living', False)),
-        confirm_deceased=bool(kw.get('confirm_deceased', False))))
+        confirm_deceased=bool(kw.get('confirm_deceased', False)))
+    said = None
+    if tie:
+        trial = run(_trial=claim._name_finder(state.archive_root))
+        said = trial.data.get('claim') if trial.ok else None
+        problem = said and _kind_problem(state.archive_root, said, kind, new=True)
+        if problem:
+            return _refused_kind(trial, problem)
+    result = run()
+    if said and dry_run:
+        _say_no_tie(state.archive_root, result, said)
+    return _asked_on_the_page(result)
 
 
 def _echo_claim_new(kw):

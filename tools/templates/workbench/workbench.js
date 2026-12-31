@@ -560,8 +560,13 @@
          against the paper, so it stands open. The server gives each as a
          sentence (`data.ties`). */
       var ties = (dryRun && ok && result.data && result.data.ties) || [];
+      var gone = ties.filter(function (t) { return /^(no-longer|still)-lists$/.test(t.record); }).length;
+      var none = ties.filter(function (t) { return t.tie === 'none'; }).length;
+      var tiesHead = none === ties.length ? 'This ties nobody together yet:' :
+        gone + none === ties.length ? 'What becomes of the ties this claim made:' :
+          gone ? 'The ties this changes, person by person:' : 'The ties this makes, person by person:';
       var tiesHtml = ties.length
-        ? '<div class="wb-ties"><strong>The ties this makes, person by person:</strong><ul>' +
+        ? '<div class="wb-ties"><strong>' + tiesHead + '</strong><ul>' +
           ties.map(function (t) { return '<li>' + esc(t.text) + '</li>'; }).join('') + '</ul></div>'
         : '';
       /* A name that already has a record (person.run_new's 'duplicate-name'
@@ -700,6 +705,9 @@
   var TIE_PARTS = [['sibling', 'brother or sister'], ['friend', 'friend'], ['associate', 'associate'],
                    ['neighbor', 'neighbor'], ['employee', 'employee'], ['employer', 'employer'],
                    ['enslaver', 'enslaver'], ['enslaved', 'the person enslaved'], ['member', 'member']];
+  /* These tie people only on a claim that says its kind, so a form that cannot
+     give one ("Correct the claim") has them only when the claim does already. */
+  var NEED_A_KIND = ['friend', 'associate', 'neighbor', 'member'];
   var OTHER_PART = '__other__';
   /* The parts most likely on each kind of claim stand first in the list. */
   var LIKELY_PARTS = {
@@ -742,16 +750,28 @@
 
   /* What the lists of parts are for: the type of the claim, and on a
      relationship the parts its kind is recorded with ("relationship:child,parent"),
-     so another kind draws them again. */
+     so another kind draws them again. On a form with no list of kinds it is
+     "relationship/" with the parts that claim already has of those that need one. */
   function listsFor(box) {
     var type = claimType(box);
-    var kind = type === 'relationship' && box.closest('.wb-modal').querySelector('select[name="subtype"]');
+    if (type !== 'relationship') return type;
+    var kind = box.closest('.wb-modal').querySelector('select[name="subtype"]');
+    if (!kind) {
+      var has = [].concat.apply([], Object.keys(box._opened || {}).map(function (p) { return box._opened[p]; }));
+      return type + '/' + NEED_A_KIND.filter(function (w) { return has.indexOf(w) >= 0; }).join();
+    }
     var needs = kind && kind.selectedOptions[0] && kind.selectedOptions[0].getAttribute('data-wb-needs');
     return needs ? type + ':' + needs : type;
   }
   function likelyParts(lists) {
     var needs = lists.split(':')[1];
-    return needs ? needs.split(',') : (LIKELY_PARTS[lists] || []);
+    return needs ? needs.split(',') : (LIKELY_PARTS[lists.split('/')[0]] || []);
+  }
+  /* Whether a part can stay when the kind of relationship changes. A witness
+     goes with any kind; a parent does not go with friends. */
+  function partFits(lists, word) {
+    var ties = PARTS.slice(0, 3).concat(TIE_PARTS).map(function (p) { return p[0]; });
+    return lists.indexOf(':') < 0 || likelyParts(lists).indexOf(word) >= 0 || ties.indexOf(word) < 0;
   }
   /* Friends, sisters, a couple: everyone has the same part, so choosing the kind
      has said it, and it is filled in. Who is the child is his to choose. */
@@ -764,7 +784,9 @@
   function fillPartList(select, type, chosen) {
     var likely = likelyParts(type), all = PARTS.concat(TIE_PARTS);
     var known = all.map(function (p) { return p[0]; });
-    var listed = (/^relationship/.test(type) ? all : PARTS).map(function (p) { return p[0]; });
+    var held = type.split('/')[1];
+    var listed = (/^relationship/.test(type) ? all : PARTS).map(function (p) { return p[0]; })
+      .filter(function (w) { return held === undefined || NEED_A_KIND.indexOf(w) < 0 || held.split(',').indexOf(w) >= 0; });
     var words = likely.concat(listed.filter(function (w) { return likely.indexOf(w) < 0; }));
     if (chosen && chosen !== OTHER_PART && words.indexOf(chosen) < 0) words.unshift(chosen);
     select.innerHTML = '<option value="">(no part chosen)</option>' + words.map(function (w) {
@@ -828,11 +850,14 @@
         row.setAttribute('data-pid', pid);
         row.innerHTML = '<span class="wb-part-who"></span><span class="wb-part-lists"></span>' +
           '<button type="button" class="wb-lookuptoggle" data-wb-more-parts>+ another part</button>';
-        setPersonParts(row, type, box._kept[pid] || [shared]);
+        var kept = (box._kept[pid] || []).filter(function (w) { return partFits(type, w); });
+        setPersonParts(row, type, kept.length || (box._kept[pid] && !shared) ? kept : [shared]);
       } else if (box._shownType !== type) {
-        /* What another kind filled in goes with that kind; what he chose stays. */
-        if (chosenParts(row).join() === filled) setPersonParts(row, type, [shared]);
-        else $all('[data-wb-part]', row).forEach(function (s) { fillPartList(s, type, s.value); });
+        /* What another kind filled in goes with that kind, and so does a part he
+           chose that the new one does not have. */
+        var were = chosenParts(row).join();
+        $all('[data-wb-part]', row).forEach(function (s) { fillPartList(s, type, partFits(type, s.value) ? s.value : ''); });
+        if (were === filled || (were && !chosenParts(row).length)) setPersonParts(row, type, [shared]);
       }
       var name = idNameCache[pid] || pid;
       if (row.firstChild.textContent !== name) {

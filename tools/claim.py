@@ -244,7 +244,6 @@ CODE MAP
     _already_kin              - not when the archive has them as parent and child, or
                                 brother and sister: the question he is asked instead
     _relationship_problem     - a relationship claim must name both sides of a tie
-                                (_one_side_only: which part it has and which it lacks)
     relationship_kind_parts   - the parts each kind of relationship is recorded with
     _who_is_who / _suggested_roles - the whole --role command for a claim that does not say
     _typed_flags / _persons_flag / _role_flags - what he typed, as it goes back into a command
@@ -350,9 +349,7 @@ from _lib import (
     role_word,
     fha_launcher,
     relationship_sides_missing,
-    relationship_claim_records_tie,
     relationship_nature_word,
-    claim_persons_with_roles,
     SOCIAL_TIE_SUBTYPES,
     RELATIONSHIP_NATURES,
     role_meaning,
@@ -1329,26 +1326,6 @@ def _who_is_who(archive_root: Path, claim_type: str, people: list[str], written:
     return '' if ways else _in_words(claim_type, written, _naming(names)), ways, roles
 
 
-def _one_side_only(claim: dict, find: Callable[[str], str | None]) -> tuple[str, str] | None:
-    """(the part this claim names, the part it lacks) when it names one side of
-    a tie, or None. `relationship_sides_missing` answers for the family ties;
-    here are the others: one friend, an enslaver and nobody enslaved, an
-    employer and nobody employed. An employee alone is whole, since the employer
-    is most often a company named in the value, and so is a member."""
-    if halves := relationship_sides_missing(claim):
-        return halves[0][0], halves[0][1]
-    roles = _written_roles(claim, find, names=True)
-    if relationship_claim_records_tie(claim_persons_with_roles(claim), claim.get('subtype')):
-        return None
-    for word in sorted(SOCIAL_TIE_SUBTYPES):
-        if len(_people_with(roles, word)) == 1:
-            return word, word
-    for have, lack in (('enslaver', 'enslaved'), ('enslaved', 'enslaver'), ('employer', 'employee')):
-        if _people_with(roles, have) and not _people_with(roles, lack):
-            return have, lack
-    return None
-
-
 def _relationship_problem(archive_root: Path, claim: dict, people: list[str], offer: Offer,
                           find: Callable[[str], str | None]) -> _Ask | None:
     """Why this claim cannot be a `relationship` claim yet, or None.
@@ -1366,17 +1343,16 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
                '(SPEC §8.3).')
         page = 'A relationship has to say what each person was to the other, and this one does not yet.'
     else:
-        sides = _one_side_only(claim, find)
-        if not sides:
+        halves = relationship_sides_missing(claim)
+        if not halves:
             return None
 
         def one_side(have: str, lack: str) -> str:
-            if have == lack:
-                return f'This names one person as {have} and nobody beside them, so it would record no tie.'
-            a = '' if have.startswith('the ') else 'an ' if have[0] in 'aeiou' else 'a '
-            no = f'does not name {lack}' if lack.startswith('the ') else f'no {lack}'
-            return f'This names {a}{have} and {no}, so it would record no tie.'
-        why, page = one_side(*sides), one_side(*(_PAGE_PARTS.get(s, s) for s in sides))
+            return (f'This names one person as {have} and nobody beside them, so it would record '
+                    'no tie.' if have == lack else
+                    f'This names a {have} and no {lack}, so it would record no tie.')
+        have, lack, _keys = halves[0]
+        why, page = one_side(have, lack), one_side(*(_PAGE_PARTS.get(s, s) for s in (have, lack)))
     more, ways, roles = _who_is_who(archive_root, 'relationship', people, _written_roles(claim, find), offer,
                                     claim.get('subtype'))
     return _Ask(f'{why} Nothing was written. For a tie you only suspect, use `fha person relate` '
@@ -3598,9 +3574,7 @@ def run_claim(
     if settled.problem is not None:
         return _refuse(result, settled.problem)
     persons_norm, roles_norm = settled.persons, settled.roles
-    # The type it has already, given again, asks nothing: a date can be put right
-    # on a claim that names one side only (lint W159 reports it).
-    if final_type == 'relationship' and (retyped or roles_norm is not None):
+    if final_type == 'relationship' and (claim_type is not None or roles_norm is not None):
         final = {**current, 'type': final_type}
         if stale:
             del final['subtype']
