@@ -557,7 +557,8 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
         out.append('(dry run: fha.yaml was not changed.)')
         return out
     write_text_exact_atomic(path, reapply_newline(new_text, text))
-    out.append('Run `fha site` to rebuild the pages this changes.')
+    # fha.yaml counts as a record, so the shareable site waits for the index.
+    out.append('Run `fha index`, then `fha site`, to rebuild the pages this changes.')
     return out
 
 
