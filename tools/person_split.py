@@ -55,6 +55,8 @@ CODE MAP
     twins                        - facts the receiver has from the same record
     events / ties / living       - what else follows
     _typed_ties / _ties_elsewhere / _removable / _tie_commands / links / own_fields / notes / photos - what stays, for him to look at
+    _face_names / _only_used_by - the names on faces that are taken to be him; whether a photo
+                                   is likely the second person's
     names                        - bare [[Name]] links, when both have the name
     restricted / _kept_out       - what keeps either out of what is shared
     summary_lines / _lines_that_miss - the lines at the top of a page the split makes wrong
@@ -140,6 +142,8 @@ from _lib import (
     extract_token_ids,
     extract_wikilinks,
     family_problems,
+    fha_launcher,
+    file_path_key,
     fmt_id_display,
     frontmatter_fence_span,
     frontmatter_key_line_indexes,
@@ -221,7 +225,7 @@ _NEW_WORDS = '<new id>'
 _INDEX_TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'claim_role_people', 'claim_links',
                  'source_files', 'source_people', 'events', 'event_people', 'event_sources',
                  'event_claims', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
-                 'person_files', 'places', 'relationships', 'hypotheses', 'notes_fts')
+                 'person_files', 'person_face_tags', 'person_variants', 'places', 'relationships', 'hypotheses', 'notes_fts')
 
 # The kinds of fact that can stand behind each summary line (`fha lint`, W104).
 _SUMMARY_FACTS = {'Born': ('birth', 'baptism'), 'Died': ('death', 'burial'), 'Married': ('marriage',),
@@ -352,9 +356,6 @@ def run_split(
         if (as_name is None) == (to is None):
             raise _Refused('refused', 'Say who the second person is, in one of two ways: --as "Their Name" makes '
                                       'a new record, and --to <p-id> uses the record they have already.')
-        if apply and photos:
-            raise _Refused('refused', 'The marks on photos cannot be moved yet. Run the same command without '
-                                      '--photos: the split is made, and the photos that need a look are listed.')
         first, = _ids([pid], 'P', 'fha person split')
         second = _ids([to], 'P', '--to')[0] if to is not None else NEW_PERSON
         chosen, records = _ids(claims, 'C', '--claims'), _ids(sources, 'S', '--sources')
@@ -407,7 +408,8 @@ def _to_check(data: dict) -> bool:
     """Whether the plan has anything he should go through himself."""
     moves, stays, names = data['moves'], data['stays'], data['names'] or {}
     return bool(data['look_first'] or data['dates']['first'] or data['dates']['second']
-                or any(stays[k] for k in ('ties', 'links', 'own_fields', 'summary_lines', 'notes', 'events', 'photos'))
+                or any(stays[k] for k in ('ties', 'links', 'own_fields', 'summary_lines', 'notes', 'events', 'photos',
+                                          'photos_likely_theirs', 'photos_by_face'))
                 or any(r['stay_facts'] or r['stay_fields'] for r in moves['records'] + moves['events'])
                 or any(f.get('twin') for f in moves['facts']) or any(t['check'] for t in moves['ties'])
                 or names.get('prose') or names.get('unclear'))
@@ -471,6 +473,7 @@ class _Split:
         self.ids = [first, *sorted(gone for gone, kept in self.names_mean.survivors.items() if kept == first)]
         self.token = _any_of(self.ids)
         self.answers: set[str] | None = None     # read when a guess names one
+        self.files_of: dict[str, set[str]] | None = None     # file -> the records that list it, read for `--photos`
         self.tie_edits: dict[Path, dict] = {}    # the records whose ties the moved facts change
         self.then: dict[str, list[dict]] = {}    # person -> the ties on their record once that is done
         self.facts: dict[str, dict] = {}         # the ones that move, by id
@@ -1155,28 +1158,87 @@ class _Split:
             out.append({'path': rel, 'line': at, 'section': heading, 'text': _in_words(words)})
         return out
 
-    def photos(self) -> tuple[list[str], list[str], bool]:
-        """(photos whose mark would move, photos that keep it, is there a photo
-        list). A photo that carries his name only because its record lists him
-        has no mark of its own: it goes with the record."""
+    def photos(self) -> dict:
+        """The photos that show the first person by what is in the file, for him
+        to go through: no photo is ever changed here (SPEC §20 rule 7).
+
+        `photos` carry the person's id as a keyword. With `--photos` those
+        that only the records that go use are apart, in `photos_likely_theirs`,
+        with the commands that change the keyword. `photos_by_face` have no
+        such keyword, only a name on a face. A photo that carries his name
+        only because its record lists him is not here: it goes with the record.
+
+        The photo list says who is in a photo once for all its versions (its
+        back, a copy), by the surest sign on any of them. So what is on each
+        file is asked of its own keywords and faces, never of `via`. The
+        records count for the whole photo, whichever version they use."""
+        out: dict = {'photos': [], 'photos_likely_theirs': [], 'photos_by_face': [], 'photos_known': False}
         catalog = open_photo_catalog(self.root)
         if catalog is None:
-            return [], [], False
-        with contextlib.closing(catalog):
-            marked = [(self._rel(path), sid) for path, sid in catalog.execute(
-                "SELECT DISTINCT p.path, p.source_id FROM photo_people x JOIN photos p ON p.path = x.path "
-                f"WHERE x.person_ref IN ({','.join('?' * len(self.ids))}) AND x.via != 'source-people' "
-                'ORDER BY p.path', self.ids)]
+            return out
+        out['photos_known'] = True
+        marks = ','.join('?' * len(self.ids))
         gone = {sid for sid, r in self.records.items() if r['follows']}
-        used: dict[str, set[str]] = {path.removeprefix('MISSING:'): {normalize_id(str(sid))} if sid else set()
-                                     for path, sid in marked}
-        for row in self._rows('SELECT source_id, path FROM source_files') if used else ():
-            if (path := self._rel(row['path'])) in used:
-                used[path].add(row['source_id'])
-        going, staying = [], []
-        for path, users in used.items():
-            (going if users and users <= gone else staying).append(path)
-        return (going, staying, True) if self.with_photos else ([], sorted(going + staying), True)
+        with contextlib.closing(catalog):
+            marked: dict[str, tuple[str | None, set[str]]] = {}
+            for path, group, word in catalog.execute(
+                    'SELECT p.path, p.group_id, LOWER(TRIM(k.keyword)) FROM photo_people x JOIN photos p ON p.path = x.path '
+                    'JOIN photo_keywords k ON k.path = x.path AND LOWER(TRIM(k.keyword)) = LOWER(x.person_ref) '
+                    f"WHERE x.person_ref IN ({marks}) ORDER BY p.path", self.ids):
+                marked.setdefault(path, (group, set()))[1].add(word)
+            faces = self._face_names()
+            out['photos_by_face'] = [self._rel(path).removeprefix('MISSING:') for path, in catalog.execute(
+                'SELECT DISTINCT x.path FROM photo_people x JOIN photo_face_regions f ON f.path = x.path '
+                f"WHERE x.person_ref IN ({marks}) AND f.name IN ({','.join('?' * len(faces))}) ORDER BY x.path", [*self.ids, *faces])
+                if path not in marked]
+            for path, (group, words) in marked.items():
+                shown = self._rel(path).removeprefix('MISSING:')
+                if self.with_photos and shown == self._rel(path) and self._only_used_by(catalog, path, group, gone):
+                    name, fha = shell_quote(shown), f'{fha_launcher()} photoindex'
+                    out['photos_likely_theirs'].append({'path': shown, 'commands': [
+                        *(f'{fha} untag-person {name} {fmt_id_display(pid)}' for pid in sorted(words)),
+                        f'{fha} tag-person {fmt_id_display(self.second)} --paths {name}']})
+                else:
+                    out['photos'].append(shown)
+        out['photos'].sort()
+        return out
+
+    def _face_names(self) -> list[str]:
+        """The names that, on a face in a photo, are taken to be the first
+        person, as `fha photoindex` takes them (SPEC §20 rule 8): a name in
+        `face_tags:` settles whose it is, and one that two people have is nobody's."""
+        def owners(sql: str, asked: Iterable[str]) -> dict[str, set[str]]:
+            out: dict[str, set[str]] = {}
+            asked = list(asked)
+            for row in self._rows(sql.format(','.join('?' * len(asked))), *asked):
+                if row['name']:
+                    out.setdefault(row['name'], set()).add(row['id'])
+            return out
+        tags = 'SELECT tag AS name, person_id AS id FROM person_face_tags WHERE '
+        names = ('SELECT name, id FROM (SELECT name, id FROM persons UNION ALL '
+                 'SELECT variant, person_id FROM person_variants) WHERE ')
+        his = {name for sql in (tags, names) for name in owners(
+            sql + ('person_id' if sql == tags else 'id') + ' IN ({0})', self.ids)}
+        tagged, named = owners(tags + 'tag IN ({0})', his), owners(names + 'name IN ({0})', his)
+        return sorted(name for name in his if len(who := tagged.get(name) or named[name]) == 1 and who <= set(self.ids))
+
+    def _only_used_by(self, catalog: sqlite3.Connection, path: str, group: str | None, gone: set[str]) -> bool:
+        """Whether every record that uses a photo, in any version of it, is one
+        of these, and the second person's id is not on it too: then both may be
+        in the picture, and only he can tell."""
+        versions = catalog.execute('SELECT path, source_id FROM photos WHERE path = ? OR group_id = ?', (path, group)).fetchall()
+        users = {normalize_id(str(sid)) for _path, sid in versions if sid}
+        if self.files_of is None:
+            # A record keeps a path as he typed it, with either slash.
+            self.files_of = {}
+            for row in self._rows('SELECT source_id, path FROM source_files WHERE path IS NOT NULL'):
+                self.files_of.setdefault(file_path_key(row['path']), set()).add(row['source_id'])
+        both = False
+        for version, _sid in versions:
+            users |= self.files_of.get(file_path_key(version.removeprefix('MISSING:')), set())
+            both = both or any(self._now(normalize_id(word.strip())) == self.second for word, in catalog.execute(
+                'SELECT keyword FROM photo_keywords WHERE path = ?', (version,)))
+        return bool(users) and users <= gone and not both
 
     # ── A name both of them have ──────────────────────────────────────────────
 
@@ -1454,7 +1516,6 @@ class _Split:
         events, other_events = self.events()
         self.following = {x['path'] for x in (*self.records.values(), *events) if x['follows']}
         ties, typed = self.ties(twins)
-        moving_photos, staying_photos, known = self.photos()
         summary = self.summary_lines(twins)
         apart = {(x['path'], x['line']) for x in summary}
         facts = [{'id': cid, 'source': f['source_id'], 'type': f['type'], 'subtype': f['subtype'],
@@ -1467,11 +1528,11 @@ class _Split:
             'look_first': self.look_first(),
             **_Lives(self, twins).data(),
             'moves': {'facts': facts, 'records': list(self.records.values()), 'events': events, 'ties': ties,
-                      'photos': moving_photos, 'living': self.living(), 'restricted': self.restricted()},
+                      'living': self.living(), 'restricted': self.restricted()},
             'stays': {'ties': typed, 'links': self.links(), 'own_fields': self.own_fields(),
                       'summary_lines': summary,
                       'notes': [n for n in self.notes() if (n['path'], n['line']) not in apart],
-                      'events': other_events, 'photos': staying_photos, 'photos_known': known},
+                      'events': other_events, **self.photos()},
             'names': self.names(),
             'not_same_person': {'already': frozenset((self.first, self.second)) in {
                 frozenset(map(self._now, pair)) for pair in load_not_same_person(self.root)}},
@@ -2501,9 +2562,6 @@ def _render_moves(data: dict) -> list[str]:
         out += [f'    {line}' for line in _place_line(data, event)]
     if moves['ties']:
         out += ['  Family ties:', *_tie_lines(moves['ties'])]
-    if moves['photos']:
-        out += [f'  The mark on {_count(len(moves["photos"]), "photo")} that only these records use:',
-                *_photo_lines(moves['photos'])]
     out += [f'  {line}' for line in moves['living']]
     if data['second']['new'] and not moves['living'] and not any(x['about'] == 'death' for x in data['look_first']):
         # `fha lint` asks this about anyone born long ago (W173).
@@ -2615,6 +2673,18 @@ def _render_stays(data: dict) -> list[str]:
                       ('unclear', 'leads to nobody even now, because more than one person has the name:')):
         for name in dict.fromkeys(use['name'] for use in names.get(key, ())):
             out += [f'  [[{name}]] {lead}', *_place_lines([use for use in names[key] if use['name'] == name])]
+    theirs = stays['photos_likely_theirs']
+    if theirs:
+        out.append(f'  {_count(len(theirs), "photo")} marked with {first}, used only by records that '
+                   f'{"went" if done else "go"} to {second}. The split changes no photo. '
+                   f'{"Run" if done else "After the split, run"} this first, so that the photo list knows the split (it reads only photos that changed):')
+        out += [f'    {fha_launcher()} photoindex', f'  Then, for each photo that shows {second}, run its commands:']
+        for photo in theirs:
+            out += [f'    {photo["path"]}', *(f'      {command}' for command in photo['commands'])]
+        out.append(f'  Until you run them, such a photo still shows under {first}.')
+    if stays['photos_by_face']:
+        out += [f'  {_count(len(stays["photos_by_face"]), "photo")} with a name on a face that is taken to be {first}:',
+                *_photo_lines(stays['photos_by_face'])]
     if stays['photos']:
         out += [f'  {_count(len(stays["photos"]), "photo")} marked with {first}:', *_photo_lines(stays['photos'])]
     elif not stays['photos_known']:

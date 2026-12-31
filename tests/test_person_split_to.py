@@ -222,9 +222,6 @@ class TestAllOfItOrNothing(ToCase):
         self.index()
         self.refused(THOMAS_JR, **self.asked)
 
-    def test_photos_are_not_there_yet(self):
-        self.refused('--photos', 'without', photos=True, **self.asked)
-
     def test_one_undo_and_no_rebuild(self):
         before = self.records()
         with mock.patch.object(index, 'build_index', side_effect=AssertionError('a full rebuild')):
