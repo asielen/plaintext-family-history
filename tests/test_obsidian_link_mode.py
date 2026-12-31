@@ -34,10 +34,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import _lib  # noqa: E402
 import claim  # noqa: E402
 import confirm  # noqa: E402
 import gedcom  # noqa: E402
@@ -553,8 +555,18 @@ def _private_example(dest: Path) -> Path:
     return dest
 
 
+EXPORT_DAY = '2026-06-15'
+
+
 def _exports(root: Path, out: Path) -> dict:
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    """Everything shared from `root`. The day is fixed: a packet's name, the
+    site's marker and the generated notes carry it, and two archives exported
+    on either side of midnight would differ by it alone."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+            mock.patch.object(site, '_today', return_value=EXPORT_DAY), \
+            mock.patch.object(views, '_today', return_value=EXPORT_DAY), \
+            mock.patch.object(packet, '_today', return_value=EXPORT_DAY), \
+            mock.patch.object(_lib, 'generated_marker_date', return_value=EXPORT_DAY):
         index_mod.build_index(root, load_fha_yaml(root))
         # The generated regions, rebuilt in the archive's link form first.
         views.run_refresh(root)

@@ -62,12 +62,62 @@ function batchFirstLine(el) {
   return el ? (ancText(el).split('\n')[0] || '').slice(0, 200) : '';
 }
 
+// The links among a person's sources that another batch can save: each is
+// added once to `list` and answers true. Anything else answers false, so the
+// panel still names it as not queued. Each is recognised as the queue it goes
+// to recognises it.
+function batchAddMemorial(list, href, title) {
+  const m = fagParseMemorial(href);
+  if (!m || !Number(m.memorialId)) return false; // there is no memorial 0
+  if (!list.some((x) => x.memorialId === m.memorialId)) {
+    list.push({ memorialId: m.memorialId, slug: m.slug, title: String(title || '').slice(0, 200) });
+  }
+  return true;
+}
+
+function batchAddClipping(list, u, title) {
+  const clip = BATCH_NP_HOST_RE.test(u.hostname) ? BATCH_NP_CLIP_PATH_RE.exec(u.pathname) : null;
+  const id = clip ? String(Number(clip[1] || clip[2])) : null;
+  if (!id || id === '0') return false;
+  if (!list.some((c) => c.id === id)) {
+    list.push({ id, url: 'https://www.newspapers.com' + u.pathname, title: String(title || '').slice(0, 200) });
+  }
+  return true;
+}
+
+// The record an Ancestry address names, { dbId, recordId }, or null. An
+// image-only collection's source opens into its image:
+// /interactive/{dbId}/{imageId}/{recordId} is that record.
+function batchAncRecordId(u) {
+  const inter = BATCH_ANC_HOST_RE.test(u.hostname) && /\/interactive\/(\d+)\/[^/?#]+\/(\d+)/.exec(u.pathname);
+  return inter ? { dbId: inter[1], recordId: inter[2] } : ancParseRecordPage(u.href);
+}
+
+// An Ancestry record linked from somewhere else (a FamilySearch source): from
+// ancestry.com only, which is all the Ancestry batch opens, and also in the
+// older ?dbid=…&h=… form.
+function batchAddAncRecord(list, u, title) {
+  if (!/(^|\.)ancestry\.com$/i.test(u.hostname)) return false;
+  let id = batchAncRecordId(u);
+  if (!id) {
+    const dbId = u.searchParams.get('dbid') || u.searchParams.get('db');
+    const recordId = u.searchParams.get('h');
+    if (/^\d+$/.test(dbId || '') && /^\d+$/.test(recordId || '')) id = { dbId, recordId };
+  }
+  if (!id) return false;
+  if (!list.some((x) => x.dbId === id.dbId && x.recordId === id.recordId)) {
+    list.push({ dbId: id.dbId, recordId: id.recordId, title: String(title || '').slice(0, 200) });
+  }
+  return true;
+}
+
 // An Ancestry tree person's Facts page (`root`, at `href`): the Ancestry
 // records its sources link to, as { dbId, recordId, title }; the
 // Newspapers.com clippings they link to, as { id, url, title }, for the
-// Newspapers.com batch; and a count of the sources that are something else
-// (a web link), so the panel can say what it left out rather than "no
-// sources". Read from the person's
+// Newspapers.com batch; the Find a Grave memorials, as { memorialId, slug,
+// title }, for the Find a Grave batch; and a count of the sources that are
+// something else (a web link), so the panel can say what it left out rather
+// than "no sources". Read from the person's
 // own sources list (#sourcesSection) and nowhere else on the page: a record
 // page links its household's records, which are not this person's sources
 // (PR #224 Codex 4504294850). No such list: nothing (`sectionFound: false`).
@@ -87,10 +137,7 @@ function batchAncPersonSources(root, href) {
     } catch (e) {
       continue;
     }
-    // An image-only collection's source opens into its image:
-    // /interactive/{dbId}/{imageId}/{recordId} is that record.
-    const inter = BATCH_ANC_HOST_RE.test(u.hostname) && /\/interactive\/(\d+)\/[^/?#]+\/(\d+)/.exec(u.pathname);
-    const id = inter ? { dbId: inter[1], recordId: inter[2] } : ancParseRecordPage(u.href);
+    const id = batchAncRecordId(u);
     if (!id) continue;
     const key = id.dbId + ':' + id.recordId;
     if (seen.has(key)) continue;
@@ -99,6 +146,7 @@ function batchAncPersonSources(root, href) {
   }
   const others = [];
   const clippings = [];
+  const memorials = [];
   for (const a of ancElements(box, (e) => ancTag(e) === 'A' && !!e.getAttribute('href'))) {
     let u;
     try {
@@ -107,13 +155,8 @@ function batchAncPersonSources(root, href) {
       continue;
     }
     if (!/^https?:$/.test(u.protocol)) continue;
-    const clip = BATCH_NP_HOST_RE.test(u.hostname) ? BATCH_NP_CLIP_PATH_RE.exec(u.pathname) : null;
-    const clipId = clip ? String(Number(clip[1] || clip[2])) : null;
-    if (clipId && clipId !== '0') {
-      if (!clippings.some((c) => c.id === clipId)) {
-        clippings.push({ id: clipId, url: 'https://www.newspapers.com' + u.pathname, title: batchFirstLine(a) });
-      }
-    } else if (BATCH_NP_HOST_RE.test(u.hostname) && /\/(clip|article)\//.test(u.pathname)) others.push('Newspapers.com links');
+    if (batchAddClipping(clippings, u, batchFirstLine(a)) || batchAddMemorial(memorials, u.href, batchFirstLine(a))) continue;
+    if (BATCH_NP_HOST_RE.test(u.hostname) && /\/(clip|article)\//.test(u.pathname)) others.push('Newspapers.com links');
     else if (!/(^|\.)(ancestry|ancestrycdn)\.[a-z.]+$/i.test(u.hostname)) others.push('links to ' + u.hostname.replace(/^www\./, ''));
   }
   return {
@@ -121,8 +164,9 @@ function batchAncPersonSources(root, href) {
     person: batchFirstLine(h1) || null,
     sources,
     clippings,
+    memorials,
     sectionFound: true,
-    total: sources.length + clippings.length + others.length,
+    total: sources.length + clippings.length + memorials.length + others.length,
     other: others.length,
     otherWhat: batchDescribeOthers(others),
   };
@@ -204,7 +248,9 @@ function batchFsPersonPid(href) {
 // A FamilySearch tree person's sources (the Sources tab shows no links, so
 // FamilySearch's own data service is asked, with `d` - { fetch, base, token }
 // - as fsJson takes it): the FamilySearch records among them as { fsId,
-// title }, and a count of the rest. Two requests, one after the other.
+// title }; the links the other batches can save (`memorials`, `ancestry`
+// records and Newspapers.com `clippings`); and a count of the rest. Two
+// requests, one after the other, and no link is followed.
 async function batchFsPersonSources(href, d) {
   const pid = batchFsPersonPid(href);
   if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
@@ -216,24 +262,31 @@ async function batchFsPersonSources(href, d) {
   }
   const sources = [];
   const others = [];
+  const memorials = [];
+  const ancestry = [];
+  const clippings = [];
   const seen = new Set();
   const all = Array.isArray(j && j.sourceDescriptions) ? j.sourceDescriptions : [];
   for (const s of all) {
     const r = /ark:\/61903\/1:1:([A-Z0-9-]+)/i.exec(String((s && s.about) || ''));
+    const title = String((s && s.titles && s.titles[0] && s.titles[0].value) || '').slice(0, 200);
     if (!r) {
-      let host = null;
+      let u = null;
       try {
-        host = s && s.about ? new URL(s.about).hostname.replace(/^www\./, '') : null;
+        u = s && s.about ? new URL(s.about) : null;
       } catch (e) {
         /* not a web address */
       }
+      if (u && /^https?:$/.test(u.protocol) && (batchAddMemorial(memorials, u.href, title) ||
+          batchAddAncRecord(ancestry, u, title) || batchAddClipping(clippings, u, title))) continue;
+      const host = u ? u.hostname.replace(/^www\./, '') : null;
       others.push(host ? 'links to ' + host : 'a note or citation with no link');
       continue;
     }
     const fsId = r[1].toUpperCase();
     if (seen.has(fsId)) continue;
     seen.add(fsId);
-    sources.push({ fsId, title: String((s.titles && s.titles[0] && s.titles[0].value) || '').slice(0, 200) });
+    sources.push({ fsId, title });
   }
   let person = null;
   let slowDown = false;
@@ -245,8 +298,8 @@ async function batchFsPersonSources(href, d) {
     // The name is a label only - but a "slow down" is still said.
     slowDown = !!e.slowDown;
   }
-  return { ok: true, person, pid, sources, total: all.length, other: others.length, otherWhat: batchDescribeOthers(others),
-    slowDown };
+  return { ok: true, person, pid, sources, memorials, ancestry, clippings, total: all.length, other: others.length,
+    otherWhat: batchDescribeOthers(others), slowDown };
 }
 
 // The Find a Grave memorials a page names, each only from where it means
@@ -261,7 +314,7 @@ async function batchFsPersonSources(href, d) {
 async function batchFagLinks(root, href, d) {
   const out = [];
   const add = (m, name) => {
-    if (m && !out.some((x) => x.memorialId === m.memorialId)) {
+    if (m && Number(m.memorialId) && !out.some((x) => x.memorialId === m.memorialId)) {
       out.push({ memorialId: m.memorialId, slug: m.slug, title: String(name || '').slice(0, 200) });
     }
   };

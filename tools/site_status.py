@@ -23,6 +23,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+import site_optional
+
 # The display groups, in the order a build reaches them (TOOLING §12).
 GROUPS = (
     'Getting ready',
@@ -628,7 +630,8 @@ def render_view(status: dict, *, now: float, width: int = VIEW_WIDTH,
 def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False,
                    unicode: bool = True) -> list[str]:
     """What replaces the view when a build ends: the total time, pages and
-    pictures, the notes as plain sentences, where the log is, the slowest
+    pictures, the notes as plain sentences, the optional
+    pages not built, where the log is, the slowest
     stage and the file to open. For a build that did not finish, the sentence
     that says so and how far it got."""
     st = _Style(color=color, unicode=unicode)
@@ -676,6 +679,13 @@ def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False
             out.extend(_wrap(s['next'], width))
         elif not notes and not warnings:
             out.append('Nothing needs you.')
+        # Apart from the notes: a page left out is a choice, so it takes no
+        # room from them and leaves the line above standing.
+        left_out = site_optional.block(s.get('left_out') or [])
+        if left_out:
+            out.append('')
+            for line in left_out:
+                out.extend(_wrap(line, width, indent='  '))
     else:
         text = (status.get('attention') or {}).get('text') or 'The build did not finish.'
         out.extend(st.bad(w) for w in _wrap(text, width))
@@ -1041,13 +1051,15 @@ class StatusReporter:
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,
                notes: list[str] | None = None, warnings: list[str] | None = None,
-               reason: str = '', index_first: bool = False, next_words: str = '') -> None:
+               reason: str = '', index_first: bool = False, next_words: str = '',
+               left_out: list[str] | None = None) -> None:
         """The build ended: 'finished', 'stopped' (Ctrl+C) or 'failed'. Writes
         the last status and, on a terminal, replaces the view with the summary.
         `reason` is the `attention_sentence` kind for a build that failed
         without an error ('made-private'), and `index_first` says that `fha
         index` must run before the next build. `next_words` says what is still
-        to do after a page update."""
+        to do after a page update, and `left_out` which optional pages were
+        not built (`site_optional`)."""
         self._end_threads()
         with self._lock:
             now = self.clock()
@@ -1063,7 +1075,7 @@ class StatusReporter:
                     'slowest': ({'group': slow['name'], 'seconds': slow['seconds']}
                                 if slow else None),
                     'notes': list(notes or []), 'warnings': list(warnings or []),
-                    'next': next_words,
+                    'left_out': list(left_out or []), 'next': next_words,
                     'log': LOG_FILE.as_posix(),
                     'open': self._open_path(),
                 }

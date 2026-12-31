@@ -24,9 +24,63 @@
 </table>
 {% else %}<p class="empty">Too few to say.</p>{% endif %}
 {% endmacro %}
+{% macro wedding_chart(chart, heading, first, caption) %}
+<div>
+  <h3>{{ heading }}</h3>
+  {% if chart.rows %}
+  {{ chart.svg }}
+  {{ caller() if caller }}
+  <table class="claims stats-table">
+    <caption class="note">{{ caption }}</caption>
+    <thead><tr><th scope="col">{{ first }}</th><th scope="col">Weddings</th></tr></thead>
+    <tbody>{% for r in chart.rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.count }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">Too few to say.</p>{% endif %}
+</div>
+{% endmacro %}
 <article class="statistics">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family statistics</h1>
   <p class="note">Worked out from the dates on this site. Only dates known to within a couple of years are counted, and living relatives are never counted.</p>
+
+  {% if cards %}
+  {{ section_open('record-holders') }}
+  <h2 class="section-heading">Record holders</h2>
+  <ul class="stat-cards">
+    {% for c in cards %}<li class="stat-card">
+      <span class="stat-label">{{ c.label }}</span>
+      <span class="stat-figure">{{ c.figure }}</span>
+      {% for line in c.lines %}<span class="stat-line">{{ line }}</span>
+      {% endfor %}</li>
+    {% endfor %}
+  </ul>
+  </section>
+  {% endif %}
+
+  {{ section_open('birthdays') }}
+  <h2 class="section-heading">Birthdays</h2>
+  {% if birthdays_svg %}
+  <div class="heat-box" tabindex="0" role="region" aria-label="Birthdays on each day of the year">{{ birthdays_svg }}</div>
+  <table class="claims stats-table">
+    <caption class="note">Birthdays in each month, and how many fall on each day</caption>
+    <thead><tr><th scope="col">Month</th><th scope="col">Birthdays</th><th scope="col">Days</th></tr></thead>
+    <tbody>{% for r in birthdays %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.count }}</td><td>{{ r.days }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">Too few to say.</p>{% endif %}
+  </section>
+
+  {{ section_open('when-they-married') }}
+  <h2 class="section-heading">When they married</h2>
+  {% if wed_days.rows or wed_months.rows %}
+  <div class="stats-pair">
+  {% call wedding_chart(wed_days, 'By day of the week', 'Day', 'Weddings on each day of the week') %}
+  {% if old_calendar %}<p class="note">Counts weddings from 1752 on, when the calendar changed.</p>{% endif %}
+  {% endcall %}
+  {{ wedding_chart(wed_months, 'By month', 'Month', 'Weddings in each month') }}
+  </div>
+  {% else %}<p class="empty">Too few to say.</p>{% endif %}
+  </section>
 
   {{ section_open('how-long-they-lived') }}
   <h2 class="section-heading">How long they lived</h2>

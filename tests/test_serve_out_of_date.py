@@ -3,12 +3,15 @@ the answer that two walks and a question for every file gave."""
 
 from __future__ import annotations
 
+import datetime
 import os
 import shutil
 import sys
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -51,6 +54,19 @@ class SameAnswerAsBeforeTests(_ServeCase):
         self.state.marker.touch()
         os.utime(self.state.marker, (built, built))
         self.state._snapshot_manifest = _as_before(self.root)[1]
+        # Pages built on an earlier day are out of date whatever changed
+        # (test_workbench_rings_calendar has that rule). Here it is always the
+        # day they were built, or a run just after midnight would test only that.
+        state = self.state
+
+        class _DayOfThePages(datetime.date):
+            @classmethod
+            def today(cls):
+                return cls.fromtimestamp(state.marker.stat().st_mtime)
+
+        clock = mock.patch.object(serve, 'datetime', types.SimpleNamespace(date=_DayOfThePages))
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def stale(self) -> bool:
         self.state._mtime_memo = None
