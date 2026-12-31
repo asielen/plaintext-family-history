@@ -1645,7 +1645,8 @@ class BatchListPageTestCase(unittest.TestCase):
     def test_the_page_and_its_scripts_ship_and_load_in_order(self) -> None:
         html = (COMPANION / 'src' / 'batch-list.html').read_text(encoding='utf-8')
         scripts = re.findall(r'<script src="([^"]+)"', html)
-        self.assertEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js'])
+        self.assertEqual(scripts, ['lib/capture-json.js', 'lib/login-values.js', 'lib/capture-batch.js',
+                                   'lib/tree-leads.js', 'lib/batch-list.js', 'batch-list.js'])
         for rel in scripts:
             self.assertTrue((COMPANION / 'src' / rel).is_file(), rel)
         self.assertIn("chrome.runtime.getURL('src/batch-list.html')",
@@ -1655,8 +1656,11 @@ class BatchListPageTestCase(unittest.TestCase):
         for rel in ('batch-list.js', 'lib/batch-list.js', 'batch-list.html'):
             text = (COMPANION / 'src' / rel).read_text(encoding='utf-8')
             for absent in ('innerHTML', 'insertAdjacentHTML', 'document.write', 'fetch(',
-                           'XMLHttpRequest', 'sendMessage'):
+                           'XMLHttpRequest', 'storage.local.set'):
                 self.assertNotIn(absent, text, f'{rel}: {absent}')
+            # One message only, to the add-on's own service worker: a link he
+            # takes off the kept list.
+            self.assertEqual(text.count('sendMessage'), 1 if rel == 'batch-list.js' else 0, rel)
         lib = (COMPANION / 'src' / 'lib' / 'batch-list.js').read_text(encoding='utf-8')
         self.assertIn("target: '_blank', rel: 'noopener noreferrer'", lib)
 

@@ -4,9 +4,10 @@
 // What it is for: the owner queues hundreds of records for a batch download
 // and wants to see, in one place, which ones it has not saved yet and which
 // it gave up on, each with a link that opens the record's own page so she can
-// look at it or save it by hand. This page only reads: it changes no ledger,
-// downloads nothing and asks no site anything. The links open only when she
-// clicks one.
+// look at it or save it by hand. This page changes no ledger, downloads no record
+// and asks no site anything. The links open only when she clicks one. The one
+// change she can make here is to take a kept link off its list, in the add-on
+// and in the file beside her captures.
 //
 // Batch downloads are switched off unless this browser has been told
 // otherwise (src/batch.js says how). With the switch off the page reads no
@@ -34,6 +35,8 @@
 //   siteList      one site's ledger, grouped; done ones apart
 //   totals        the counts over every site
 //   render        the page, built with createElement and textContent only
+//   renderLeads   the links on her tree's people that no batch can save, and
+//                 the citations with no link (lib/tree-leads.js), after the four sites
 
 (function (root) {
   // `waiting` holds the ledger's `queued` and `retry` (tried once, tried
@@ -183,9 +186,36 @@
   }
 
   // Build the page into `rootEl` from `lists` (siteList answers). `showDone`
-  // adds the records already saved. Text only: nothing from a ledger is ever
-  // read as markup.
-  function render(doc, rootEl, lists, showDone) {
+  // adds the records already saved. `onRemove(entry, failed)` takes a kept link
+  // off its list. Text only: nothing from a ledger is ever read as markup.
+  const LEADS_KEY = 'treeLeads';
+  function renderLeads(doc, rootEl, stored, onRemove) {
+    const links = ((stored && Array.isArray(stored.links) && stored.links) || []).filter(
+      (x) => x && (text(x.link) ? /^https?:\/\//i.test(text(x.link)) : text(x.title) || text(x.citation)));
+    if (!links.length) return;
+    const sec = el(doc, 'section', { className: 'site' }, rootEl);
+    el(doc, 'h2', { textContent: 'Other sources of your tree’s people' }, sec);
+    el(doc, 'p', { className: 'counts', textContent: plural(links.length, 'source', 'sources') + ' the batch cannot save. ' +
+      'Open a link and press Capture there to save it; it then leaves this list. One with no link is a citation to look up yourself.' }, sec);
+    const ul = el(doc, 'ul', { className: 'rows leads' }, sec);
+    for (const x of links) {
+      const li = el(doc, 'li', { className: 'row' }, ul);
+      const head = el(doc, 'div', { className: 'title' }, li);
+      if (text(x.link)) el(doc, 'a', { href: x.link, target: '_blank', rel: 'noopener noreferrer', textContent: text(x.title) || x.link }, head);
+      else el(doc, 'span', { textContent: text(x.title) || text(x.citation) }, head);
+      if (text(x.title) && text(x.citation)) el(doc, 'div', { className: 'detail', textContent: text(x.citation) }, li);
+      if (text(x.person)) el(doc, 'div', { className: 'detail', textContent: 'On: ' + x.person }, li);
+      el(doc, 'div', { className: 'detail', textContent: 'Why: ' + text(x.why) + ' (' + text(x.day) + ')' }, li);
+      const btn = el(doc, 'button', { type: 'button', textContent: 'Remove',
+        ariaLabel: 'Remove ' + (text(x.title) || text(x.citation) || x.link) + ' from this list' }, li);
+      btn.addEventListener('click', () => onRemove(x, () => {
+        el(doc, 'div', { className: 'detail why', textContent: 'Could not remove it. Close this tab, open the list again and ' +
+          'press Remove again.' }, li);
+      }));
+    }
+  }
+
+  function render(doc, rootEl, lists, showDone, leads, onRemove) {
     clear(rootEl);
     const all = totals(lists);
     const outstanding = all.waiting + all.setAside + all.partial;
@@ -207,9 +237,10 @@
         for (const row of rows) renderRow(doc, row, ul);
       }
     }
+    renderLeads(doc, rootEl, leads, onRemove);
   }
 
-  const api = { GROUPS, groupOf, linkOf, rowOf, siteList, totals, countsLine, render };
+  const api = { GROUPS, groupOf, linkOf, rowOf, siteList, totals, countsLine, render, LEADS_KEY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {
     root.FHA = root.FHA || {};

@@ -351,6 +351,8 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
     { fsId: 'HRT1-DTH1', title: '' },
   ]);
   assert.strictEqual(r.other, 2);
+  assert.deepStrictEqual(r.unsaved, [{ link: 'https://example.org/hartleys', title: '' }]);
+  assert.deepStrictEqual(r.citations, [{ title: 'A note', citation: '' }]);
   assert.strictEqual(svc.calls.length, 2);
   for (const c of svc.calls) {
     assert.match(c.url, /^https:\/\/www\.familysearch\.org\/platform\/tree\/persons\/KWHR-T01/);
@@ -367,6 +369,69 @@ test('batchFsPersonSources: FamilySearch records among a tree person\'s sources,
   assert.strictEqual(BS.batchFsPersonPid('https://familysearch.org.evil.example/tree/person/details/KWHR-T01'), null);
 });
 
+test('batchFsPersonSources: only a tree site\'s own tree is a family tree citation; a tree on paper is one to check', async () => {
+  const read = async (title, citation) => {
+    const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: [
+      { titles: [{ value: title }], citations: [{ value: citation }] }] },
+      '/platform/tree/persons/KWHR-T01': {} });
+    return (await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN })).citations.length;
+  };
+  for (const t of ['Ancestry Family Trees', 'Ancestry Family Tree', 'Public Member Trees', 'Ancestry.com, One World Tree (sm)',
+    'MyHeritage Family Trees', 'Geni World Family Tree', 'Ancestral File', 'Pedigree Resource File']) {
+    assert.strictEqual(await read(t), 0, t);
+    assert.strictEqual(await read('', t), 0, 'no title, ' + t);
+  }
+  for (const t of ['Hartley family tree, drawn by Margaret Cole', 'Family tree in the Hartley Bible', 'The Hartleys of Fairview, p. 12',
+    'Private papers of Ethel Hartley', 'Private family tree', 'Obituary of Calvin Hartley, attached to an Ancestry family tree']) {
+    assert.strictEqual(await read(t), 1, t);
+  }
+  assert.strictEqual(await read('Hartley family Bible', 'Pictures posted in Ancestry Public Member Trees'), 1,
+    'a title of its own says what it is');
+  assert.strictEqual(await read('', 'Obituary of Calvin Hartley, attached to an Ancestry family tree'), 1);
+});
+
+test('the kept links: a page saved by hand is known under any spelling of its address, and only its own title goes', () => {
+  const TL = require('../src/lib/tree-leads.js');
+  const list = (...links) => {
+    const S = TL.repair(null);
+    TL.add(S, links.map(([link, title]) => ({ person: 'Calvin Hartley', personPage: '', link, title })), Date.now());
+    return S;
+  };
+  const left = (S, link, title) => {
+    TL.drop(S, [{ link, title }]);
+    return S.links.map((x) => x.title);
+  };
+  for (const a of ['https://www.example.org/hartleys/', 'http://example.org/hartleys', 'https://example.org/hartleys']) {
+    assert.deepStrictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'The Hartleys'), [], a);
+  }
+  for (const a of ['https://example.org/hartleys?page=2', 'https://example.org/hartleys#page/2', 'https://example.net/hartleys']) {
+    assert.strictEqual(left(list(['https://example.org/hartleys', 'county history']), a, 'county history').length, 1, a);
+  }
+  const register = [['https://example.org/register', 'page 4'], ['https://example.org/register', 'page 9']];
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Page  4'), ['page 9']);
+  assert.deepStrictEqual(left(list(...register), 'https://example.org/register', 'Fairview register'), ['page 4', 'page 9']);
+  // The same page saved twice, or the same change sent again after a lost answer.
+  const twice = list(...register);
+  left(twice, 'https://example.org/register', 'page 4');
+  assert.deepStrictEqual(left(twice, 'https://example.org/register', 'page 4'), ['page 9']);
+  assert.deepStrictEqual(left(twice, 'https://example.org/register', 'page 9'), []);
+  assert.deepStrictEqual(twice.gone.map((x) => x.title), ['page 4', 'page 9']);
+});
+
+test('batchFsPersonSources: long citations are kept whole, page number and all, so two that differ at the end are two', async () => {
+  const TL = require('../src/lib/tree-leads.js');
+  const long = (end) => ('Fairview church book, ' + 'baptisms and burials, '.repeat(40)).slice(0, 600) + ' ' + end;
+  const value = ['page 12', 'page 44'].map(long);
+  const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: value.concat('x'.repeat(100000)).map((v) => (
+    { titles: [{ value: 'Church book' }], citations: [{ value: v }] })) }, '/platform/tree/persons/KWHR-T01': {} });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  const S = TL.repair(null);
+  TL.add(S, TL.leadsFromPage(r, FS_PERSON, (s) => s), Date.now());
+  assert.deepStrictEqual(S.links.slice(0, 2).map((x) => x.citation), value);
+  assert.strictEqual(S.links.length, 3);
+  assert.strictEqual(S.links[2].citation.length, 5000, 'a page cannot fill the storage with one citation');
+});
+
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {
   const html = '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
     '<a href="https://www.findagrave.com/memorial/900000001/calvin-george-hartley">grave</a>' +
@@ -379,6 +444,7 @@ test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a 
   assert.deepStrictEqual(r.memorials.map((m) => m.memorialId), ['900000001']);
   assert.deepStrictEqual([r.other, r.otherWhat],
     [3, 'links to findagrave.com (2), links to findagrave.com.evil.example']);
+  assert.deepStrictEqual(r.unsaved.map((x) => x.title), ['cemetery', 'not the site', 'no memorial']);
 });
 
 test('memorial number 0 is no memorial: no reader lists it for the Find a Grave batch', async () => {
@@ -658,6 +724,7 @@ function memory(init) {
   };
   m.deps = {
     captureBatch: CB,
+    treeLeads: require('../src/lib/tree-leads.js'),
     get: async (k) => { refuse('get', k); return clone(m.data[k]); },
     set: async (o) => { for (const k of Object.keys(o)) refuse('set', k); m.writes++; Object.assign(m.data, clone(o)); },
     remove: async (k) => { refuse('set', k); delete m.data[k]; },
@@ -706,6 +773,28 @@ test('one writer: a change asked for again - its answer lost when the service wo
   // Only the last few dozen ids are kept.
   for (let i = 0; i < STORE.APPLIED_MAX + 5; i++) await restarted.handle(intent('ancestry', [['log', 'line ' + i]]));
   assert.strictEqual(mem.data.ancBatchLedger.applied.length, STORE.APPLIED_MAX);
+});
+
+test('one writer: every change to the set-aside records that name a person says the kept list changed, and no other does', async () => {
+  const mem = memory();
+  const store = STORE.create(mem.deps);
+  const KEY = '90001:1000001';
+  const listed = async (ops, id) => !!(await store.handle(intent('ancestry', ops, id))).leads;
+  const aside = [['markSetAside', KEY, 'the page shows no record']];
+  assert.strictEqual(await listed([['addRecords', [anc('90001', '1000001')], 'test']]), false);
+  assert.strictEqual(await listed(aside), false, 'set aside for nobody: not in the list');
+  assert.strictEqual(await listed([['addRecords', [anc('90001', '1000001', ['Calvin Hartley'])], 'test']]), true, 'now it names a person');
+  assert.strictEqual(await listed([['log', 'x']]), false);
+  assert.strictEqual(await listed([['get']]), false);
+  for (const leave of [['requeueSetAside'], ['clearUnsaved', [KEY]], ['markSavedElsewhere', [[KEY, 'b', null]], 'a log'],
+    ['markDone', KEY, 'b', null],
+    ['manual', { ok: true, site: 'ancestry', bundle: 'b', record: { dbId: '90001', recordId: '1000001' } }]]) {
+    delete mem.data.ancBatchLedger;
+    await listed([['addRecords', [anc('90001', '1000001', ['Calvin Hartley'])], 'test']]);
+    assert.strictEqual(await listed(aside, 'aside.' + leave[0]), true);
+    assert.strictEqual(await listed(aside, 'aside.' + leave[0]), true, 'asked again after a lost answer, it still says so');
+    assert.strictEqual(await listed([leave]), true, leave[0]);
+  }
 });
 
 test('one writer: a "slow down" break another window recorded is never shortened by a run\'s gap, nor erased when a run ends', async () => {

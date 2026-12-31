@@ -357,6 +357,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     }
     return how;
   }
+  let downloadFault = null; // fn(filename): why the browser refuses the file, or null
   const downloads = []; // chrome.downloads.download calls (the ledger's reading copy)
   const ports = []; // this panel's ports to the service worker
   const opened = []; // the addresses of the tabs the panel opened (tabs.create)
@@ -471,8 +472,13 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     },
     downloads: {
       download: (opts, cb) => {
-        downloads.push(opts);
-        if (cb) setTimeout(() => cb(downloads.length), 0);
+        const why = downloadFault && downloadFault(opts.filename);
+        if (!why) downloads.push(opts);
+        if (cb) setTimeout(() => {
+          chrome.runtime.lastError = why ? { message: why } : undefined;
+          cb(why ? undefined : downloads.length);
+          chrome.runtime.lastError = undefined;
+        }, 0);
       },
       erase: (q, cb) => { if (cb) cb([]); },
     },
@@ -571,7 +577,9 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   const stampOf = (t) => 'h' + String(t).length + ':' + String(t);
   window.FHA.nativeHost = {
     hasPermission: async () => !!host,
-    isAvailable: async () => !!host,
+    // `host.silent` plays a helper that never answers: 'ping' (not even whether
+    // it is there) or 'checkUrl' (no question about an address).
+    isAvailable: () => (host && host.silent === 'ping' ? new Promise(() => {}) : Promise.resolve(!!host)),
     // `host.maxFiles` plays the helper's per-check cap on lists read.
     async batchLists(known) {
       listCalls.push({ action: 'batchLists', known });
@@ -583,6 +591,12 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
       const max = host.maxFiles || Infinity;
       return { ok: true, folder: '/dl/fha-inbox', files: all.slice(0, max),
         skipped: all.slice(max).map((f) => ({ name: f.name, reason: 'more lists than one check reads; it is read at the next check' })) };
+    },
+    // `host.held` lists the addresses the archive already has a page from.
+    async checkUrl(url) {
+      listCalls.push({ action: 'checkUrl', url });
+      if (host.silent === 'checkUrl') return new Promise(() => {});
+      return { ok: true, known: !!(host.held && host.held.includes(url)) };
     },
     async rewriteBatchList(spec) {
       listCalls.push(Object.assign({ action: 'batchListRewrite' }, spec));
@@ -609,6 +623,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   // The batch downloads' two scripts, loaded as panel.html loads them: they
   // do nothing until panel.js installs them (switched on only).
   new Function('window', read('lib/capture-batch.js'))(window);
+  new Function('window', 'chrome', read('lib/tree-leads.js'))(window, chrome);
   new Function('window', 'document', 'chrome', read('batch.js'))(window, doc, chrome);
   if (beforePanel) beforePanel(window);
   const decoded = [];
@@ -632,10 +647,11 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   let nextTabId = 8;
   return {
     doc, $, tab, sent, sentTo, written, filed, decoded, writeFails, sendFails, external, fetched, ready,
-    storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
+    host, storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },
+    setDownloadFault(fn) { downloadFault = fn; },
     // The panel is closed: its ports to the service worker close.
     close() { for (const port of ports.splice(0)) port.disconnect(); },
     // The batch box's element named `name` (its data-batch tag), or undefined.

@@ -1689,7 +1689,7 @@ Write down a suggestion you've decided to accept.
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
   fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
-  fha confirm unmerge <p-merged>
+  fha confirm unmerge <p-merged> [--give <c-id|s-id>:<p-id>]
 
 Each verb writes one kind of decision you have made into the records: a
 link, a connection, a place, an event, a note, a draft, or an identity merge (and
@@ -1846,7 +1846,8 @@ Take a wrong merge apart: both people get their own facts and records back
 |---|---|
 | `p-merged` | The old record, the one whose file name starts with MERGED-INTO-. |
 | `--dry-run` | Preview every line that would go back, without writing. |
-| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file, instead of only counting them. For an older merge, whose note does not list the lines it changed. |
+| `--give` `ID:p-id` | Whose a fact or a record is that was written since the merge, as c-2b3c4d5e6f:p-2b3c4d5e6f; repeat the flag for more. A record (s-) gives the facts in it that the preview lists. What you do not give stays with the person who was kept. The preview lists them. |
+| `--list-parts` | List each role (spouse, witness) that goes back with the claims, by claim and file, instead of only counting them, for an older merge whose note does not list the lines it changed. Lists every fact with no date too, where there are many. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha person`
@@ -2237,11 +2238,11 @@ named instead, since that is where it is corrected.
 
 ### `fha person split`
 
-Show how a record that holds two people would come apart. Changes nothing.
+Take a record that holds two people apart. Shows the plan first; --apply carries it out.
 
 ```text
-Show how a record that holds two people would come apart: a father and a son
-of one name, an aunt and a niece.
+Take apart a record that holds two people: a father and a son of one name, an
+aunt and a niece. It shows the whole plan first, and changes nothing.
 
   fha person split p-de957bcda1 --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "The 1850 boy is a cousin"
   fha person split p-de957bcda1 --to p-fa7541e871 --claims c-d22ce0ac77,c-1b9d4e7a30 --reason "These are the son's"
@@ -2263,7 +2264,12 @@ to look at, such as ties you typed yourself, your estimates, and the lines of
 the life story and notes that rest on what moves. With --to it also says which
 facts the second person has already from the same record.
 
-This is the plan only. Nothing is changed, and --apply is not there yet.
+No photo is ever changed. --photos says which photos marked with the first person
+are likely the second one's, each with the commands that change its mark.
+
+Nothing is changed until you add --apply. Then all of the plan is carried out,
+or, if anything goes wrong, none of it, and `fha undo` takes the whole split
+back.
 
 Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 3 the split cannot be done as asked, and it says why.
@@ -2278,8 +2284,8 @@ Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 | `--sources` `s-id,...` | Records in which every fact about the first person is the second one's. |
 | `--claims` `c-id,...` | Single facts that are the second one's. |
 | `--confirm-deceased` | The second person is marked as living, and you confirm that they have died. |
-| `--photos` | Also move the mark on photos that only the records that move use. |
-| `--apply` | Not there yet: this version shows the plan only. |
+| `--photos` | Also say which photos marked with the first person are likely the second one's, with the commands that change the mark. No photo is changed. |
+| `--apply` | Carry the plan out. |
 | `--json` | The whole plan as JSON. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 

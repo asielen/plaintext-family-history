@@ -30,7 +30,7 @@ import index  # noqa: E402
 import person  # noqa: E402
 import person_split  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, claims_in_text  # noqa: E402
-from _lib import load_fha_yaml, parse_frontmatter_strict  # noqa: E402
+from _lib import fha_launcher, load_fha_yaml, parse_frontmatter_strict, shell_quote  # noqa: E402
 
 THOMAS, THOMAS_JR = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'
 CALEB, MARGARET, ETHEL, SUSAN = 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'
@@ -484,37 +484,145 @@ class TestWhatStays(PlanCase):
             self.assertIn(words, found[0]['text'])
         self.assertNotIn('He was born in New York', str(notes))
 
-    def catalog(self):
-        """A photo list with three marked photos: one the census uses, one it
-        shares with the notice, one no record uses."""
+    def catalog(self, *photos):
+        """A photo list. Each photo: (path, its record, the keywords in the
+        file, how each person is found in it, its group, a name on a face)."""
         import photoindex
         db = self.root / '.cache' / 'photos.sqlite'
+        db.unlink(missing_ok=True)
         with contextlib.closing(sqlite3.connect(db)) as conn:
             conn.executescript(photoindex._DDL)
-            for path, sid in (('photos/a.jpg', CENSUS), ('photos/b.jpg', CENSUS), ('photos/c.jpg', None)):
-                conn.execute('INSERT INTO photos(path, source_id) VALUES (?,?)', (path, sid))
-                conn.execute("INSERT INTO photo_people VALUES (?,?,'pid-keyword')", (path, THOMAS))
+            for path, sid, words, people, group, face in photos:
+                conn.execute('INSERT INTO photos(path, source_id, group_id) VALUES (?,?,?)', (path, sid, group))
+                conn.executemany('INSERT INTO photo_keywords VALUES (?,?)', [(path, word) for word in words])
+                conn.executemany('INSERT INTO photo_people VALUES (?,?,?)', [(path, *who) for who in people.items()])
+                if face:
+                    conn.execute("INSERT INTO photo_face_regions VALUES (?,?,'Face','')", (path, face))
             conn.commit()
+
+    @staticmethod
+    def marked(path, sid, *ids, group=None):
+        """A photo with these ids in the file."""
+        return path, sid, ids, {pid.lower(): 'pid-keyword' for pid in ids}, group, None
+
+    def three_photos(self):
+        """One the census uses, one it shares with the notice, one no record uses."""
+        self.catalog(*(self.marked(path, sid, THOMAS) for path, sid in (
+            ('photos/a.jpg', CENSUS), ('photos/b.jpg', CENSUS), ('photos/c.jpg', None))))
         self.change('sources/newspaper/1871-notice_s-bbbbbbbbbb.md', 'created:',
                     'files:\n  - file: photos/b.jpg\n    role: front\ncreated:')
 
-    def test_photos_stay_unless_asked(self):
-        self.catalog()
-        result = self.plan(sources=[CENSUS])
-        self.assertEqual((result['moves']['photos'], result['stays']['photos']),
-                         ([], ['photos/a.jpg', 'photos/b.jpg', 'photos/c.jpg']))
-        result = self.plan(sources=[CENSUS], photos=True)
-        self.assertEqual((result['moves']['photos'], result['stays']['photos']),
-                         (['photos/a.jpg'], ['photos/b.jpg', 'photos/c.jpg']))
+    def photos(self, **asked):
+        """(photos that are likely the second person's, the rest that are marked)"""
+        stays = self.plan(**{'sources': [CENSUS], 'photos': True, **asked})['stays']
+        return [p['path'] for p in stays['photos_likely_theirs']], stays['photos']
+
+    def test_photos_are_told_apart_only_when_asked(self):
+        self.three_photos()
+        self.assertEqual(self.photos(photos=False), ([], ['photos/a.jpg', 'photos/b.jpg', 'photos/c.jpg']))
+        self.assertEqual(self.photos(), (['photos/a.jpg'], ['photos/b.jpg', 'photos/c.jpg']))
+
+    def test_the_commands_for_a_photo_that_is_likely_the_sons(self):
+        """Whole lines that PowerShell runs as pasted, whatever is in the file's name."""
+        for path in 'photos/a.jpg', 'photos/the farm/a.jpg', 'photos/a&b.jpg', 'photos/cost $5 ride.jpg':
+            with self.subTest(path):
+                self.catalog(self.marked(path, CENSUS, THOMAS))
+                out, _err = self.shown('--sources', CENSUS, '--to', THOMAS_JR, '--reason', 'x', '--photos')
+                name, fha = shell_quote(path), fha_launcher()
+                for command in (f'    {fha} photoindex', f'      {fha} photoindex untag-person {name} {THOMAS}',
+                                f'      {fha} photoindex tag-person {THOMAS_JR} --paths {name}'):
+                    self.assertIn(command, out.splitlines())
+        self.assertIn('it reads only photos that changed', out)
+        self.assertIn('The split changes no photo.', out)
+        self.assertNotIn('The mark on', out)
+
+    def test_a_name_on_a_face_is_not_a_mark(self):
+        """No id is in the file, so there is none to take off."""
+        for via in 'face-tag', 'name-match':
+            with self.subTest(via):
+                self.catalog(('photos/a.jpg', CENSUS, (), {THOMAS: via}, None, 'Thomas Hartley'))
+                self.assertEqual(self.photos(), ([], []))
+                stays = self.plan(sources=[CENSUS])['stays']
+                self.assertEqual((stays['photos'], stays['photos_by_face']), ([], ['photos/a.jpg']))
+                out, _err = self.shown('--sources', CENSUS, '--as', 'Tom', '--reason', 'x', '--photos')
+                self.assertNotIn('photo marked with', out)
+                self.assertNotIn('untag-person', out)
+                self.assertIn('photos/a.jpg', out)
+
+    def test_only_the_version_that_carries_the_mark_is_listed(self):
+        """The photo list gives a mark on the back to the front as well."""
+        found = {THOMAS: 'pid-keyword'}
+        self.catalog(('photos/a.jpg', CENSUS, (), found, 'a', None), ('photos/a-back.jpg', None, (THOMAS,), found, 'a', None))
+        self.assertEqual(self.photos(photos=False), ([], ['photos/a-back.jpg']))
+        self.assertEqual(self.photos(), (['photos/a-back.jpg'], []))
+
+    def test_a_record_that_stays_and_uses_another_version_keeps_it(self):
+        self.catalog(self.marked('photos/a.jpg', CENSUS, THOMAS, group='a'),
+                     ('photos/a-back.jpg', NOTICE, (), {THOMAS: 'pid-keyword'}, 'a', None))
+        self.assertEqual(self.photos(), ([], ['photos/a.jpg']))
+
+    def test_a_record_that_stays_keeps_it_however_it_writes_the_path(self):
+        self.catalog(self.marked('photos/a.jpg', CENSUS, THOMAS))
+        text = (self.root / 'sources/newspaper/1871-notice_s-bbbbbbbbbb.md').read_text(encoding='utf-8')
+        for written in 'photos/a.jpg', 'photos\\a.jpg', 'Photos\\A.JPG':
+            with self.subTest(written):
+                self.write('sources/newspaper/1871-notice_s-bbbbbbbbbb.md',
+                           text.replace('created:', f'files:\n  - file: {written}\n    role: front\ncreated:'))
+                self.index()
+                self.assertEqual(self.photos(), ([], ['photos/a.jpg']))
+
+    def scanned(self, *photos):
+        """The photo list as a scan makes it: who is in a photo, for each version."""
+        import photoindex
+        self.catalog(*((path, sid, words, {}, group, face) for path, sid, words, group, face in photos))
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn:
+            photoindex._rebuild_photo_people(conn, self.root)
+            conn.commit()
+
+    def test_a_name_on_the_front_and_the_mark_on_the_back_are_both_listed(self):
+        for sid in None, CENSUS:
+            with self.subTest(sid):
+                self.scanned(('photos/a.jpg', sid, (), 'a', 'Thomas Hartley'), ('photos/a-back.jpg', None, (THOMAS,), 'a', None))
+                stays = self.plan(sources=[CENSUS])['stays']
+                self.assertEqual((stays['photos'], stays['photos_by_face']), (['photos/a-back.jpg'], ['photos/a.jpg']))
+
+    def test_the_mark_is_found_when_the_record_names_him_on_another_version(self):
+        self.scanned(('photos/a.jpg', CENSUS, (), 'a', None), ('photos/a.tif', None, (THOMAS,), 'a', None))
+        self.assertEqual(self.photos(), (['photos/a.tif'], []))
+
+    def test_the_mark_of_the_second_person_is_found_on_another_version_too(self):
+        self.change('sources/census/1880-census_s-aaaaaaaaaa.md', 'people:\n', f'people:\n  - "[[{THOMAS_JR}]]"\n')
+        self.scanned(('photos/a.jpg', CENSUS, (THOMAS,), 'a', None), ('photos/a.tif', None, (THOMAS_JR,), 'a', None))
+        self.assertEqual(self.photos(to=THOMAS_JR), ([], ['photos/a.jpg']))
+
+    def test_a_name_on_a_face_that_is_somebody_elses_is_not_listed(self):
+        """He said whose face the name is, or two people have it."""
+        for extra in 'face_tags: [Thomas Hartley]\n', 'name_variants: [Thomas Hartley]\n':
+            with self.subTest(extra):
+                self.write('people/stubs/hartley__thomas_p-bbbbbbbbbb.md',
+                           person_file(THOMAS_JR, 'Thomas Hartley Jr', f'living: unknown\n{extra}'))
+                self.index()
+                self.scanned(('photos/a.jpg', None, (), 'a', 'Thomas Hartley'), ('photos/a-back.jpg', None, (THOMAS,), 'a', None))
+                self.assertEqual(self.plan(sources=[CENSUS])['stays']['photos_by_face'], [])
+
+    def test_a_photo_marked_with_both_is_for_him_to_look_at(self):
+        self.catalog(self.marked('photos/a.jpg', CENSUS, THOMAS, THOMAS_JR))
+        self.assertEqual(self.photos(to=THOMAS_JR), ([], ['photos/a.jpg']))
+
+    def test_a_photo_that_is_not_on_disk_gets_no_command(self):
+        self.catalog(self.marked('MISSING:photos/a.jpg', CENSUS, THOMAS))
+        self.assertEqual(self.photos(), ([], ['photos/a.jpg']))
 
     def test_a_photo_marked_with_the_merged_id(self):
         self.write(f'people/stubs/MERGED-INTO-{THOMAS}__hartley__tom_{OLD}.md', person_file(
             OLD, 'Tom Hartley', f'living: false\nstatus: merged\nmerged_into: {THOMAS}\n'))
-        self.catalog()
-        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn:
-            conn.execute("UPDATE photo_people SET person_ref = ? WHERE path = 'photos/c.jpg'", (OLD,))
-            conn.commit()
-        self.assertIn('photos/c.jpg', self.plan(sources=[CENSUS])['stays']['photos'])
+        self.index()
+        self.catalog(self.marked('photos/a.jpg', CENSUS, OLD.upper()), self.marked('photos/c.jpg', None, OLD))
+        stays = self.plan(sources=[CENSUS], photos=True, to=THOMAS_JR)['stays']
+        self.assertEqual(stays['photos'], ['photos/c.jpg'])
+        self.assertEqual(stays['photos_likely_theirs'], [{'path': 'photos/a.jpg', 'commands': [
+            f'{fha_launcher()} photoindex untag-person {shell_quote("photos/a.jpg")} {OLD}',
+            f'{fha_launcher()} photoindex tag-person {THOMAS_JR} --paths {shell_quote("photos/a.jpg")}']}])
 
     def test_photos_asked_for_with_no_photo_list(self):
         out, _err = self.shown('--sources', CENSUS, '--as', 'Thomas Hartley Jr', '--reason', 'x', '--photos')
@@ -1115,9 +1223,6 @@ class TestRefusals(PlanCase):
     def test_the_same_person_on_both_sides(self):
         self.refused('same person', to=THOMAS, claims=[BIRTH])
 
-    def test_apply_is_not_there_yet(self):
-        self.refused('plan', '--apply', claims=[BIRTH], apply=True)
-
     def test_mistyped(self):
         for asked in ({}, {'claims': [BIRTH], 'reason': ' '}, {'claims': ['birth']}, {'claims': [CENSUS]}):
             with self.subTest(asked):
@@ -1131,9 +1236,9 @@ class TestTheCommand(PlanCase):
         data = json.loads(out)['data']
         self.assertEqual(sorted(data), ['counts', 'dates', 'lives', 'look_first', 'moves', 'names', 'not_same_person', 'person',
                                         'reason', 'second', 'status', 'stays'])
-        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'photos', 'records', 'ties'])
-        self.assertEqual(sorted(data['stays']), ['events', 'links', 'notes', 'own_fields', 'photos',
-                                                 'photos_known', 'ties'])
+        self.assertEqual(sorted(data['moves']), ['events', 'facts', 'living', 'records', 'restricted', 'ties'])
+        self.assertEqual(sorted(data['stays']), ['events', 'links', 'notes', 'own_fields', 'photos', 'photos_by_face',
+                                                 'photos_known', 'photos_likely_theirs', 'summary_lines', 'ties'])
         self.assertEqual((data['status'], data['person']['id'], data['second']['new']), ('planned', THOMAS, True))
         self.assertNotIn(person_split.NEW_PERSON, out)
 
@@ -1146,6 +1251,15 @@ class TestTheCommand(PlanCase):
         out, _err = self.shown('--claims', f'{BIRTH},{WORK}', '--as', 'Tom Hartley', '--reason', 'x')
         self.assertIn('2 facts in 2 records', out)
         self.assertIn('Nothing has been changed', out)
+
+    def test_a_folder_named_after_a_child_who_goes(self):
+        old = 'people/stubs/hartley__thomas_p-aaaaaaaaaa.md'
+        self.write('people/040 Thomas Hartley [Ethel]/hartley__thomas_p-aaaaaaaaaa.md', (self.root / old).read_text(encoding='utf-8'))
+        (self.root / old).unlink()
+        self.index()
+        about = lambda **asked: [x['command'] for x in self.plan(**asked)['look_first'] if x['about'] == 'folder']  # noqa: E731
+        self.assertEqual(about(claims=[CHILD]), ['fha views brackets --fix'])
+        self.assertEqual(about(claims=[WORK]), [])
 
     def test_a_clean_plan(self):
         dora = 'p-hhhhhhhhhh'

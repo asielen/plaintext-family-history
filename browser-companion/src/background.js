@@ -15,7 +15,7 @@
 // window's change is lost to another's. With batch downloads switched off no
 // panel asks, and nothing here reads or writes a ledger.
 
-importScripts('lib/capture-batch.js', 'lib/batch-store.js');
+importScripts('lib/capture-batch.js', 'lib/tree-leads.js', 'lib/batch-store.js');
 
 // Open the side panel when the human clicks the toolbar button (Phase 1, §5.3).
 // setPanelBehavior is the modern one-call wiring; the onClicked fallback below
@@ -61,6 +61,7 @@ function storageCall(fn) {
 
 const batchStore = self.FHA.batchStore.create({
   captureBatch: self.FHA.captureBatch,
+  treeLeads: self.FHA.treeLeads,
   get: (key) => storageCall((done) => chrome.storage.local.get(key, (o) => done(o ? o[key] : undefined))),
   set: (obj) => storageCall((done) => chrome.storage.local.set(obj, () => done())),
   remove: (key) => storageCall((done) => chrome.storage.local.remove(key, () => done())),
@@ -68,7 +69,7 @@ const batchStore = self.FHA.batchStore.create({
 
 // An intent from one of this add-on's own panels only.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || (msg.type !== 'fha-batch' && msg.type !== 'fha-batch-lease')) return false;
+  if (!msg || !['fha-batch', 'fha-batch-lease', 'fha-batch-leads'].includes(msg.type)) return false;
   if (!sender || sender.id !== chrome.runtime.id) return false;
   batchStore.handle(msg).then(sendResponse,
     (err) => sendResponse({ ok: false, error: 'the batch could not make that change (' + ((err && err.message) || err) + ')' }));
