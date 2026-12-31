@@ -355,7 +355,8 @@ CODE MAP
       .build_wall_calendar_pages - site.calendar: calendar/01.html to 12.html,
           a page a month (its squares: birthdays and wedding anniversaries
           of the last site.calendar_box_years), a small face beside each name, and
-          calendar.html, the year's front page
+          calendar.html, the year's front page (vendor/fha-calendar.js finds
+          names in both and prints a month)
       ._workbench_week         - workbench only: "This week in the family",
                                  the next seven days, everyone named
       ._vitals_cached: `_person_vitals`, once per person per build
@@ -486,7 +487,9 @@ from _lib import (
     family_calendar_year,
     calendar_date_parts,
     WALL_BOX_YEARS,
-    wall_month_page_html,
+    wall_box_events,
+    wall_month_days_html,
+    wall_month_squares_html,
     person_completeness,
     PARKED_CLAIM_SQL,
     CLAIM_UNWORDED,
@@ -1141,6 +1144,9 @@ _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
 # Reading time counts this many words a minute.
 _LIST_BAR_FROM = 12
 _STORIES_PAGE_SIZE = 25
+# The kinds a calendar month's list can be narrowed to, in the buttons' order.
+_CALENDAR_KINDS = (('birth', 'Births'), ('marriage', 'Marriages'), ('death', 'Deaths'),
+                   ('baptism', 'Baptisms'), ('burial', 'Burials'), ('immigration', 'Arrivals'))
 _READING_WORDS_A_MINUTE = 200
 
 
@@ -36406,7 +36412,7 @@ class _SiteBuilder:
         page's week, so the counts on the front page are of shown events only.
         The day squares show the birthdays and wedding anniversaries of the
         last `site: calendar_box_years` years, and link the rest of the day in
-        the list (`_lib.wall_month_page_html`); the filter comes first, so
+        the list (`_lib.wall_month_squares_html`, `wall_month_days_html`); the filter comes first, so
         "2 more on this day" never counts a withheld event.
         The year is the build's own (`_today`): the site is a snapshot, and a
         rebuild next January makes next year's. A 29 February moves to the
@@ -36431,6 +36437,7 @@ class _SiteBuilder:
         # The site holds one year, so December's next month is its January.
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
+        dated = 0
         for entry in family_calendar_year(self.conn, year):
             days = {d: [ev for ev in evs if self._calendar_event_is_shown(ev)]
                     for d, evs in entry['days'].items()}
@@ -36439,19 +36446,37 @@ class _SiteBuilder:
                      'month_only': [ev for ev in entry['month_only']
                                     if self._calendar_event_is_shown(ev)]}
             at = entry['month'] - 1
+            events = [ev for evs in month['days'].values() for ev in evs] + month['month_only']
+            dated += sum(map(len, month['days'].values()))
+            tally = Counter(ev['type'] for ev in events)
+            # "Last 150 years" and "Before that" only where both have events.
+            since = year - self.calendar_box_years if self.calendar_box_years else 0
+            if len({ev['year'] >= since for ev in events}) < 2:
+                since = 0
             self._page_label = f'calendar/{names[at]["href"]}'
             self._write_page(page_dir / names[at]['href'], 'calendar-month.html', {
                 'root_prefix': '..', 'year': year, 'name': names[at]['label'],
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
-                'body': self._markup(wall_month_page_html(
-                    year, month, person, mark, self.calendar_box_years))})
+                'squares': self._markup(wall_month_squares_html(
+                    year, month, person, mark, self.calendar_box_years)),
+                'days': self._markup(wall_month_days_html(month, person)), 'dated': bool(month['days']),
+                'count': len(events), 'bar': len(events) > _LIST_BAR_FROM,
+                # No square has a line: paper would have an empty grid, so the list prints too.
+                'bare': bool(events) and not any(
+                    wall_box_events(year, evs, self.calendar_box_years) for evs in month['days'].values()),
+                'since': since, 'box_years': self.calendar_box_years,
+                'kinds': [{'value': kind, 'label': label, 'count': tally[kind]}
+                          for kind, label in _CALENDAR_KINDS if tally[kind]]})
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
-                          'count': sum(map(len, month['days'].values())) + len(month['month_only'])})
+                          'count': len(events)})
         self._page_label = 'calendar.html'
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
-            'root_prefix': '.', 'year': year, 'months': cards})
+            'root_prefix': '.', 'year': year, 'months': cards,
+            # The box looks in the home page's calendar-data.js, which holds
+            # the events dated to the day, under the same privacy rules.
+            'bar': dated > _LIST_BAR_FROM})
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
         """May this calendar event appear on this build's home page?
