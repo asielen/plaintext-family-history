@@ -175,6 +175,24 @@ class SamePage(BatchBase):
         self.assertEqual(len(self.records()), 2)
         self.assertFalse(any('attach_to' in p.read_text(encoding='utf-8') for p in self.records()))
 
+    def test_the_line_goes_where_the_output_says_and_anywhere_else_is_refused(self):
+        self.held()
+        folder = self.daughter()
+        out = self.file_it(folder, '--dry-run')
+        self.assertIn('`attach_to: none` just below the first `---` line of inbox/ethel/notes.md', out)
+        self.assertIn('just below the first `---` line of inbox/ethel/notes.md', self.file_it('inbox/*', '--dry-run'))
+        notes = self.archive / folder / 'notes.md'
+        text = notes.read_text(encoding='utf-8')
+        for wrong in ('attach_to: none\n' + text, '\nattach_to: none\n\n' + text, 'attach_to: none\nMy own words.\n'):
+            notes.write_text(wrong, encoding='utf-8')
+            before = self.tree()
+            self.assertIn('Move it to just below the first `---` line', self.file_it(folder, code=EXIT_ERRORS))
+            self.assertEqual((self.tree(), notes.read_text(encoding='utf-8')), (before, wrong))
+        notes.write_text(text.replace('---\n', '---\nattach_to: none\n', 1), encoding='utf-8')
+        self.file_it(folder)
+        titles = [read_record(p)['meta']['title'] for p in self.records()]
+        self.assertEqual(sorted(titles), ['1880 census, Ethel Hartley', '1880 census, Thomas Hartley'])
+
     def test_no_source_with_the_page_files_a_new_one_and_says_why(self):
         self.file_it(self.head(page='another_page'))
         out = self.file_it(self.daughter())

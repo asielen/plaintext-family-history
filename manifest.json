@@ -167,7 +167,7 @@
     {
       "path": ".agents/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "882a051964e2215c24de2f2cb9dc0c1ea1a2ccf7791bec0543f84a69d8c8ca46",
+      "sha256": "b2b0e2472bf4e70e48a0e12e51151950570cca5df6c3af2200d388dc7c8cca97",
       "spec_version": "2.104",
       "src": ".claude/skills/process-source/already-held.md"
     },
@@ -508,7 +508,7 @@
     {
       "path": ".claude/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "882a051964e2215c24de2f2cb9dc0c1ea1a2ccf7791bec0543f84a69d8c8ca46",
+      "sha256": "b2b0e2472bf4e70e48a0e12e51151950570cca5df6c3af2200d388dc7c8cca97",
       "spec_version": "2.104"
     },
     {
@@ -2103,7 +2103,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "765dfc3a114e14db7e4a0c72700cb65b3c45fac06cf7671c0c3c76cd69a4f912",
+      "sha256": "201d57f8ce1c61895fdbd5a85c3c0f44d4558fd7cf44851659195ffff09e483c",
       "spec_version": "2.104",
       "src": "tools/process.py"
     },
@@ -3364,7 +3364,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "555eab6ce65a1bdea44f344c17ccfc7f54a5db21ae1ce44b1ee19a5f553c7c11",
+      "sha256": "81e774587b9d454308337f77e4c7ac9bed640a0df18c61a507c309465e7bdecb",
       "spec_version": "2.104"
     },
     {
@@ -3413,7 +3413,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ae371ae299c6e187137388ccf83614f703d9a7bbba22cc5cc2d3ca0644fe36c0",
+      "sha256": "bce253b5247b0e28bc00e6520a10580f8d55b6dd88942d5595618d84aa845a39",
       "spec_version": "2.104",
       "src": "TOOLING.md"
     },

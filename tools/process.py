@@ -2550,6 +2550,13 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False, u
         errors = '; '.join(msg for _, msg in rec['parse_errors'])
         raise ProcessError(f'{sidecar.name} has malformed frontmatter: {errors}')
     meta = rec.get('meta') or {}
+    if not rec['frontmatter'] and re.search(
+            r'^[ \t]*attach_to[ \t]*:', re.split(r'^---[ \t]*\r?$', rec.get('body') or '', maxsplit=1, flags=re.M)[0], re.M):
+        # Above the first `---` it is prose, and so is every line after it: the title and type would go too.
+        raise ProcessError(
+            f'the attach_to line of {sidecar.name} is not between two `---` lines at the top of that file, '
+            'so fha cannot read it. Move it to just below the first `---` line (with no such lines, put one `---` '
+            'above it and one below it), then process it again. Nothing was changed.')
     if not bundle and str(meta.get('attach_to') or '').strip() and not _own_source_asked(meta):
         target = str(meta['attach_to']).strip()
         raise ProcessError(
@@ -4560,7 +4567,7 @@ def _refuse_entry_twice(archive_root: Path, folder: Path, assets, sid: str, held
         raise ProcessError(
             f'{folder.name} is an entry {where}: the website gives both the same record number. If this one adds '
             f'nothing, delete the folder {_rel(folder, archive_root)}. To file it all the same, as a source of its '
-            f'own, put the line `attach_to: none` at the top of {_rel(folder / "notes.md", archive_root)}. '
+            f'own, put the line `attach_to: none` just below the first `---` line of {_rel(folder / "notes.md", archive_root)}. '
             'Nothing was changed.')
 
 
@@ -4672,7 +4679,7 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
             f'{folder.name} is one more entry on a page that is still in your inbox, in '
             + ' and in '.join(_rel(at, archive_root) for at in waiting) + '. File that first, then this one: '
             f'`{_fha(f"process {shell_quote(shown)}")}`. To file this one as a source of its own, '
-            f'add the line `attach_to: none` to the top of {_rel(notes, archive_root)}. Nothing was changed.')
+            f'add the line `attach_to: none` just below the first `---` line of {_rel(notes, archive_root)}. Nothing was changed.')
 
     found = []
     for target in [*({'record_path': r, 'old_text': read_text_exact(r), 'home': None, 'folder': ''} for r in records),
@@ -4713,7 +4720,7 @@ def _same_page_target(archive_root: Path, fha_config: dict, folder: Path, sideca
     if source_type is not None or source_date is not None:
         raise ProcessError(
             f'{folder.name} is one more entry on a page you have already as {ids}, which has its own type and '
-            'date, so --type and --date do not apply. Drop them, or add the line `attach_to: none` to the top of '
+            'date, so --type and --date do not apply. Drop them, or add the line `attach_to: none` just below the first `---` line of '
             f'{_rel(notes, archive_root)} to file it as a source of its own. Nothing was changed.')
     return found[0], '', None
 
@@ -5256,13 +5263,14 @@ def process_bundle(
     if may_join:
         its_id, its_folder = may_join
         if its_id:
-            apart += (f' If the two are one record, add the line `attach_to: {its_id}` to the top of '
+            apart += (f' If the two are one record, add the line `attach_to: {its_id}` just below the first `---` line of '
                       f'{_rel(notes_path, archive_root)} before you file it.' if dry_run else
                       ' If the two are one record, make them one source with '
                       f'`{_fha(f"source merge {its_id} {sid}")}`.')
         elif dry_run:
             apart += (f' If the two are one record, file {its_folder} first, then add a line `attach_to:` with the id '
-                      f'it was given to the top of {_rel(notes_path, archive_root)}, and file this one. Or file both '
+                      f'it was given, just below the first `---` line of {_rel(notes_path, archive_root)}, and file this '
+                      'one. Or file both '
                       f'as they are, and make them one with `{_fha("source merge <its id> <the id of this one>")}`.')
         else:
             apart += (f' If the two are one record, make them one source once {its_folder} is filed '
@@ -5475,8 +5483,8 @@ def process_bundle(
         if same_page:
             print(f'[dry-run] Would add the entry "{final_title}" ({counted}) to {into}, which you already have: '
                   'it is on the same page, so no second source is made')
-            print('[dry-run] To file it as a source of its own instead, add the line `attach_to: none` to the '
-                  f'top of {_rel(notes_path, archive_root)}')
+            print('[dry-run] To file it as a source of its own instead, add the line `attach_to: none` just '
+                  f'below the first `---` line of {_rel(notes_path, archive_root)}')
         elif attach is not None:
             print(f'[dry-run] Would add {len(assets)} files from bundle {folder.name} to {sid}, '
                   'the source you said they belong with')
@@ -5623,7 +5631,7 @@ def process_bundle(
     if same_page:
         print(f'Added the entry "{final_title}" ({counted}) to {into}, the source you already had: it is on the '
               'same page' + (f'. An entry of another household on this sheet joins {sid} too; the line `attach_to: none` '
-                             'at the top of a folder\'s notes.md keeps one apart.' if by_itself else ''))
+                             'just below the first `---` line of a folder\'s notes.md keeps one apart.' if by_itself else ''))
     elif attach is not None:
         print(f'Added {len(assets)} files from bundle {folder.name} to {sid}, '
               'the source you said they belong with')
@@ -9159,7 +9167,7 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print(f'       joins {report["source_id"]}, "{report["title"]}"'
               + (': it is another entry on the page that source has' if report.get('same_page') else ''))
         if report.get('same_page'):
-            print(f'       (for a source of its own, add the line `attach_to: none` to the top of '
+            print(f'       (for a source of its own, add the line `attach_to: none` just below the first `---` line of '
                   f'{item.shown}/notes.md)')
     else:
         print(f'       a new source: {report["title"]} ({report["type"]})')
