@@ -550,6 +550,7 @@ LEAVES_ALONE = [
     Row(f'compare {THOMAS}'),
     Row(f'compare {THOMAS} {CAESAR}'),
     Row('claim list'),
+    Row(f'person split {THOMAS} --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "Two men"'),
     Row('brief --who "Thomas Hartley" "Margaret Cole" --place Fairview --year 1880'),
     Row('helper'),
     Row('calendar june'),
@@ -595,6 +596,7 @@ NOT_COVERED = {
     'serve': 'the workbench; each action in it is a change of its own, listed above',
     'install': 'makes a new archive, or puts the tools into one',
     'update-tools': 'changes the tools, not the records',
+    'person split --apply': 'refused: the plan is all that `fha person split` does',
     'capture --ingest': 'moves files in from the Downloads folder, where undo has no business',
     'capture --host': 'the browser puts what it captured in the inbox, while he does other things',
 }
@@ -831,6 +833,7 @@ ONLY_READ = {
     'metrics': '--all --include-suggested',
     'normalize-links': '--quiet --obsidian',
     'packet': '--include-research --include-restricted --include-dna --no-photos --overwrite -o --out',
+    'person split': '--as --to --reason --sources --claims --confirm-deceased --photos --apply',
     'photoindex': '--full',
     'photoindex find': '--person --keyword --edtf --files --under --not-under',
     'photoindex gallery': '--person --keyword --edtf --under --not-under --out',
