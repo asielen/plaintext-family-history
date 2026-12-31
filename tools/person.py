@@ -5930,7 +5930,7 @@ def _cmd_relate(args: argparse.Namespace) -> int:
 
 
 def _cmd_split(args: argparse.Namespace) -> int:
-    """`fha person split`: print the plan, or the reason there is none."""
+    """`fha person split`: print the plan, or what was done, or why not."""
     import person_split  # only here: no other verb needs it
     archive_root = resolve_root_arg(args, command='fha person split')
     if archive_root is None:
@@ -5942,13 +5942,15 @@ def _cmd_split(args: argparse.Namespace) -> int:
         archive_root, args.person_id, as_name=args.as_name, to=args.to, reason=args.reason,
         sources=ids(args.sources), claims=ids(args.claims), confirm_deceased=args.confirm_deceased,
         photos=args.photos, apply=args.apply)
+    index_after_write(result, archive_root, command='fha person split', dry_run=not args.apply)
     if args.use_json:
         print(json.dumps(result.as_dict(), indent=2))
-    elif result.ok:
+        return result.exit_code
+    if result.ok:
         print(person_split.render(result.data))
-    else:
-        _emit(result)
-    return result.exit_code
+        if result.messages:
+            print()
+    return _emit(result)
 
 
 def _cmd_estimate(args: argparse.Namespace) -> int:
@@ -6525,8 +6527,8 @@ def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
 
 
 _SPLIT_DESCRIPTION = """\
-Show how a record that holds two people would come apart: a father and a son
-of one name, an aunt and a niece.
+Take apart a record that holds two people: a father and a son of one name, an
+aunt and a niece. It shows the whole plan first, and changes nothing.
 
   fha person split p-de957bcda1 --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "The 1850 boy is a cousin"
   fha person split p-de957bcda1 --to p-fa7541e871 --claims c-d22ce0ac77,c-1b9d4e7a30 --reason "These are the son's"
@@ -6548,7 +6550,9 @@ to look at, such as ties you typed yourself, your estimates, and the lines of
 the life story and notes that rest on what moves. With --to it also says which
 facts the second person has already from the same record.
 
-This is the plan only. Nothing is changed, and --apply is not there yet.
+Nothing is changed until you add --apply. Then all of the plan is carried out,
+or, if anything goes wrong, none of it, and `fha undo` takes the whole split
+back. So far --apply works with --as only.
 
 Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 3 the split cannot be done as asked, and it says why."""
@@ -6558,7 +6562,7 @@ def _add_split_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the split verb on a group subparser (shared by both mains)."""
     sp = sub.add_parser(
         'split',
-        help='Show how a record that holds two people would come apart. Changes nothing.',
+        help='Take a record that holds two people apart. Shows the plan first; --apply carries it out.',
         description=_SPLIT_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6575,8 +6579,8 @@ def _add_split_arguments(sub: argparse._SubParsersAction) -> None:
     sp.add_argument('--confirm-deceased', action='store_true', dest='confirm_deceased',
                     help='The second person is marked as living, and you confirm that they have died.')
     sp.add_argument('--photos', action='store_true',
-                    help='Also move the mark on photos that only the records that move use.')
-    sp.add_argument('--apply', action='store_true', help='Not there yet: this version shows the plan only.')
+                    help='Also show the photos whose mark would move: those only the records that move use.')
+    sp.add_argument('--apply', action='store_true', help='Carry the plan out. Only with --as so far, and without --photos.')
     sp.add_argument('--json', action='store_true', dest='use_json', help='The whole plan as JSON.')
     sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')

@@ -2234,11 +2234,11 @@ named instead, since that is where it is corrected.
 
 ### `fha person split`
 
-Show how a record that holds two people would come apart. Changes nothing.
+Take a record that holds two people apart. Shows the plan first; --apply carries it out.
 
 ```text
-Show how a record that holds two people would come apart: a father and a son
-of one name, an aunt and a niece.
+Take apart a record that holds two people: a father and a son of one name, an
+aunt and a niece. It shows the whole plan first, and changes nothing.
 
   fha person split p-de957bcda1 --as "Thomas Hartley" --sources s-7k2m9q4w1e --reason "The 1850 boy is a cousin"
   fha person split p-de957bcda1 --to p-fa7541e871 --claims c-d22ce0ac77,c-1b9d4e7a30 --reason "These are the son's"
@@ -2260,7 +2260,9 @@ to look at, such as ties you typed yourself, your estimates, and the lines of
 the life story and notes that rest on what moves. With --to it also says which
 facts the second person has already from the same record.
 
-This is the plan only. Nothing is changed, and --apply is not there yet.
+Nothing is changed until you add --apply. Then all of the plan is carried out,
+or, if anything goes wrong, none of it, and `fha undo` takes the whole split
+back. So far --apply works with --as only.
 
 Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 3 the split cannot be done as asked, and it says why.
@@ -2275,8 +2277,8 @@ Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 | `--sources` `s-id,...` | Records in which every fact about the first person is the second one's. |
 | `--claims` `c-id,...` | Single facts that are the second one's. |
 | `--confirm-deceased` | The second person is marked as living, and you confirm that they have died. |
-| `--photos` | Also move the mark on photos that only the records that move use. |
-| `--apply` | Not there yet: this version shows the plan only. |
+| `--photos` | Also show the photos whose mark would move: those only the records that move use. |
+| `--apply` | Carry the plan out. Only with --as so far, and without --photos. |
 | `--json` | The whole plan as JSON. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 

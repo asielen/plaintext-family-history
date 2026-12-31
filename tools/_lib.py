@@ -23712,6 +23712,15 @@ class LinkWriter:
         self._follows_claims = any(id_type_of(i) in ('S', 'C') for i in only)
         self._follow_only = follow_only
 
+    def expect_new(self, rid: str, stem: str, name: str) -> None:
+        """Tell the writer of a record a verb is about to make, so the links
+        it writes to it have the name its file will have."""
+        if self.obsidian:
+            if self._stems is None:
+                self._stems = self._scan_stems()
+            self._stems[normalize_id(rid)] = stem
+            self._names[normalize_id(rid)] = _usable_link_name(name)
+
     def _is_expected(self, tid: str, kind: str, written: str) -> bool:
         """True when a link is one `expect_renamed` asked for (always true
         when it was not called): its target is one of the IDs, or, for a

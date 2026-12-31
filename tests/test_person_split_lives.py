@@ -209,6 +209,22 @@ class TestDatesNoOneLifeCanHold(LivesCase):
         self.assertEqual(self.dates('second', EXIT_WARNINGS, claims=[BIRTH], to=THOMAS_JR)['two-births'],
                          [(BIRTH, 'moves'), ('birth 1872', 'theirs')])
 
+    def test_a_year_he_put_down_himself_may_be_two_years_out(self):
+        self.note('hartley__thomas_p-bbbbbbbbbb', 'birth: 1872')
+        for year, clash in (1874, False), (1875, True), (1870, False), (1869, True):
+            with self.subTest(year):
+                self.add_son_birth(str(year))
+                self.assertEqual('two-births' in self.dates('second', claims=[SON_BIRTH], to=THOMAS_JR), clash)
+
+    def test_moving_a_clash_whole_to_a_third_birth_does_not_settle_it(self):
+        self.add_son_birth('1872')
+        self.add(LATE, 'Birth register, 1900', [THOMAS_JR], claim(
+            GIRL_BIRTH, 'birth', 'Thomas Hartley Jr born', [THOMAS_JR], extra='  date: 1900\n'))
+        births = next(i for i in self.plan(claims=[BIRTH, SON_BIRTH], to=THOMAS_JR)['dates']['now']
+                      if i['kind'] == 'two-births')
+        self.assertTrue(births['remains'])
+        self.assertNotIn('takes them apart', self.page('--claims', f'{BIRTH},{SON_BIRTH}', '--to', THOMAS_JR))
+
     def test_a_dated_record_counts_before_the_estimate(self):
         self.note('hartley__thomas_p-aaaaaaaaaa', 'death: 1860')
         self.assertEqual(self.dates('first', claims=[WORK]), {})

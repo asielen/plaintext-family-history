@@ -95,7 +95,7 @@ _READS: dict[str, tuple[str, ...]] = {
     'convert-mining': ('--apply',),
     'gedcom': ('--apply',),                   # `fha gedcom import`
     'normalize-links': ('--write',),
-    'person split': (),                       # the plan only; --apply is refused
+    'person split': ('--apply',),
     'photoindex': ('tag-person', 'untag-person', 'publish', 'set-summary'),
     'places candidates': ('--register',),
     'places link': ('--apply',),
