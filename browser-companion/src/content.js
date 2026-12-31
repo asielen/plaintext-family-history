@@ -2727,7 +2727,8 @@
   // Opened from a person's Memories tab it lies over the list and the address
   // does not change, so its number is taken from the requests the page has just
   // made, and trusted only when FamilySearch's answer for that number names the
-  // very file the page is showing. At the item's own address the number is there.
+  // very file the page is showing: its picture, or for a story its own words. At
+  // the item's own address the number is there.
 
   // The item an address is: { memoryId, url }, or null.
   function fsParseMemoryPage(href) {
@@ -2772,6 +2773,7 @@
   // FamilySearch's storage name for the picture, from the addresses of the
   // pieces it is drawn in. A field the page marks as empty is null; `unread` names
   // the ones it does not show, and `info` is false when its Info tab is not open.
+  // `words` is the text beside the panel (a story's own), as fsLetters.
   function fsMemoryDrawn(doc) {
     const tile = /\/deepzoomcloud\/dzpatron\/v1\/([^/?]+)\/image_files\//;
     const isPanel = (e) => String(e.tagName).toUpperCase() === 'ASIDE' && e.getAttribute('aria-label') === 'Details';
@@ -2805,6 +2807,7 @@
       unread: [!place && !markedEmpty('Place') && 'the place', !date && !markedEmpty('Date') && 'the date',
         !contributor && 'who added it'].filter(Boolean),
       fileName: fsWords(file) || null,
+      words: fsLetters(fsWords(root, (e) => isPanel(e) || /^(?:SCRIPT|STYLE)$/i.test(e.tagName))),
       // Pieces of two pictures: the page is changing from one item to the next.
       stored: stored.length === 1 ? stored[0] : null,
       changing: stored.length > 1,
@@ -2818,6 +2821,24 @@
     if (drawn && drawn.changing) return false;
     if (!drawn || !drawn.stored || !artifact) return null;
     return drawn.stored === artifact.apid;
+  }
+
+  // A text's letters and numbers alone, to compare words however they are laid out.
+  function fsLetters(text) {
+    return String(text || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '');
+  }
+
+  // The part of a story that proves it is the one on the page, or null. All its
+  // words must be there. When the page shows only the start, or the story is a few
+  // words that could be on any page, `agrees` must hold too: FamilySearch's own
+  // title for this number is the one shown. The file name is no help: every story
+  // is called story.txt.
+  function fsStoryShown(text, drawn, agrees) {
+    const all = fsLetters(text);
+    if (!all) return null;
+    if (drawn.words.includes(all)) return all.length >= 40 || agrees ? all : null;
+    const start = all.slice(0, 200);
+    return agrees && all.length > 200 && drawn.words.includes(start) ? start : null;
   }
 
   // Are the words in the panel about the item FamilySearch describes? Going from
@@ -2850,6 +2871,8 @@
     const now = fsMemoryDrawn(doc);
     if (!was) return !now || !fsAskedOther(entries, memoryId);
     if (!now || now.changing || now.stored !== was.stored) return false;
+    // A story read over a list: other items may have been opened before it.
+    if (was.story) return now.title === was.title && now.words.includes(was.story) && fsLastMemoryAsked(entries) === memoryId;
     return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
   }
 
@@ -2866,6 +2889,9 @@
     const drawn = fsMemoryDrawn(doc);
     const byAddress = page ? '. Reload the page, then press Capture'
       : '. Press Share on the item, copy its link, open that link in this tab, then press Capture there';
+    // Opened again, the item is asked about anew, and the page then says its number.
+    const reopen = page ? byAddress : '. Close the item, open it again, then press Capture. If that does not help, press Share ' +
+      'on the item, copy its link, open that link in this tab, then press Capture there';
     if (!page && !fsIsMemoriesList(href)) return { ok: false, error: 'this is not a FamilySearch Memories page' };
     if (!page && !drawn) {
       return { ok: false, error: 'no item is open. Open the photo, document or story to save, then press Capture. To save ' +
@@ -2877,7 +2903,7 @@
         'The panel can read them only when FamilySearch is in English' };
     }
     const memoryId = page ? page.memoryId : fsLastMemoryAsked(entries);
-    if (!memoryId) return { ok: false, error: 'the page does not say which item this is' + byAddress };
+    if (!memoryId) return { ok: false, error: 'the page does not say which item this is' + reopen };
 
     const list = (v) => (Array.isArray(v) ? v : []);
     const path = '/memories/orchestration/personTags/';
@@ -2911,11 +2937,29 @@
       return { ok: false, error: 'the page shows another item than the one in its address. Reload the page, check it is ' +
         'the item you mean, then press Capture again' };
     }
-    if (same !== true && !(page && fsAskedOnly(entries, memoryId, d.requestLimit))) {
-      return { ok: false, error: (drawn && drawn.changing ? 'the page is still changing to this item'
-        : 'could not make sure which item is open, so nothing was saved') + byAddress };
+    if (drawn.changing) return { ok: false, error: 'the page is still changing to this item' + byAddress };
+    const agrees = !!a && fsPanelIsOf(drawn, a);
+    // A story has no picture to go by. Its words, as FamilySearch gives them for
+    // this number, are its file and also the proof that it is the one on the page.
+    const file = fsMemoryFileOf(memoryId, a, drawn, d.base);
+    let story = null;
+    let proven = same === true || !!(page && fsAskedOnly(entries, memoryId, d.requestLimit));
+    if (!proven && same === null && file && file.story && !drawn.stored && (!a || agrees)) {
+      const got = await fsMemoryStory(file, d);
+      if (!got.ok) {
+        return { ok: false, transient: !!got.transient, slowDown: !!got.slowDown,
+          error: 'could not read this story’s words from FamilySearch, so nothing was saved: ' + got.error };
+      }
+      story = fsStoryShown(got.text, drawn, agrees);
+      if (!story) {
+        return { ok: false, error: 'could not make sure which item is open: the words on the page are not the ones ' +
+          'FamilySearch gives for this story, so nothing was saved' + reopen };
+      }
+      proven = true;
+      file.got = got; // read once, saved as it is
     }
-    if (a && !fsPanelIsOf(drawn, a)) {
+    if (!proven) return { ok: false, error: 'could not make sure which item is open, so nothing was saved' + byAddress };
+    if (a && !agrees) {
       return { ok: false, error: 'could not make sure the details on the page are this item’s, so nothing was saved' + byAddress };
     }
     const missing = drawn.unread.map((what) => what + ' (the page did not show it)');
@@ -2943,13 +2987,51 @@
       // Only someone FamilySearch says has died is offered as a name.
       people: unique(tagged.filter((t) => t.living === false).map((t) => t.name)),
       sourceDate: ancDateToEdtf(memory.date) || '',
-      file: a && /^(image\/|application\/pdf$)/.test(a.mimeType || '') && a.originalUrl
-        ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null,
+      file,
       // Whether FamilySearch described the item: it does so only through a tag.
       described: !!a,
       // What the page showed, to check before saving that it still does.
-      shown: { stored: drawn.stored, fileName: drawn.fileName, title: drawn.title },
+      shown: { stored: drawn.stored, fileName: drawn.fileName, title: drawn.title, story },
     };
+  }
+
+  // Where the item's own file is: { url, size } for a picture or PDF, from
+  // FamilySearch's description of it; { url, story: true } for a story, at the
+  // address the page's own Download button asks; null when there is none to fetch.
+  function fsMemoryFileOf(memoryId, a, drawn, base) {
+    const type = (a && a.mimeType) || '';
+    if (/^(image\/|application\/pdf$)/.test(type)) {
+      return a.originalUrl ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null;
+    }
+    const story = a ? /^text\//.test(type) || a.category === 'STORY' || a.contentCategory === 'STORY'
+      : /\.txt$/i.test(drawn.fileName || '');
+    return story ? { url: new URL('/memories/orchestration/download/' + memoryId, base).href, story: true } : null;
+  }
+
+  // A story's words, as Download gives them: { ok, text, base64, ext, contentType }
+  // or { ok:false, error }.
+  async function fsMemoryStory(file, d) {
+    let r;
+    try {
+      // Asked as the page's own button asks; the answer is plain text all the same.
+      r = await d.fetch(file.url, { credentials: 'include',
+        headers: Object.assign({ Accept: 'application/json' }, fsAuthHeaders(file.url, d.base, d.token)) });
+    } catch (e) {
+      return { ok: false, transient: true, error: 'could not reach FamilySearch - check your internet connection' };
+    }
+    if (!r.ok) {
+      const f = fsFailure(fsStatusMessage(r.status, 'record', !!d.token), r.status);
+      return { ok: false, error: f.message, transient: f.transient, slowDown: f.slowDown };
+    }
+    try {
+      const blob = await r.blob();
+      const type = String(blob.type || '');
+      if (!/^text\/plain\s*(?:;|$)/i.test(type)) return { ok: false, error: 'FamilySearch sent something other than the story' };
+      if (!blob.size) return { ok: false, error: 'FamilySearch sent an empty story' };
+      return { ok: true, text: await blob.text(), base64: await d.toBase64(blob), ext: 'txt', contentType: type };
+    } catch (e) {
+      return { ok: false, transient: true, error: 'the story broke off while it was coming down from FamilySearch' };
+    }
   }
 
   function fsMemoryCitation(memory, accessed) {
@@ -2960,6 +3042,10 @@
   // The item's file as it was uploaded: { ok, base64, ext, contentType, sizeNote }
   // or { ok:false, error }. `sizeNote` is set when it is not the size stated. `file` is fsMemoryInfo's. Only https on familysearch.org.
   async function fsMemoryFile(file, d) {
+    if (file.story) {
+      const got = file.got || await fsMemoryStory(file, d);
+      return got.ok ? { ok: true, base64: got.base64, ext: got.ext, contentType: got.contentType } : got;
+    }
     let u;
     try {
       u = new URL(file.url);

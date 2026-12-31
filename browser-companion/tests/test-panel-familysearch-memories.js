@@ -58,6 +58,11 @@ function site(over = {}, opts = {}) {
     if (at.includes('/personTags/treePersons/')) {
       return answer({ fulfilled: at.split('/').pop().split(',').map((id) => ({ id, living: PEOPLE.find((p) => p[1] === id)[2] })), rejected: [] });
     }
+    if (at.includes('/memories/orchestration/download/')) {
+      if (opts.storyStatus) return { ok: false, status: opts.storyStatus };
+      const text = (opts.stories || {})[at.split('/').pop()];
+      return { ok: true, status: 200, blob: async () => new Blob([text === undefined ? STORY : text], { type: opts.storyType || 'text/plain;charset=utf-8' }) };
+    }
     if (/picture-\d/.test(at)) return { ok: false, status: opts.pictureStatus || 404 };
     if (at.endsWith('/original.jpg')) {
       if (opts.fileStatus) return { ok: false, status: opts.fileStatus };
@@ -66,6 +71,16 @@ function site(over = {}, opts = {}) {
     throw new Error('not an address the page itself uses: ' + url);
   } };
 }
+// A story: words where a photo has its picture, and always the same file name.
+const STORY = 'The Barn at Fairview\n\nCalvin raised the barn in 1874, with  "every neighbour" on the ropes.\nEthel fed them all.\n\n' +
+  'It stood until the storm of 1911 took the roof, and he would not hear of another being built in its place.\n';
+const TWIN = STORY.replace('1874', '1879');
+const VIEWER = /<div data-testid="image-viewer-fullscreen-container">.*?<\/div>/;
+const storyPage = (text = STORY) => HTML.replace(VIEWER, () => '<div><article>' +
+  text.split('\n').filter(Boolean).map((l) => '<p>' + l.replace(/ {2}/g, ' ').replace(/"/g, '&quot;') + '</p>').join('') + '</article></div>')
+  .replace('hartley-1901.jpg', 'story.txt');
+const storyItem = { mimeType: 'text/plain', category: 'STORY', contentCategory: 'STORY', originalFilename: 'story.txt' };
+const downloads = (s) => s.calls.filter((c) => c.url.includes('/orchestration/download/')).length;
 const deps = (s, href) => ({ fetch: s.fetch, base: href, token: 'TOKEN', toBase64: async () => 'QUJD' });
 const read = (o = {}) => {
   const s = o.site || site();
@@ -119,7 +134,7 @@ test('a second item opened over the list is never saved as the first', async () 
   assert.match((await read({ site: s, html: NO_TILES.replace('hartley-1901.jpg', 'scan.jpg') })).error,
     /could not make sure.*Press Share on the item/);
   assert.match((await read({ site: site({}, { tags: false }) })).error, /could not make sure.*Press Share/);
-  assert.match((await read({ entries: [] })).error, /does not say which item this is.*Press Share/);
+  assert.match((await read({ entries: [] })).error, /does not say which item this is.*Close the item, open it again.*press Share/);
 });
 
 test('with no item open over the list, he is told to open one', async () => {
@@ -233,7 +248,9 @@ function contentScript(url, page) {
   const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout,
     clearTimeout, console, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), fetch: (u, init) => page.site.fetch(u, init),
     performance: { getEntriesByType: () => page.entries, setResourceTimingBufferSize: (n) => { page.keeps = n; } },
-    FileReader: class { readAsDataURL() { this.result = 'data:image/jpeg;base64,QUJD'; setTimeout(() => this.onload(), 0); } },
+    FileReader: class { readAsDataURL(blob) {
+      blob.arrayBuffer().then((b) => { this.result = 'data:x/x;base64,' + Buffer.from(b).toString('base64'); this.onload(); });
+    } },
     chrome: { runtime: { getManifest: () => ({ version: '9.9.9' }), onMessage: { addListener: (f) => listeners.push(f) } } } };
   box.window = box;
   box.self = box;
@@ -257,7 +274,7 @@ async function open(opts = {}) {
 
 test('Capture saves one bundle for the open item, with no living person\'s name in it but the data', async () => {
   const p = await open();
-  assert.match(p.$('asset-status').textContent, /you have open over the list/);
+  assert.match(p.$('asset-status').textContent, /the photo, document or story you have open over the list/);
   assert.strictEqual(p.$('people-list').children.length, 0);
   await p.capture();
   assert.strictEqual(p.written.length, 1, p.result());
@@ -315,7 +332,7 @@ test('a "slow down" to a picture of the page copy saves nothing and asks for not
 });
 
 test('an item with no picture or PDF keeps its details and the page, and says so', async () => {
-  const p = await open({ site: site({ mimeType: 'text/plain', contentCategory: 'STORY' }) });
+  const p = await open({ site: site({ mimeType: 'audio/mpeg', category: 'AUDIO', contentCategory: 'AUDIO' }) });
   await p.capture();
   const cap = p.capJson(p.written[0]);
   assert.deepStrictEqual(cap.assets.map((a) => a.role), ['webpage', 'site-data']);
@@ -479,4 +496,90 @@ test('after he reloads the item\'s page as told, the panel reaches the new page 
   await settle();
   assert.deepStrictEqual(reached, [p.tab.id]);
   assert.strictEqual(p.$('f-notes').value, 'Told by Aunt Rose');
+});
+
+test('a story over the list is known by its own words, tagged or not', async () => {
+  for (const tags of [true, false]) {
+    const s = site(storyItem, { tags });
+    const r = await read({ site: s, html: storyPage() });
+    assert.strictEqual(r.ok, true, r.error);
+    assert.deepStrictEqual([r.memory.memoryId, r.memory.title, r.memory.contributor], ['5550001', 'Calvin and Ethel at Fairview', 'colecousin']);
+    assert.strictEqual(downloads(s), 1);
+  }
+});
+
+test('a story is never saved as another: its title and file name alone prove nothing', async () => {
+  // The number the page last named is another story's, with the same title and story.txt.
+  for (const tags of [true, false]) {
+    const r = await read({ site: site(storyItem, { tags, stories: { 5550001: TWIN } }), html: storyPage() });
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /could not make sure which item is open: the words on the page.*Close the item, open it again.*press Share/);
+  }
+  // Its words match, but the panel beside it still names another item.
+  const s = site(Object.assign({}, storyItem, { title: 'The mill' }));
+  assert.match((await read({ site: s, html: storyPage() })).error, /could not make sure/);
+  assert.strictEqual(downloads(s), 0);
+  // A few words could be on any page: they count only with details that agree.
+  const short = { stories: { 5550001: 'Fairview.' } };
+  assert.strictEqual((await read({ site: site(storyItem, Object.assign({ tags: false }, short)), html: storyPage('Fairview.') })).ok, false);
+  assert.strictEqual((await read({ site: site(storyItem, short), html: storyPage('Fairview.') })).ok, true);
+  // No words at all.
+  assert.strictEqual((await read({ site: site(storyItem, { stories: { 5550001: '' } }), html: storyPage() })).ok, false);
+});
+
+test('a long story of which the page shows only the start is known by that start and its title', async () => {
+  const long = STORY + 'He kept the beams. '.repeat(60);
+  const html = storyPage(long.slice(0, 600));
+  assert.strictEqual((await read({ site: site(storyItem, { stories: { 5550001: long } }), html })).ok, true);
+  assert.strictEqual((await read({ site: site(storyItem, { tags: false, stories: { 5550001: long } }), html })).ok, false);
+});
+
+test('a PDF over the list still needs its Share link, and its file is not asked for as a story', async () => {
+  const s = site({ mimeType: 'application/pdf' });
+  assert.match((await read({ site: s, html: NO_TILES })).error, /could not make sure.*Press Share/);
+  assert.strictEqual(downloads(s), 0);
+});
+
+test('Capture saves a story\'s words exactly as FamilySearch gives them, asked for once', async () => {
+  const words = 'Se\u00f1or Hartley\u2019s barn\r\n' + STORY;
+  for (const [url, tags] of [[LIST, true], [LIST, false], [ITEM, true], [ITEM, false]]) {
+    const s = site(storyItem, { tags, stories: { 5550001: words } });
+    const p = await open({ url, site: s, html: storyPage(words.replace('\r', '')), realBytes: true,
+      // He opened a photo before this story, so the page has asked about both.
+      entries: url === LIST ? asked(5550009, 1).concat(asked(5550001, 10)) : undefined });
+    await p.capture();
+    assert.strictEqual(p.written.length, 1, p.result());
+    const b = p.written[0];
+    const cap = p.capJson(b);
+    assert.deepStrictEqual(cap.assets.map((a) => [a.file, a.role, !!a.is_primary]),
+      [['page-snapshot.html', 'webpage', false], ['record.txt', 'record', true], ['record-data.json', 'site-data', false]]);
+    const got = Buffer.from(await b.assets.find((a) => a.filename === 'record.txt').blob.arrayBuffer());
+    assert.ok(got.equals(Buffer.from(words, 'utf8')), 'byte for byte');
+    assert.deepStrictEqual([cap.url, cap.source_type], [ITEM, 'other']);
+    assert.ok(!/not saved/.test(p.result()), p.result());
+    assert.strictEqual(downloads(s), 1);
+    for (const a of b.assets) assert.ok(!/HARTLEY-LOGIN|TOKEN/.test(await a.blob.text()), a.filename);
+  }
+});
+
+test('pressing Next while a story is being saved stops the save, even to one of the same title', async () => {
+  const p = await open({ site: site(storyItem), html: storyPage(), after: (msg, page) => {
+    if (msg.action === 'familysearchMemoryFile') page.html = storyPage(TWIN);
+  } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /another item was opened/);
+});
+
+test('a "slow down" to a story\'s words saves nothing, and a refusal says why', async () => {
+  for (const [status, says] of [[429, /slow down/], [503, /having trouble/], [404, /HTTP 404/]]) {
+    const s = site(storyItem, { storyStatus: status });
+    const p = await open({ site: s, html: storyPage() });
+    await p.capture();
+    assert.strictEqual(p.written.length, 0);
+    assert.match(p.result(), says);
+    assert.strictEqual(downloads(s), 1);
+  }
+  const page = await read({ site: site(storyItem, { storyType: 'text/html' }), html: storyPage() });
+  assert.match(page.error, /something other than the story/);
 });

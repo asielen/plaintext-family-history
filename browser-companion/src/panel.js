@@ -2959,7 +2959,7 @@
   }
 
   // ── one item of FamilySearch Memories ───────────────────────────────────────
-  // A photo or document someone shared, one bundle for the item: record.{ext}
+  // A photo, document or story someone shared, one bundle for the item: record.{ext}
   // (the file as it was uploaded, role record), record-data.json (its title,
   // description, place, date, who added it, who is tagged; role site-data) and
   // the page copy when she ticked it, or when no file could be saved. A tagged
@@ -2994,7 +2994,7 @@
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record',
         mode: 'manual', provisional, primary: true });
     } else {
-      let why = info.described ? 'FamilySearch gave no picture or PDF for it. A story’s words are in the page copy only'
+      let why = info.described ? 'FamilySearch gave no picture, PDF or story for it'
         : info.tagged.length ? 'FamilySearch did not say where the file is'
           : 'no one is tagged in it, and FamilySearch says where a file is only when someone is';
       if (info.file) {
@@ -3819,8 +3819,8 @@
           '. Capture it again only if something new was written: a later capture is filed as a separate source' : ''));
       } else if (state.fsMemory) {
         parts.push(state.fsMemory.memoryId
-          ? 'Record file: the photo or document on this page, with its details (FamilySearch, auto)'
-          : 'Record file: the photo or document you have open over the list, with its details (FamilySearch, auto)');
+          ? 'Record file: the photo, document or story on this page, with its details (FamilySearch, auto)'
+          : 'Record file: the photo, document or story you have open over the list, with its details (FamilySearch, auto)');
       } else if (state.wtPage) {
         parts.push('Record files: the page’s text, its cited sources as a list + the files WikiTree holds for them ' +
           '(WikiTree, auto)');

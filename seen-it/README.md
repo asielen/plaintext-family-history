@@ -119,7 +119,7 @@ Then the scan stays "not saved", so the capture add-on still downloads it next t
 
 A FamilySearch film image the capture add-on saved without a record behind it (a deed found by paging a film) is marked saved by the same rule, on its picture. It is also known by where it sits: its film and its image number. The capture add-on asks about the images either side of the one being captured, so it can offer to add a deed's next page to the source that already holds the first.
 
-The notes and discussions saved from a FamilySearch person's Collaborate tab are known by that person's id. The capture add-on asks about them so it can say you already have that page. A photo or document from FamilySearch Memories is known by its number, once its own file is saved.
+The notes and discussions saved from a FamilySearch person's Collaborate tab are known by that person's id. The capture add-on asks about them so it can say you already have that page. A photo, document or story from FamilySearch Memories is known by its number, once its own file is saved.
 
 A Find a Grave memorial counts as "linked" rather than "captured" when its photos did not all save, or when it is known only by its address (a capture whose memorial data is missing, an inbox note, a source that mentions it). Each memorial photo whose file is saved is remembered on its own, so the capture add-on does not download that photo again. A download that stopped part-way counts for nothing until it finishes.
 
