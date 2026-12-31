@@ -107,6 +107,8 @@ You name one folder: the archive's top folder, the one holding `fha.yaml`. Every
 | Captured, not filed | Your inbox folder (the archive's `inbox` folder unless `fha.yaml` names another): capture bundles and the notes files `fha capture --ingest` leaves. Anything in a `processed` folder inside it counts as done. |
 | Waiting in Downloads | The capture add-on's download folder: the one `fha.yaml` names as `capture_staging:`, else `Downloads/fha-inbox`, plus any `fha-inbox-…` folders beside it. |
 
+When something you already hold is also at another address (a copy on an Ancestry tree, the same clipping on another site), `fha source set <s-id> --add-link "<address>"` adds that address to the source record, and it is marked as in the archive there too.
+
 A page image or scan is marked saved only when the image itself is: the capture says it saved it, or the image file sits beside the capture's data file. A record can be filed without its scan:
 
 - Ancestry would not hand the scan over;

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -40,6 +41,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SEEN_IT = ROOT / 'seen-it'
 HOST_PY = SEEN_IT / 'host' / 'seenit_host.py'
 sys.path.insert(0, str(ROOT / 'tools'))
+
+import fha  # noqa: E402
 
 
 def _load_host():
@@ -385,6 +388,35 @@ class ScanKnown(_TempHome):
         items, _missing = host.scan_known(host.scan_folders(settings))
         self.assertEqual(items['med:' + media.lower()], {'state': 'filed', 'where': 'photos', 'sid': SID_B})
         self.assertEqual(items['med:abcdef01-9999-4333-8444-abcdefabcdef']['state'], 'captured')
+
+    def test_an_address_added_to_a_source_marks_it_held_there(self):
+        # A copy attached to an online tree, or the same item on another site,
+        # has its own address. `fha source set --add-link` records it on the
+        # source already held, and the helper has to read what that wrote, or
+        # she saves the item a second time.
+        archive = self.make_archive()
+        sid = SID_A.lower()
+        _write(archive / 'sources' / 'newspaper' / ('hartley-wedding_%s.md' % sid),
+               '---\nid: %s\ntitle: Hartley wedding notice\nsource_type: newspaper\n---\n' % sid)
+        media = 'abcdef01-2222-4333-8444-abcdefabcdef'
+        addresses = {
+            'rec:7602:8808': 'https://www.ancestry.com/discoveryui-content/view/8808:7602',
+            'med:' + media: 'https://www.ancestry.com/mediaui-viewer/tree/333/person/444/media/' + media,
+            'clip:7707': 'https://www.newspapers.com/article/the-fairview-courier-hartley/7707/',
+            'fsrec:EFGH-456': 'https://www.familysearch.org/ark:/61903/1:1:EFGH-456',
+        }
+        folders = host.scan_folders({'archive': str(archive)})
+        before, _ = host.scan_known(folders)
+        self.assertEqual(before, {})
+        for url in addresses.values():
+            said = io.StringIO()
+            with redirect_stdout(said), redirect_stderr(said):
+                code = fha.main(['source', 'set', '--root', str(archive), sid, '--add-link', url])
+            self.assertEqual(code, 0, said.getvalue())
+        items, _ = host.scan_known(folders)
+        for key in addresses:
+            with self.subTest(key=key):
+                self.assertEqual(items.get(key), {'state': 'filed', 'where': 'newspaper', 'sid': sid})
 
     def test_a_shared_photo_the_archive_set_aside_unfiled_is_not_captured(self):
         # PR #258 round 7: `fha capture --ingest` moves a shared-photo capture

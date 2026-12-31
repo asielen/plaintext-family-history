@@ -243,6 +243,15 @@ pre.wb-diff { margin: 0 0 var(--space-3); white-space: pre-wrap; font-size: var(
   margin: var(--space-1) 0 0; }
 .wb-id-names[hidden] { display: none; }
 
+/* each person on a claim, with the part they had on the record */
+.wb-part-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--rule); padding: var(--space-2) 0; }
+.wb-part-who { flex: 1 1 10rem; }
+.wb-part-lists { flex: 1 1 12rem; display: grid; gap: var(--space-1); }
+.wb-part-row .wb-lookuptoggle { margin-top: 0; }
+.wb-part [hidden] { display: none; }
+.wb-part input { margin-top: var(--space-1); }
+
 /* ---- inline reference lookup (name -> ID resolver) ---- */
 .wb-lookuptoggle { display: inline-block; margin-top: 5px; font-family: var(--font-sans);
   font-size: var(--text-xs); color: var(--accent); background: none; border: none;
