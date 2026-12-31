@@ -10,7 +10,9 @@
     name, choosing kinds and years, and the print button do
     (vendor/fha-calendar.js), so they are hidden until it runs. In a month
     with nothing to show in any square (`bare`) the list prints unless the
-    reader says otherwise. -#}
+    reader says otherwise. A day's newspaper articles are a closed fold at its
+    end and are never printed, so a heading with only those under it
+    (`only_news`) is left off paper. -#}
 <article class="wall-calendar{% if bare %} is-bare prints-list{% endif %}"{% if bar %} data-index="calendar-month"{% endif %}{% if since %} data-since="{{ since }}"{% endif %}>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} {{ year }}</h1>
   <div class="wall-nav">
@@ -22,10 +24,10 @@
     {{ parts.page_links(months, 'Months of ' ~ year) }}
   </div>
   <p class="print-page wall-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this month</button>
-    {%- if days %} <label><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}> Also print the full list</label>{% endif %}</p>
+    {%- if count %} <label><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}> Also print the full list</label>{% endif %}</p>
   {{ squares }}
   {% if days %}<div class="wall-days">
-    {% if dated %}<h2>{{ name }}, day by day</h2>{% endif %}
+    {% if dated %}<h2{% if only_news %} class="wall-only-news"{% endif %}>{{ name }}, day by day</h2>{% endif %}
     {% if bar %}
     {% set search = {'label': 'Find a name in ' ~ name, 'placeholder': 'Find a name'} %}
     {% set pills = {'key': 'kind', 'label': 'Kind of event', 'options': kinds, 'all_count': count} if kinds | length > 1 else none %}

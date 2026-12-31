@@ -42567,11 +42567,12 @@ def _wall_box_line_html(ev: dict, person, mark) -> str:
             f'width="16" height="16"> {line.removeprefix(WALL_ABBREV[ev["type"]] + " ")}')
 
 
-def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]:
+def _wall_grid_html(year: int, month: int, days: dict, square=None, corner=None) -> list[str]:
     """One month as a table of day squares, Sunday first, as lines of HTML.
     A square shows its first `WALL_LINES_PER_DAY` events, then "and 2 more".
     `square(day, events)`, the family site's, gives the lines of a square
-    instead; without it the grid is the private printed calendar's."""
+    instead, and `corner(day)` what stands beside its number; without them
+    the grid is the private printed calendar's."""
     out = ['<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']
@@ -42588,7 +42589,7 @@ def _wall_grid_html(year: int, month: int, days: dict, square=None) -> list[str]
                 lines = [wall_line_html(ev) for ev in events[:WALL_LINES_PER_DAY]]
                 if len(events) > WALL_LINES_PER_DAY:
                     lines.append(f'and {len(events) - WALL_LINES_PER_DAY} more')
-            out.append(f'<td><span class="day-num">{day}</span>'
+            out.append(f'<td><span class="day-num">{day}</span>' + (corner(day) if corner else '')
                        + ''.join(f'<span class="wall-line">{line}</span>' for line in lines)
                        + '</td>')
         out.append('</tr>')
@@ -42629,8 +42630,40 @@ def wall_month_html(year: int, entry: dict) -> str:
     return '\n'.join(out)
 
 
+def _wall_news_words(day: int, name: str, items: list) -> str:
+    """How many newspaper articles a day has, in words: "2 newspaper articles
+    printed on 31 December". In a year with no 29 February the 28th holds the
+    articles of both days, and the words say so."""
+    moved = sum(1 for a in items if a.get('leap_moved'))
+    on = f'{day}' if not moved else '29' if moved == len(items) else f'{day} and 29'
+    return (f'{len(items)} newspaper article{"" if len(items) == 1 else "s"} '
+            f'printed on {on} {name}')
+
+
+def _wall_news_picture_html(tag: str | None) -> str:
+    """The small newspaper drawing beside words that say the same."""
+    return (f'<img class="wall-news-tag" src="{html.escape(tag)}" alt="" width="17" height="22">'
+            if tag else '')
+
+
+def _wall_news_html(day: int, name: str, items: list, tag: str | None) -> list[str]:
+    """The closed fold that ends a day in the list on the family site: each
+    article's paper and year, then its title linking its record. A
+    `<details>`, so it opens with no script. `data-print-shut` keeps
+    vendor/fha-site.js from opening it for paper, where it is not printed."""
+    out = ['<details class="wall-news" data-print-shut>',
+           f'<summary>{_wall_news_picture_html(tag)}<span>{_wall_news_words(day, name, items)}</span></summary>',
+           '<ul>']
+    for a in items:
+        when = f'{a["year"]}{" (29 February)" if a.get("leap_moved") else ""}'
+        out.append('<li><span class="page-kind">'
+                   + html.escape(' \u00b7 '.join(w for w in (a['paper'], when) if w))
+                   + f'</span> <a href="{html.escape(a["href"])}">{html.escape(a["title"])}</a></li>')
+    return out + ['</ul>', '</details>']
+
+
 def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
-                            box_years: int = WALL_BOX_YEARS) -> str:
+                            box_years: int = WALL_BOX_YEARS, news_tag: str | None = None) -> str:
     """The first part of a month's page on the family site: the grid and the
     legend, or that nothing is on file. The page puts its heading, its
     controls and the list (`wall_month_days_html`) around it. The legend comes
@@ -42645,8 +42678,14 @@ def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
     to its privacy rules. A phone shows the list in place of the grid, whose
     squares are too narrow to read a name in. A month with no dated day is
     marked `wall-no-days`, so the screen shows no empty grid; paper keeps it,
-    as a wall calendar should."""
-    month, days = entry['month'], entry['days']
+    as a wall calendar should.
+
+    `entry` may also hold `news`, {day: [article, ...]}, the newspaper
+    articles printed on that day of any year (`title`, `href`, `paper`,
+    `year`, and `leap_moved` as for an event), already held to the caller's
+    privacy rules. Such a day has a small newspaper (`news_tag`, the drawing's
+    address) beside its number, which goes to the day in the list."""
+    month, days, news = entry['month'], entry['days'], entry.get('news') or {}
     name = calendar.month_name[month]
 
     def square(day: int, events: list) -> list[str]:
@@ -42657,8 +42696,18 @@ def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
             lines.append(f'<a href="#d-{day}" aria-label="{more}, {day} {name}">{more}</a>')
         return lines
 
-    out = [f'<div class="wall-month-block{"" if days else " wall-no-days"}">',
-           *_wall_grid_html(year, month, days, square)]
+    def corner(day: int) -> str:
+        if day not in news:
+            return ''
+        words = _wall_news_words(day, name, news[day])
+        return (f'<a class="wall-news-mark" href="#d-{day}" aria-label="{words}" title="{words}">'
+                f'{_wall_news_picture_html(news_tag) or "news"}</a>')
+
+    out = [f'<div class="wall-month-block{"" if days or news else " wall-no-days"}">',
+           *_wall_grid_html(year, month, days, square, corner)]
+    if news:
+        out.append(f'<p class="wall-legend wall-news-legend">{_wall_news_picture_html(news_tag)} '
+                   'In a square: newspaper articles were printed on that day.</p>')
     if days or entry['month_only']:
         marks = ''
         if any(wall_box_events(year, evs, box_years) for evs in days.values()):
@@ -42668,7 +42717,7 @@ def wall_month_squares_html(year: int, entry: dict, person=None, mark=None,
             short = ('<span class="wall-legend-list"><span class="wall-legend-marks">In the list: </span>'
                      f'{WALL_LEGEND}</span>')
         out.append(f'<p class="wall-legend">{marks}{short}</p>')
-    else:
+    elif not news:
         out += _wall_undated_html(entry)
     out.append('</div>')
     return '\n'.join(out)
@@ -42682,17 +42731,25 @@ def _wall_item_html(ev: dict, person=None) -> str:
             f'{wall_line_html(ev, person)}</li>')
 
 
-def wall_month_days_html(entry: dict, person=None) -> str:
+def wall_month_days_html(entry: dict, person=None, news_tag: str | None = None) -> str:
     """The second part of a month's page on the family site: every dated event
-    once in a list grouped by day, then the events known only to the month.
-    Empty for a month with nothing on file."""
+    once in a list grouped by day, each day ending with its newspaper articles
+    (`entry['news']`) in a closed fold, then the events known only to the
+    month. Empty for a month with nothing on file. What holds only articles
+    is marked `wall-only-news`: the articles are not printed, so on paper it
+    would be a heading over nothing."""
     days, name, out = entry['days'], calendar.month_name[entry['month']], []
-    if days:
-        out.append('<div class="wall-list">')
-        for day in sorted(days):
-            out += [f'<section class="wall-day" id="d-{day}">', f'<h3>{day} {name}</h3>', '<ul>',
-                    *(_wall_item_html(ev, person) for ev in days[day]),
-                    '</ul>', '</section>']
+    news = entry.get('news') or {}
+    if days or news:
+        out.append(f'<div class="wall-list{"" if days else " wall-only-news"}">')
+        for day in sorted({*days, *news}):
+            out += [f'<section class="wall-day{"" if day in days else " wall-only-news"}" id="d-{day}">',
+                    f'<h3>{day} {name}</h3>']
+            if day in days:
+                out += ['<ul>', *(_wall_item_html(ev, person) for ev in days[day]), '</ul>']
+            if day in news:
+                out += _wall_news_html(day, name, news[day], news_tag)
+            out.append('</section>')
         out.append('</div>')
     if entry['month_only']:
         out += ['<div class="wall-undated">',

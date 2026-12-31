@@ -5,7 +5,8 @@
 {#- The year's front page (fha.yaml `site: calendar: true`, TOOLING §12): a
     card for each month, which opens that month's page (calendar-month.html).
     The counts are of the events those pages show, never of what the site's
-    privacy rules left off. The ids m-1 to m-12 keep a bookmark into the year
+    privacy rules left off; a month with newspaper articles and no event
+    gives the number of those. The ids m-1 to m-12 keep a bookmark into the year
     pointing at its month. vendor/fha-calendar.js puts this month's card
     first and runs the box, which finds a name in data/calendar-data.js, the
     home page's own file. -#}
@@ -17,7 +18,7 @@
   <div class="list-empty" data-index-empty hidden><p>No event dated to the day has a name like that. Events known only to the month are on the month's page.</p></div>
   {{ parts.more(50) }}{% endif %}
   <ul class="wall-year">
-    {% for m in months %}<li id="m-{{ m.number }}"><a href="{{ m.href }}"><b>{{ m.label }}</b> <span>{% if m.count %}{{ '{:,}'.format(m.count) }} event{{ '' if m.count == 1 else 's' }}{% else %}Nothing on file for {{ m.label }} yet.{% endif %}</span></a></li>
+    {% for m in months %}<li id="m-{{ m.number }}"><a href="{{ m.href }}"><b>{{ m.label }}</b> <span>{% if m.count %}{{ '{:,}'.format(m.count) }} event{{ '' if m.count == 1 else 's' }}{% elif m.articles %}{{ '{:,}'.format(m.articles) }} newspaper article{{ '' if m.articles == 1 else 's' }}{% else %}Nothing on file for {{ m.label }} yet.{% endif %}</span></a></li>
     {% endfor %}
   </ul>
 </article>

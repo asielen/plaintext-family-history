@@ -11,7 +11,10 @@
  * A month's page (calendar/06.html): the box, the kinds and the years choose
  * which lines of the day-by-day list show. The rows are the <li>s already in
  * the page, each with its data-kind and data-year; nothing is fetched and
- * nothing is kept for the next visit. A click on a day's square goes to that
+ * nothing is kept for the next visit. A day's newspaper articles (the closed
+ * fold at its end) are not events: no choice looks in them or counts them. The
+ * fold stays with its day while the day has an event that matches, and a day
+ * with none, articles or not, is left out until the choices are off. A click on a day's square goes to that
  * day in the list. Before printing, the grid's type is set as large as one
  * sheet lying on its side allows.
  *
@@ -268,8 +271,8 @@
         row.el.hidden = !on;
         if (on) shown++;
       });
-      each(groups, function (g) { g.hidden = !g.querySelector('li:not([hidden])'); });
       var chosen = isChosen(state);
+      each(groups, function (g) { g.hidden = chosen && !g.querySelector('li[data-kind]:not([hidden])'); });
       count.textContent = countWords(shown, rows.length, chosen);
       clear.hidden = !chosen;
       empty.hidden = !!shown;
@@ -394,7 +397,7 @@
     var foot = document.querySelector('.print-foot');
     var list = document.querySelector('.prints-list .wall-list');
     var after = document.querySelector('.wall-undated');
-    if (foot && list && list.querySelector('.wall-day:not([hidden])') && (!after || after.hidden)) list.appendChild(foot);
+    if (foot && list && list.querySelector('.wall-day:not([hidden]):not(.wall-only-news)') && (!after || after.hidden)) list.appendChild(foot);
   }
 
   function paper(page) {
