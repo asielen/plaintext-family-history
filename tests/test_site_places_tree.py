@@ -649,6 +649,39 @@ class PrivateAddressTests(_Tree):
         self.assertEqual(list(kept[-1]), [self.GRAVE])
 
 
+class OpenAllMarkupTests(_Tree):
+    def test_a_long_list_has_open_all_and_close_all_hidden_until_script_runs(self):
+        self.seed()
+        self.build()
+        page = self.text('places.html')
+        tools = re.search(r'<p class="tree-tools" data-tree-tools hidden>(.*?)</p>', page, re.S)
+        self.assertIsNotNone(tools)
+        self.assertEqual(re.findall(r'<button type="button" class="ctl" data-tree-all="(\w+)">([^<]+)</button>',
+                                    tools.group(1)), [('open', 'Open all'), ('close', 'Close all')])
+        self.assertLess(tools.start(), page.index('class="place-tree'))
+
+    def test_a_short_list_has_no_such_buttons(self):
+        self.seed()
+        super(idx._Indexes, self).build()
+        self.assertNotIn('data-tree-all', self.text('places.html'))
+
+    def test_every_level_has_a_spot_other_places_too(self):
+        self.seed()
+        self.build()
+        page = self.text('places.html')
+        self.assertEqual(page.count('<details'), len(re.findall(r'<summary>.*?</summary>\s*<span class="plevel-at"',
+                                                              page, re.S)))
+        self.assertIn('<span class="plevel-at" id="in-other"></span>', page)
+
+    def test_of_two_places_one_within_the_other_the_container_comes_first(self):
+        self.seed()
+        # The same name and hierarchy, the township written inside the town.
+        self.add('l-000000000e', 'Millbrook', 'Millbrook, Ash County, Kansas, USA', kind='township',
+                 within='l-0000000005', people=[(EDITH, '1880')])
+        ash = self.level(self.tree(), 'USA', 'Kansas', 'Ash County')
+        self.assertEqual(idx._outline(ash['items']), ['Ashton', ['Millbrook', ['Millbrook']]])
+
+
 class SpotTests(_Tree):
     """Each level's own spot in the list, which "and 8 more" on a place's
     page opens."""
@@ -825,6 +858,117 @@ class InTheBrowserTests(_Tree):
                     # Below the bar, and no further than a finger's width.
                     self.assertGreaterEqual(got['gap'], 0, got)
                     self.assertLessEqual(got['gap'], 20, got)
+
+    OPEN = "Array.prototype.map.call(document.querySelectorAll('.place-tree details'), function (d) { return d.open; })"
+    BUTTON = "document.querySelector('[data-tree-all=%s]')"
+    KEPT = "JSON.parse(sessionStorage.getItem('fha-places-open:' + location.pathname) || 'null')"
+
+    def test_open_all_and_close_all_and_the_button_keeps_focus(self):
+        self.seed()
+        self.build()
+        cdp = self.open()
+        self.assertFalse(cdp.value("document.querySelector('[data-tree-tools]').hidden"))
+        cdp.value("var b = %s; b.focus(); b.click()" % (self.BUTTON % 'open'))
+        opened = cdp.value(self.OPEN)
+        self.assertGreater(len(opened), 3)
+        self.assertEqual(set(opened), {True})
+        self.assertTrue(cdp.value("document.activeElement === " + self.BUTTON % 'open'))
+        self.assertIn('Millbrook', cdp.value(self.SEEN)['rows'])
+        cdp.value(self.BUTTON % 'close' + ".click()")
+        self.assertEqual(set(cdp.value(self.OPEN)), {False})
+        self.assertEqual(cdp.value(self.KEPT), [])
+
+    def test_the_buttons_go_when_the_flat_list_is_shown(self):
+        self.seed()
+        self.build()
+        hidden = "document.querySelector('[data-tree-tools]').getClientRects().length === 0"
+        self.assertTrue(self.open('#q=breton').value(hidden))
+        self.assertTrue(self.open('#sort=people').value(hidden))
+        self.assertFalse(self.open().value(hidden))
+
+    def test_open_levels_are_there_again_after_a_reload_and_after_back(self):
+        self.seed()
+        self.build()
+        cdp = self.open()
+        # USA, then Kansas inside it.
+        cdp.value("document.querySelector('.plevel summary').click()")
+        cdp.value("document.querySelectorAll('.plevel summary')[1].click()")
+        was = cdp.value(self.OPEN)
+        self.assertEqual(was.count(True), 2)
+        cdp.wait_for("(%s || []).length === 2" % self.KEPT, 10, 'the open levels to be kept')
+        # Only the levels' own spot ids.
+        self.assertEqual(cdp.value(self.KEPT), cdp.value(
+            "Array.prototype.map.call(document.querySelectorAll('details[open] > .plevel-at'),"
+            " function (s) { return s.id; })"))
+        cdp.value("window.before = true; location.reload()")
+        cdp.wait_for("!window.before && document.readyState === 'complete' && " + idx.LISTS_DRAWN, 60, 'the reload')
+        self.assertEqual(cdp.value(self.OPEN), was)
+        cdp.value("document.querySelector('.plevel summary a').click()")
+        cdp.wait_for("location.pathname.indexOf('/places/') >= 0 && document.readyState === 'complete'", 60,
+                     "the place's page")
+        cdp.value('history.back()')
+        cdp.wait_for("/places\\.html$/.test(location.pathname) && document.readyState === 'complete' && "
+                     + idx.LISTS_DRAWN, 60, 'the list again')
+        self.assertEqual(cdp.value(self.OPEN), was)
+
+    def test_a_link_to_a_level_opens_it_as_well_as_the_ones_kept(self):
+        self.seed()
+        self.build()
+        spot = re.search(r'>Canada</a>.*?class="plevel-at" id="([^"]+)"', self.text('places.html'), re.S).group(1)
+        cdp = self.open()
+        cdp.value("document.querySelector('.plevel summary').click()")
+        cdp.wait_for("(%s || []).length === 1" % self.KEPT, 10, 'the open level to be kept')
+        cdp.value("location.hash = '%s'" % spot)
+        cdp.wait_for("document.getElementById('%s').parentNode.open" % spot, 10, 'the linked level to open')
+        cdp.value("window.before = true; location.reload()")
+        cdp.wait_for("!window.before && document.readyState === 'complete' && " + idx.LISTS_DRAWN, 60, 'the reload')
+        got = cdp.value("Array.prototype.map.call(document.querySelectorAll('details[open] .plevel-name'),"
+                        " function (n) { return n.textContent.replace(/\\s+/g, ' ').trim(); })")
+        self.assertEqual(got[0], 'USA')
+        self.assertIn('Canada › Ontario', got)
+
+    def test_storage_that_throws_leaves_the_page_working(self):
+        from _cdp import Cdp
+        self.seed()
+        self.build()
+        broken = {
+            'no storage at all': "Object.defineProperty(window, 'sessionStorage', {configurable: true,"
+                                 " get: function () { throw new DOMException('no', 'SecurityError'); }});",
+            'storage that is full': "Storage.prototype.setItem = function () {"
+                                    " throw new DOMException('full', 'QuotaExceededError'); };",
+        }
+        for name, script in broken.items():
+            with self.subTest(name):
+                cdp = Cdp(CHROME, 1050, 900, shared=True)
+                self.addCleanup(cdp.close)
+                cdp.send('Page.enable')
+                cdp.send('Page.addScriptToEvaluateOnNewDocument', source=script +
+                         " window.errors = []; window.addEventListener('error',"
+                         " function (e) { window.errors.push(e.message); });")
+                cdp.open((self.out / 'places.html').as_uri())
+                cdp.wait_for(idx.LISTS_DRAWN, 60, 'the list to be drawn')
+                cdp.value(self.BUTTON % 'open' + ".click()")
+                self.assertEqual(set(cdp.value(self.OPEN)), {True})
+                cdp.value(self.BUTTON % 'close' + ".click()")
+                cdp.value("document.querySelector('.plevel summary').click()")
+                self.assertEqual(cdp.value(self.OPEN).count(True), 1)
+                cdp.value("window.dispatchEvent(new Event('pagehide'))")
+                self.assertEqual(cdp.value('window.errors'), [])
+
+    def test_the_sort_menu_names_the_order_in_use_while_searching(self):
+        self.seed()
+        self.build()
+        menu = ("(function () { var s = document.querySelector('[data-select=sort]');"
+                " return [s.value, s.querySelector('[value=area]').disabled]; })()")
+        for address in ('#q=breton', '#kind=cemetery'):
+            with self.subTest(address):
+                self.assertEqual(self.open(address).value(menu), ['name', True])
+        self.assertEqual(self.open('#q=breton&sort=people').value(menu), ['people', True])
+        self.assertEqual(self.open('#sort=people').value(menu), ['people', False])
+        cdp = self.open('#q=breton')
+        cdp.value("location.hash = 'page=1'")
+        cdp.wait_for("!document.querySelector('.place-tree').hidden", 10, 'the tree to come back')
+        self.assertEqual(cdp.value(menu), ['area', False])
 
     def test_paper_shows_every_level_and_the_screen_closes_them_again(self):
         self.seed()

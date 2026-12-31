@@ -38707,7 +38707,9 @@ class _SiteBuilder:
         tree = items_in([level for level in top if level['inside']], 0)
         if other:
             other.sort(key=lambda r: (_index_plain(r['name']), r['href']))
-            tree.append(level([{'name': _OTHER_PLACES, 'row': None, 'spot': ''}], other,
+            # A fixed spot, so the list can remember this level was open. No
+            # hashed spot is ever this word (`_place_nesting`).
+            tree.append(level([{'name': _OTHER_PLACES, 'row': None, 'spot': 'in-other'}], other,
                               [{'name': r['name'], 'row': r} for r in other]))
         return tree
 
@@ -38739,8 +38741,9 @@ class _SiteBuilder:
         (`_place_tree`), with the filter bar over it: a search by name, the
         kinds as pills with their counts, and a sort. The tree opens and
         closes with no script; a search, a kind or a sort shows the places
-        as one flat list instead (vendor/fha-index.js). A short list has no
-        bar and every level open."""
+        as one flat list instead (vendor/fha-index.js, which also adds "Open
+        all" and "Close all" and remembers which levels are open). A short
+        list has no bar and every level open."""
         self._page_label = 'places.html'
         rows = self._place_rows()
         total = len(rows)

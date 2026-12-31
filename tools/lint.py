@@ -74,7 +74,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
-    source_dates_agree,               # W162 date rule, shared with fha compare
+    one_record_two_sites,             # W162's rule, shared with fha compare and fha process
+    RECORD_SITE_NAMES,
     PERSON_FRONTMATTER_KEY_ORDER,
     SOURCE_FRONTMATTER_KEY_ORDER,
     one_person_problems,              # W163-W165: dates that cannot all be true
@@ -92,12 +93,9 @@ from _lib import (
     plausibility_input_from_claims,
     plausibility_message,
     sqlite_readonly_uri,
-    record_collection_group,
     record_collection_index,
     site_data_reader,
-    same_record_subject,
-    source_record_subjects,
-    source_site_collection,
+    source_site_record,
     RECIPROCAL_RELATIONSHIP_TYPE,     # relationships: entries an accepted claim owes (SPEC §9)
     RELATIONSHIP_ENTRY_ROLES,
     add_relationship_entry,
@@ -6588,9 +6586,6 @@ def _fix_aliases(
         progress.append(f'aliases: in {rel}: {summary}')
 
 
-_SITE_NAMES = {'ancestry': 'Ancestry', 'fs': 'FamilySearch'}
-
-
 def _check_records_to_get(registry: Registry, findings: list[Finding]) -> None:
     """W182: a line in `notes/records-to-get.md` the tools cannot read.
 
@@ -7918,7 +7913,7 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding],
     beside her husband's, one twin's beside the other's, or a son's beside
     the father he is named for is never paired, while a source holding a
     whole page's entries pairs with a copy of any one of them), that name at least one person in common (by ID),
-    with dates that agree (`_dates_agree`). A source with no subject in its
+    with dates that agree (`_lib.one_record_two_sites`, all but the person). A source with no subject in its
     site data is never paired: a missed copy costs less than a wrong merge.
     Two sources from one site are never paired. `fha process` puts the entries
     of one page into the source that has the page (`same_image_as`), so such a
@@ -7938,32 +7933,27 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding],
     by_group: dict[str, list] = {}
     for sid, meta in sorted(registry.source_meta.items()):
         read = site_data_reader(registry.archive_root, registry.fha_config, image_unsaved)
-        sc = source_site_collection(meta, read)
-        group = sc and record_collection_group(sc[0], sc[1], index)
-        subjects = source_record_subjects(meta, read) if group else set()
-        if not subjects:
+        record = source_site_record(meta, read, index)
+        if record is None:
             continue
         listed = meta.get('people')
         people = {
             fmt_id_display(m.group(0)) for p in (listed if isinstance(listed, list) else [listed])
             for m in ID_RE.finditer(str(p)) if m.group(1).upper() == 'P'}
         if people:
-            by_group.setdefault(group[0], []).append(
-                (sid, sc[0], sc[1], people, str(meta.get('source_date') or ''), group, subjects))
+            by_group.setdefault(record.group[0], []).append((sid, record, people))
     for members in by_group.values():
         for i, a in enumerate(members):
             for b in members[i + 1:]:
-                if a[1] == b[1] or not same_record_subject(a[6], b[6]) or not (a[3] & b[3]):
+                if not (a[2] & b[2]) or not one_record_two_sites(a[1], b[1]):
                     continue
-                _gid, title, year = a[5]
-                if not source_dates_agree(a[4], b[4], year):
-                    continue
+                title = a[1].group[1]
                 first, second = sorted((a, b), key=lambda m: m[0])
                 path = registry.source_paths.get(second[0], registry.archive_root / str(second[0]))
-                shared = len(a[3] & b[3])
+                shared = len(a[2] & b[2])
                 findings.append(Finding('W', 'W162', path, (
-                    f'{fmt_id_display(first[0])} ({_SITE_NAMES[first[1]]} collection {first[2]}) and '
-                    f'{fmt_id_display(second[0])} ({_SITE_NAMES[second[1]]} collection {second[2]}) look like one '
+                    f'{fmt_id_display(first[0])} ({RECORD_SITE_NAMES[first[1].site]} collection {first[1].collection}) and '
+                    f'{fmt_id_display(second[0])} ({RECORD_SITE_NAMES[second[1].site]} collection {second[1].collection}) look like one '
                     f'record saved from two sites: both are the "{title}" entry for the same person (or page), '
                     f'they name {shared} {"person" if shared == 1 else "people"} in common, and their dates '
                     'agree. Compare the two. If they are one record, fold one into the other: '
