@@ -55,6 +55,10 @@ The capture add-on downloads a census page once. When he captures another person
 
 On any other shared page (a parish register, a newspaper) each entry gets a source of its own, because two baptisms or two obituaries are two records. Leave them apart. Only when he says that the two are one record, add the `attach_to: s-…` line the preview gives, in the same place. An entry more restricted than the source is kept apart too; never change a mark to make them fit. One that is less restricted takes on the source's mark: pass that line on to him. An entry of another household on the same census sheet joins the same source, and `attach_to: none` keeps one apart. When the output says that a source has this entry already, he captured it twice: tell him, and delete the folder only on his yes.
 
+## The same record from another website
+
+`fha process` says "This looks like s-…, saved from FamilySearch" (or Ancestry) when the archive holds what looks like this record from the other site. It files the capture all the same. Before you draft anything, open both and compare them, tell him, and on his yes join them as under "Both are filed already" below. Keep the one with the picture of the record: when that is the new one, swap the two ids in the command. When they are two records, leave them and carry on. When it says "one of 2 records" (or more), open each one and compare: people can share a name and an age. Show him what tells them apart, and let him say which it is, if any.
+
 ## If the archive holds it already
 
 Show him both, say why they are the same, and ask. Nothing below happens without his yes.
