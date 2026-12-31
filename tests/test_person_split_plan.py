@@ -1115,9 +1115,6 @@ class TestRefusals(PlanCase):
     def test_the_same_person_on_both_sides(self):
         self.refused('same person', to=THOMAS, claims=[BIRTH])
 
-    def test_giving_facts_to_somebody_with_a_record_is_only_planned_so_far(self):
-        self.refused('--to', '--apply', to=THOMAS_JR, claims=[BIRTH], apply=True)
-
     def test_mistyped(self):
         for asked in ({}, {'claims': [BIRTH], 'reason': ' '}, {'claims': ['birth']}, {'claims': [CENSUS]}):
             with self.subTest(asked):

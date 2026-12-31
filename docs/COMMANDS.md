@@ -2265,7 +2265,7 @@ facts the second person has already from the same record.
 
 Nothing is changed until you add --apply. Then all of the plan is carried out,
 or, if anything goes wrong, none of it, and `fha undo` takes the whole split
-back. So far --apply works with --as only.
+back.
 
 Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 3 the split cannot be done as asked, and it says why.
@@ -2281,7 +2281,7 @@ Exit codes: 0 nothing to look at, 1 something to look at, 2 mistyped,
 | `--claims` `c-id,...` | Single facts that are the second one's. |
 | `--confirm-deceased` | The second person is marked as living, and you confirm that they have died. |
 | `--photos` | Also show the photos whose mark would move: those only the records that move use. |
-| `--apply` | Carry the plan out. Only with --as so far, and without --photos. |
+| `--apply` | Carry the plan out. Not with --photos yet. |
 | `--json` | The whole plan as JSON. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
