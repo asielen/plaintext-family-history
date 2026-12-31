@@ -4957,9 +4957,10 @@ _BY_HAND = ('ask your assistant to take the kept record apart with `fha person s
 class _UnmergeRefused(Exception):
     """The merge cannot be taken apart as things stand: a status and why."""
 
-    def __init__(self, status: str, message: str):
+    def __init__(self, status: str, message: str, left: Iterable[tuple[str, _Left]] = ()):
         super().__init__(message)
         self.status = status
+        self.left = list(left)       # the changed lines it is about, by file
 
 
 def _changed_since(rel: str, what: str) -> _UnmergeRefused:
@@ -5081,13 +5082,15 @@ def _put_lines_back(text: str, entry: dict, rel: str, merged_id: str, survivor_i
     the note (SPEC §9): put the old name and ID where the survivor's are on
     the noted lines, then each `changed` line as it was."""
     lines = text.replace('\r\n', '\n').split('\n')
+    places, naming = _merge_line_places(lines)
     for change in entry.get('changed', []):
         now = change['now'].split('\n') if 'now' in change else []
         at = change['line'] - 1
         if not 0 <= at <= len(lines) or lines[at:at + len(now)] != now:
-            raise _changed_since(rel, f'the merge left this at line {change["line"]}, and it is '
+            why = _changed_since(rel, f'the merge left this at line {change["line"]}, and it is '
                                       f'not there now: {" / ".join(ln.strip() for ln in now)}')
-    places, naming = _merge_line_places(lines)
+            why.left = [(rel, x) for x in _lines_that_differ(lines, places, entry)]
+            raise why
     moved = {*entry.get('claims', []), *entry.get('fields', [])} - {*entry.get('named_both', [])}
     swap = {i for i in naming if places[i] in moved} | {n - 1 for n in entry.get('links', [])}
     survivor_re = _person_token_re(survivor_id)
@@ -5182,7 +5185,14 @@ def _most_like(line: str, others: list[str], in_claim: bool) -> list[str]:
         m = re.match(r'\s*([\w-]+)\s*:', text)
         return m[1] if m else ''
 
+    def page(text: str) -> str:
+        """Which page on a site a `- {id: ..., reviewed: ...}` entry is about."""
+        m = re.match(r'''\s*-\s+(?:\{(?:[^{}]*,)?\s*)?["']?id["']?\s*:\s*["']?([^\s,}"']+)''', text)
+        return m[1] if m else ''
+
     def same(other: str) -> bool:
+        if page(line) or page(other):
+            return page(line) == page(other)
         if people := ids(line, 'p'):
             return people <= ids(other, 'p')
         claims = ids(line, 'c')
@@ -5220,15 +5230,38 @@ def _what_stands(words: list[str], others: list[str], noted: set[str], in_claim:
     return ' / '.join(line.strip() for line in words if line.strip() and line in others)
 
 
-def _reads_differently(rel: str, x: _Left) -> _UnmergeRefused:
+def _lines_that_differ(lines: list[str], places: list[str], entry: dict) -> list[_Left]:
+    """The noted lines of one file that are not there word for word any more.
+    One that only moved is not among them."""
+    changed = [(c, c['now'].split('\n')) for c in entry.get('changed', []) if 'now' in c]
+    noted = {line for _c, now in changed for line in now}
+    out: list[_Left] = []
+    for change, now in changed:
+        for part, words in _one_part_each(change, now):
+            place = part.get('in', '')
+            if not _lines_reading(lines, places, place, words):
+                beside = [line for i, line in enumerate(lines) if places[i] == place]
+                out.append(_Left(place, part.get('was', ''), part['now'],
+                                 _what_stands(words, beside, noted, id_type_of(place) == 'C')))
+    return out
+
+
+def _three_versions(x: _Left) -> str:
     def one(words: str) -> str:
         return ' / '.join(line.strip() for line in words.split('\n'))
 
     where = f'in {fmt_id_display(x.place) if id_type_of(x.place) == "C" else x.place}, ' if x.place else ''
-    return _changed_since(
-        rel, f'{where}a line the merge changed reads differently. Before the merge: '
-             f'{one(x.was) or "(no such line)"}. As the merge left it: {one(x.now)}. '
-             f'Now: {x.stands or "it is not there"}')
+    return (f'{where}a line the merge changed reads differently. Before the merge: '
+            f'{one(x.was) or "(no such line)"}. As the merge left it: {one(x.now)}. '
+            f'Now: {x.stands or "it is not there"}')
+
+
+def _reads_differently(rel: str, x: _Left, *more: tuple[str, _Left]) -> _UnmergeRefused:
+    """The refusal for a changed line. `more` has every changed line it may be
+    about, where that is not one alone."""
+    why = _changed_since(rel, _three_versions(x))
+    why.left = list(more) or [(rel, x)]
+    return why
 
 
 def _spots_in_both(lines: list[str], places: list[str], naming: set[int], place: str,
@@ -6361,9 +6394,9 @@ def _plan_unmerge(
                              {normalize_id(x.place) for _file, x in his_lines if id_type_of(x.place) == 'C'})
         if not all_back or not sound:
             # A name he changed on the kept record decides who a fact names by it.
-            name = next((x for file, x in his_lines if file == note_file and x.place in _NAME_PLACES), None)
-            if name is not None:
-                raise _reads_differently(note_file, name)
+            names = [x for file, x in his_lines if file == note_file and x.place in _NAME_PLACES]
+            if names:
+                raise _reads_differently(note_file, names[0], *his_lines)
             raise _changed_since(entry['file'], 'the lines the merge changed are not all as it '
                                                 'left them')
         if not by_line:
@@ -6544,6 +6577,20 @@ def _left_lines(
     return out
 
 
+def _same_day_merges(profiles: dict[str, tuple[Path, dict]], merged_id: str) -> list[str]:
+    """The other merges made the same day that changed a file this one did. The
+    records give the day and not the hour, so a line that reads differently
+    may be his edit or the work of a merge made on top."""
+    def files(meta: dict) -> set[str]:
+        note = meta.get(MERGE_NOTE_FIELD)
+        return {str(e.get('file')) for e in note if isinstance(e, dict)} if isinstance(note, list) else set()
+
+    mine = profiles[merged_id][1]
+    return sorted(pid for pid, (_path, meta) in profiles.items()
+                  if pid != merged_id and is_merged_meta(meta) and files(mine) & files(meta)
+                  and str(meta.get('merged_date') or '') == str(mine.get('merged_date') or ''))
+
+
 def _merge_to_take_apart_first(
     archive_root: Path, profiles: dict[str, tuple[Path, dict]], merged_id: str,
     plan: _UnmergePlan | None,
@@ -6554,42 +6601,32 @@ def _merge_to_take_apart_first(
     share a file come apart last first. The records give the day of a merge
     and not the hour. For two of one day the files answer: the later merge is
     the one that comes apart now, and the earlier one only after it.
-    `plan` is this merge's own `_plan_unmerge`, None when it has none. A noted
-    line that reads differently is his edit, or the mark of a merge made on
-    top. It is the second where the other note has the line as this merge wrote
-    it, or where fewer such lines are left once the other merge is apart.
+    `plan` is this merge's own `_plan_unmerge`, None when it has none. Only a
+    merge with every noted line in place counts as one that comes apart: a line
+    that reads differently is his edit, or the mark of a merge made on top.
+    When nothing here says which, `_same_day_merges` stops the unmerge.
     """
-    def apart(person_id: str, first: str = '', its_plan: _UnmergePlan | None = None) -> float:
-        """How many noted lines do not read as one merge left them, as things
-        are or once `first` had been taken apart, by its plan. Endless for a
-        merge that would be refused."""
-        try:
-            if its_plan is None:
-                return len(_plan_unmerge(archive_root, profiles, person_id).left)
-            home = its_plan.home
-            record, meta = profiles[first]
-            pending = {home if path == record else path: was
-                       for path, (_now, was) in its_plan.files.items()}
-            return len(_plan_unmerge(archive_root, {**profiles, first: (home, meta)}, person_id, pending).left)
-        except (_UnmergeRefused, OSError, UnicodeDecodeError):
-            return float('inf')
+    edited = plan is not None and bool(plan.left)
+    plan = None if edited else plan
 
-    def entries(meta: dict) -> list[dict]:
-        note = meta.get(MERGE_NOTE_FIELD)
-        return [e for e in note if isinstance(e, dict)] if isinstance(note, list) else []
+    def comes_apart_after(person_id: str, first: str, its_plan: _UnmergePlan) -> bool:
+        """Would one merge come apart once `first` had been, by its plan?"""
+        home = its_plan.home
+        record, meta = profiles[first]
+        pending = {home if path == record else path: was
+                   for path, (_now, was) in its_plan.files.items()}
+        try:
+            its = _plan_unmerge(archive_root, {**profiles, first: (home, meta)}, person_id, pending)
+        except (_UnmergeRefused, OSError, UnicodeDecodeError):
+            return False
+        return not its.left
 
     def files(meta: dict) -> set[str]:
-        return {str(e.get('file')) for e in entries(meta)}
-
-    def stands_on(meta: dict, other: dict) -> bool:
-        """Did one merge change a line as the other had written it?"""
-        def lines(one: dict, key: str) -> set[tuple[str, str]]:
-            return {(str(e.get('file')), line) for e in entries(one) for c in e.get('changed') or []
-                    for line in str(c.get(key) or '').split('\n') if len(line.split()) > 2}
-        return bool(lines(meta, 'was') & lines(other, 'now') - lines(other, 'was'))
+        note = meta.get(MERGE_NOTE_FIELD)
+        return {str(e.get('file')) for e in note if isinstance(e, dict)} \
+            if isinstance(note, list) else set()
 
     mine = profiles[merged_id][1]
-    now = float('inf') if plan is None else len(plan.left)
     day = str(mine.get('merged_date') or '')
     into = normalize_id(str(mine.get('merged_into') or ''))
     found: list[tuple[str, str]] = []
@@ -6600,25 +6637,21 @@ def _merge_to_take_apart_first(
         if other_day > day and normalize_id(str(meta.get('merged_into') or '')) == into:
             found.append((other_day, pid))
             continue
-        shared = files(mine) & files(meta)
-        if not shared:
+        if not files(mine) & files(meta):
             continue
-        if now and plan is not None:
-            if other_day > day or stands_on(meta, mine):
-                found.append((other_day, pid))
-                continue
-            if stands_on(mine, meta):
-                continue
+        if edited and other_day > day:
+            found.append((other_day, pid))
+            continue
         try:
             theirs = _plan_unmerge(archive_root, profiles, pid)
         except (_UnmergeRefused, OSError, UnicodeDecodeError):
-            # Neither the files nor the days say which came last.
-            if now and plan is not None and any(rel in shared for rel, _x in plan.left):
-                found.append((other_day, pid))
             continue
-        if now and apart(merged_id, pid, theirs) < now:
-            found.append((other_day, pid))
-        elif plan is not None and apart(pid, merged_id, plan) > len(theirs.left):
+        if theirs.left:
+            continue
+        if plan is None:
+            if comes_apart_after(merged_id, pid, theirs):
+                found.append((other_day, pid))
+        elif not comes_apart_after(pid, merged_id, plan):
             found.append((other_day, pid))
     return max(found)[1] if found else None
 
@@ -6718,6 +6751,21 @@ def run_confirm_unmerge(
             later = _merge_to_take_apart_first(archive_root, profiles, pm, plan)
             if later is not None:
                 return take_apart_first(later)
+            changed = plan.left if plan is not None else problem.left if problem is not None else []
+            same_day = _same_day_merges(profiles, pm) if changed else []
+            if same_day:
+                shown = ' '.join(f'{rel}: {_three_versions(x)}.' for rel, x in dict.fromkeys(changed))
+                others = ' and '.join(f'{profiles[p][1].get("name") or "?"} ({fmt_id_display(p)})' for p in same_day)
+                one = len(same_day) == 1
+                return refuse(
+                    'changed-since',
+                    f'{shown} {"Another merge was" if one else "Other merges were"} made the same day in the same '
+                    f'records: {others}. The records do not say which merge came last, so this may be your own '
+                    f'change or the work of {"that merge" if one else "one of those"}. If it is yours, put it back '
+                    'as it was before you changed it (`fha undo --list` shows recent changes) and run this again. '
+                    f'If it is not, see whether {"that one comes" if one else "one of those comes"} apart first: '
+                    + ' or '.join(f'fha confirm unmerge {fmt_id_display(p)} --dry-run' for p in same_day)
+                    + f'. If neither helps, {_BY_HAND}.')
         if problem is None:
             try:
                 if given:

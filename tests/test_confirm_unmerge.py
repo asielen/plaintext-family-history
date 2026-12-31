@@ -951,6 +951,15 @@ class TheNoteHasEveryLine(_TempArchive):
         self.assert_left(root, THOMAS_RECORD, "As the merge left it: ancestry: '1234'. Now: it is not there.")
         self.assertEqual(tree(root), before)
 
+    def test_a_page_he_marked_as_seen_is_shown_and_not_called_gone(self) -> None:
+        root, _before = self.merged()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fha.main(['person', 'set-external-reviewed', THOMAS, 'wikitree', '--id', 'Hartley-2',
+                      '--date', '2026-12-31', '--root', str(root)])
+        self.assertIn('reviewed: 2026-12-31', (root / THOMAS_RECORD).read_text(encoding='utf-8'))
+        self.assert_left(root, THOMAS_RECORD, 'Now: - {id: Hartley-2, reviewed: 2026-12-31}.',
+                         'take it out by hand')
+
     def test_what_still_stands_of_a_changed_entry_is_shown_whole(self) -> None:
         root, _before = self.merged()
         edit(root, THOMAS_RECORD, "John Reed]]'\n    type: friend\n    claims", "John Reed]]'\n    claims")
@@ -1634,18 +1643,49 @@ class WhatWasWrittenSince(_TempArchive):
         return root
 
     def test_a_second_merge_of_the_same_day_is_not_taken_for_his_edit(self) -> None:
-        for name, rel, was, now in (
-                ('first', CENSUS, f'    spouse: [{THOMAS}, {NANCY}]', f'    spouse: [{THOMAS}]'),
+        # Whose line he changed decides which of the two is refused.
+        for name, rel, was, now, stopped, other in (
+                ('first', CENSUS, f'    spouse: [{THOMAS}, {NANCY}]', f'    spouse: [{THOMAS}]', THOS, THIRD),
                 ('second', CENSUS, f'  persons: [{THOMAS}]\n  status: suggested',
-                 f'  persons: [{THOMAS}]   # so he said\n  status: suggested'),
-                ('kept', THOMAS_RECORD, 'type: friend\n', 'type: neighbor\n')):
+                 f'  persons: [{THOMAS}]   # so he said\n  status: suggested', THIRD, THOS),
+                ('kept', THOMAS_RECORD, 'type: friend\n', 'type: neighbor\n', THOS, THIRD)):
             with self.subTest(name=name):
                 root = self.two_the_same_day(name)
                 edit(root, rel, was, now)
-                self.assert_refused(root, 'later-merge', f'fha confirm unmerge {THIRD}')
-                result = unmerge(root, THIRD)          # and that one does come apart
-                self.assertEqual(result.data['status'], 'ok', said(result))
-                self.assertEqual(unmerge(root).data['status'], 'ok')
+                text = self.assert_refused(
+                    root, 'changed-since', rel, 'Before the merge: ', 'As the merge left it: ', 'Now: ',
+                    'Another merge was made the same day', other, 'do not say which merge came last', old=stopped)
+                self.assertNotIn('after this merge', text)
+                edit(root, rel, now, was)                      # his change taken back
+                for old in (THIRD, THOS):
+                    self.assertEqual(unmerge(root, old).data['status'], 'ok')
+
+    def test_three_merges_of_one_day_and_a_nickname(self) -> None:
+        # The auditor's case: Thos., then Tom, then Ed, each with names of his own.
+        ed = 'p-mmmmmmmmmm'
+
+        def three(name: str) -> Path:
+            root = build(self.tmp / name)
+            third_man(root)
+            (root / f'people/stubs/hartley__ed_{ed}.md').write_text(
+                f'---\nid: {ed}\naliases: [{ed}, Ed Hartley]\nname: Ed Hartley\nliving: false\n'
+                'created: 2026-01-01\ntier: stub\n---\n\n# Ed Hartley\n', encoding='utf-8', newline='\n')
+            for old in (THOS, THIRD, ed):
+                self.assertEqual(merge(root, old).data['status'], 'ok')
+            return root
+
+        root = three('nickname')
+        edit(root, THOMAS_RECORD, 'name_variants: [', 'name_variants: [Tucker, ')
+        for old in (THOS, THIRD, ed):
+            with self.subTest(old=old):
+                text = self.assert_refused(root, 'changed-since', f'{THOMAS_RECORD}: in name_variants',
+                                           'Now: name_variants: [Tucker, ', 'Other merges were made the same day',
+                                           *({THOS, THIRD, ed} - {old}), old=old)
+                self.assertNotIn('after this merge', text)
+        root = three('clean')
+        for old in (ed, THIRD, THOS):
+            result = unmerge(root, old)
+            self.assertEqual((result.data['status'], result.exit_code), ('ok', EXIT_CLEAN), said(result))
 
     def older_fact(self) -> Path:
         """Thomas has a fact of his own in the census, from before the merge. The
