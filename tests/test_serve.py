@@ -82,7 +82,9 @@ class _ServeCase(unittest.TestCase):
         index_mod.build_index(self.root, self.config)
         self.state = serve.ServeState(self.root, self.config, 0)
         if self.needs_snapshot:
-            serve.ensure_snapshot(self.state)
+            # Until it is done: a page request stops waiting after 20 seconds,
+            # and a busy machine would then build pages under the test.
+            serve.ensure_snapshot(self.state, wait=120)
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), serve._Handler)
         self.httpd.state = self.state
         self.port = self.httpd.server_address[1]
