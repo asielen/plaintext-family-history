@@ -267,7 +267,7 @@ class FooterLayoutTests(unittest.TestCase):
     def test_the_home_page_prints_without_its_controls(self):
         start = self.CSS.index('@media print')
         printed = self.CSS[start:]
-        for sel in ('.home-family-box', '[data-featured-another]', '.home-search'):
+        for sel in ('.home-family-box', '[data-featured-another]', '.site-search', '.site-bar'):
             self.assertIn(sel, printed)
         self.assertRegex(printed, r'\.home-graves img\s*\{[^}]*max-width:\s*46px')
 

@@ -24,7 +24,7 @@
       {%- if hero.image.width %} width="{{ hero.image.width }}" height="{{ hero.image.height }}"{% endif %} alt="" loading="lazy" fetchpriority="low" decoding="async"
       {%- if hero.focus %} style="object-position: {{ hero.focus }}"{% endif %}></picture></figure>
   {%- endif %}
-  {#- One grid (T9): the welcome and the search box take what the featured
+  {#- One grid (T9): the welcome takes what the featured
       ancestor leaves; his picture stands in a column as wide as the owner
       set (site.hero.portrait_size), as tall as its own shape. -#}
   {#- `is-short`: his words are short or missing, so the featured
@@ -37,17 +37,7 @@
       <h1>{{ hero.title or site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
-      {% if show_search %}
-      {#- The same search file as the box in the header, with the same
-          suggestions as she types (vendor/fha-search.js), each with the
-          icon of its kind; without script, Enter opens search.html. -#}
-      <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
-        <label for="home-q" class="home-search-label">{{ icon('research') }}<span class="visually-hidden">Search this site</span></label>
-        <input id="home-q" name="q" type="search" placeholder="Name, place or record" autocomplete="off">
-        <button type="submit" class="home-search-go">Search</button>
-      </form>
-      {% endif %}
-      {#- His own words (notes/home.md) under the search box, beside the
+      {#- His own words (notes/home.md) under the title, beside the
           featured ancestor, with any photo he placed in them, so the two
           columns end near each other and a line such as "start with a
           family line below" points the right way. -#}
