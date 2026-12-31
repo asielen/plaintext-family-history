@@ -207,6 +207,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     index_after_write,
+    DOCUMENTS_SET_ASIDE_DIR,
+    SET_ASIDE_DIR,
+    generated_region_line_mask,
+    is_place_note_path,
+    is_template_file,
+    place_page_files,
+    read_household,
     NARRATIVES_REL,
     narrative_paths,
     claim_status as read_claim_status,
@@ -5333,8 +5340,15 @@ def _people_facts(text: str, alias_map: dict[str, str], same: dict[str, str]) ->
         for role, value in (roles.items() if isinstance(roles, dict) else ()):
             facts |= {(cid, role, person(r)) for r in link_field_refs(value)}
     meta = parse_frontmatter_strict(text) or {}
-    for field in ('people', 'subjects'):
+    from set_aside import (   # the one list of a source's other person fields
+        _HEADER_ENTRY_LISTS, _HEADER_ID_LISTS, _HEADER_SCALARS)
+    for field in ('people', 'subjects', *_HEADER_ID_LISTS, *_HEADER_SCALARS):
         facts |= {(field, person(r)) for r in link_field_refs(meta.get(field))}
+    for field, key in _HEADER_ENTRY_LISTS:
+        rows = meta.get(field)
+        for entry in rows if isinstance(rows, list) else [rows]:
+            if isinstance(entry, dict):
+                facts |= {(field, person(r)) for r in link_field_refs(entry.get(key))}
     ties = meta.get('relationships')
     for entry in ties if isinstance(ties, list) else ():
         if not isinstance(entry, dict):
@@ -5432,13 +5446,15 @@ def _check_ties(
     his_lists = {e['file'] for e in note if 'relationships' in e.get('fields', [])
                  and 'relationships' not in e.get('named_both', [])}
 
-    def entries(pid: str) -> list[tuple[str, str, dict]]:
+    def entries(pid: str) -> list[tuple[str, tuple, dict]]:
         ties = metas[pid].get('relationships')
-        return [(*_relationship_edge_key(e, alias_map)[:2], e)
+        return [((key := _relationship_edge_key(e, alias_map))[0], key[1:], e)
                 for e in (ties if isinstance(ties, list) else ()) if isinstance(e, dict)]
 
-    on_his, on_kept = ([(to, kind) for to, kind, _e in entries(pid)]
-                       for pid in (merged_id, survivor_id))
+    # An adoptive tie, or a guess, on his record proves only a tie of its own
+    # sort. Any tie of that kind on the survivor's record is a sign.
+    on_his = [(to, sort) for to, sort, _e in entries(merged_id)]
+    on_kept = [(to, sort[0]) for to, sort, _e in entries(survivor_id)]
     name = str(metas[merged_id].get('name') or fmt_id_display(merged_id))
     unproved: list[str] = []
     for pid in metas:
@@ -5446,7 +5462,8 @@ def _check_ties(
             continue
         rel = paths[pid].relative_to(archive_root).as_posix()
         mine = entries(pid)
-        for to, kind, entry in mine:
+        for to, sort, entry in mine:
+            kind = sort[0]
             cited = set(relationship_entry_claim_ids(entry))
             goes = to == merged_id and rel in his_lists
             wrong = cited & only_his if survivor_id in (pid, to) else \
@@ -5464,10 +5481,10 @@ def _check_ties(
             if _whose_words(m.group('display') if m else None, his, kept) == 'kept':
                 raise _cannot_tell(rel, f'the {kind} tie to {fmt_id_display(survivor_id)} shows '
                                         'the name of the person who was kept')
-            mirror = (pid, RECIPROCAL_RELATIONSHIP_TYPE.get(kind, kind))
-            if mirror in on_his and sum(t[:2] == (to, kind) for t in mine) == 1:
+            back = RECIPROCAL_RELATIONSHIP_TYPE.get(kind, kind)
+            if (pid, (back, *sort[1:])) in on_his and sum(t[:2] == (to, sort) for t in mine) == 1:
                 continue
-            if mirror in on_kept:
+            if (pid, back) in on_kept:
                 raise _cannot_tell(rel, f'the {kind} tie to {fmt_id_display(survivor_id)} is on '
                                         'the record of the person who was kept as well')
             unproved.append(f'the {kind} tie in {rel} goes back to {name}, and nothing shows '
@@ -5554,7 +5571,8 @@ def _check_names_since(
     person once he has it back; a name both of them have means nobody then.
     The merge wrote the survivor's ID over the names it could tell on facts,
     lists and ties. It leaves stories and notes alone, so a name there may be
-    older than the merge, and is only named.
+    older than the merge, and is only named. Every file `fha index` reads links
+    from is read here too, and every line of it that can hold one.
     """
     now_map = _index_name_map({pid: meta for pid, (_p, meta) in profiles.items()})
     turned = {key for key, rid in now_map.items() if plan.names.get(key) != rid}
@@ -5566,13 +5584,17 @@ def _check_names_since(
     old, kept = fmt_id_display(merged_id), fmt_id_display(survivor_id)
     strict = {path for path, _meta in profiles.values()}
     strict.update(event_files(archive_root, on_error=on_error))
+    pages = set(place_page_files(archive_root))
     paths = set(strict)
-    for tree in ('people', 'sources', 'notes', 'places'):
-        if (archive_root / tree).is_dir():
-            found = set(walk_files(archive_root / tree, suffix='.md', on_error=on_error))
-            paths |= found
-            if tree == 'sources':
-                strict |= found
+    for path in walk_files(archive_root, suffix='.md', on_error=on_error,
+                           skip_top=(SET_ASIDE_DIR, 'out')):
+        if '.cache' in path.parts or DOCUMENTS_SET_ASIDE_DIR in path.parts \
+                or is_template_file(path) \
+                or (is_place_note_path(path, archive_root) and path not in pages):
+            continue
+        paths.add(path)
+        if path.is_relative_to(archive_root / 'sources'):
+            strict.add(path)
 
     def becomes(name: str) -> str:
         to = plan.names.get(name.lower())
@@ -5600,12 +5622,20 @@ def _check_names_since(
         advice = f'once the merge is apart. If it is about {kept}, write [[{kept}|'
         check += [f'{rel}, {field}: the name {name} {becomes(name)} {advice}{name}]] there.'
                   for field in sorted(moved) for name in names]
-        lines = text.replace('\r\n', '\n').split('\n')
-        for i, kind in enumerate(_link_line_kinds(lines)):
-            if kind not in ('prose', 'table') or '[[' not in lines[i]:
+        # A census table gives the name as the clerk wrote it, linked or not.
+        table, _problems = read_household(text) if '## Household' in text else (None, [])
+        check += [f'{rel}, Household: the name {name} {becomes(name)} {advice}{name}]] there.'
+                  for name in dict.fromkeys(r for row in (table or {}).get('rows', ())
+                                            for r in link_field_refs(row['person']))
+                  if name.lower() in turned]
+        lines = without_merge_note(text.replace('\r\n', '\n').split('\n'))
+        places, _naming = _merge_line_places(lines)
+        written = generated_region_line_mask(lines)
+        for i, line in enumerate(lines):
+            if '[[' not in line or written[i] or places[i] in ('id', 'aliases', *moved):
                 continue
             check += [f'{rel}, line {i + 1}: the name {name} {becomes(name)} {advice}{name}]] there.'
-                      for name in dict.fromkeys(t for t, _d, _f, _s in extract_wikilinks(lines[i]))
+                      for name in dict.fromkeys(t for t, _d, _f, _s in extract_wikilinks(line))
                       if name.lower() in turned]
     return check
 

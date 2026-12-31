@@ -324,6 +324,17 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                 encoding='utf-8'), out.getvalue())
             self.assert_refused(root, 'cannot-tell', JOHN_RECORD)
 
+    def test_an_adoptive_tie_is_no_proof_of_a_birth_tie(self) -> None:
+        tie = '  - to: {}\n    type: {}\n    subtype: {}\n'
+        root = build(self.tmp / 'arc')
+        edit(root, f'people/stubs/{STEMS[THOS]}.md', 'created: 2026-01-02\n',
+             tie.format(JOHN, 'parent', 'adoptive') + 'created: 2026-01-02\n')
+        self.assertEqual(merge(root).data['status'], 'ok')
+        for rel, to, kind in ((JOHN_RECORD, THOMAS, 'child'), (THOMAS_RECORD, JOHN, 'parent')):
+            edit(root, rel, 'created: 2026-01-01\n',
+                 tie.format(to, kind, 'biological') + 'created: 2026-01-01\n')
+        self.assert_refused(root, 'cannot-tell', JOHN_RECORD, 'child')
+
     def tie(self, name: str, words: str, *, to_john: str = '') -> Path:
         root, _before = self.merged(name)
         edit(root, JOHN_RECORD, 'created: 2026-01-01\n',
@@ -475,6 +486,32 @@ class ItRefusesRatherThanGuesses(_TempArchive):
                 self.assert_refused(root, 'changed-since', rel, 'c-ff0000000d')
                 edit(root, rel, "[[Thomas O'Hartley]]", f'[[{THOMAS}]]')
                 self.assert_apart(unmerge(root))
+
+    def test_every_field_of_a_source_that_names_a_person(self) -> None:
+        for number, field in enumerate((
+                'named_as: [{person: "[[Tommy]]", as_written: T. Hartley}]',
+                'speakers: [Tommy]', 'tested_person: "[[Tommy]]"',
+                'quotes: [{speaker: Tommy, text: Good corn}]')):
+            with self.subTest(field=field):
+                root, _before = self.merged(f'arc-{number}')
+                rel = self.ledger(root, f'[[{THOMAS}]]')
+                edit(root, rel, 'source_type: other\n', f'source_type: other\n{field}\n')
+                self.assert_refused(root, 'changed-since', rel, field.partition(':')[0], 'Tommy')
+                edit(root, rel, 'Tommy', THOMAS)
+                self.assert_apart(unmerge(root))
+
+    def test_a_link_by_name_anywhere_the_index_reads(self) -> None:
+        root, _before = self.merged()
+        rel = self.ledger(root, f'[[{THOMAS}]]', '\n## Household\n```yaml\ncolumns: [Age]\n'
+                          'rows:\n  - person: Tommy\n    answers: ["40"]\n```\n')
+        edit(root, rel, '  status: suggested\n', '  status: suggested\n  notes: ask [[Tommy]]\n')
+        (root / 'to-do.md').write_text('Write to [[Tommy]].\n', encoding='utf-8')
+        result = unmerge(root)
+        self.assert_apart(result)
+        checks = '\n'.join(result.data['check'])
+        self.assertRegex(checks, rf'{rel}, line 15: .*Tommy')
+        self.assertRegex(checks, rf'{rel}, Household: .*Tommy')
+        self.assertRegex(checks, r'to-do\.md, line 1: .*Tommy')
 
     def test_names_mean_here_what_they_mean_in_the_index(self) -> None:
         root = self.shared_name('arc')
