@@ -2418,6 +2418,18 @@
     };
   }
 
+  // Why a film image's picture did not come, in the words the queue shows
+  // beside it: the cause, without advice about this page or this panel.
+  function filmImageWhy(error) {
+    if (/restricted to a FamilySearch center/i.test(error)) {
+      return 'restricted to a FamilySearch center; it can be saved from a computer there';
+    }
+    // Tried again later in the run, then set aside (capture-batch.js RETRY_RE):
+    // one picture that always breaks off never holds up the ones behind it.
+    if (/broke off/i.test(error)) return 'the picture did not finish downloading from FamilySearch';
+    return error.replace(/ - (?:check the page is|use FamilySearch)[\s\S]*$/, '');
+  }
+
   // A bare film image (ark 3:1, no record behind it): a deed or will found by
   // paging an unindexed film. What changes for the researcher: the bundle
   // carries the film, DGS and image number and a citation that leads back to
@@ -2432,6 +2444,10 @@
     const info = got.info;
     const imageId = info.imageId;
     notQueued(opts, 'fsimg:' + imageId, 'FamilySearch image ' + imageId);
+    // A batch asks FamilySearch nothing more once it says slow down, so his
+    // account is not put at risk: the image stays queued for after the break.
+    // By hand, the picture and its link are still saved (his one press).
+    if (opts.expectKey && got.slowDown) throw new Error(got.warning || 'FamilySearch asked us to slow down');
     // The next image of a deed he already holds: ask him, before anything
     // is fetched, whether it belongs with that source. A batch never stops
     // to ask, so it files a new source as before.
@@ -2444,6 +2460,7 @@
     let pageCopy = await recordPageCopy('early', wantPageCopy, recordUrl, ['3:1:' + imageId]);
     let imageWarning = null;
     let imageFlags = { transient: false, slowDown: false };
+    let noPicture = null; // why it can never be saved from here
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record', mode: 'manual', provisional });
     } else {
@@ -2458,6 +2475,11 @@
         });
       } else {
         imageFlags = { transient: !img || !!img.transient, slowDown: !!(img && img.slowDown) };
+        const why = filmImageWhy((img && img.error) || 'no answer from the page');
+        // The picture is all a film image has: a batch that could not get it
+        // has saved nothing, and the queue says why instead of "done".
+        if (opts.expectKey) throw new Error(why);
+        if (!missingPasses(why, imageFlags.transient)) noPicture = why;
         imageWarning = ((img && img.error) || 'no answer from the page') +
           '. The image’s link and citation are saved. To add the image, use FamilySearch’s ' +
           'Download button, drop the file into the panel and press Capture again: that capture holds both.';
@@ -2472,7 +2494,9 @@
     const data = {
       note: 'Captured from FamilySearch by the archive capture extension. This is where the image sits on its ' +
         'film, as FamilySearch describes it: a missing value was not found, not guessed.',
-      image: info,
+      // Whether this capture holds the picture (a screen capture is a stand-in):
+      // Seen It tells him he holds the image only on this.
+      image: Object.assign({}, info, { imageSaved: hasImage && !provisional }),
       citation: got.citation,
     };
     assets.push({
@@ -2518,14 +2542,17 @@
     }
     return {
       key: 'fsimg:' + imageId,
-      // An image, not an indexed record: no fsId, so the record-only batch
-      // ledger never files it as a 1:1 record (PR #427 Codex 4660023408).
+      // An image, not an indexed record: no fsId, so the batch ledger keeps
+      // it as an image, never as a 1:1 record (PR #427 Codex 4660023408).
       record: { imageId, name: title },
       bundle: st.bundle, where: st.where,
-      imageKey: hasImage ? 'fsimg:' + imageId : null,
-      partial: !!imageWarning && missingPasses(imageWarning, imageFlags.transient),
+      imageKey: hasImage && !provisional ? 'fsimg:' + imageId : null,
+      // A screen capture stands in for the picture: the batch still gets it.
+      partial: provisional || (!!imageWarning && missingPasses(imageWarning, imageFlags.transient)),
       slowDown: imageFlags.slowDown || !!got.slowDown || SLOW_DOWN_RE.test(imageWarning || ''),
-      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0] : null,
+      note: imageWarning ? 'image not saved: ' + imageWarning.split('. The image’s link')[0]
+        : provisional ? 'a screen capture, not the image itself' : got.warning || null,
+      noPicture,
     };
   }
 
@@ -3917,8 +3944,8 @@
     // The record this capture is of: the one the form was filled for.
     const recordUrl = state.prefilledUrl;
     const recordCapture = wantEvidence && !evidenceUrl() &&
-      ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fagRecord ||
-        state.wvImage || state.wtPage || state.iaPage);
+      ((npActive() && !state.droppedAsset) || state.ancRecord || state.ancPhoto || state.fsRecord || state.fsImagePage ||
+        state.fagRecord || state.wvImage || state.wtPage || state.iaPage);
     // A batch saves a record page's own files only, never a file dropped
     // into the panel meanwhile or a page that is not a record.
     if (opts.batch && state.droppedAsset) {
