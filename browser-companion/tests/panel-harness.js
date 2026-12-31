@@ -357,6 +357,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     }
     return how;
   }
+  let downloadFault = null; // fn(filename): why the browser refuses the file, or null
   const downloads = []; // chrome.downloads.download calls (the ledger's reading copy)
   const ports = []; // this panel's ports to the service worker
   const opened = []; // the addresses of the tabs the panel opened (tabs.create)
@@ -471,8 +472,13 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     },
     downloads: {
       download: (opts, cb) => {
-        downloads.push(opts);
-        if (cb) setTimeout(() => cb(downloads.length), 0);
+        const why = downloadFault && downloadFault(opts.filename);
+        if (!why) downloads.push(opts);
+        if (cb) setTimeout(() => {
+          chrome.runtime.lastError = why ? { message: why } : undefined;
+          cb(why ? undefined : downloads.length);
+          chrome.runtime.lastError = undefined;
+        }, 0);
       },
       erase: (q, cb) => { if (cb) cb([]); },
     },
@@ -617,7 +623,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
   // The batch downloads' two scripts, loaded as panel.html loads them: they
   // do nothing until panel.js installs them (switched on only).
   new Function('window', read('lib/capture-batch.js'))(window);
-  new Function('window', read('lib/tree-leads.js'))(window);
+  new Function('window', 'chrome', read('lib/tree-leads.js'))(window, chrome);
   new Function('window', 'document', 'chrome', read('batch.js'))(window, doc, chrome);
   if (beforePanel) beforePanel(window);
   const decoded = [];
@@ -645,6 +651,7 @@ async function openPanel({ url, respond, realBytes, host, seenIt, fullPage, fetc
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },
+    setDownloadFault(fn) { downloadFault = fn; },
     // The panel is closed: its ports to the service worker close.
     close() { for (const port of ports.splice(0)) port.disconnect(); },
     // The batch box's element named `name` (its data-batch tag), or undefined.
