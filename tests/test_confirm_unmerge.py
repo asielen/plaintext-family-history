@@ -19,6 +19,7 @@ Run: py -3.14 -m pytest tests/test_confirm_unmerge.py -q
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import itertools
@@ -598,6 +599,41 @@ class ItRefusesRatherThanGuesses(_TempArchive):
         self.assertNotIn('witness of c-ff00000008', text)
         self.assertIn('fha undo', text)
         self.assertIn(f'fha confirm unmerge {THOS} --dry-run --list-parts', text)
+
+    def test_a_record_with_a_generated_summary_near_its_top(self) -> None:
+        # Only the summary is the tools'. The ties and the words around it are his.
+        root, _before = self.merged()
+        rel = f'people/stubs/hartley__ann_{THIRD}.md'
+        record = (f'---\nid: {THIRD}\nname: Ann Hartley\nliving: false\n{{}}---\n\n'
+                  '<!-- GENERATED-BEGIN summary -->\nBorn 1850.\n<!-- GENERATED-END summary -->\n\n'
+                  'She kept house for {}.\n')
+        (root / rel).write_text(record.format(
+            'relationships:\n  - to: "[[Tommy]]"\n    type: sibling\n', 'him'), encoding='utf-8')
+        self.assertLess(record.index('GENERATED'), 300)
+        self.assert_refused(root, 'changed-since', rel, 'relationships')
+        (root / rel).write_text(record.format('', '[[Tommy]]'), encoding='utf-8')
+        result = unmerge(root)
+        self.assert_apart(result)
+        self.assertRegex('\n'.join(result.data['check']), rf'{rel}, line 11: .*Tommy')
+
+    def test_the_merge_counts_the_mentions_in_such_a_record(self) -> None:
+        counts = []
+        for name, summary in (('plain', ''), ('summary', '<!-- GENERATED-BEGIN summary -->\n'
+                                              'Born 1850.\n<!-- GENERATED-END summary -->\n')):
+            root = build(self.tmp / name)
+            (root / f'people/stubs/hartley__ann_{THIRD}.md').write_text(
+                f'---\nid: {THIRD}\nname: Ann Hartley\nliving: false\n---\n\n{summary}\n'
+                f'She kept house for [[{THOS}]].\n', encoding='utf-8')
+            counts.append(merge(root).data['prose_refs_remaining'])
+        self.assertEqual(counts[0], counts[1])
+
+    def test_confirm_imports_no_other_tool(self) -> None:
+        # Shared code lives in _lib.py only (AGENTS_TOOLING.md).
+        tools = {p.stem for p in (ROOT / 'tools').glob('*.py')} - {'_lib'}
+        nodes = list(ast.walk(ast.parse((ROOT / 'tools/confirm.py').read_text(encoding='utf-8'))))
+        named = {a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+        named |= {n.module for n in nodes if isinstance(n, ast.ImportFrom)}
+        self.assertEqual(named & tools, set())
 
     def test_a_link_by_name_anywhere_the_index_reads(self) -> None:
         root, _before = self.merged()

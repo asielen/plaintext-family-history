@@ -209,6 +209,9 @@ from _lib import (
     index_after_write,
     DOCUMENTS_SET_ASIDE_DIR,
     SET_ASIDE_DIR,
+    SOURCE_PERSON_ENTRY_LISTS,      # a source's person fields outside people:
+    SOURCE_PERSON_ID_LISTS,
+    SOURCE_PERSON_SCALARS,
     generated_region_line_mask,
     is_place_note_path,
     is_template_file,
@@ -263,6 +266,7 @@ from _lib import (
     guard_claims_rewrite,
     id_type_of,
     is_generated_file,
+    is_generated_text,
     is_merged_meta,
     is_valid_id,
     link_field_refs,
@@ -4866,7 +4870,8 @@ def run_confirm_merge(
                     text = path.read_text(encoding='utf-8', errors='ignore')
                 except OSError:
                     continue
-            if '<!-- GENERATED' in text[:400]:
+            # A whole generated file, not his own record with a generated summary.
+            if is_generated_text(text, after_frontmatter=is_place_note_path(path, archive_root)):
                 continue
             if MERGE_NOTE_FIELD in text:    # an earlier merge's note only quotes IDs
                 text = '\n'.join(without_merge_note(text.splitlines()))
@@ -5343,11 +5348,9 @@ def _people_facts(text: str, alias_map: dict[str, str], same: dict[str, str]) ->
         for role, value in (roles.items() if isinstance(roles, dict) else ()):
             facts += [(cid, role, person(r)) for r in link_field_refs(value)]
     meta = parse_frontmatter_strict(text) or {}
-    from set_aside import (   # the one list of a source's other person fields
-        _HEADER_ENTRY_LISTS, _HEADER_ID_LISTS, _HEADER_SCALARS)
-    for field in ('people', 'subjects', *_HEADER_ID_LISTS, *_HEADER_SCALARS):
+    for field in ('people', 'subjects', *SOURCE_PERSON_ID_LISTS, *SOURCE_PERSON_SCALARS):
         facts += [(field, person(r)) for r in link_field_refs(meta.get(field))]
-    for field, key in _HEADER_ENTRY_LISTS:
+    for field, key in SOURCE_PERSON_ENTRY_LISTS:
         rows = meta.get(field)
         for entry in rows if isinstance(rows, list) else [rows]:
             if isinstance(entry, dict):
@@ -5615,7 +5618,7 @@ def _check_names_since(
             text = read_text_exact(path)
         except UnicodeDecodeError:
             continue                 # lint names it; no reader takes a name from it
-        if not name_re.search(text) or '<!-- GENERATED' in text[:400]:
+        if not name_re.search(text) or is_generated_text(text):
             continue
         rel = path.relative_to(archive_root).as_posix()
         after = _people_facts(text, plan.names, {})
