@@ -307,6 +307,9 @@ async function settle() { for (let i = 0; i < 20; i++) await tick(); }
 // batch switch, its ledgers); it is kept, so `p.storage` shows what the
 // panel wrote. Without it the store starts empty, as on a fresh install.
 // `beforePanel(window)` runs after the libraries load, before panel.js.
+// `picture` is the size the browser finds when it opens a picture
+// ({ width, height }); without it, no file opens as a picture. Every file
+// asked about is listed in `decoded`.
 // `titleFor(url)` is the title a tab shows once a batch sends it to `url`.
 // `loadFor(url, n)` says how the n-th load of `url` (1 = the first, 2 = the
 // next after a reload) goes: 'ok' (the default), 'never' (a slow connection:
@@ -316,7 +319,7 @@ async function settle() { for (let i = 0; i < 20; i++) await tick(); }
 // `sharedStore` is a chrome.storage.local two panels (two windows) share, used
 // as it is - with its one service worker (`p.worker`).
 async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage, beforePanel, titleFor, loadFor,
-  sharedStore, waitReady = true }) {
+  sharedStore, picture, waitReady = true }) {
   const getHolds = new Map(); // tab id -> promise the next tabs.get answer waits on
   const doc = makeDocument();
   const tab = { id: 7, url };
@@ -606,10 +609,17 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   new Function('window', read('lib/capture-batch.js'))(window);
   new Function('window', 'document', 'chrome', read('batch.js'))(window, doc, chrome);
   if (beforePanel) beforePanel(window);
+  const decoded = [];
+  const createImageBitmap = async (blob) => {
+    decoded.push(blob);
+    if (!picture) throw new Error('The source image could not be decoded.');
+    return { width: picture.width, height: picture.height, close() {} };
+  };
   // panel.js reads FHA as the page global that window.FHA is in a browser.
   // `crypto` is the page's Web Crypto (a global in a browser and in newer Node).
-  new Function('window', 'FHA', 'document', 'chrome', 'FileReader', 'navigator', 'crypto', read('panel.js'))(
-    window, window.FHA, doc, chrome, FakeFileReader, {}, webcrypto
+  new Function('window', 'FHA', 'document', 'chrome', 'FileReader', 'navigator', 'crypto',
+    'createImageBitmap', read('panel.js'))(
+    window, window.FHA, doc, chrome, FakeFileReader, {}, webcrypto, createImageBitmap
   );
   const ready = doc.ready();
   if (waitReady) {
@@ -619,7 +629,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   const $ = (id) => doc.els[id];
   let nextTabId = 8;
   return {
-    doc, $, tab, sent, sentTo, written, filed, writeFails, sendFails, external, fetched, ready,
+    doc, $, tab, sent, sentTo, written, filed, decoded, writeFails, sendFails, external, fetched, ready,
     storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.

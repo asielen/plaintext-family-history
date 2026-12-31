@@ -254,36 +254,36 @@ class LongNamesBreakOnlyWhenTheyMustTests(unittest.TestCase):
         self.assertIn('float: none', m.group(1))
 
 
-class EmptyMonthsAreALineOnScreenTests(unittest.TestCase):
+class EmptyMonthsShowNoGridOnScreenTests(unittest.TestCase):
 
-    def _month(self, days=None, month_only=None, day_list=True):
+    def _month(self, days=None, month_only=None, page=_lib.wall_month_page_html):
         entry = {'month': 3, 'days': days or {}, 'month_only': month_only or []}
-        return _lib.wall_month_html(2026, entry, day_list=day_list)
+        return page(2026, entry)
 
     def _ev(self):
         return {'type': 'birth', 'word': 'birth', 'year': 1840, 'people': [{'name': 'Thomas Hartley'}]}
 
     def test_a_month_with_nothing_is_marked_and_still_has_its_grid_for_paper(self):
         html = self._month()
-        self.assertIn('<section class="wall-month-block wall-no-days wall-nothing">', html)
+        self.assertIn('<div class="wall-month-block wall-no-days">', html)
         self.assertIn('<table class="wall-month">', html)          # paper keeps it
         self.assertIn('Nothing on file for March yet.', html)
+        self.assertNotIn('wall-legend', html)                      # no line to explain
 
     def test_a_month_with_only_undated_days_keeps_its_list_without_a_grid(self):
         html = self._month(month_only=[self._ev()])
-        self.assertIn('<section class="wall-month-block wall-no-days">', html)
+        self.assertIn('<div class="wall-month-block wall-no-days">', html)
         self.assertIn('Also in March, day not recorded:', html)
 
     def test_a_month_with_a_dated_day_keeps_its_grid(self):
-        self.assertIn('<section class="wall-month-block">', self._month(days={3: [self._ev()]}))
+        self.assertIn('<div class="wall-month-block">', self._month(days={3: [self._ev()]}))
 
     def test_the_private_calendar_is_unchanged(self):
-        self.assertIn('<section class="wall-month-block">', self._month(day_list=False))
+        self.assertIn('<section class="wall-month-block">', self._month(page=_lib.wall_month_html))
 
     def test_only_the_screen_hides_the_empty_grid(self):
         screen = _screen_css()
         self.assertRegex(screen, r'\.wall-calendar \.wall-no-days \.wall-month\s*\{\s*display:\s*none')
-        self.assertRegex(screen, r'\.wall-calendar \.wall-nothing\s*\{\s*display:\s*flex')
         self.assertNotIn('wall-no-days', _print_css())
 
 
@@ -304,10 +304,24 @@ class QuietStatisticsTests(unittest.TestCase):
                 ratio = _contrast(_token(block, token, name), _token(block, '--paper', name))
                 self.assertGreaterEqual(ratio, 3.0, f'{name}: {ratio:.2f}')
 
+    def test_the_birthday_squares_stand_out_and_an_empty_day_has_no_fill(self):
+        # Every filled square is outlined in the full colour, so even the
+        # palest is a shape of at least 3:1 in every theme.
+        self.assertRegex(CSS, r'\.heat-day\s*\{[^}]*stroke:\s*var\(--heat\)')
+        self.assertRegex(CSS, r'\.heat-0\s*\{\s*fill:\s*none')
+        shades = [float(re.search(rf'\.heat-{i}\s*\{{\s*fill-opacity:\s*([\d.]+)', CSS).group(1))
+                  for i in range(1, 6)]
+        self.assertEqual(shades, sorted(set(shades)))
+        for name, block in _themes().items():
+            with self.subTest(name):
+                last = re.findall(r'--heat:\s*(#[0-9a-f]{6}|var\((--[\w-]+)\))', block)[-1]
+                heat = _token(block, last[1], name) if last[1] else last[0]
+                self.assertGreaterEqual(_contrast(heat, _token(block, '--paper', name)), 3.0)
+
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
         self.assertNotIn('<table class="claims">', tpl)
-        self.assertEqual(tpl.count('<table class="claims stats-table">'), 4)
+        self.assertEqual(tpl.count('<table class="claims stats-table">'), 6)
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 

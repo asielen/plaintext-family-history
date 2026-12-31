@@ -7919,9 +7919,11 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding],
     whole page's entries pairs with a copy of any one of them), that name at least one person in common (by ID),
     with dates that agree (`_dates_agree`). A source with no subject in its
     site data is never paired: a missed copy costs less than a wrong merge.
-    Two sources from one site are never paired: the capture add-on keeps each
-    household member's record of one census page as its own source on purpose
-    (`same_image_as`). A source's collection comes from the structured data it
+    Two sources from one site are never paired. `fha process` puts the entries
+    of one page into the source that has the page (`same_image_as`), so such a
+    source has several subjects and pairs with the other site's copy of any of
+    them; entries the owner keeps apart (`attach_to: none`) are his choice, and
+    no finding asks him to join them. A source's collection comes from the structured data it
     carries (Ancestry's record address, FamilySearch's saved site data), never
     from its title. A warning, never a fix: which copy to keep is the owner's
     call, and `fha source merge` does the folding.

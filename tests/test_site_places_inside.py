@@ -7,9 +7,9 @@ it, a town's page lists its cemetery and street addresses, and "Kansas" in the
 line above a town is a link. A house the owner keeps private is nowhere on the
 shared site.
 
-A place is inside another when its `within:` names it, or when its
-`hierarchy:` trail goes on with the other's whole trail. The expected lines
-below come from that rule and the claims in the fixture.
+What is inside what is the Places list's own answer (its tree), so the two
+pages never disagree. The expected lines below come from the places' trails
+and the claims in the fixture.
 """
 
 from __future__ import annotations
@@ -211,6 +211,130 @@ class PreviewPlacesInsideTests(_Built):
             f'[9 {PRIVATE}]({HOUSE}) family here 1875 · 1 person',
             f'[Fairview Cemetery]({CEMETERY}) family here 1901 to 1921 · 2 people',
         ])
+
+
+def built(places: str, claims: str = CLAIMS, *, linked: bool = False) -> dict[str, str]:
+    """The pages of a site with these places, as words."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        build_archive(root, places, claims)
+        files = build_site(root, root / '.cache' / 'site', linked=linked)
+    return {rel: data.decode('utf-8') for rel, data in files.items()}
+
+
+class PrivateAddressTests(unittest.TestCase):
+    """A public burial ground on a private farm, whose trail passes through
+    the private address."""
+    GROUND = 'l-kkkkkkkkkk'
+    PLACES = (
+        _place(FAIRVIEW, 'Fairview', 'kind: town', 'hierarchy: Fairview, Breton County, Kansas, USA')
+        + _place(HOUSE, f'9 {PRIVATE}', 'kind: address', 'restricted: true',
+                 f'hierarchy: 9 {PRIVATE}, Fairview, Breton County, Kansas, USA')
+        + _place(GROUND, 'Family Cemetery', 'kind: cemetery',
+                 f'hierarchy: Family Cemetery, 9 {PRIVATE}, Fairview, Breton County, Kansas, USA'))
+    CLAIMS = (_claim(1, 'residence', THOMAS, '1880', FAIRVIEW) + _claim(2, 'residence', THOMAS, '1875', HOUSE)
+              + _claim(3, 'burial', THOMAS, '1901-05-09', GROUND, 'deceased'))
+
+    def test_the_towns_page_neither_lists_nor_counts_it_on_the_shared_site(self) -> None:
+        pages = built(self.PLACES, self.CLAIMS)
+        self.assertEqual(lines(section(pages[f'places/{FAIRVIEW}.html'])),
+                         [f'[Family Cemetery]({self.GROUND}) family here 1901 · 1 person'])
+        for rel, text in pages.items():
+            self.assertNotIn(PRIVATE, text, rel)
+            self.assertNotIn(HOUSE, text, rel)
+
+    def test_the_towns_page_lists_it_on_the_owner_preview(self) -> None:
+        pages = built(self.PLACES, self.CLAIMS, linked=True)
+        self.assertEqual(lines(section(pages[f'places/{FAIRVIEW}.html'])), [
+            f'[9 {PRIVATE}]({HOUSE}) family here 1875 · 1 person',
+            f'[Family Cemetery]({self.GROUND}) family here 1901 · 1 person'])
+
+
+class SameAsThePlacesListTests(unittest.TestCase):
+    """A place's page and the Places list give one answer to what is inside
+    what, in the ways of writing a trail that the list reads."""
+    RIVERTON, OAK, SALEM, TWIN_A, TWIN_B, CHURCH = (f'l-{c * 10}' for c in 'kmnpqr')
+
+    def inside_by_tree(self, pages: dict[str, str]) -> dict[str, set[str]]:
+        """{the page of a level that is one place: the pages of the places
+        under it}, read from `places.html`."""
+        out: dict[str, set[str]] = {}
+        tree = re.search(r'<div class="place-tree.*?</div>', pages['places.html'], re.S).group(0)
+        levels: list[list[str]] = []   # the places on the line of each open <details>
+        in_line = False
+        for m in re.finditer(r'<details|</details>|</summary>|<a href="places/(l-\w+)\.html"', tree):
+            if m.group(0) == '<details':
+                levels.append([])
+                in_line = True
+            elif m.group(0) == '</summary>':
+                in_line = False
+            elif m.group(0) == '</details>':
+                levels.pop()
+            else:
+                # On one line ("Kansas › Fairview") each holds the next.
+                for up in (up for line in levels for up in line):
+                    out.setdefault(up, set()).add(m.group(1))
+                if in_line:
+                    levels[-1].append(m.group(1))
+        return out
+
+    def assert_agree(self, pages: dict[str, str]) -> dict[str, set[str]]:
+        tree = self.inside_by_tree(pages)
+        for rel, text in pages.items():
+            if rel.startswith('places/'):
+                lid = rel[len('places/'):-len('.html')]
+                listed = set(re.findall(r'<a href="(l-\w+)\.html"', section(text)))
+                self.assertEqual(listed, tree.get(lid, set()), rel)
+        return tree
+
+    def test_every_page_lists_what_the_places_list_has_under_it(self) -> None:
+        places = (
+            PLACES
+            # Written with only what is above it.
+            + _place(self.RIVERTON, 'Riverton', 'kind: town', 'hierarchy: Breton County, Kansas, USA')
+            + _place(self.OAK, 'Oak Cemetery', 'kind: cemetery',
+                     'hierarchy: Fairview, Breton County, Kansas, USA')
+            # Another spelling of the country, and of the state.
+            + _place(self.SALEM, 'Salem', 'kind: town', 'hierarchy: Salem, KANSAS, United States')
+            # Two places with one path: neither holds the church.
+            + _place(self.TWIN_A, 'Millbrook', 'hierarchy: Millbrook, Ash County, Kansas, USA')
+            + _place(self.TWIN_B, 'Millbrook', 'kind: township',
+                     'hierarchy: Millbrook, Ash County, Kansas, USA')
+            + _place(self.CHURCH, 'Grace Church', 'kind: church',
+                     'hierarchy: Grace Church, Millbrook, Ash County, Kansas, USA'))
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                tree = self.assert_agree(built(places, linked=linked))
+                self.assertIn(self.OAK, tree[FAIRVIEW])
+                self.assertIn(self.RIVERTON, tree[KANSAS])
+                self.assertIn(self.SALEM, tree[KANSAS])
+                self.assertNotIn(self.TWIN_A, tree)
+                self.assertEqual(HOUSE in tree[FAIRVIEW], linked)
+
+    def test_a_town_called_holland_is_not_the_netherlands(self) -> None:
+        holland, leiden, church = 'l-kkkkkkkkkk', 'l-mmmmmmmmmm', 'l-nnnnnnnnnn'
+        pages = built(_place(holland, 'Holland', 'kind: town')
+                      + _place(leiden, 'Leiden', 'hierarchy: Leiden, South Holland, Netherlands')
+                      + _place(church, 'Grace Church', 'hierarchy: Grace Church, Holland'),
+                      _claim(1, 'residence', THOMAS, '1880', holland))
+        self.assertEqual(self.assert_agree(pages), {holland: {church}})
+
+    def test_the_figures_are_the_ones_of_the_places_row(self) -> None:
+        pages = built(PLACES)
+        text = section(pages[f'places/{USA}.html'])
+        row = next(li for li in re.findall(r'<li class="prow".*?</li>', pages['places.html'], re.S)
+                   if f'places/{CEMETERY}.html' in li)
+        self.assertIn('family here 1901 to 1921', row)
+        self.assertIn('2 people', row)
+        self.assertIn('family here 1901 to 1921 · 2 people', text)
+
+    def test_a_place_in_key_facts_and_in_the_list_has_one_name(self) -> None:
+        page = built(PLACES, linked=True)[f'places/{FAIRVIEW}.html']
+        row = re.search(r'Places within</dt>\s*<dd[^>]*>(.*?)</dd>', page, re.S).group(1)
+        facts = dict(re.findall(r'<a href="(l-\w+)\.html">(.*?)</a>', row))
+        listed = dict(re.findall(r'<a href="(l-\w+)\.html">(.*?)</a>', section(page)))
+        self.assertEqual(facts, {ELM: '88 Elm St', HOUSE: f'9 {PRIVATE}'})
+        self.assertEqual({lid: listed.get(lid) for lid in facts}, facts)
 
 
 class ManyPlacesTests(unittest.TestCase):

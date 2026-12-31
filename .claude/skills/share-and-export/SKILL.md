@@ -32,7 +32,7 @@ Any of: "update the website", "rebuild the site", "export this for my aunt", "sh
    | A printed list of everyone descended from one ancestor, numbered 1, 1.1, 1.1.1 so a reader can find any branch | `fha views descendants <p-id> [--generations N] --format html` |
    | A printed book-style list of everyone descended from one ancestor, as genealogy journals print it (each family a short paragraph, children with Roman numerals) | `fha views register <p-id> [--generations N] --format html` |
    | Browsing on a computer, a USB stick, or "the family website" | `fha site --full` (the shareable site, every page built) |
-   | A wall calendar of family birthdays, weddings and deaths to print for relatives | the shared site's own wall calendar (`calendar.html`, built when `site: calendar: true` is set in `fha.yaml`); `fha calendar --format html` is the private one and names living relatives |
+   | A wall calendar of family birthdays, weddings and deaths to print for relatives | the shared site's family calendar (`calendar.html`, with a page to print for each month in `calendar/`, built when `site: calendar: true` is set in `fha.yaml`); `fha calendar --format html` is the private one and names living relatives |
    | Publishing one ancestor's profile publicly | `fha wikitree <p-id> [--out FILE]` |
    | A safety copy, nothing leaves home | `fha backup` |
    | "Import my Ancestry tree" / "move my tree INTO here" | **Not this skill** (see Guardrails) |

@@ -1563,15 +1563,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     rebuild |= {key for key, rec in units.items() if profiles.intersection(rec.get('profiles') or ())}
     rebuild |= extra | privacy_extra
     # A place's page lists the places inside it with their years and people,
-    # so it is built again with any of them: those it listed last build, and
-    # those inside it now. Its trail links the places above it, so a place
-    # that changes (new, renamed, gone) reaches the pages under it too.
-    touched = places | {key[2:] for key in rebuild if key.startswith('l:')}
-    rebuild |= {key for key, rec in units.items()
-                if touched.intersection(rec.get('inside') or ())
-                or places.intersection(rec.get('trail') or ())}
-    rebuild |= {f'l:{up}' for lid in touched for up in builder.places_around(lid)}
-    rebuild |= {f'l:{inner}' for lid in places for inner in builder.places_within(lid)}
+    # so it is built again with any of them, and when what is inside it, or
+    # which places its trail links, is not what it was.
+    rebuild |= {f'l:{up}' for lid in places | {key[2:] for key in rebuild if key.startswith('l:')}
+                for up in builder.places_around(lid)}
+    rebuild |= {f'l:{lid}' for lid in changed_in('row:place_inside')}
     # A record page built while the photo catalog was out of date has no row
     # of photos (`site._SiteBuilder._hold_photo_section`): built again once
     # the catalog can be read.

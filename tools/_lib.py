@@ -1430,6 +1430,12 @@ def clean_role_word(role: Any) -> str:
     return _C0_RE.sub('', str(role or '')).strip()
 
 
+def role_word(role: Any) -> str:
+    """A role word as `fha claim` writes it: `Household member` ->
+    `household_member`."""
+    return re.sub(r'[\s-]+', '_', clean_role_word(role).lower())
+
+
 # SPEC §8.3 "Synonyms": the kin words a transcriber naturally writes off a
 # birth or marriage record, read exactly as the role they name. A certificate
 # copied as `mother:` and `father:` is right as written, and its parents must
@@ -1547,6 +1553,19 @@ def claim_role_pairs(rows: Iterable[tuple[str, Any]]) -> list[tuple[str, str | N
                 seen.add(pair)
                 out.append(pair)
     return out
+
+
+def claim_role_lines(rows: Iterable[tuple[str, Any]]) -> list[str]:
+    """`claim_persons` `(person_id, role)` rows -> `['child:p-a',
+    'parent:p-b,p-c']`: who is who on a claim, in the form `--role` takes.
+
+    The workbench opens "Correct the claim" with these, so each person's part
+    is already chosen, and sends them back in the same form."""
+    people: dict[str, list[str]] = {}
+    for pid, role in claim_role_pairs(rows):
+        if role and fmt_id_display(pid) not in people.setdefault(role_word(role), []):
+            people[role_word(role)].append(fmt_id_display(pid))
+    return [f'{word}:{",".join(ids)}' for word, ids in people.items()]
 
 
 def roles_by_person(
@@ -41098,7 +41117,7 @@ def family_calendar_year(
 
 
 # The month grid of a wall calendar, shared by the private printed calendar
-# (`fha calendar --format html`) and the family site's calendar page, so a month
+# (`fha calendar --format html`) and the family site's month pages, so a month
 # is laid out one way. Privacy is the caller's: it passes in only the events it
 # may show, and `person` (HTML for one named person) when names are linked.
 
@@ -41126,31 +41145,14 @@ def wall_line_html(ev: dict, person=None) -> str:
             f"{moved} ({ev['year']}){review}")
 
 
-def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False,
-                    anchor: str | None = None) -> str:
-    """One month's grid, legend and lists as HTML. The family site's wall
-    calendar calls this too, with `person` set, so both calendars lay a month
-    out the same way.
-
-    `day_list` (the family site): the month's days also as a list of dated
-    lines (`wall-list`), every event in day order, which a phone shows in
-    place of the grid, whose squares are too narrow to read a name in. The
-    grid's own "All of" list is then marked `wall-all`, so a phone does not
-    show the same lines twice. A month with no dated day is marked
-    `wall-no-days` (and `wall-nothing` when nothing at all is on file), so
-    the screen shows it as a line, not an empty grid; paper keeps every
-    month's grid, as a wall calendar should.
-
-    `anchor` (the family site): the month's heading carries it as its id,
-    so the home page can open the calendar at the current month."""
-    month = entry['month']
-    name = calendar.month_name[month]
-    classes = 'wall-month-block'
-    if day_list and not entry['days']:
-        classes += ' wall-no-days' + ('' if entry['month_only'] else ' wall-nothing')
-    heading_id = f' id="{anchor}"' if anchor else ''
-    out = [f'<section class="{classes}">', f'<h2{heading_id}>{name} {year}</h2>',
-           '<table class="wall-month">', '<thead><tr>'
+def _wall_grid_html(year: int, month: int, days: dict, person=None,
+                    link_days: bool = False) -> list[str]:
+    """One month as a table of day squares, Sunday first, as lines of HTML.
+    A square shows its first `WALL_LINES_PER_DAY` events, then "and 2 more";
+    `link_days` makes that a link to the day's group in the list on the same
+    page (`#d-14`), which paper has no use for. The link's name for a screen
+    reader adds the day ("and 2 more on 14 June")."""
+    out = ['<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']
     for week in calendar.Calendar(firstweekday=6).monthdayscalendar(year, month):
@@ -41159,41 +41161,80 @@ def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False,
             if not day:
                 out.append('<td></td>')
                 continue
-            events = entry['days'].get(day, [])
+            events = days.get(day, [])
             cell = [f'<span class="day-num">{day}</span>']
             for ev in events[:WALL_LINES_PER_DAY]:
                 cell.append(f'<span class="wall-line">{wall_line_html(ev, person)}</span>')
             if len(events) > WALL_LINES_PER_DAY:
-                cell.append('<span class="wall-line">and '
-                            f'{len(events) - WALL_LINES_PER_DAY} more</span>')
+                more = f'and {len(events) - WALL_LINES_PER_DAY} more'
+                if link_days:
+                    more = (f'<a href="#d-{day}" aria-label="{more} on {day} '
+                            f'{calendar.month_name[month]}">{more}</a>')
+                cell.append(f'<span class="wall-line">{more}</span>')
             out.append('<td>' + ''.join(cell) + '</td>')
         out.append('</tr>')
-    out += ['</tbody>', '</table>']
-    if day_list and entry['days']:
-        out.append('<ul class="wall-list">')
-        for day in sorted(entry['days']):
-            for ev in entry['days'][day]:
-                out.append(f'<li><span class="wall-day">{day} {name}</span> '
-                           f'{wall_line_html(ev, person)}</li>')
-        out.append('</ul>')
-    out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
+    return out + ['</tbody>', '</table>']
+
+
+def _wall_undated_html(entry: dict, person=None) -> list[str]:
+    """The lines under a month's grid that no day square can hold: the events
+    known only to the month, or that nothing is on file for it."""
+    name = calendar.month_name[entry['month']]
+    if entry['month_only']:
+        return [f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>',
+                *(f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']),
+                '</ul>']
+    if not entry['days']:
+        return [f'<p class="wall-more">Nothing on file for {name} yet.</p>']
+    return []
+
+
+def wall_month_html(year: int, entry: dict) -> str:
+    """One month of the private printed calendar: its grid, the legend and,
+    when a square could not hold its day, every event of the month in a list.
+    The family site's month page is `wall_month_page_html`."""
+    month = entry['month']
+    name = calendar.month_name[month]
+    out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
+           *_wall_grid_html(year, month, entry['days']),
+           f'<p class="wall-legend">{WALL_LEGEND}</p>']
     if any(len(v) > WALL_LINES_PER_DAY for v in entry['days'].values()):
-        if day_list:
-            out.append('<div class="wall-all">')
         out.append(f'<p class="wall-more">All of {name}:</p><ul>')
         for day in sorted(entry['days']):
             for ev in entry['days'][day]:
-                out.append(f'<li>{day} {name}: {wall_line_html(ev, person)}</li>')
+                out.append(f'<li>{day} {name}: {wall_line_html(ev)}</li>')
         out.append('</ul>')
-        if day_list:
-            out.append('</div>')
-    if entry['month_only']:
-        out.append(f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>')
-        out += [f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']]
-        out.append('</ul>')
-    if not entry['days'] and not entry['month_only']:
-        out.append(f'<p class="wall-more">Nothing on file for {name} yet.</p>')
+    out += _wall_undated_html(entry)
     out.append('</section>')
+    return '\n'.join(out)
+
+
+def wall_month_page_html(year: int, entry: dict, person=None) -> str:
+    """One month as the family site shows it, on a page of its own (the page
+    has the heading): the grid, the legend, every dated event once in a list
+    grouped by day, then the events known only to the month. The legend comes
+    before the list because a busy month's list runs for many screens.
+
+    Each day's group has the id `d-14`, so the grid's "and 2 more" can link
+    to it. A phone shows the list in place of the grid, whose squares are too
+    narrow to read a name in. A month with no dated day is marked
+    `wall-no-days`, so the screen shows no empty grid; paper keeps it, as a
+    wall calendar should."""
+    month, days = entry['month'], entry['days']
+    name = calendar.month_name[month]
+    out = [f'<div class="wall-month-block{"" if days else " wall-no-days"}">',
+           *_wall_grid_html(year, month, days, person, link_days=True)]
+    if days or entry['month_only']:
+        out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
+    if days:
+        out += [f'<h2>{name}, day by day</h2>', '<div class="wall-list">']
+        for day in sorted(days):
+            out += [f'<section class="wall-day" id="d-{day}">', f'<h3>{day} {name}</h3>', '<ul>',
+                    *(f'<li>{wall_line_html(ev, person)}</li>' for ev in days[day]),
+                    '</ul>', '</section>']
+        out.append('</div>')
+    out += _wall_undated_html(entry, person)
+    out.append('</div>')
     return '\n'.join(out)
 
 

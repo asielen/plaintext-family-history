@@ -195,6 +195,42 @@ class ViewText(unittest.TestCase):
         self.assertIn('Nothing needs you.', text)
         self.assertNotIn('longest part', text)
 
+    LEFT_OUT = ['Family calendar: off. Turn it on with `fha site set calendar true`.',
+                "What's new: off. Turn it on with `fha site set whats_new true`."]
+
+    def finished(self, **summary) -> list[str]:
+        return ss.render_summary(status(
+            state='finished', pictures={'made': 0, 'reused': 0, 'failed': 0},
+            summary={'seconds': 42, 'pages': 119, 'slowest': None, 'log': 'the.log',
+                     'open': 'generated/site/index.html', **summary}))
+
+    def test_pages_left_out_leave_the_all_clear_and_have_their_own_block(self):
+        self.assertEqual(self.finished(notes=[], left_out=self.LEFT_OUT), [
+            'Done. Family site built, full build.',
+            '119 pages in 42 seconds.',
+            'Nothing needs you.',
+            '',
+            'Pages not built:',
+            '- Family calendar: off. Turn it on with `fha site set',
+            '  calendar true`.',
+            "- What's new: off. Turn it on with `fha site set whats_new",
+            '  true`.',
+            'Details: the.log',
+            'Open: generated/site/index.html',
+        ])
+
+    def test_pages_left_out_take_no_room_from_the_notes(self):
+        notes = [f'Note number {i}.' for i in range(1, 8)]
+        got = self.finished(notes=notes, left_out=self.LEFT_OUT)
+        without = self.finished(notes=notes)
+        self.assertIn('7 notes to look at when you have time:', got)
+        self.assertIn('- Note number 6.', got)
+        self.assertIn('  and 1 more, in the log.', got)
+        at = got.index('Pages not built:')
+        self.assertEqual(got[:at - 1], without[:-2])
+        self.assertIn('calendar true', '\n'.join(got[at:]))
+        self.assertIn("What's new", '\n'.join(got[at:]))
+
     def test_pictures_group_shows_when_it_has_work(self):
         st = status(groups=[group('Getting ready', 'done', 0, None, 23),
                             group('Pictures', 'running', 100, 500, 40, left=160),

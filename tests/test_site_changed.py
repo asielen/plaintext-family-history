@@ -493,7 +493,52 @@ class TestChangedBuildBattery(_ArchiveCase):
         text = data.read_text(encoding='utf-8')
         self.assertIn('"04-23"', text)
         self.assertNotIn('"04-22"', text)
+        april = (self.out / 'calendar' / '04.html').read_text(encoding='utf-8')
+        self.assertIn('id="d-23"', april)
+        self.assertNotIn('id="d-22"', april)
         self.assert_matches_full()
+
+    def test_a_quick_build_in_a_new_year_makes_the_new_years_calendar(self) -> None:
+        """Nothing in the archive changed, only the year: every calendar
+        page is made again, and switching the calendar off takes them all
+        away, folder and all."""
+        from unittest import mock
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        with mock.patch.object(site, '_today', return_value='2026-12-31'):
+            self.changed_build()
+        months = sorted((self.out / 'calendar').iterdir())
+        self.assertEqual([p.name for p in months], [f'{n:02d}.html' for n in range(1, 13)])
+        with mock.patch.object(site, '_today', return_value='2027-01-01'):
+            self.changed_build()
+            for page in [self.out / 'calendar.html', *months]:
+                text = page.read_text(encoding='utf-8')
+                self.assertIn('2027', text, page.name)
+                self.assertNotIn('2026', text, page.name)
+            self.assert_matches_full()
+        self.edit('fha.yaml', '  calendar: true\n', '')
+        self.changed_build()
+        self.assertFalse((self.out / 'calendar.html').exists())
+        self.assertFalse((self.out / 'calendar').exists())
+        self.assert_matches_full()
+
+    def test_a_quick_build_takes_a_person_made_private_off_the_calendar(self) -> None:
+        """Calvin asks to be left off: his wedding day is gone from the
+        month's page, the year's count and the panel's data at once, without
+        waiting for a full build."""
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        self.changed_build()
+        april = self.out / 'calendar' / '04.html'
+        self.assertIn('Calvin George Hartley', april.read_text(encoding='utf-8'))
+        self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
+        self.changed_build()
+        files = [self.out / 'calendar.html', *sorted((self.out / 'calendar').iterdir()),
+                 self.out / 'data' / 'calendar-data.js']
+        self.assertEqual(len(files), 14)
+        quick = {p: p.read_bytes() for p in files}
+        for path, data in quick.items():
+            self.assertNotIn(b'Calvin George Hartley', data, path.name)
+        self.full_build()
+        self.assertEqual(quick, {p: p.read_bytes() for p in files})
 
     def test_a_stub_page_follows_a_quick_build(self) -> None:
         """Calvin is a stub with his own page; a corrected wedding date
@@ -817,6 +862,37 @@ class TestChangedBuildBattery(_ArchiveCase):
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
+    def test_the_pages_of_the_places_above_follow_the_registry(self) -> None:
+        """A state added, a town written into another state, and the state
+        taken out again: the page of every place above lists what is inside
+        it now, and the trail of every place below links what has a page."""
+        first = '- id: l-7c1a9f4e22\n'
+        usa, kansas = 'l-zz55555555', 'l-zz66666666'
+        state = f'- id: {kansas}\n  name: Kansas\n  kind: state\n  hierarchy: Kansas, USA\n'
+        self.edit('places/places.yaml', first, f'- id: {usa}\n  name: USA\n  kind: country\n' + first)
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full('country added')
+
+        def inside(lid: str) -> str:
+            page = (self.out / 'places' / f'{lid}.html').read_text(encoding='utf-8')
+            found = re.search(r'<section[^>]*id="places-inside".*?</section>', page, re.S)
+            return found.group(0) if found else ''
+        self.assertNotIn(kansas, inside(usa))
+        for msg, old, new, in_kansas in (
+                ('state added', first, state + first, False),
+                ('town written into the state', 'hierarchy: Easton, Washington County, New York, USA',
+                 'hierarchy: Easton, Breton County, Kansas, USA', True)):
+            with self.subTest(msg):
+                self.edit('places/places.yaml', old, new)
+                self.assert_targeted(self.changed_build())
+                self.assert_matches_full(msg)
+                self.assertIn(f'<a href="{kansas}.html">Kansas</a>', inside(usa))
+                self.assertIn('Fairview', inside(kansas))
+                self.assertEqual('Easton' in inside(kansas), in_kansas)
+        self.edit('places/places.yaml', state, '')
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full('state gone')
+        self.assertNotIn(kansas, inside(usa))
     def test_merge(self) -> None:
         self.edit('people/stubs/hartley__warren_calvin_p-6f7g8h9jka.md', 'tier: stub',
                   'tier: stub\nmerged_into: "[[p-fa7541e871]]"')

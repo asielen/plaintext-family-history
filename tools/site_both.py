@@ -83,7 +83,7 @@ NOT_WATCHED = frozenset({
     # checks sit side by side.
     'out_dir', 'opened_from', 'persons_dir', 'sources_dir', 'places_dir', 'surnames_dir',
     'tags_dir', 'events_dir', 'families_dir', 'photos_dir', 'galleries_dir', 'born_dir', 'by_decade_dir',
-    'whats_new_dir', 'differ_dir', 'stories_dir', 'media_dir', 'data_dir', 'vendor_dir', 'assets_dir',
+    'whats_new_dir', 'differ_dir', 'calendar_dir', 'stories_dir', 'media_dir', 'data_dir', 'vendor_dir', 'assets_dir',
     # The templates: one set for both, loaded by each builder.
     'env',
     # The preview's saved small pictures: the same folder for both builders,
@@ -173,7 +173,7 @@ TWIN_CHECKS = {
     '_place_parents': '_place_parent_ids',
     '_surname_cache': '_surname_groups',
     '_related_index': '_related_photo_keys',
-    '_place_containment_cache': '_place_containment',
+    '_place_nesting_cache': '_place_nesting',
 }
 
 

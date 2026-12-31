@@ -1174,7 +1174,8 @@ def _render_bundle_notes(
     FamilySearch film image of a deed he already holds): written as
     `attach_to: s-…`, which `fha process` reads to add the files to that
     source instead of minting a new one. Deleting the line files them as a
-    new source, so the comment beside it says so.
+    new source, so the comment beside it says so. `none` files them as a
+    source of their own even when one here has their page image already.
 
     `primary` names the one file the capture marked as the source's main file
     (capture.json `is_primary`, e.g. a Find a Grave memorial's gravestone): it
@@ -1193,7 +1194,9 @@ def _render_bundle_notes(
     lines = ['---']
     if result.title:
         lines.append(f'title: {_yaml_inline(result.title)}')
-    if attach_to:
+    if attach_to == 'none':
+        lines.append('attach_to: none')
+    elif attach_to:
         lines.append(f'attach_to: {attach_to}   # add these files to that source; '
                      'delete this line to file them as a new source')
     lines.append(f'source_type: {result.source_type}')
@@ -1365,7 +1368,7 @@ def _ingest_bundle_folder(
 
     print(f'Captured via {matched} ({result.source_type})')
     print(f'Staged bundle folder {_rel(folder, archive_root)}/')
-    if attach_to:
+    if attach_to and attach_to != 'none':
         print(f'  (its files go into the source you already have, {attach_to}, when you process it)')
     print(f'  notes.md')
     for _, dest_name, role in planned:
@@ -1648,7 +1651,7 @@ def _read_bundle(bundle: Path) -> tuple[dict, str | None, list[tuple[Path, str]]
     attach = cap.pop('attach_to', None)
     if attach is not None:
         sid = attach.strip().lower() if isinstance(attach, str) else ''
-        if id_type_of(sid) == 'S':
+        if id_type_of(sid) == 'S' or sid == 'none':      # `none`: a source of its own, whatever has its page
             cap['attach_to'] = sid
         else:
             print(f'WARNING: bundle {bundle.name} asked to add its files to {attach!r}, which is not '
@@ -2395,7 +2398,7 @@ def _sweep_staging(
                     log_sweep=log_sweep,
                 )
             else:
-                if cap.get('attach_to'):
+                if cap.get('attach_to') not in (None, 'none'):
                     # Only a bundle folder's notes say where its files go; a
                     # lone file is filed as its own source, and he is told.
                     print(f'WARNING: {name} asked to add its file to {cap["attach_to"]}, but it holds '

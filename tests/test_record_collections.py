@@ -287,7 +287,7 @@ class SameRecordTwoSitesTests(unittest.TestCase):
         self.assertEqual(len(self._w162()), 1)
 
     def test_two_records_from_one_site_are_never_paired(self):
-        # Household members' records of one census page are kept apart on purpose.
+        # `fha process` joins the entries of one page; those he kept apart are his choice.
         self._source('s-0a1b2c3d4e', site='fs', coll='1417683')
         self._source('s-1b2c3d4e5f', site='fs', coll='1417683')
         self.assertEqual(self._w162(), [])
