@@ -3631,6 +3631,25 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.thomas), 'false')
         self.assertIn('Thomas Hartley is now marked as no longer living', self._text(result))
 
+    def test_one_death_naming_two_living_people_names_both(self) -> None:
+        # One yes marks everyone the claim names deceased, so the question
+        # has to name each of them, not only the first.
+        self.john = _death_person(self.root, _JOHN, 'John Hartley', 'true', 'M')
+        source = _death_source(self.root, _claim_item(
+            'C-aa11bb22cc', 'death', f'{_THOMAS}, {_JOHN}',
+            roles=f'  roles:\n    deceased: [{_THOMAS}, {_JOHN}]\n'))
+        before = source.read_bytes()
+        text = self._text(self._accept('C-aa11bb22cc'))
+        self.assertEqual(source.read_bytes(), before)
+        asked = text.partition('Nothing was written.')[0]
+        self.assertIn('Thomas Hartley', asked)
+        self.assertIn('John Hartley', asked)
+        self.assertIn('who are marked as living', asked)
+        self.assertIn('--confirm-deceased', text)
+        self._accept('C-aa11bb22cc', confirm_deceased=True)
+        self.assertEqual(self._living(self.thomas), 'false')
+        self.assertEqual(self._living(self.john), 'false')
+
     def test_a_subject_death_for_someone_living_asks_for_the_deceased_role(self) -> None:
         # `--confirm-deceased` marks only someone the claim names `deceased:`,
         # so a death written `subject:` must ask for that role first, not

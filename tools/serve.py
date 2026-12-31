@@ -64,8 +64,8 @@ Code map:
   _fill_page                - the same, put into a built page as it is sent
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
-  _asked_on_the_page        - a claim refused with a question this page has no
-                              field for: the whole command to run instead
+  _asked_on_the_page        - a claim refused with a question: the tick box for a
+                              death, else the whole command to run instead
   _turn_for                 - the archive and the mutation lock for one action,
                               and the line that says what it waits for
   run_api_pickfile          - /api/pickfile: native OS file-picker, returns the
@@ -2094,12 +2094,13 @@ def _asked_on_the_page(result: Result) -> Result:
     """Word the question a claim was refused with for this page.
 
     `fha claim` will not put an event on the wrong person: it asks who is who,
-    and prints the command that says it. This page has no field for a part
-    yet, nor for confirming the death of someone marked as living, so telling
-    him to add a flag would leave him with nothing to do here. The page says
-    what it cannot do and shows the same command, whole and not as a preview,
-    to run in the archive folder. A batch leaves the question with the claim
-    it stopped at."""
+    and prints the command that says it. For the death of someone marked as
+    living the page asks with a tick box, "Yes, this is their death"
+    (`confirm_deceased_offer` in the data tells workbench.js to show it).
+    It has no field for a part yet, so there telling him to add a flag would
+    leave him with nothing to do here: the page says what it cannot do and
+    shows the same command, whole and not as a preview, to run in the archive
+    folder. A batch leaves the question with the claim it stopped at."""
     for data in (result.data, *(result.data.get('results') or ())):
         ask = data.pop('ask', None)
         if not ask:
@@ -2107,7 +2108,11 @@ def _asked_on_the_page(result: Result) -> Result:
         cannot = ('record the death of someone marked as living' if ask['living']
                   else 'change who is who on a claim')
         lines = [ask['why']]
-        if ask['ways']:
+        if ask['tick']:
+            result.data['confirm_deceased_offer'] = True
+            lines.append('If you have checked that it really is their death, tick "Yes, this is '
+                         'their death". If it is about someone else, change who the claim names.')
+        elif ask['ways']:
             lines.append(f'This page cannot {cannot} yet. Run '
                          f'{"this" if len(ask["ways"]) == 1 else "the one that fits"} '
                          'in the archive folder:')
@@ -2137,7 +2142,8 @@ def _verb_claim_review(state, kw, dry_run):
             place_text=kw.get('place_text'), persons=kw.get('persons'),
             confidence=kw.get('confidence'), information=kw.get('information'),
             evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
-            dry_run=dry_run, keep_living=bool(kw.get('keep_living', False))))
+            dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
+            confirm_deceased=bool(kw.get('confirm_deceased', False))))
     if 'persons' in kw and not kw['persons']:
         # The engine's own refusal names the CLI flag (`--persons was
         # empty`); an /api/run caller sent a field, not a flag, so it gets
@@ -2156,7 +2162,8 @@ def _verb_claim_review(state, kw, dry_run):
         place_text=kw.get('place_text'), persons=kw.get('persons'),
         confidence=kw.get('confidence'), information=kw.get('information'),
         evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
-        dry_run=dry_run, keep_living=bool(kw.get('keep_living', False))))
+        dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
+        confirm_deceased=bool(kw.get('confirm_deceased', False))))
 
 
 def _echo_claim_review(kw):
@@ -2192,6 +2199,8 @@ def _echo_claim_review(kw):
         parts += ['--notes', _q(kw['notes'])]
     if kw.get('keep_living'):
         parts += ['--keep-living']
+    if kw.get('confirm_deceased'):
+        parts += ['--confirm-deceased']
     return ' '.join(parts)
 
 
@@ -2218,7 +2227,8 @@ def _verb_claim_new(state, kw, dry_run):
         # CLI (`fha claim new`) never sends this - the schema key exists
         # only for this verb's own round-trip.
         claim_id=kw.get('claim_id'),
-        keep_living=bool(kw.get('keep_living', False))))
+        keep_living=bool(kw.get('keep_living', False)),
+        confirm_deceased=bool(kw.get('confirm_deceased', False))))
 
 
 def _echo_claim_new(kw):
@@ -2253,6 +2263,8 @@ def _echo_claim_new(kw):
         parts += ['--negated']
     if kw.get('keep_living'):
         parts += ['--keep-living']
+    if kw.get('confirm_deceased'):
+        parts += ['--confirm-deceased']
     return ' '.join(parts)
 
 
@@ -2925,14 +2937,15 @@ VERBS: dict[str, dict] = {
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
                                'place': 'str', 'place_text': 'str', 'persons': 'list',
                                'confidence': 'str', 'information': 'str', 'evidence': 'str',
-                               'anchor': 'str', 'notes': 'str', 'keep_living': 'bool'},
+                               'anchor': 'str', 'notes': 'str', 'keep_living': 'bool',
+                               'confirm_deceased': 'bool'},
                      'run': _verb_claim_review, 'echo': _echo_claim_review, 'reindex': 'source'},
     'claim.new': {'schema': {'source_id': 'str', 'claim_type': 'str', 'value': 'str',
                             'date': 'str', 'place': 'str', 'place_text': 'str',
                             'persons': 'list', 'subtype': 'str', 'status': 'str',
                             'confidence': 'str', 'negated': 'bool', 'claim_id': 'str',
                             'information': 'str', 'evidence': 'str', 'anchor': 'str',
-                            'notes': 'str', 'keep_living': 'bool'},
+                            'notes': 'str', 'keep_living': 'bool', 'confirm_deceased': 'bool'},
                   'run': _verb_claim_new, 'echo': _echo_claim_new, 'reindex': 'source'},
     'confirm.xref': {'schema': {'claim_a': 'str', 'claim_b': 'str', 'relation': 'str'},
                      'run': _verb_xref, 'echo': _echo_xref, 'reindex': 'full'},
