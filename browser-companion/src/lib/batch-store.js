@@ -104,7 +104,7 @@
         CB.markPartial(L, key, bundle, note || null);
         if (imageKey && L.items[key]) L.items[key].imageKey = imageKey;
       },
-      markRetry(L, key, why) { CB.markRetry(L, key, why); },
+      markRetry(L, key, why, max) { CB.markRetry(L, key, why, undefined, max); },
       markSetAside(L, key, why) { CB.markSetAside(L, key, why); },
       // A stop counted against one record; `own` marks a "sign in" refusal
       // shown to be that record's alone. Answers the count.

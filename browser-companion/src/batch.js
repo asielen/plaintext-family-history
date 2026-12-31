@@ -1068,7 +1068,9 @@
           // counts against a record.
           await stopAtRecord(siteName, L, item, why, cause);
         } else if (kind === 'retry') {
-          await apply(siteName, L, [['markRetry', item.key, why]], false);
+          // A film picture that broke off gets as many tries as a record's.
+          await apply(siteName, L, [['markRetry', item.key, why,
+            /did not finish downloading/.test(why) ? CB().MAX_PARTIAL : undefined]], false);
           countFail(why);
         } else {
           await setAside(siteName, L, item, why);

@@ -2424,6 +2424,9 @@
     if (/restricted to a FamilySearch center/i.test(error)) {
       return 'restricted to a FamilySearch center; it can be saved from a computer there';
     }
+    // Tried again later in the run, then set aside (capture-batch.js RETRY_RE):
+    // one picture that always breaks off never holds up the ones behind it.
+    if (/broke off/i.test(error)) return 'the picture did not finish downloading from FamilySearch';
     return error.replace(/ - (?:check the page is|use FamilySearch)[\s\S]*$/, '');
   }
 

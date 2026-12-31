@@ -2926,6 +2926,19 @@ test('FamilySearch in trouble or out of reach at a film image\'s picture stops t
   }
 });
 
+test('a film image whose picture breaks off every time never holds up the queue: 3 tries, then set aside', async () => {
+  const broken = { ok: true, status: 200, blob: async () => { throw new TypeError('network error'); } };
+  const p = await openFilm(filmLedger([DEED, TAX]), [], { over: (u) => (u.includes(DEED) && /dist\.jpg$/.test(u) ? broken : null) });
+  quick(p);
+  await start(p, 'fs');
+  const L = p.storage.fsBatchLedger;
+  assert.strictEqual(L.items['fsimg:' + TAX].state, 'done', p.batchEl('fs-status').textContent);
+  assert.strictEqual(p.navigations.filter((n) => n.url === filmArk(DEED)).length, 3);
+  assert.strictEqual(p.written.length, 1);
+  const it = L.items['fsimg:' + DEED];
+  assert.deepStrictEqual([it.state, it.lastError], ['failed', 'the picture did not finish downloading from FamilySearch']);
+});
+
 test('a film image saved without its film details says so in the queue', async () => {
   const p = await openFilm(filmLedger([DEED]), [], { over: (u) => (/film-data$/.test(u) ? 500 : null) });
   quick(p);

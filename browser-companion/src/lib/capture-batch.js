@@ -497,10 +497,10 @@
   // This page could not be read as the record, for a reason that may pass
   // (a page that showed no memorial): tried once more at the end of the
   // queue, then set aside.
-  function markRetry(L, key, reason, now) {
+  function markRetry(L, key, reason, now, max) {
     const it = L.items[key];
     if (!it || isDone(it)) return;
-    if ((it.tries || 0) + 1 >= MAX_TRIES) {
+    if ((it.tries || 0) + 1 >= (max || MAX_TRIES)) {
       markSetAside(L, key, reason, now);
       return;
     }
@@ -750,6 +750,8 @@
     // once more at the end of the queue (the page may not have finished),
     // then set aside with that same message.
     'its file could not be found on the page',
+    // A film image's picture that broke off part way (MAX_PARTIAL tries).
+    'picture did not finish downloading',
   ].join('|'), 'i');
   // The cause in a message, without the advice the panel or a site puts after
   // it ("Reload the page and open the panel again", "- sign in and reload the
