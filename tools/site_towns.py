@@ -565,20 +565,26 @@ class TownReader:
         written as a county ("Riverton County", "Riverton [County]") is never
         the registered town its other word names."""
         text = str(place_text or '').strip()
-        key = place_part_key(text)
-        if key and ',' not in text:
-            if self._by_bare_name is None:
-                self._by_bare_name = {}
-                for lid, row in self._places.items():
-                    for name in [str(_field(row, 'name') or ''), *self._alt.get(lid, [])]:
-                        if name.strip():
-                            self._by_bare_name.setdefault(place_part_key(name), set()).add(lid)
-            answers = {self._registry_town(lid) for lid in self._by_bare_name.get(key, ())}
-            if _names_a_county(_clean_part(text)):
-                answers = {t for t in answers if t.level != 'town'}
-            if len(answers) == 1:
-                return next(iter(answers))
+        answers = {self._registry_town(lid) for lid in self.places_named(text)}
+        if _names_a_county(_clean_part(text)):
+            answers = {t for t in answers if t.level != 'town'}
+        if len(answers) == 1:
+            return next(iter(answers))
         return bare_town(text)
+
+    def places_named(self, text: str) -> set[str]:
+        """The registered places a lone name is a name of, as `bare_town`
+        compares them; none for words with a comma in them."""
+        key = place_part_key(text)
+        if not key or ',' in text:
+            return set()
+        if self._by_bare_name is None:
+            self._by_bare_name = {}
+            for lid, row in self._places.items():
+                for name in [str(_field(row, 'name') or ''), *self._alt.get(lid, [])]:
+                    if name.strip():
+                        self._by_bare_name.setdefault(place_part_key(name), set()).add(lid)
+        return self._by_bare_name.get(key, set())
 
     # ── a registered place ───────────────────────────────────────────────────
 
