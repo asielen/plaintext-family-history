@@ -1437,7 +1437,7 @@
       : null;
     const summary = FHA.newspapers.summarizeStaged(results, [reducedWarn, copyWarn]);
     setStageResult(summary.text, summary.cls);
-    $('handoff').classList.toggle('show', summary.showHandoff);
+    showHandoff(summary.showHandoff);
     // Leave only the clippings that were not saved ticked, so pressing Capture
     // again retries exactly those and never stages a saved one twice.
     const failed = results.filter((r) => !r.ok);
@@ -2989,6 +2989,7 @@
     const provisional = !!dropped && form.provisional;
     const assets = [];
     let fileWarning = null;
+    let fileWhy = null;
     let sizeNote = '';
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record',
@@ -3010,7 +3011,8 @@
         } else why = (got && got.error) || 'no answer from the page';
       }
       if (!assets.length) {
-        fileWarning = 'The item’s file was not saved: ' + why + '. To add it, download it on FamilySearch, drop it into ' +
+        fileWhy = 'The item’s file was not saved: ' + why + '.';
+        fileWarning = fileWhy + ' To add it, download it on FamilySearch, drop it into ' +
           'the panel and press Capture again: that capture holds both.';
       }
     }
@@ -3068,7 +3070,11 @@
       })),
     });
     const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
-    reportStaged(st.where, st.viaHost, null, [cleared ? MEMORY_CLEARED : '', warning, st.hostWarning].filter(Boolean).join('\n') || null);
+    // The card's headline says what to do; with no card, the line under the button does.
+    const say = fileWarning && !st.viaHost ? warning.replace(fileWarning, () => fileWhy) : warning;
+    reportStaged(st.where, st.viaHost, null, [cleared ? MEMORY_CLEARED : '', say, st.hostWarning].filter(Boolean).join('\n') || null,
+      fileWarning && 'The item’s details were saved, but its file was not: download the file on FamilySearch, drop it into the ' +
+        'panel and press Capture again.');
     return { bundle: st.bundle, where: st.where, note: fileWarning ? 'file not saved' : null };
   }
 
@@ -4571,7 +4577,17 @@
     return raw.length > 80 ? raw.slice(0, 77) + '…' : raw;
   }
 
-  function reportStaged(where, viaHost, evidenceWarning, hostWarning) {
+  // The card shown after a capture that went to Downloads. `missed`, when the
+  // record's own file did not come, is its headline: "Nothing is lost" beside a
+  // file that was not saved would say two opposite things.
+  function showHandoff(show, missed) {
+    const title = $('handoff-title');
+    title.textContent = missed || '✓ Saved. Nothing is lost.';
+    title.classList.toggle('missed', !!missed);
+    $('handoff').classList.toggle('show', !!show);
+  }
+
+  function reportStaged(where, viaHost, evidenceWarning, hostWarning, missed) {
     // When the Ancestry auto-fetch missed but the page copy still staged, append
     // the reason so the human knows to grab the file manually - the capture
     // succeeded (it is not lost), it just doesn't yet carry the record image.
@@ -4584,7 +4600,7 @@
     const cls = evidenceWarning || hostWarning ? 'warn' : 'ok';
     if (viaHost) {
       setStageResult('Filed straight into your archive: ' + where + suffix, cls);
-      $('handoff').classList.remove('show');
+      showHandoff(false);
       return;
     }
     // Be exact about where it went, and reveal the handoff card with the
@@ -4593,7 +4609,9 @@
     // and the Downloads-relative folder named as such when it did not - the
     // panel does not fill the gap with a guessed home directory.
     setStageResult('Staged to ' + where + suffix, cls);
-    $('handoff').classList.add('show');
+    showHandoff(true, missed || (evidenceWarning
+      ? 'The details were saved, but the image was not. To add it, save the picture from the site, drop it into the ' +
+        'panel and press Capture again.' : null));
   }
 
   function setStageResult(text, cls) {

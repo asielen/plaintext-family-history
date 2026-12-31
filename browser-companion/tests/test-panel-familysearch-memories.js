@@ -30,6 +30,7 @@ const LIST = 'https://www.familysearch.org/en/tree/person/memories/KWCB-X7M';
 const ITEM = 'https://www.familysearch.org/memories/memory/5550001';
 const API = 'https://www.familysearch.org/service/memories/manager/artifacts/';
 const ORIGINAL = 'https://sg30p0.familysearch.org/service/records/storage/dascloud/patron/v2/TH-1-2-3-4/original.jpg?ctx=ArtCtxPublic';
+const DOWNLOAD = 'https://www.familysearch.org/memories/orchestration/download/5550001';
 const asked = (id, at) => ['comments', 'tags', 'albums', 'visits'].map((w, i) => ({ name: API + id + '/' + w, startTime: at + i }));
 const PEOPLE = [['Calvin Hartley', 'KWCB-X7M', false], ['Ethel Cole', 'KWCB-X7N', false], ['Rose Hartley', 'KWCB-X7P', true],
   ['A cousin', null, null]];
@@ -60,6 +61,7 @@ function site(over = {}, opts = {}) {
     }
     if (at.includes('/memories/orchestration/download/')) {
       if (opts.storyStatus) return { ok: false, status: opts.storyStatus };
+      if (opts.download) return { ok: true, status: 200, blob: async () => new Blob([opts.download.bytes], { type: opts.download.type }) };
       const text = (opts.stories || {})[at.split('/').pop()];
       return { ok: true, status: 200, blob: async () => new Blob([text === undefined ? STORY : text], { type: opts.storyType || 'text/plain;charset=utf-8' }) };
     }
@@ -111,7 +113,7 @@ test('the item over the list is read with its words, place, date, contributor an
   assert.deepStrictEqual(r.memory, { memoryId: '5550001', url: ITEM, title: 'Calvin and Ethel at Fairview', description: 'On the porch.',
     place: 'Fairview, Ohio', date: '4 July 1901', contributor: 'colecousin', fileName: 'hartley-1901.jpg', mimeType: 'image/jpeg', category: 'PHOTO' });
   assert.strictEqual(r.sourceDate, '1901-07-04');
-  assert.deepStrictEqual(r.file, { url: ORIGINAL, size: 2048 });
+  assert.deepStrictEqual(r.file, { url: ORIGINAL, size: 2048, download: DOWNLOAD });
   assert.deepStrictEqual(r.missing, []);
   assert.strictEqual(s.calls.length, 3);
 });
@@ -582,4 +584,74 @@ test('a "slow down" to a story\'s words saves nothing, and a refusal says why', 
   }
   const page = await read({ site: site(storyItem, { storyType: 'text/html' }), html: storyPage() });
   assert.match(page.error, /something other than the story/);
+});
+
+// FamilySearch's own description of an item can name an address with nothing at it.
+const PAGE = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('a page of the Fairview book')]);
+const fileCalls = (s) => s.calls.map((c) => c.url).filter((u) => /original\.jpg|orchestration\/download/.test(u));
+
+test('when the address FamilySearch gives has no file, the one its Download button uses is asked once', async () => {
+  for (const [type, ext, mimeType] of [['image/jpeg', 'jpg', 'image/jpeg'], ['image/png', 'png', 'image/jpeg'], ['application/pdf', 'pdf', 'image/jpeg']]) {
+    const s = site({ mimeType, category: 'IMAGE', contentCategory: 'DOCUMENT', size: PAGE.length },
+      { fileStatus: 404, download: { bytes: PAGE, type } });
+    const p = await open({ site: s, realBytes: true });
+    await p.capture();
+    assert.strictEqual(p.written.length, 1, p.result());
+    const record = p.written[0].assets.find((a) => a.filename === 'record.' + ext);
+    assert.ok(record, p.files(p.written[0]).join());
+    assert.ok(Buffer.from(await record.blob.arrayBuffer()).equals(PAGE), 'byte for byte');
+    assert.deepStrictEqual(fileCalls(s), [ORIGINAL, DOWNLOAD]);
+    assert.ok(!/not saved/.test(p.result()), p.result());
+    assert.match(p.$('handoff-title').textContent, /Saved\. Nothing is lost/);
+  }
+});
+
+test('an item described without an address for its file is asked for as Download asks', async () => {
+  const s = site({ originalUrl: null, size: PAGE.length }, { download: { bytes: PAGE, type: 'image/jpeg' } });
+  const p = await open({ site: s });
+  await p.capture();
+  assert.ok(p.files(p.written[0]).includes('record.jpg'), p.result());
+  assert.deepStrictEqual(fileCalls(s), [DOWNLOAD]);
+});
+
+test('only "nothing here" leads to the Download address, and a "slow down" there saves nothing', async () => {
+  for (const status of [401, 403, 429, 500, 503]) {
+    const s = site({}, { fileStatus: status, download: { bytes: PAGE, type: 'image/jpeg' } });
+    const p = await open({ site: s });
+    await p.capture();
+    assert.deepStrictEqual(fileCalls(s), [ORIGINAL], String(status));
+  }
+  const s = site({}, { fileStatus: 404, storyStatus: 429 });
+  const p = await open({ site: s });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /slow down/);
+  assert.deepStrictEqual(fileCalls(s), [ORIGINAL, DOWNLOAD]);
+});
+
+test('a picture from the Download address is not saved when another item was opened meanwhile', async () => {
+  const p = await open({ site: site({}, { fileStatus: 404, download: { bytes: PAGE, type: 'image/jpeg' } }), after: (msg, page) => {
+    if (msg.action === 'familysearchMemoryFile') page.html = page.html.replace(/TH-1-2-3-4/g, 'TH-5-6-7-8');
+  } });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /another item was opened/);
+});
+
+test('when the file cannot be had, the headline says so and what to do, not that nothing is lost', async () => {
+  const s = site({}, { fileStatus: 404, storyStatus: 404 });
+  const p = await open({ site: s });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.deepStrictEqual(fileCalls(s), [ORIGINAL, DOWNLOAD]);
+  const says = /details were saved, but its file was not: download the file on FamilySearch, drop it into the panel and press Capture again/;
+  assert.match(p.$('handoff-title').textContent, says);
+  assert.ok(!/Nothing is lost/.test(p.$('handoff-title').textContent));
+  assert.match(p.result(), /FamilySearch has no file for this item \(HTTP 404\)/);
+  assert.ok(!/check the page/.test(p.result()));
+  assert.match(p.capJson(p.written[0]).notes, /file was not saved.*drop it into the panel/);
+  // The next capture that has its file is headed as before.
+  s.fetch = site().fetch;
+  await p.capture();
+  assert.match(p.$('handoff-title').textContent, /Saved\. Nothing is lost/);
 });

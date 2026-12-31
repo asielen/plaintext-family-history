@@ -151,6 +151,7 @@ test('a scan Ancestry will not hand over still saves the index, and says why', a
   assert.deepStrictEqual(p.files(b), ['page-snapshot.html', 'record-data.json']);
   assert.match(p.capJson(b).notes, /The record’s image was not saved: Ancestry refused \(HTTP 403\)/);
   assert.match(p.result(), /The full record image was not saved: Ancestry refused \(HTTP 403\)/);
+  assert.match(p.$('handoff-title').textContent, /details were saved, but the image was not\. To add it/);
   assert.match(p.resultClass(), /warn/);
 });
 

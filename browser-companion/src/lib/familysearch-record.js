@@ -1055,17 +1055,26 @@ async function fsMemoryInfo(doc, href, entries, d) {
   };
 }
 
-// Where the item's own file is: { url, size } for a picture or PDF, from
-// FamilySearch's description of it; { url, story: true } for a story, at the
-// address the page's own Download button asks; null when there is none to fetch.
+// Where the item's own file is: { url, size, download } for a picture or PDF,
+// `url` from FamilySearch's description of it; { url, story: true } for a story;
+// null when there is none to fetch. `download` is the address the page's own
+// Download button asks. It goes by the item's number and has the file even when
+// nothing is at the described address, as happens with some scanned pages.
 function fsMemoryFileOf(memoryId, a, drawn, base) {
   const type = (a && a.mimeType) || '';
+  const download = new URL('/memories/orchestration/download/' + memoryId, base).href;
   if (/^(image\/|application\/pdf$)/.test(type)) {
-    return a.originalUrl ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null;
+    return { url: a.originalUrl ? String(a.originalUrl) : download, size: Number(a.size) || 0, download };
   }
   const story = a ? /^text\//.test(type) || a.category === 'STORY' || a.contentCategory === 'STORY'
     : /\.txt$/i.test(drawn.fileName || '');
-  return story ? { url: new URL('/memories/orchestration/download/' + memoryId, base).href, story: true } : null;
+  return story ? { url: download, story: true } : null;
+}
+
+// Asked as the page's own Download button asks, with the login of fsAuthHeaders.
+function fsAskDownload(url, d) {
+  return d.fetch(url, { credentials: 'include',
+    headers: Object.assign({ Accept: 'application/json' }, fsAuthHeaders(url, d.base, d.token)) });
 }
 
 // A story's words, as Download gives them: { ok, text, base64, ext, contentType }
@@ -1073,9 +1082,7 @@ function fsMemoryFileOf(memoryId, a, drawn, base) {
 async function fsMemoryStory(file, d) {
   let r;
   try {
-    // Asked as the page's own button asks; the answer is plain text all the same.
-    r = await d.fetch(file.url, { credentials: 'include',
-      headers: Object.assign({ Accept: 'application/json' }, fsAuthHeaders(file.url, d.base, d.token)) });
+    r = await fsAskDownload(file.url, d);
   } catch (e) {
     return { ok: false, transient: true, error: 'could not reach FamilySearch - check your internet connection' };
   }
@@ -1100,7 +1107,10 @@ function fsMemoryCitation(memory, accessed) {
 }
 
 // The item's file as it was uploaded: { ok, base64, ext, contentType, sizeNote }
-// or { ok:false, error }. `sizeNote` is set when it is not the size stated. `file` is fsMemoryInfo's. Only https on familysearch.org.
+// or { ok:false, error }. `sizeNote` is set when it is not the size stated. `file`
+// is fsMemoryInfo's. Only https on familysearch.org. When nothing is at the
+// described address (404), Download's address is asked, once; no other refusal
+// leads there.
 async function fsMemoryFile(file, d) {
   if (file.story) {
     const got = file.got || await fsMemoryStory(file, d);
@@ -1117,17 +1127,23 @@ async function fsMemoryFile(file, d) {
   }
   let r;
   try {
-    r = await d.fetch(u.href, { headers: fsAuthHeaders(u.href, d.base, d.token) });
+    const described = file.url !== file.download;
+    r = described ? await d.fetch(u.href, { headers: fsAuthHeaders(u.href, d.base, d.token) }) : await fsAskDownload(file.url, d);
+    if (r.status === 404 && described && file.download) {
+      file.url = file.download;
+      r = await fsAskDownload(file.url, d);
+    }
   } catch (e) {
     return { ok: false, transient: true, error: 'could not reach FamilySearch for the file - check your internet connection' };
   }
   if (!r.ok) {
-    const f = fsFailure(fsStatusMessage(r.status, 'image', !!d.token), r.status);
+    const f = fsFailure(r.status === 404 ? 'FamilySearch has no file for this item (HTTP 404)'
+      : fsStatusMessage(r.status, 'image', !!d.token), r.status);
     return { ok: false, error: f.message, transient: f.transient, slowDown: f.slowDown };
   }
   try {
     const blob = await r.blob();
-    const type = String(blob.type || '').split(';')[0].toLowerCase();
+    const type = String(blob.type || '').split(';')[0].trim().toLowerCase();
     const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/tiff': 'tif', 'image/gif': 'gif', 'image/bmp': 'bmp',
       'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' }[type];
     if (!ext) return { ok: false, error: 'FamilySearch sent something other than a picture or a PDF' };
