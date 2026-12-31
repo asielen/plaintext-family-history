@@ -113,7 +113,7 @@
 // The links among a tree person's sources that no batch can save, and the
 // set-aside records that name a person, are kept in one list she can come back
 // to, `_tree-leads-{day it was started}.json` beside the bundles (lib/tree-leads.js). It is written
-// when a page is read, when a run ends, and when something leaves the list. A
+// when a page is read, when a run ends, and when anything joins or leaves the list. A
 // link the archive already has is left out, when the archive connection is on.
 //
 // Classic script; attaches FHA.batchPanel = { install(hooks) }. panel.js
@@ -309,10 +309,18 @@
       for (let i = 0; i < ASK_TRIES; i++) {
         if (i) await nap(CB().PACING.askRetryMs * i);
         const r = await send(intent);
+        if (r.leads) listChanged();
         if (!r.unanswered) return r;
         why = r.unanswered;
       }
       throw storageFailed('keep', 'the add-on’s background part did not answer: ' + why);
+    }
+
+    // A set-aside record joined, left or changed in the list of links no batch
+    // could save: its file is written again. Every ledger change comes through
+    // ask, so this is the one place that sees to it.
+    function listChanged() {
+      treeLeads({}, true).catch(() => {}); // the next change writes it
     }
 
     // Apply `ops` ([[name, ...args], ...]) to a site's ledger. `L`, when
@@ -794,7 +802,6 @@
       // has to say).
       let downloaded = false;
       active.onCapture = () => { downloaded = true; };
-      let leadsWritten = false;
       try {
         // The first renewal too is the run's: if it fails, the run ends as
         // any run does - its lease let go, Start free again.
@@ -855,7 +862,6 @@
         await apply(siteName, L, [['clearGap'], ['log', 'finished: ' + countsLine(L)]], true);
         const c = CB().counts(L);
         const kept = await treeLeads({}, true).catch(() => null);
-        leadsWritten = true;
         const added = FHA.treeLeads.setAsideLeads(CB(), { [siteName]: { items: L.items,
           order: L.order.filter((k) => !asideBefore.has(k)) } }, FHA.loginValues.stripLoginValues).length;
         const unwritten = added && kept ? leadsFailed(kept.error) : '';
@@ -869,7 +875,6 @@
       } catch (e) {
         if (e instanceof Stop && e.kind === 'storage') {
           // Nothing more is downloaded, and nothing more is written.
-          leadsWritten = true;
           say(siteName, (downloaded ? 'Stopped: ' + e.message + ', so nothing more was downloaded. The last record ' +
             'may have been saved without being noted; if so, the next Start saves it again. '
             : 'Did not start: ' + e.message + ', so nothing was downloaded. ') +
@@ -897,8 +902,6 @@
         }
       } finally {
         if (leaseTimer) clearInterval(leaseTimer);
-        // Paused or stopped: what was set aside so far joins the list too.
-        if (L && !leadsWritten) await treeLeads({}, true).catch(() => {});
         active = null;
         hooks.setDriving(false);
         buttons();
@@ -1287,8 +1290,15 @@
     }
 
     // Make `change` to the list of links no batch could save, and write its file
-    // (lib/tree-leads.js save).
-    async function treeLeads(change, always) {
+    // (lib/tree-leads.js save), one at a time, so an older list never lands
+    // over a newer one.
+    let listWork = Promise.resolve();
+    function treeLeads(change, always) {
+      const run = listWork.then(() => saveList(change, always));
+      listWork = run.catch(() => {});
+      return run;
+    }
+    async function saveList(change, always) {
       const out = await FHA.treeLeads.save({
         CB: CB(),
         strip: FHA.loginValues.stripLoginValues,
@@ -1944,7 +1954,6 @@
         throw r.storage ? storageFailed('save', r.error) : new Error(r.error);
       }
       writeMirror(siteName, r.L);
-      await treeLeads({}).catch(() => {});
       const c = r.results[0];
       const kept = c.kept ? c.kept + (c.kept === 1 ? ' record' : ' records') + ' added since you pressed Clear ' +
         (c.kept === 1 ? 'was' : 'were') + ' kept. ' : '';
@@ -2049,7 +2058,6 @@
         if (active) return say(siteName, 'Pause the batch first, then press this again.', 'warn');
         const L = {};
         const [n] = await apply(siteName, L, [['requeueSetAside']], true);
-        await treeLeads({}).catch(() => {});
         say(siteName, (n ? n + ' set-aside record' + (n === 1 ? ' is' : 's are') + ' queued again; press Start to try them. '
           : 'Nothing is set aside. ') + countsLine(L), n ? 'ok' : '');
       }));

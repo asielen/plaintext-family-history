@@ -745,7 +745,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "5fc306e0af54b7f2f85c0b75a93d0d4b5e85aa998cc901476b8f9cbe3f8345f6",
+      "sha256": "be48e89bbaa78ced2b7cd0deeed2b600278bcdac51578dd61f719616fb9ec7ae",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch.js"
     },
@@ -787,7 +787,7 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-store.js",
       "category": "operating",
-      "sha256": "edc01161a6928099f3ac0f630744ab6b4642cfb7e1ecc0466624c48ba4a210a3",
+      "sha256": "4fc6a727f0fa6ea46f18f5d0abf9ed0a97f110373ae99da0e189ad9791aab6b1",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-store.js"
     },
