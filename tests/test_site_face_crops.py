@@ -158,7 +158,7 @@ class FaceCropTests(_Base):
         self.build()
         self.assertEqual(len(self.faces()), 1)
         name = self.faces()[0].name
-        self.assertIn(f'<img class="wall-face" src="media/faces/{name}"', self.page('calendar.html'))
+        self.assertIn(f'<img class="wall-face" src="../media/faces/{name}"', self.page('calendar/06.html'))
         page = self.page(f'persons/{ME}.html')
         self.assertIn(f'src="../media/faces/{name}"', page)
         self.assertIn('From a group photo.', page)
@@ -192,14 +192,14 @@ class FaceCropTests(_Base):
         self.status = 'stale'
         self.build()
         self.assertEqual(self.faces(), [])
-        self.assertNotIn('wall-face', self.page('calendar.html'))
+        self.assertNotIn('wall-face', self.page('calendar/06.html'))
 
     def test_a_photo_with_a_living_person_tagged_in_it_shows_no_face(self):
         self.person(LIVE, 'Lena Example', living='true')
         self.catalog(who=(ME, LIVE))
         self.build()
         self.assertEqual(self.faces(), [])
-        self.assertNotIn('wall-face', self.page('calendar.html'))
+        self.assertNotIn('wall-face', self.page('calendar/06.html'))
 
     def test_a_living_person_tagged_on_another_copy_of_the_photo_also_blocks_it(self):
         self.person(LIVE, 'Lena Example', living='true')
