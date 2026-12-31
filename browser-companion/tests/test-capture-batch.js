@@ -418,6 +418,20 @@ test('the kept links: a page saved by hand is known under any spelling of its ad
   assert.deepStrictEqual(twice.gone.map((x) => x.title), ['page 4', 'page 9']);
 });
 
+test('batchFsPersonSources: long citations are kept whole, page number and all, so two that differ at the end are two', async () => {
+  const TL = require('../src/lib/tree-leads.js');
+  const long = (end) => ('Fairview church book, ' + 'baptisms and burials, '.repeat(40)).slice(0, 600) + ' ' + end;
+  const value = ['page 12', 'page 44'].map(long);
+  const svc = fsService({ '/platform/tree/persons/KWHR-T01/sources': { sourceDescriptions: value.concat('x'.repeat(100000)).map((v) => (
+    { titles: [{ value: 'Church book' }], citations: [{ value: v }] })) }, '/platform/tree/persons/KWHR-T01': {} });
+  const r = await BS.batchFsPersonSources(FS_PERSON, { fetch: svc.fetch, base: FS_PERSON, token: TOKEN });
+  const S = TL.repair(null);
+  TL.add(S, TL.leadsFromPage(r, FS_PERSON, (s) => s), Date.now());
+  assert.deepStrictEqual(S.links.slice(0, 2).map((x) => x.citation), value);
+  assert.strictEqual(S.links.length, 3);
+  assert.strictEqual(S.links[2].citation.length, 5000, 'a page cannot fill the storage with one citation');
+});
+
 test('batchAncPersonSources: a gravestone linked twice is listed once; a Find a Grave page that is no memorial is counted', () => {
   const html = '<html><body><h1>Calvin Hartley</h1><section id="sourcesSection">' +
     '<a href="https://www.findagrave.com/memorial/900000001/calvin-george-hartley">grave</a>' +

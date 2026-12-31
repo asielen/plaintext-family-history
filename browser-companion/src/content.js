@@ -4782,8 +4782,10 @@
   // citations to check.
   const BATCH_TREE_CITATION_RE = /^(?:(?:ancestry|myheritage|geni|findmypast)(?:\.com)?[.,:]? (?:(?:public|private) )?(?:(?:world|family|member) )*trees?|(?:ancestry(?:\.com)?[.,:]? )?(?:(?:public|private) member (?:family )?trees?|one ?world ?tree)|ancestral file|pedigree resource file)\b/i;
 
+  // Kept whole: a citation's page number is often its last words, and two citations
+  // are told apart by them. The limit only keeps a page from filling the storage.
   function batchWords(v) {
-    return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 5000);
   }
 
   // What a person's other sources are, counted: "links to example.org (2),
