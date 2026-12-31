@@ -142,7 +142,7 @@ TYPE_JS = ("(function (n, words) { n.focus(); n.dispatchEvent(new FocusEvent('fo
 # What the box found: the rows of its list, or its suggestions (never the
 # line at their foot that opens the search page).
 FOUND_JS = ("(function (n) { var root = n.closest('[data-index]'); var rows = n.hasAttribute('data-index-q')"
-            " ? root.querySelectorAll('[data-index-list] > li:not(.index-group)')"
+            " ? root.querySelectorAll('[data-index-list] > li:not(.index-group), .wall-days li:not([hidden])')"
             " : document.getElementById(n.getAttribute('aria-controls'))"
             ".querySelectorAll('[role=option]:not(.combo-extra)');"
             " return Array.prototype.map.call(rows, function (r) { return r.textContent.replace(/\\s+/g, ' ').trim(); }); })")
@@ -183,20 +183,35 @@ class _Built(unittest.TestCase):
         cls.addClassCleanup(cls._tmp.cleanup)
         root = Path(cls._tmp.name)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            make_archive(root)
+            make_archive(root, cls.calendar)
             cls.out = root / '.cache' / 'site'
             result = site.run_site(root, cls.out)
         assert result['status'] == 'ok', result['messages']
+        cls.boxes = cls.boxes_of(cls.out)
+
+    @staticmethod
+    def calendar(root: Path) -> None:
+        """The family calendar, with a wedding on each of sixteen days of June."""
+        config = root / 'fha.yaml'
+        config.write_text(config.read_text(encoding='utf-8') + '  calendar: true\n', encoding='utf-8')
+        weddings = ''.join(_claim(f'c-{i:02d}eeeeeeee', 'marriage', MARY, f'1890-06-{i + 1:02d}') for i in range(16))
+        notice = next((root / 'sources' / 'newspaper').glob('notice-17_*'))
+        text = notice.read_text(encoding='utf-8')
+        at = text.rindex('```')
+        notice.write_text(text[:at] + weddings + text[at:], encoding='utf-8')
+
+    @staticmethod
+    def boxes_of(out: Path) -> dict[tuple[str, str], str]:
         # One page of each type for each box it draws: {(page type, box): page}.
-        cls.boxes: dict[tuple[str, str], str] = {}
-        for path in sorted(cls.out.rglob('*.html')):
+        found: dict[tuple[str, str], str] = {}
+        for path in sorted(out.rglob('*.html')):
             if path.name == '404.html':   # its scripts load only from a host's root
                 continue
             page = path.read_text(encoding='utf-8')
             kind = re.search(r'<body[^>]*class="page page-([\w-]+)', page)
             for key in boxes(page):
-                cls.boxes.setdefault((kind.group(1) if kind else '', key),
-                                     path.relative_to(cls.out).as_posix())
+                found.setdefault((kind.group(1) if kind else '', key), path.relative_to(out).as_posix())
+        return found
 
 
 class EveryBoxIsVisitedTests(_Built):

@@ -256,9 +256,11 @@ class LongNamesBreakOnlyWhenTheyMustTests(unittest.TestCase):
 
 class EmptyMonthsShowNoGridOnScreenTests(unittest.TestCase):
 
-    def _month(self, days=None, month_only=None, page=_lib.wall_month_page_html):
+    def _month(self, days=None, month_only=None, page=None):
         entry = {'month': 3, 'days': days or {}, 'month_only': month_only or []}
-        return page(2026, entry)
+        if page:
+            return page(2026, entry)
+        return _lib.wall_month_squares_html(2026, entry) + _lib.wall_month_days_html(entry)
 
     def _ev(self):
         return {'type': 'birth', 'word': 'birth', 'year': 1840, 'people': [{'name': 'Thomas Hartley'}]}

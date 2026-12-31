@@ -55,14 +55,22 @@
   /* Does every word of `query` start a word of `text`? For a short list of
    * names, with no spelling rule: "tho har" is Thomas Hartley, and Mary
    * O'Brien is found by O'Brien, OBrien and Brien. An empty query is true. */
-  function starts(text, query) {
-    var have = words(fold(text)).concat(words(fold(text, ' ')));
+  function starts(text, query) { return startsAny(read(text), query); }
+
+  /* `starts` in two steps, for a long list searched at every letter typed:
+   * read each name once with `read`, then ask `startsAny` of what it gave. */
+  function read(text) {
+    var whole = fold(text), apart = fold(text, ' ');
+    return words(whole === apart ? whole : whole + ' ' + apart);
+  }
+
+  function startsAny(have, query) {
     return words(fold(query)).every(function (w) {
       return have.some(function (h) { return h.indexOf(w) === 0; });
     });
   }
 
-  var api = { fold: fold, starts: starts, MARKS: MARKS, LETTERS: LETTERS };
+  var api = { fold: fold, starts: starts, read: read, startsAny: startsAny, MARKS: MARKS, LETTERS: LETTERS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.FhaFold = api;
 })();
