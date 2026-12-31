@@ -57,7 +57,9 @@ function site(over = {}, opts = {}) {
     if (at.includes('/personTags/treePersons/')) {
       return answer({ fulfilled: at.split('/').pop().split(',').map((id) => ({ id, living: PEOPLE.find((p) => p[1] === id)[2] })), rejected: [] });
     }
+    if (/picture-\d/.test(at)) return { ok: false, status: opts.pictureStatus || 404 };
     if (at.endsWith('/original.jpg')) {
+      if (opts.fileStatus) return { ok: false, status: opts.fileStatus };
       return { ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(2048)], { type: opts.type || 'image/jpeg' }) };
     }
     throw new Error('not an address the page itself uses: ' + url);
@@ -78,6 +80,8 @@ test('an item\'s address and a person\'s Memories list are told apart, without t
   assert.strictEqual(fsr.fsParseMemoryPage(ITEM.replace('familysearch.org', 'familysearch.org.example.com')), null);
   assert.ok(fsr.fsIsMemoriesList(LIST) && !fsr.fsIsMemoriesList(LIST.replace('memories', 'details')) && !fsr.fsIsMemoriesList(ITEM));
 });
+
+const NO_TILES = HTML.replace(/<img src="[^"]*deepzoom[^"]*"[^>]*>/g, '');
 
 test('the number is the last item the page asked about', () => {
   assert.strictEqual(fsr.fsLastMemoryAsked([...asked(7, 50), ...asked(5550001, 10)]), '7');
@@ -109,11 +113,11 @@ test('a second item opened over the list is never saved as the first', async () 
   assert.match((await read({ html: second })).error, /could not make sure which item is open/);
   // Half way from one picture to the next.
   assert.match((await read({ html: HTML.replace('TH-1-2-3-4', 'TH-5-6-7-8') })).error, /still changing/);
-  // With no picture drawn, the file name tells; with neither, nothing does.
-  const noTiles = HTML.replace(/<img src="[^"]*deepzoom[^"]*"[^>]*>/g, '');
-  assert.strictEqual((await read({ html: noTiles })).ok, true);
-  assert.match((await read({ html: noTiles.replace('hartley-1901.jpg', 'other.jpg') })).error, /could not make sure/);
-  assert.match((await read({ html: noTiles.replace('hartley-1901.jpg', '') })).error, /Press Share on the item/);
+  // With no picture drawn, nothing proves it: two files may both be scan.jpg.
+  const s = site({ originalFilename: 'scan.jpg', mimeType: 'application/pdf' });
+  assert.match((await read({ site: s, html: NO_TILES.replace('hartley-1901.jpg', 'scan.jpg') })).error,
+    /could not make sure.*Press Share on the item/);
+  assert.match((await read({ site: site({}, { tags: false }) })).error, /could not make sure.*Press Share/);
   assert.match((await read({ entries: [] })).error, /does not say which item this is.*Press Share/);
 });
 
@@ -124,14 +128,43 @@ test('with no item open over the list, he is told to open one', async () => {
   assert.strictEqual(s.calls.length, 0);
 });
 
-test('at its own address the number is the address\'s, and another item drawn there is refused', async () => {
+test('at its own address, an item is read when the picture proves it or the page has asked about no other', async () => {
+  // The picture drawn is the item's.
   assert.strictEqual((await read({ href: ITEM, entries: [] })).memory.place, 'Fairview, Ohio');
   assert.match((await read({ href: ITEM, html: HTML.replace(/TH-1-2-3-4/g, 'TH-5-6-7-8') })).error, /another item than the one in its address/);
+  // No picture: the address was opened afresh, and the page asked about this item only.
+  const untagged = site({}, { tags: false });
+  assert.strictEqual((await read({ href: ITEM, html: NO_TILES })).memory.place, 'Fairview, Ohio');
+  const u = await read({ href: ITEM, site: untagged });
+  assert.deepStrictEqual([u.memory.title, u.memory.contributor, u.file, u.people], ['Calvin and Ethel at Fairview', 'colecousin', null, []]);
   const bare = await read({ href: ITEM, html: '<html><body><main></main></body></html>' });
-  assert.strictEqual(bare.memory.title, 'Calvin and Ethel at Fairview');
   assert.deepStrictEqual(bare.missing, ['the place, the date and who added it (the page did not show them)']);
-  const untagged = await read({ href: ITEM, site: site({}, { tags: false }) });
-  assert.deepStrictEqual([untagged.memory.title, untagged.file, untagged.people], ['Calvin and Ethel at Fairview', null, []]);
+});
+
+test('at its own address, another item reached with Next is never saved under this one', async () => {
+  const full = asked(5550001, 1).concat(Array.from({ length: 250 }, (x, i) => ({ name: 'https://www.familysearch.org/a' + i, startTime: 20 + i })));
+  const lists = { 'the page asked about another since': asked(5550001, 1).concat(asked(5550002, 9)),
+    'the list of requests is full, so Next left no trace': full, 'the list names no item': [] };
+  for (const [why, entries] of Object.entries(lists)) {
+    for (const o of [{ site: site({}, { tags: false }) }, { html: NO_TILES }]) {
+      const r = await read(Object.assign({ href: ITEM, entries }, o));
+      assert.strictEqual(r.ok, false, why);
+      assert.match(r.error, /could not make sure which item is open.*Press Share/, why);
+    }
+  }
+});
+
+test('a login in an address is taken out, whatever way the address is written', () => {
+  const X = 'HARTLEY-LOGIN-0001';
+  const S3 = 'https://x.s3.amazonaws.com/p.jpg?X-Amz-Date=1&X-Amz-Security-Token=' + X + '%2Fa%3D&X-Amz-Credential=' + X + '&X-Amz-Signature=' + X;
+  const cases = [['a?ctx=1&session=' + X + '&_v=1', 'a?ctx=1&_v=1'], ['a?session=' + X + '&amp;_v=1', 'a?_v=1'], ['"a?session=' + X + '"', '"a"'],
+    ['a?ctx=1&amp;session=' + X, 'a?ctx=1'], ['a?ctx=1\\u0026session=' + X + '"', 'a?ctx=1"'], ['a%3Fctx%3D1%26session%3D' + X + '%26_v%3D1', 'a%3Fctx%3D1%26_v%3D1'],
+    [S3, 'https://x.s3.amazonaws.com/p.jpg?X-Amz-Date=1'],
+    // The same login written elsewhere on the page goes too.
+    ['<a href="a?session=' + X + '">x</a>{"login":"' + X + '"}', '<a href="a">x</a>{"login":""}'],
+    ['a session = of words, ?q=session&obsession=1', 'a session = of words, ?q=session&obsession=1']];
+  for (const [from, to] of cases) assert.strictEqual(fsr.fsWithoutLogin(from), to);
+  assert.strictEqual(fsr.fsWithoutLogin('{"t":"TOKEN-1234"}', 'TOKEN-1234'), '{"t":""}');
 });
 
 test('a "slow down" stops the capture, and the login goes to FamilySearch only', async () => {
@@ -151,7 +184,9 @@ test('a "slow down" stops the capture, and the login goes to FamilySearch only',
 function contentScript(url, page) {
   const listeners = [];
   const document = { cookie: '', doctype: null, body: { innerText: '', textContent: '' },
-    documentElement: { cloneNode: () => ({ querySelectorAll: () => [], outerHTML: '<html></html>' }) },
+    documentElement: { cloneNode: () => ({ querySelector: () => null, getAttributeNames: () => [], outerHTML: page.html,
+      querySelectorAll: (sel) => (sel === 'img' ? page.pictures || [] : []) }) },
+    baseURI: url,
     scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
     get title() { return parse(page.html).title; }, get childNodes() { return parse(page.html).childNodes; } };
   const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout,
@@ -167,11 +202,10 @@ function contentScript(url, page) {
 }
 
 async function open(opts = {}) {
-  const page = { html: opts.html || HTML, site: opts.site || site(), entries: opts.entries || asked(5550001, 10) };
+  const page = { html: opts.html || HTML, pictures: opts.pictures, site: opts.site || site(), entries: opts.entries || asked(5550001, 10) };
   const url = opts.url || LIST;
   const ask = contentScript(url, page);
   const p = await openPanel(Object.assign({}, opts, { url, respond: async (msg) => {
-    if (msg.action === 'pagehtml' || msg.action === 'singlefile') return { ok: true, html: page.html };
     const r = await ask(msg);
     if (opts.after) opts.after(msg, page);
     return r;
@@ -201,6 +235,40 @@ test('Capture saves one bundle for the open item, with no living person\'s name 
   assert.strictEqual(data.memory.imageSaved, true);
   assert.deepStrictEqual(data.tagged[2], { name: 'Rose Hartley', pid: 'KWCB-X7P', living: true });
   assert.ok(!/TOKEN|originalUrl|ArtCtx/.test(text));
+});
+
+test('no file of the bundle holds the login the page puts in its picture addresses', async () => {
+  const p = await open({ site: site({ description: 'See https://www.familysearch.org/x?session=HARTLEY-LOGIN-0001' }) });
+  await p.capture();
+  const b = p.written[0];
+  assert.ok(HTML.includes('HARTLEY-LOGIN') && b.pageHtml.includes('image_files/9/0_0.jpg?ctx=ArtCtxPublic&amp;_v=1'));
+  const files = { 'page.html': b.pageHtml, 'capture.json': JSON.stringify(p.capJson(b)) };
+  for (const a of b.assets) files[a.filename] = await a.blob.text();
+  assert.ok(files['page-snapshot.html'].includes('image_files/'));
+  for (const [name, text] of Object.entries(files)) assert.ok(!/HARTLEY-LOGIN|session=/.test(text), name);
+});
+
+const picture = (n) => ({ getAttribute: () => 'https://sg30p0.familysearch.org/picture-' + n + '.jpg', setAttribute() {}, removeAttribute() {} });
+
+test('a "slow down" to the file saves nothing and asks for nothing more', async () => {
+  for (const status of [429, 503]) {
+    const s = site({}, { fileStatus: status });
+    const p = await open({ site: s, pictures: [picture(1)] });
+    p.$('cb-pagecopy').checked = false;
+    await p.capture();
+    assert.strictEqual(p.written.length, 0, String(status));
+    assert.match(p.result(), status === 429 ? /slow down/ : /having trouble/);
+    assert.ok(/original\.jpg/.test(s.calls[s.calls.length - 1].url));
+  }
+});
+
+test('a "slow down" to a picture of the page copy saves nothing and asks for nothing more', async () => {
+  const s = site({}, { pictureStatus: 429 });
+  const p = await open({ site: s, pictures: [picture(1), picture(2)] });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /slow down/);
+  assert.match(s.calls[s.calls.length - 1].url, /picture-1/);
 });
 
 test('an item with no picture or PDF keeps its details and the page, and says so', async () => {

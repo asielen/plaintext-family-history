@@ -2976,6 +2976,9 @@
         if (got && got.ok) {
           assets.push({ filename: 'record.' + got.ext, blob: bundle.base64ToBlob(got.base64, got.contentType),
             role: 'record', mode: 'familysearch-memory', primary: true });
+        } else if (got && got.slowDown) {
+          // Nothing more is asked of FamilySearch, a page copy's pictures included.
+          throw new Error(got.error);
         } else why = (got && got.error) || 'no answer from the page';
       }
       if (!assets.length) {
@@ -2986,13 +2989,10 @@
     const hasFile = assets.length > 0;
     if (!hasFile && !pageCopy) pageCopy = await recordPageCopy('late', true, recordUrl);
     // The next item opens over the same list without a new address.
-    if (info.shown) {
-      const now = await askTab({ action: 'familysearchMemoryShown' }, recordUrl);
-      const s = now && now.shown;
-      if (!s || s.stored !== info.shown.stored || s.fileName !== info.shown.fileName) {
-        throw new Error('another item was opened while this one was being saved, so nothing was saved. Open the item ' +
-          'to save and press Capture again');
-      }
+    const now = await askTab({ action: 'familysearchMemoryStill', memoryId: mem.memoryId }, recordUrl);
+    if (!now || !now.still) {
+      throw new Error('another item was opened while this one was being saved, so nothing was saved. Open the item ' +
+        'to save and press Capture again');
     }
     if (pageCopy) assets.unshift({ filename: pageCopy.filename, blob: pageCopy.blob, role: 'webpage', mode: 'singlefile' });
     const unsure = info.tagged.length - info.tagged.filter((t) => t.living === false).length;
@@ -3861,7 +3861,8 @@
       noteSlowDown({ slowDown: true }, siteOfHost('https://' + host + '/'));
     }
     if (!resp || !resp.ok || !resp.html) {
-      throw new Error((resp && resp.error) || 'could not build the page copy');
+      throw Object.assign(new Error((resp && resp.error) || 'could not build the page copy'),
+        { slowDown: !!(resp && resp.slowDown) });
     }
     return {
       blob: new Blob([resp.html], { type: 'text/html' }),
@@ -4063,6 +4064,7 @@
     try {
       pc = await buildPageCopy();
     } catch (e) {
+      if (e.slowDown) throw e;
       throw new Error((when === 'late'
         ? 'the record has no image, and the copy of the web page its data is filed with could not be made ('
         : 'the copy of the web page could not be made (') +

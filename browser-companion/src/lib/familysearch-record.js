@@ -864,14 +864,61 @@ function fsMemoryDrawn(doc) {
   };
 }
 
-// Is the item drawn the one FamilySearch describes? true, false, or null when
-// the page shows nothing to tell by.
+// Is the item drawn the one FamilySearch describes? Only the picture proves it:
+// two items may both be called scan.jpg. true, false, or null when no picture
+// is drawn to tell by.
 function fsMemoryIsDrawn(drawn, artifact) {
-  if (!drawn || !artifact) return null;
-  if (drawn.changing) return false;
-  if (drawn.stored) return drawn.stored === artifact.apid;
-  if (drawn.fileName) return drawn.fileName === fsWords({ nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: String(artifact.originalFilename || '') }] });
-  return null;
+  if (drawn && drawn.changing) return false;
+  if (!drawn || !drawn.stored || !artifact) return null;
+  return drawn.stored === artifact.apid;
+}
+
+// Has the page asked about this item and no other since it was opened? Pressing
+// Next asks about the next one. A browser keeps 250 requests unless the page
+// asks for more: a list that long may have missed it, so it proves nothing.
+function fsAskedOnly(entries, memoryId) {
+  const list = Array.from(entries || []);
+  return list.length < 250 && fsLastMemoryAsked(list) === memoryId && !fsAskedOther(list, memoryId);
+}
+function fsAskedOther(entries, memoryId) {
+  return Array.from(entries || []).some((e) => {
+    const id = fsLastMemoryAsked([e]);
+    return id && id !== memoryId;
+  });
+}
+
+// Is the item read before the save still the one on the page? `was` is what the
+// page showed then (fsMemoryInfo's `shown`).
+function fsMemoryStill(doc, entries, memoryId, was) {
+  const now = fsMemoryDrawn(doc);
+  if (!was) return !now || !fsAskedOther(entries, memoryId);
+  if (!now || now.changing || now.stored !== was.stored) return false;
+  return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
+}
+
+// Text without the login FamilySearch's pages put in some addresses (the
+// `session` of a picture's address, the keys of a signed one), however the
+// address is written: plain, in HTML, in JSON or percent-encoded. The same login
+// anywhere else in the text goes too, and so does `token`, the page's own.
+function fsWithoutLogin(text, token) {
+  let s = String(text == null ? '' : text);
+  const name = '(?:session|sessionid|fssessionid|access_token|X-Amz-(?:Credential|Security-Token|Signature))';
+  const found = new Set(token ? [token, encodeURIComponent(token)] : []);
+  const re = (t) => new RegExp(t, 'gi');
+  for (const [and, ask, is, value] of [
+    ['(?:&amp;|&#38;|&|\\\\u0026)', '\\?', '=', '([^&"\'`\\s<>()#\\\\]*)'],
+    ['%26', '%3F', '%3D', '((?:%25|[^%&"\'`\\s<>()#\\\\])*)'],
+  ]) {
+    const note = (whole, v) => {
+      if (v.length >= 8) found.add(v);
+      return '';
+    };
+    s = s.replace(re(and + name + is + value), note);
+    s = s.replace(re('(' + ask + ')' + name + is + value + and), (whole, q, v) => q + note(whole, v));
+    s = s.replace(re(ask + name + is + value), note);
+  }
+  for (const v of found) s = s.split(v).join('');
+  return s;
 }
 
 // At most this many tagged people are looked up (20 to a question, as the page asks).
@@ -918,18 +965,18 @@ async function fsMemoryInfo(doc, href, entries, d) {
   }
   const a = personas.map((p) => p.memoryArtifact).find((x) => x && String(x.id) === memoryId) || null;
   const same = fsMemoryIsDrawn(drawn, a);
-  // Pressing Next can draw another item than the address names.
+  // Pressing Next can show another item than the address names. The picture
+  // proves the item; at an address just opened, so does a page that has asked
+  // about no other. Anything else is refused, never guessed.
   if (page && same === false) {
     return { ok: false, error: 'the page shows another item than the one in its address. Reload the page, check it is ' +
       'the item you mean, then press Capture again' };
   }
-  if (!page && same !== true) {
-    return { ok: false, error: (drawn.changing ? 'the page is still changing to this item'
+  if (same !== true && !(page && fsAskedOnly(entries, memoryId))) {
+    return { ok: false, error: (drawn && drawn.changing ? 'the page is still changing to this item'
       : 'could not make sure which item is open, so nothing was saved') + byAddress };
   }
-  // With no tag there is no description to check the page by: its words are
-  // used only when the item it last asked about is the one in the address.
-  const use = drawn && (same === true || (!a && !drawn.changing && fsLastMemoryAsked(entries) === memoryId)) ? drawn : null;
+  const use = drawn;
   if (!a && !use) {
     return { ok: false, error: 'FamilySearch gave no details for this item, and the page does not show them yet. ' +
       'Wait until it does, then press Capture again' };
@@ -943,15 +990,15 @@ async function fsMemoryInfo(doc, href, entries, d) {
     const pid = pidOf(byPersona.get(t.personaId));
     return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
   }).filter((t) => t.name);
-  const words = (v) => String(v || '').trim() || null;
+  const words = (v) => fsWithoutLogin(v, d.token).trim() || null;
   const memory = {
     memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
-    title: a ? words(a.title) : use.title,
-    description: a ? words(a.description) : use.description,
-    place: use ? use.place : null,
-    date: use ? use.date : null,
-    contributor: use ? use.contributor : null,
-    fileName: a ? words(a.originalFilename) : use.fileName,
+    title: a ? words(a.title) : words(use.title),
+    description: a ? words(a.description) : words(use.description),
+    place: use ? words(use.place) : null,
+    date: use ? words(use.date) : null,
+    contributor: use ? words(use.contributor) : null,
+    fileName: a ? words(a.originalFilename) : words(use.fileName),
     mimeType: a ? words(a.mimeType) : null,
     category: a ? words(a.contentCategory) || words(a.category) : null,
   };
@@ -963,7 +1010,7 @@ async function fsMemoryInfo(doc, href, entries, d) {
     file: a && /^(image\/|application\/pdf$)/.test(a.mimeType || '') && a.originalUrl
       ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null,
     // What the page showed, to check before saving that it still does.
-    shown: drawn ? { stored: drawn.stored, fileName: drawn.fileName } : null,
+    shown: drawn ? { stored: drawn.stored, fileName: drawn.fileName, title: drawn.title } : null,
   };
 }
 
@@ -1018,6 +1065,7 @@ module.exports = {
   fsMemoryInfo,
   fsMemoryCitation,
   fsMemoryFile,
+  fsWithoutLogin,
   fsParseCollaboratePage,
   fsCollaborateFrom,
   fsCollaborateCitation,

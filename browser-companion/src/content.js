@@ -2712,14 +2712,61 @@
     };
   }
 
-  // Is the item drawn the one FamilySearch describes? true, false, or null when
-  // the page shows nothing to tell by.
+  // Is the item drawn the one FamilySearch describes? Only the picture proves it:
+  // two items may both be called scan.jpg. true, false, or null when no picture
+  // is drawn to tell by.
   function fsMemoryIsDrawn(drawn, artifact) {
-    if (!drawn || !artifact) return null;
-    if (drawn.changing) return false;
-    if (drawn.stored) return drawn.stored === artifact.apid;
-    if (drawn.fileName) return drawn.fileName === fsWords({ nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: String(artifact.originalFilename || '') }] });
-    return null;
+    if (drawn && drawn.changing) return false;
+    if (!drawn || !drawn.stored || !artifact) return null;
+    return drawn.stored === artifact.apid;
+  }
+
+  // Has the page asked about this item and no other since it was opened? Pressing
+  // Next asks about the next one. A browser keeps 250 requests unless the page
+  // asks for more: a list that long may have missed it, so it proves nothing.
+  function fsAskedOnly(entries, memoryId) {
+    const list = Array.from(entries || []);
+    return list.length < 250 && fsLastMemoryAsked(list) === memoryId && !fsAskedOther(list, memoryId);
+  }
+  function fsAskedOther(entries, memoryId) {
+    return Array.from(entries || []).some((e) => {
+      const id = fsLastMemoryAsked([e]);
+      return id && id !== memoryId;
+    });
+  }
+
+  // Is the item read before the save still the one on the page? `was` is what the
+  // page showed then (fsMemoryInfo's `shown`).
+  function fsMemoryStill(doc, entries, memoryId, was) {
+    const now = fsMemoryDrawn(doc);
+    if (!was) return !now || !fsAskedOther(entries, memoryId);
+    if (!now || now.changing || now.stored !== was.stored) return false;
+    return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
+  }
+
+  // Text without the login FamilySearch's pages put in some addresses (the
+  // `session` of a picture's address, the keys of a signed one), however the
+  // address is written: plain, in HTML, in JSON or percent-encoded. The same login
+  // anywhere else in the text goes too, and so does `token`, the page's own.
+  function fsWithoutLogin(text, token) {
+    let s = String(text == null ? '' : text);
+    const name = '(?:session|sessionid|fssessionid|access_token|X-Amz-(?:Credential|Security-Token|Signature))';
+    const found = new Set(token ? [token, encodeURIComponent(token)] : []);
+    const re = (t) => new RegExp(t, 'gi');
+    for (const [and, ask, is, value] of [
+      ['(?:&amp;|&#38;|&|\\\\u0026)', '\\?', '=', '([^&"\'`\\s<>()#\\\\]*)'],
+      ['%26', '%3F', '%3D', '((?:%25|[^%&"\'`\\s<>()#\\\\])*)'],
+    ]) {
+      const note = (whole, v) => {
+        if (v.length >= 8) found.add(v);
+        return '';
+      };
+      s = s.replace(re(and + name + is + value), note);
+      s = s.replace(re('(' + ask + ')' + name + is + value + and), (whole, q, v) => q + note(whole, v));
+      s = s.replace(re(ask + name + is + value), note);
+    }
+    for (const v of found) s = s.split(v).join('');
+    return s;
   }
 
   // At most this many tagged people are looked up (20 to a question, as the page asks).
@@ -2766,18 +2813,18 @@
     }
     const a = personas.map((p) => p.memoryArtifact).find((x) => x && String(x.id) === memoryId) || null;
     const same = fsMemoryIsDrawn(drawn, a);
-    // Pressing Next can draw another item than the address names.
+    // Pressing Next can show another item than the address names. The picture
+    // proves the item; at an address just opened, so does a page that has asked
+    // about no other. Anything else is refused, never guessed.
     if (page && same === false) {
       return { ok: false, error: 'the page shows another item than the one in its address. Reload the page, check it is ' +
         'the item you mean, then press Capture again' };
     }
-    if (!page && same !== true) {
-      return { ok: false, error: (drawn.changing ? 'the page is still changing to this item'
+    if (same !== true && !(page && fsAskedOnly(entries, memoryId))) {
+      return { ok: false, error: (drawn && drawn.changing ? 'the page is still changing to this item'
         : 'could not make sure which item is open, so nothing was saved') + byAddress };
     }
-    // With no tag there is no description to check the page by: its words are
-    // used only when the item it last asked about is the one in the address.
-    const use = drawn && (same === true || (!a && !drawn.changing && fsLastMemoryAsked(entries) === memoryId)) ? drawn : null;
+    const use = drawn;
     if (!a && !use) {
       return { ok: false, error: 'FamilySearch gave no details for this item, and the page does not show them yet. ' +
         'Wait until it does, then press Capture again' };
@@ -2791,15 +2838,15 @@
       const pid = pidOf(byPersona.get(t.personaId));
       return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
     }).filter((t) => t.name);
-    const words = (v) => String(v || '').trim() || null;
+    const words = (v) => fsWithoutLogin(v, d.token).trim() || null;
     const memory = {
       memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
-      title: a ? words(a.title) : use.title,
-      description: a ? words(a.description) : use.description,
-      place: use ? use.place : null,
-      date: use ? use.date : null,
-      contributor: use ? use.contributor : null,
-      fileName: a ? words(a.originalFilename) : use.fileName,
+      title: a ? words(a.title) : words(use.title),
+      description: a ? words(a.description) : words(use.description),
+      place: use ? words(use.place) : null,
+      date: use ? words(use.date) : null,
+      contributor: use ? words(use.contributor) : null,
+      fileName: a ? words(a.originalFilename) : words(use.fileName),
       mimeType: a ? words(a.mimeType) : null,
       category: a ? words(a.contentCategory) || words(a.category) : null,
     };
@@ -2811,7 +2858,7 @@
       file: a && /^(image\/|application\/pdf$)/.test(a.mimeType || '') && a.originalUrl
         ? { url: String(a.originalUrl), size: Number(a.size) || 0 } : null,
       // What the page showed, to check before saving that it still does.
-      shown: drawn ? { stored: drawn.stored, fileName: drawn.fileName } : null,
+      shown: drawn ? { stored: drawn.stored, fileName: drawn.fileName, title: drawn.title } : null,
     };
   }
 
@@ -2970,6 +3017,15 @@
     return typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
   }
 
+  // A FamilySearch Memories page to be saved, without the login its picture
+  // addresses carry. Every other page is returned as it is.
+  function onMemoriesPage() {
+    return !!fsParseMemoryPage(location.href) || fsIsMemoriesList(location.href);
+  }
+  function withoutMemoriesLogin(html) {
+    return onMemoriesPage() ? fsWithoutLogin(html, fsToken()) : html;
+  }
+
   // The FamilySearch Memories item open on the page. Its file's address is
   // kept here for the panel's next question, never sent out or written down.
   let fsMemoryWanted = null;
@@ -2977,8 +3033,8 @@
     fsMemoryWanted = null;
     const info = await fsMemoryInfo(document, location.href, pageRequests(), fsDeps());
     if (!info.ok) return info;
-    fsMemoryWanted = { memoryId: info.memory.memoryId, file: info.file };
-    return Object.assign({}, info, { file: !!info.file, citation: fsMemoryCitation(info.memory, accessed) });
+    fsMemoryWanted = { memoryId: info.memory.memoryId, file: info.file, shown: info.shown };
+    return Object.assign({}, info, { file: !!info.file, shown: undefined, citation: fsMemoryCitation(info.memory, accessed) });
   }
 
   // Before Capture: can this page's image be saved from here? On a record,
@@ -5786,7 +5842,7 @@
       : '<!DOCTYPE html>\n';
     const page = document.documentElement.cloneNode(true);
     stripSeenIt(page);
-    return doctype + page.outerHTML;
+    return withoutMemoriesLogin(doctype + page.outerHTML);
   }
 
   // ── asset fetch, case (a) ────────────────────────────────────────────────────
@@ -6471,6 +6527,14 @@
     }
   }
 
+  // On a Memories page a "slow down" to any one picture or style ends the copy:
+  // nothing more is asked for, and nothing is saved.
+  function stopIfSlow() {
+    if (!singleFileSlowHosts.size || !onMemoriesPage()) return;
+    throw Object.assign(new Error('FamilySearch asked us to slow down while the page was being copied. ' +
+      'Wait a few minutes, then press Capture again'), { slowDown: true });
+  }
+
   async function fetchAsDataUri(url) {
     const abs = absUrl(url);
     if (!abs) return null;
@@ -6652,6 +6716,7 @@
       const src = img.getAttribute('src');
       if (!src || src.startsWith('data:')) continue;
       const dataUri = await fetchAsDataUri(src);
+      stopIfSlow();
       if (dataUri) {
         img.setAttribute('src', dataUri);
         img.removeAttribute('srcset');
@@ -6691,6 +6756,7 @@
         const resp = await fetch(sheetUrl, { credentials: 'include' });
         if (!resp.ok) {
           noteSingleFileAnswer(sheetUrl, resp.status);
+          stopIfSlow();
           continue;
         }
         const css = await resp.text();
@@ -6699,11 +6765,12 @@
         link.replaceWith(style);
         budget--;
       } catch (e) {
+        if (e.slowDown) throw e;
         /* leave the <link> as-is; it just won't resolve offline */
       }
     }
 
-    return '<!DOCTYPE html>\n' + clone.outerHTML;
+    return withoutMemoriesLogin('<!DOCTYPE html>\n' + clone.outerHTML);
   }
 
   // A question whose request threw - the connection dropped, an answer that
@@ -6780,11 +6847,10 @@
           .then(sendResponse)
           .catch((e) => sendResponse(brokeOff(e)));
         return true; // async response
-      case 'familysearchMemoryShown': {
-        const now = fsMemoryDrawn(document);
-        sendResponse({ ok: true, shown: now && !now.changing ? { stored: now.stored, fileName: now.fileName } : null });
+      case 'familysearchMemoryStill':
+        sendResponse({ ok: true, still: !!fsMemoryWanted && fsMemoryWanted.memoryId === msg.memoryId &&
+          fsMemoryStill(document, pageRequests(), msg.memoryId, fsMemoryWanted.shown) });
         return;
-      }
       case 'familysearchMemoryFile':
         if (!fsMemoryWanted || !fsMemoryWanted.file || fsMemoryWanted.memoryId !== msg.memoryId) {
           sendResponse({ ok: false, error: 'the page changed before the file was fetched' });
@@ -6950,7 +7016,8 @@
       case 'singlefile':
         buildSingleFile()
           .then((html) => sendResponse({ ok: true, html, slowHosts: [...singleFileSlowHosts] }))
-          .catch((e) => sendResponse({ ok: false, error: String(e) }));
+          .catch((e) => sendResponse({ ok: false, error: e && e.slowDown ? e.message : String(e),
+            slowDown: !!(e && e.slowDown), slowHosts: [...singleFileSlowHosts] }));
         return true; // async response
       default:
         return;
