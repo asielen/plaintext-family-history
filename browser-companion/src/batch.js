@@ -31,6 +31,13 @@
 // (on Ancestry or FamilySearch) in the Find a Grave batch, and the Ancestry
 // records among a FamilySearch person's sources in the Ancestry batch, ticked
 // for the person the same way.
+//
+// A FamilySearch person's sources may also be film images with no index entry
+// (ark 3:1: a deed book page, a tax list). They join the FamilySearch batch
+// beside the records, keyed as Seen It knows an image (fsimg:{imageId}). Each
+// is opened at its own address and saved as Capture saves one by hand
+// (panel.js captureFamilySearchImage), one at a time with the same gaps.
+//
 // Either way the clipping keeps the person it was found for (its
 // `foundFor`, apart from the people any other queueing adds): the
 // Newspapers.com batch ticks them on the clipping's form when it saves it.
@@ -180,6 +187,8 @@
       title: 'FamilySearch: a tree person’s sources',
       hostRe: /^https:\/\/(www\.)?familysearch\.org\//i,
       prefillFlag: 'familysearchRecord',
+      // A film image with no index entry.
+      imagePrefillFlag: 'familysearchImagePage',
       personAction: 'familysearchPersonSources',
       personLabel: 'Add the sources of the person in front of you',
       empty: 'Open a person in the FamilySearch Family Tree and add their sources first.',
@@ -949,8 +958,9 @@
       // A page that finished loading but has not shown its record yet (a
       // slow script on a slow line) is read again, twice, before it is
       // judged; the site is asked nothing more, only the open tab is read.
-      const showsRecord = (pg) => pg.ok && (item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag) &&
-        pg.prefill[item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag];
+      const flag = item.mediaId ? SITE_UI[siteName].mediaPrefillFlag
+        : item.imageId ? SITE_UI[siteName].imagePrefillFlag : SITE_UI[siteName].prefillFlag;
+      const showsRecord = (pg) => pg.ok && flag && pg.prefill[flag];
       for (let again = 1; again <= 2 && !page.slowDown && !showsRecord(page); again++) {
         say(siteName, 'This page is slow to show its record. Waiting a little longer (' + (again + 1) + ' of 3).', 'warn');
         await nap(CB().PACING.readRetryMs);
@@ -999,10 +1009,10 @@
       // on any site.
       if (Array.isArray(item.foundFor) && item.foundFor.length) hooks.addPeople(item.foundFor);
       let out;
-      const flag = item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag;
       if (!flag || !page.prefill[flag]) {
         out = { ok: false, error: item.mediaId
           ? 'the page it opened is not a photo or document page (it may have been removed, or made private)'
+          : item.imageId ? 'the page it opened is not a film image page (it may have moved or been removed)'
           : 'the page it opened is not a record page (it may have moved or been removed)' };
       } else {
         if (active.onCapture) active.onCapture();
@@ -1058,7 +1068,9 @@
           // counts against a record.
           await stopAtRecord(siteName, L, item, why, cause);
         } else if (kind === 'retry') {
-          await apply(siteName, L, [['markRetry', item.key, why]], false);
+          // A film picture that broke off gets as many tries as a record's.
+          await apply(siteName, L, [['markRetry', item.key, why,
+            /did not finish downloading/.test(why) ? CB().MAX_PARTIAL : undefined]], false);
           countFail(why);
         } else {
           await setAside(siteName, L, item, why);
@@ -1073,7 +1085,8 @@
     // from. A gallery item: the media id in the viewer's /media/{id} path. An
     // Ancestry record: /search/collections/{dbId}/records/{recordId}, or
     // /discoveryui-content/view/{recordId}:{dbId}. A FamilySearch record:
-    // ark:/61903/1:1:{fsId}, in any case. Anything else is not the one queued.
+    // ark:/61903/1:1:{fsId}, in any case. Anything else is not the one queued;
+    // a film image is a copy or index of nothing, so no shortcut asks about one.
     function pageIsQueued(siteName, item, url) {
       let u;
       try {
@@ -1314,8 +1327,9 @@
         return;
       }
       // Gravestones, Ancestry records and clippings among a tree person's
-      // sources are saved by their own batches, ticked for this person.
-      const elsewhere = await queueElsewhere(r, tab.url);
+      // sources are saved by their own batches, ticked for this person; film
+      // images by the FamilySearch batch, and said apart from its records.
+      const elsewhere = await queueElsewhere(siteName, r, tab.url);
       if (!r.sources.length && elsewhere.said) {
         say(siteName, who + ' has no ' + CB().SITES[siteName].name + ' records to queue' +
           (r.other ? ' (' + r.otherWhat + ')' : '') + '. ' + elsewhere.said, elsewhere.added ? 'ok' : '');
@@ -1335,18 +1349,20 @@
         'page: ' + (r.person || tab.url), who + (r.other ? ' (also ' + r.otherWhat + ', not queued)' : ''), elsewhere.said);
     }
 
-    // Queue what a tree person's sources hold for the other batches (`r`, as
-    // the page reader answered it), each item with that person's name; one
+    // Queue what a tree person's sources hold beside the records of the batch
+    // whose button was pressed (`here`): the other batches' items, and
+    // FamilySearch film images. `r` is what the page reader answered. Each
+    // item is queued with that person's name; one
     // already queued is not queued again, and one already saved is left as it
     // is, so she is told its name is not ticked each time (as for a list).
     // Answers what to tell her (`said`, empty when there was nothing) and how
     // many were new (`added`).
-    async function queueElsewhere(r, url) {
+    async function queueElsewhere(here, r, url) {
       const names = r.person ? [r.person] : [];
       const said = [];
       let added = 0;
       let savedNamed = 0;
-      for (const [site, found, what] of [['ancestry', r.ancestry, 'Ancestry record'],
+      for (const [site, found, what] of [['familysearch', r.filmImages, 'FamilySearch film image'], ['ancestry', r.ancestry, 'Ancestry record'],
         ['findagrave', r.memorials, 'Find a Grave memorial'], ['newspapers', r.clippings, 'Newspapers.com clipping']]) {
         if (!Array.isArray(found) || !found.length) continue;
         const L = await refresh(site);
@@ -1371,7 +1387,7 @@
         added += n;
         const k = found.length;
         said.push(plural(k, what, what + 's') + ' found' + (n
-          ? ', ' + n + ' new to the ' + CB().SITES[site].name + ' queue (press Start there to download ' +
+          ? ', ' + n + ' new to the ' + CB().SITES[site].name + ' queue (press Start ' + (site === here ? '' : 'there ') + 'to download ' +
             (n === 1 ? 'it' : 'them') + ').'
           : alreadyWords(site, k, saved, send.length - aside, aside)));
       }

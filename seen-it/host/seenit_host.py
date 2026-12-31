@@ -824,7 +824,8 @@ def _keys_from_site_data(data, image_saved=None, file_saved=None):
     A bare FamilySearch film image (`image`, with its film's DGS number and
     its image number) is fsfilm:{DGS}:{n}: where it sits on its film, so the
     capture add-on can ask which source holds the images next to the one
-    being captured. It says nothing about whether the picture saved.
+    being captured. That says nothing about whether the picture saved. With
+    its picture saved it is also fsimg:{imageId}, by the rule above.
     """
     keys = []
     if not isinstance(data, dict):
@@ -851,6 +852,8 @@ def _keys_from_site_data(data, image_saved=None, file_saved=None):
         number = image.get('imageNumber')
         if re.fullmatch(r'[0-9]+', dgs) and isinstance(number, int) and not isinstance(number, bool) and number > 0:
             keys.append('fsfilm:%s:%d' % (dgs.lstrip('0') or '0', number))
+        if image.get('imageId') and image_ok(image, ('record',), False):
+            keys.append('fsimg:%s' % str(image['imageId']).upper())
 
     clip = data.get('clipping')
     if isinstance(clip, dict) and clip.get('id'):

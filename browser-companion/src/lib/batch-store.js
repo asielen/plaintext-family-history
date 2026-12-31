@@ -104,7 +104,7 @@
         CB.markPartial(L, key, bundle, note || null);
         if (imageKey && L.items[key]) L.items[key].imageKey = imageKey;
       },
-      markRetry(L, key, why) { CB.markRetry(L, key, why); },
+      markRetry(L, key, why, max) { CB.markRetry(L, key, why, undefined, max); },
       markSetAside(L, key, why) { CB.markSetAside(L, key, why); },
       // A stop counted against one record; `own` marks a "sign in" refusal
       // shown to be that record's alone. Answers the count.
@@ -211,9 +211,15 @@
       const key = site && site.keyOf(out.record);
       if (!key) return;
       CB.addRecords(out.site, L, [Object.assign({ title: out.record.name || '' }, out.record)], 'by hand');
-      if (out.partial) {
+      if (out.noPicture) {
+        // A film image saved by hand as its link alone: never "already saved".
+        CB.markSetAside(L, key, out.noPicture);
+      } else if (out.partial) {
         // Saved in part by hand, after a save in full: it stays done.
         if (CB.isDone(L.items[key])) return;
+        // A film image without its picture is never done, however many times
+        // she saves its link or a screen capture by hand.
+        if (L.items[key].imageId) L.items[key].partialTries = 0;
         CB.markPartial(L, key, out.bundle, 'saved by hand' + (out.note ? ', ' + out.note : ''));
         if (out.imageKey && L.items[key]) L.items[key].imageKey = out.imageKey;
       } else {

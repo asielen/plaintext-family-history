@@ -577,6 +577,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 worked out in memory before anything is written. Only a
 #                                 correction removes an entry, and only one that says
 #                                 line for line what a tool writes (_tie_entry_lines)
+#    relationship_plan_ties: each tie a claim makes, in words, and what a plan does about it on
+#                                 each person record (_tie_word: "father", "stepmother"): the preview
+#    relationship_no_tie: the sentence for a relationship claim that ties nobody to anybody
 #    relationship_plan_lines: the plain lines that say which records changed (_ties_taken:
 #                                 what the command it prints takes away)
 #
@@ -18752,6 +18755,15 @@ def identified_by_near_miss(word: Any) -> str | None:
     return None
 
 
+# A source's header fields that name a person outside `people:` (SPEC §14,
+# Appendix A.8, A.10): lists of ids, lists of entries as (field, its person
+# key), and fields that hold one id. `fha set-aside` takes a person out of
+# them, and `fha confirm unmerge` checks the names in them.
+SOURCE_PERSON_ID_LISTS = ('speakers',)
+SOURCE_PERSON_ENTRY_LISTS = (('named_as', 'person'), ('quotes', 'speaker'))
+SOURCE_PERSON_SCALARS = ('tested_person',)
+
+
 def source_named_as(meta: dict) -> tuple[list[dict], list[str]]:
     """A source's `named_as:` (SPEC §14) as (entries, problems).
 
@@ -22447,6 +22459,173 @@ def relationship_plan_lines(
                             "want that record to list its ties too.",
                     people.get(pid, (None, {}))[0]))
     return list(dict.fromkeys(out))     # each said once: he may list one tie twice
+
+
+# What the people of one relationship claim are to each other, when that goes
+# on nobody's list of family ties.
+_SIBLINGS_IN_WORDS = {'half': 'half-siblings', 'step': 'stepsiblings',
+                      'adoptive': 'adoptive siblings', 'foster': 'foster siblings'}
+_SOCIAL_IN_WORDS = {'friend': 'friends', 'associate': 'associates', 'neighbor': 'neighbors'}
+_POWER_IN_WORDS = {'enslaved': 'was enslaved by', 'employee': 'worked for'}
+
+
+def _tie_word(entry_type: str, nature: str, meta: dict) -> str:
+    """What somebody is to the other person of a tie: "father", "stepmother",
+    "husband". `meta` is their own record. The word for a man or a woman is used
+    only when the record gives that person's pronouns, as "parent" is right for
+    anybody. A nature with no word of its own stands beside it: "parent (donor
+    egg)"."""
+    sex = {'he': 'M', 'she': 'F'}.get(person_pronouns(meta)[0], '')
+    if entry_type == 'spouse' or nature in ('', 'biological'):
+        return _kin_hop_label(entry_type, sex)
+    if nature == 'social':
+        return f'{_kin_hop_label(entry_type, sex)} by upbringing'
+    if nature in _KIN_SOCIAL_PARENT_WORDS:
+        return _kin_social_word(nature, sex, parent=entry_type == 'parent')
+    return f'{entry_type} ({nature.replace("-", " ")})'
+
+
+def relationship_no_tie(claim: dict, name: Callable[[str], str],
+                        alias_map: dict[str, str] | None = None) -> str | None:
+    """The one sentence for a `relationship` claim that ties nobody to anybody,
+    or None when it makes a tie (or is another type). A slave schedule that
+    names the enslaver alone is a true record, and so is a man's lodge, but
+    somebody who meant to record a tie must see that there is none."""
+    if str(claim.get('type') or '') != 'relationship':
+        return None
+    if claim.get('negated') in (True, 'true'):
+        return 'No tie is made: this claim records that there was no such relationship.'
+    if (relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map),
+                                       relationship_nature_word(claim.get('subtype')))
+            or len(claim_pids_in_role(claim, 'sibling', alias_map)) > 1):
+        status = str(claim.get('status') or '').strip().lower()
+        return (None if status == 'accepted' else
+                'No tie is made until this claim is accepted.' if status in ('', 'suggested') else
+                'No tie is made, because this claim is not accepted.')
+    for part, said, other in (
+            ('enslaver', 'the enslaver', 'nobody as the person enslaved'),
+            ('enslaved', 'the person enslaved', 'nobody as the enslaver'),
+            ('employee', 'the employee', 'nobody as the employer'),
+            ('employer', 'the employer', 'nobody as the employee'),
+            ('member', 'a member', 'the group only in its wording')):
+        if people := sorted(claim_pids_in_role(claim, part, alias_map)):
+            return ('No tie is made, because the other side is not named: this claim has '
+                    f'{" and ".join(map(name, people))} as {said}, and {other}.')
+    return 'No tie is made, because the parts chosen here do not join two people.'
+
+
+def relationship_plan_ties(
+    plan: dict, claims: Iterable[dict], people: dict[str, tuple[Path, dict]],
+    alias_map: dict[str, str] | None, *, claim_sources: dict[str, str] | None = None,
+) -> list[dict]:
+    """Every tie `claims` make, and what a plan would do about each on the
+    person records, before anything is written: what the workbench shows in the
+    open part of a preview. `relationship_plan_lines` says which files change;
+    this says who is whose father, also when no file does.
+
+    Each is `{'people': [p-id, p-id], 'tie', 'record', 'text'}`. `tie` is what
+    the second person is to the first (`parent`, `child`, `spouse`), or for two
+    people whose tie goes on nobody's list `sibling`, `friend`, `enslaver` and so
+    on. `record` is what happens to the first person's record: `will-list`,
+    `already-lists`, `unchanged` (it keeps no list, or this tie never goes on
+    one), `not-changed` (it could not be read or edited, and a warning says why),
+    `no-longer-lists` or `still-lists`. `text` is the one plain sentence for it.
+    A relationship claim that makes no tie has one item with the tie `none`, which
+    says so (`relationship_no_tie`)."""
+    sources = {normalize_id(k): v for k, v in (claim_sources or {}).items()}
+    out: list[dict] = []
+
+    def name(pid: str) -> str:
+        return _person_label(people, pid)
+
+    def add(pid: str, other: str | None, tie: str, record: str, text: str) -> None:
+        said = {'people': [fmt_id_display(p) for p in (pid, other) if p], 'tie': tie,
+                'record': record, 'text': text}
+        if said not in out:
+            out.append(said)
+
+    for edit in plan.get('edits', {}).values():
+        for line in edit['lines']:
+            if len(line) != 5:
+                continue        # an entry added: said below, from the claim
+            other_name, phrase, what, _cid, other = line
+            tie = {p: t for t, p in _ENTRY_TYPE_PHRASE.items()}.get(phrase, phrase)
+            if what == 'dropped':
+                add(edit['pid'], other, tie, 'no-longer-lists',
+                    f"{name(edit['pid'])}'s record will no longer list {other_name} as {phrase}.")
+            else:
+                add(edit['pid'], other, tie, 'still-lists',
+                    f"{name(edit['pid'])}'s record will still list {other_name} as {phrase}, "
+                    + ('with nothing left to back it.' if what == 'bare' else 'because of other evidence.'))
+
+    for claim in claims:
+        order = {p: i for i, p in enumerate(dict.fromkeys(claim_person_pids(claim, alias_map)))}
+        cid = normalize_id(str(claim.get('id') or ''))
+        owed = claim_owed_relationship_entries(claim, alias_map)
+        for pid, tie, other, nature in sorted(owed, key=lambda t: (order.get(t[0], 99), order.get(t[2], 99))):
+            path, meta = people.get(pid, (None, {}))
+            their = {'he': 'his', 'she': 'her'}.get(person_pronouns(meta)[0], 'their')
+            word = _tie_word(tie, nature, people.get(other, (None, {}))[1])
+            by_claim = f"By this claim, {name(other)} is {name(pid)}'s {word}."
+            block = meta.get('relationships')
+            if path is None:
+                add(pid, other, tie, 'not-changed',
+                    f"{by_claim} {name(pid)}'s record could not be read, so it stays as it is.")
+                continue
+            if not isinstance(block, list):
+                add(pid, other, tie, 'unchanged',
+                    f"{by_claim} {name(pid)}'s record keeps no list of family ties, so it stays unchanged.")
+                continue
+
+            def applies(entries: Any) -> bool:
+                return any(relationship_entry_applies(e, cid, sources.get(cid), other, tie, alias_map)
+                           for e in (entries if isinstance(entries, list) else ()))
+
+            there = any(not relationship_entry_is_guess(e) and relationship_entry_target(e, alias_map) == other
+                        and str(e.get('type') or '').strip().lower() == tie
+                        and (tie == 'spouse' or relationship_entry_nature(e) == nature) for e in block)
+            edit = plan.get('edits', {}).get(path)
+            if applies(block) or (edit and there):
+                add(pid, other, tie, 'already-lists',
+                    f"{name(pid)}'s record already lists {name(other)} as {their} {word}"
+                    + ('.' if applies(block) else ', and will point to this claim too.'))
+            elif edit and applies(_strict_meta(edit['after']).get('relationships')):
+                add(pid, other, tie, 'will-list',
+                    f"{name(pid)}'s record will list {name(other)} as {their} {word}.")
+            else:
+                add(pid, other, tie, 'not-changed',
+                    f"{by_claim} {name(pid)}'s record could not be changed to say so; the warning says why.")
+
+        if str(claim.get('type') or '') != 'relationship':
+            continue
+        if none := relationship_no_tie(claim, name, alias_map):
+            out.append({'people': [fmt_id_display(p) for p in order], 'tie': 'none',
+                        'record': 'unchanged', 'text': none})
+            continue
+        apart = 'A record lists only parents, children and spouses, so theirs stay unchanged.'
+        nature = relationship_nature_word(claim.get('subtype'))
+        groups = [(kind, ids) for kind, ids in relationship_claim_parties(
+            claim_persons_with_roles(claim, alias_map), nature) if kind in ('social', 'power')]
+        siblings = sorted(claim_pids_in_role(claim, 'sibling', alias_map), key=lambda p: order.get(p, 99))
+        if len(siblings) > 1:
+            groups.append(('sibling', siblings))
+        for kind, ids in groups:
+            if kind == 'power':
+                for low, label, high, _label in ids:
+                    verb = _POWER_IN_WORDS['employee' if label == 'employee' else 'enslaved']
+                    add(low, high, 'employer' if label == 'employee' else 'enslaver', 'unchanged',
+                        f'By this claim, {name(low)} {verb} {name(high)}. {apart}')
+                continue
+            ids = list(dict.fromkeys(ids))
+            if len(ids) < 2:
+                continue
+            words = (_SIBLINGS_IN_WORDS.get(nature, 'siblings') if kind == 'sibling'
+                     else _SOCIAL_IN_WORDS[nature])
+            *first, last = map(name, ids)
+            out.append({'people': [fmt_id_display(p) for p in ids],
+                        'tie': kind if kind == 'sibling' else nature, 'record': 'unchanged',
+                        'text': f'By this claim, {", ".join(first)} and {last} are {words}. {apart}'})
+    return out
 
 
 # ── Names beside IDs: the written form of people:/places:/persons: ────────────
