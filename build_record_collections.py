@@ -5,9 +5,9 @@ The same record set often sits on several sites under different collection
 numbers: the 1850 US census is Ancestry collection 8054 and FamilySearch
 collection 1401638. WikiTree Sourcer (https://github.com/RobPavey/wikitree-sourcer,
 MIT licence, Robert M. Pavey) keeps a map of about 135 such collections in
-`extension/base/core/record_collections.mjs`. `fha lint` W162 reads our copy of
-that map (`_lib.record_collection_group`) to tell when two filed sources are
-one record saved from two sites.
+`extension/base/core/record_collections.mjs`. `fha lint` W162 and `fha process`
+read our copy of that map (`_lib.record_collection_group`) to tell when two
+sources are one record saved from two sites.
 
 This is a maintainer script, like build_commands_doc.py: it is run by hand in
 the project repo when Sourcer's map changes, never by the archive tools, which
