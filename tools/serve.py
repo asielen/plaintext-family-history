@@ -112,6 +112,7 @@ from _lib import (  # noqa: E402
     cooccur_dismissed_paths,
     ASSET_ROOT_ALIASES,
     claim_role_lines,
+    event_role_gaps,
     is_valid_id,
     EXIT_CLEAN,
     EXIT_FAILURE,
@@ -2157,44 +2158,50 @@ def _asked_on_the_page(result: Result) -> Result:
     return result
 
 
-def _parts_given(kw: dict) -> tuple[dict[str, list[str]] | None, Result | None]:
+def _parts_given(
+    state, kw: dict, found: tuple[Path, dict] | None = None,
+) -> tuple[dict[str, list[str]] | None, Result | None]:
     """(who is who, a refusal), from the page's `roles`: one `part:p-id,p-id`
     for each part, read by the parser of `--role`. None when the page sent no
     parts, which leaves the claim's own as they are. An empty list says that
-    everybody's part was taken away, which a claim cannot be told."""
+    everybody's part was taken away (`_no_part_left`). `found` is the record
+    and the claim being corrected."""
     if 'roles' not in kw:
         return None, None
     roles, problem = claim._parse_role_args(kw['roles'])
     if roles and problem is None:
         return roles, None
+    if problem is None:
+        return None, _no_part_left(state, kw, found)
     refused = Result(ok=False, exit_code=EXIT_FAILURE,
                      data={'status': 'failed', 'claim_id': kw.get('claim_id', '')})
-    refused.add('error', 'Nobody on this claim has a part now, and it cannot be recorded that way. '
-                         'Choose at least one in the list beside the names. If no word there fits, choose '
-                         '"other" and type the one the record uses, such as lodger. Nothing was changed.'
-                         if problem is None else
-                         'One of the parts does not say who has it. Choose a part beside each name '
+    refused.add('error', 'One of the parts does not say who has it. Choose a part beside each name '
                          'again. Nothing was changed.')
     return None, refused
 
 
-def _parts_as_opened(state, kw: dict) -> Path | None:
-    """He changed nobody's part (`roles_as_opened`): leave the claim's own as
-    they are, so correcting a date rewrites nothing else.
-
-    Unless the claim gives a part by a name (`child: "[[Ada Jane Hartley]]"`).
-    The page shows that person's part, but accepting reads p-ids alone and
-    would ask for it again, so then the parts he saw are written. A name that
-    leads to no record is not on his page, so a claim with one keeps its map.
-    Returns the record the claim is in, to save looking for it twice."""
-    if not kw.pop('roles_as_opened', False):
-        return None
-    cid = kw.get('claim_id', '')
-    found = claim._find_claim_record(state.archive_root, cid) if is_valid_id(cid) else None
-    named = found and claim._names_with_a_part(found[1])
-    if not named or claim._names_with_a_part(found[1], claim._name_finder(state.archive_root)):
-        kw.pop('roles', None)
-    return found[0] if found else None
+def _no_part_left(state, kw: dict, found: tuple[Path, dict] | None) -> Result:
+    """He took everybody's part away. A claim can often stand without any, but
+    `fha claim` has no way to take the last one off, so say where he can."""
+    result = Result(ok=False, exit_code=EXIT_FAILURE,
+                    data={'status': 'failed', 'claim_id': kw.get('claim_id', '')})
+    lodger = 'choose "other" beside a name and type the word the record uses, such as lodger'
+    if found is None:
+        result.add('error', 'Nobody on this claim has a part now, and it has to say who is who. Choose at '
+                            f'least one in the list beside the names, or {lodger}. Nothing was changed.')
+        return result
+    path, was = found
+    ctype = str(kw.get('claim_type') or was.get('type') or '').strip().lower()
+    people = kw.get('persons') or claim._claim_people(was)[0]
+    needed = ctype == 'relationship' or event_role_gaps(ctype, [(p, None) for p in people]) is not None
+    result.add('error', (
+        f'A {ctype} that names several people has to say who is who before it can be accepted, and nobody '
+        'has a part now. Choose one in the list beside each name. ' if needed else
+        'Nobody on this claim has a part now. The claim can stand that way, but this page has no way to take '
+        f'the last part off. To do that, open {path.relative_to(state.archive_root).as_posix()} and delete the roles: '
+        f'lines under {fmt_id_display(normalize_id(kw["claim_id"]))}. Then change the people here. ') +
+        f'If the record does say what part somebody had, {lodger}. Nothing was changed.')
+    return result
 
 
 def _echo_parts(kw: dict) -> list[str]:
@@ -2209,8 +2216,13 @@ def _verb_claim_review(state, kw, dry_run):
     # all-or-nothing validation, and all-ID echo included. A single `claim_id`
     # keeps the surgical field-edit form. A multi-source batch returns data with
     # no `source_id`, so _reindex_after correctly falls through to a full rebuild.
-    record = _parts_as_opened(state, kw)
-    roles, refused = _parts_given(kw)
+    # `roles_as_opened`: he changed nobody's part, so what he typed in the file
+    # stays as it is, a name too (`child: "[[Ada Jane Hartley]]"`).
+    shown = kw.pop('roles', None) if kw.pop('roles_as_opened', False) else None
+    cid = kw.get('claim_id', '')
+    found = (claim._find_claim_record(state.archive_root, cid)
+             if is_valid_id(cid) and (shown or 'roles' in kw) else None)
+    roles, refused = _parts_given(state, kw, found)
     if refused is not None:
         return refused
     claim_ids = kw.get('claim_ids')
@@ -2235,15 +2247,39 @@ def _verb_claim_review(state, kw, dry_run):
                              'the persons field out to keep the list as it is. Nothing '
                              'was changed.')
         return refused
-    return _asked_on_the_page(claim.run_claim(
-        state.archive_root, claim_id=kw.get('claim_id', ''),
-        status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
-        claim_type=kw.get('claim_type'), place=kw.get('place'),
-        place_text=kw.get('place_text'), persons=kw.get('persons'), roles=roles,
-        confidence=kw.get('confidence'), information=kw.get('information'),
-        evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
-        dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
-        confirm_deceased=bool(kw.get('confirm_deceased', False)), _record_hint=record))
+
+    def run(roles: dict[str, list[str]] | None) -> Result:
+        return claim.run_claim(
+            state.archive_root, claim_id=cid,
+            status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
+            claim_type=kw.get('claim_type'), place=kw.get('place'),
+            place_text=kw.get('place_text'), persons=kw.get('persons'), roles=roles,
+            confidence=kw.get('confidence'), information=kw.get('information'),
+            evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
+            dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)),
+            confirm_deceased=bool(kw.get('confirm_deceased', False)),
+            _record_hint=found[0] if found else None)
+
+    result = run(roles)
+    named = claim._names_with_a_part(found[1]) if found else []
+    if named:
+        find = claim._name_finder(state.archive_root)
+        lost = claim._names_with_a_part(found[1], find)
+        ask = result.data.get('ask')
+        if shown and ask and not ask['tick'] and not lost:
+            # Accepting reads p-ids alone, so it asks for the part of somebody
+            # given by name, which his page shows. What it shows is the answer.
+            kw['roles'] = shown
+            roles, refused = _parts_given(state, kw, found)
+            if refused is not None:
+                return refused
+            result = run(roles)
+        given = {normalize_id(p) for ids in (roles or {}).values() for p in ids}
+        names = [name for name in named if name not in lost and normalize_id(find(name)) in given]
+        if dry_run and result.ok and names:
+            result.add('warning', f'This claim gives a part to {claim._and(names)} by name. Apply writes '
+                                  f'{"the name" if len(names) == 1 else "each name"} as a link to their record.')
+    return _asked_on_the_page(result)
 
 
 def _echo_claim_review(kw):
@@ -2286,7 +2322,7 @@ def _echo_claim_review(kw):
 
 
 def _verb_claim_new(state, kw, dry_run):
-    roles, refused = _parts_given(kw)
+    roles, refused = _parts_given(state, kw)
     if refused is not None:
         return refused
     return _asked_on_the_page(claim.run_claim_new(
