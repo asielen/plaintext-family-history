@@ -304,8 +304,9 @@ fha set-aside <s-id> --alone --reason "…" [--apply]   take out a record filed 
                             as fully, and what the nearest other record says
 fha set-aside --group-of <p-id> --reason "…" [--apply]   take out a branch that is not family;
                             --undo FOLDER puts either back
-fha places geocode (--place <l-id> | --all) [--dry-run]   coordinates, missing county/
-                            state/country and spellings from GeoNames (downloaded once);
+fha places geocode (--place <l-id> | --all) [--country NAME] [--dry-run]   coordinates, missing county/
+                            state/country and spellings from GeoNames (downloaded once), and
+                            county/state/country for a place that has only coordinates;
                             one table, one [y/N] the human answers; ambiguous places
                             list a `places set --coords` command per candidate
 fha places link [--apply]    link claims written before their place was registered: a

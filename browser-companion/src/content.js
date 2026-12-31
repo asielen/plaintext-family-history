@@ -58,6 +58,98 @@
     for (const el of root.querySelectorAll(seenItSelector())) el.remove();
   }
 
+  // A saved page never keeps a sign-in (lib/login-values.js is canonical: what is
+  // taken out of an address, and what a citation needs and keeps).
+  // FHA-SYNC-BEGIN login-values
+  // Names that are always a login, or the secret half of a signed address.
+  const LOGIN_PARAM_RE = new RegExp('^(?:' + [
+    // The site's own login or session.
+    'session_?(?:id|token)', 'fssessionid', 'jsessionid', 'phpsessid', 'sessid', 'cftoken', 'access[_-]?token', 'id_?token', 'refresh_?token', 'auth_?token', 'security_?token',
+    // Signed addresses: Amazon's two forms, and Google's.
+    'x-(?:amz|goog)-(?:credential|security-token|signature)', 'awsaccesskeyid',
+  ].join('|') + ')$', 'i');
+  // Names that are a login unless the value is an ordinary short setting.
+  const LOGIN_PARAM_MAYBE_RE = /^(?:session|token|auth)$/i;
+  const LOGIN_ORDINARY_VALUE_RE = /^(?:[\d-]{0,9}|true|false|yes|no)$/i;
+  const SIGNATURE_PARAM_RE = /^(?:sig|signature)$/i;
+  // A signed pass (a JSON web token), wherever it is written. Its first part is
+  // short; the limit keeps a page holding a big block of base64 quick to clean.
+  const SIGNED_PASS_RE = /eyJ[\w-]{1,2000}\.eyJ[\w-]+\.[\w-]+/g;
+
+  // A signature a computer worked out, not a shelf mark. It is long, and all
+  // hex, or ends in `=`, or a jumble: capitals, small letters and digits change
+  // places every letter or two. A shelf mark is whole words and numbers (`HO_107_1234_folio_12`).
+  function isComputedSignature(value) {
+    const v = value.replace(/%(?:25)*(?:2B|2F|3D)|\\{1,7}(?:u002[bf]|u003d|\/)/gi, (m) => (/3d$/i.test(m) ? '=' : '/'));
+    if (!/^[\w+/=~-]{20,}$/.test(v)) return false;
+    if (/^[\da-f]+$/i.test(v)) return /[a-f]/i.test(v);
+    if (/=$/.test(v)) return true;
+    const changes = v.match(/[a-z](?=[A-Z\d])|[A-Z](?=[a-z\d])|\d(?=[A-Za-z])/g) || [];
+    return changes.length * 3 >= v.replace(/[^A-Za-z\d]/g, '').length;
+  }
+
+  function isLoginParam(name, value) {
+    if (LOGIN_PARAM_RE.test(name)) return true;
+    if (LOGIN_PARAM_MAYBE_RE.test(name)) return !LOGIN_ORDINARY_VALUE_RE.test(value);
+    if (SIGNATURE_PARAM_RE.test(name)) return isComputedSignature(value);
+    // A signed pass (a JSON web token), whatever its name.
+    return /^eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(value);
+  }
+
+  /**
+   * `text` with no login value in any address in it.
+   *
+   * `text` is an address, or any text holding some: HTML (attributes, srcset,
+   * styles), JSON, Markdown, plain notes. An address may be plain, written with
+   * `&amp;`, escaped for JSON, or percent-encoded inside another, and any of these
+   * twice over (`&amp;amp;` in a page inside a page). Only the login's own `name=value` goes; everything else stays as written. The same value
+   * anywhere else in the text goes too, as does `known`, the page's own login.
+   */
+  function stripLoginValues(text, known) {
+    let s = String(text == null ? '' : text);
+    // Taken out wherever it is only when long and with a digit in it, so no
+    // ordinary word is ever cut from a page.
+    const found = new Set();
+    const note = (v) => {
+      if (v && v.length >= 16 && /\d/.test(v)) found.add(v);
+    };
+    if (known) {
+      note(known);
+      note(encodeURIComponent(known));
+    }
+    const GONE = '\u0001';
+    const drop = (keepsStart) => (whole, sep, name, value) => {
+      if (!isLoginParam(name, value)) return whole;
+      // A signature is never looked for outside its address: it may be a shelf mark.
+      if (!SIGNATURE_PARAM_RE.test(name)) note(value);
+      return keepsStart.test(sep) ? sep + GONE : '';
+    };
+    // An `&` or `=` as written, escaped any number of times.
+    const and = '(?:&|\\\\{1,7}u0026)(?:amp;|#38;|#x26;)*';
+    const eq = '(?:=|\\\\{1,7}u003d|&(?:amp;)*#(?:61|x3d);)';
+    s = s.replace(new RegExp('([?#]|' + and + ')([A-Za-z][\\w.-]*)' + eq + '((?:\\\\{1,7}/|\\\\{1,7}u002[bf]|\\\\{1,7}u003d|[^&?"\'`\\s<>()#\\\\,;])*)', 'gi'),
+      drop(/^[?#]$/));
+    s = s.replace(new RegExp('[?#]' + GONE + '(?:(?:' + and + ')|)', 'gi'), (m) => (m.length > 2 ? m[0] : ''));
+    // An address inside another address, up to three deep: `%26`, `%2526`, `%252526`.
+    // Its `=` may be left plain.
+    for (const p of ['%', '%25', '%2525']) {
+      s = s.replace(new RegExp('(' + p + '(?:3F|23|26))([A-Za-z][\\w.-]*)(?:' + p + '3D|=)((?:' + p + '(?:25|2B|2F)|[^%&?"\'`\\s<>()#\\\\,;])*)', 'gi'),
+        drop(/(?:3F|23)$/i));
+      s = s.replace(new RegExp('(' + p + '(?:3F|23))' + GONE + '(' + p + '26)?', 'gi'), (m, start, next) => (next ? start : ''));
+    }
+    s = s.replace(/;jsessionid=[\w.!-]+/gi, '');
+    s = s.replace(SIGNED_PASS_RE, '');
+    for (const v of found) s = s.split(v).join('');
+    return s;
+  }
+  // FHA-SYNC-END login-values
+
+  // A copy of this page ready to save: no login in its addresses, nor, on
+  // FamilySearch, the page's own login anywhere in it.
+  function withoutLogin(html) {
+    return stripLoginValues(html, FS_HOST_RE.test(location.hostname) ? fsToken() : null);
+  }
+
   function absUrl(href) {
     if (!href) return null;
     try {
@@ -2454,6 +2546,180 @@
     }
     return { ok: true, base64, ext: 'jpg', contentType: blob.type || 'image/jpeg' };
   }
+
+  // ── a tree person's Collaborate page ──────────────────────────────────────
+  // What other people wrote about a tree person: notes, and discussions. The
+  // page is read as it stands (checked on a saved page): nothing is clicked and
+  // FamilySearch is asked for nothing. The class names are generated, so the
+  // reader goes by the page's own test ids and the order of its parts.
+
+  // The Collaborate page an address is: { pid, url }, or null.
+  function fsParseCollaboratePage(href) {
+    let u;
+    try {
+      u = new URL(href);
+    } catch (e) {
+      return null;
+    }
+    if (!FS_HOST_RE.test(u.hostname)) return null;
+    const m = /^\/(?:[a-z]{2}\/)?tree\/person\/collaborate\/([A-Z0-9]{4}-[A-Z0-9]{2,4})\/?$/i.exec(u.pathname);
+    if (!m) return null;
+    const pid = m[1].toUpperCase();
+    return { pid, url: 'https://www.familysearch.org/tree/person/collaborate/' + pid };
+  }
+
+  // Every element under `root` that `pred` accepts, in page order.
+  function fsAll(root, pred, out) {
+    const found = out || [];
+    for (const c of (root && root.childNodes) || []) {
+      if (c.nodeType !== 1) continue;
+      if (pred(c)) found.push(c);
+      fsAll(c, pred, found);
+    }
+    return found;
+  }
+  const fsByTest = (root, id) => fsAll(root, (e) => e.getAttribute('data-testid') === id)[0] || null;
+  const fsByTag = (root, tag) => fsAll(root, (e) => String(e.tagName).toUpperCase() === tag);
+
+  // An element's words with its line breaks kept; `skip` leaves a part out.
+  function fsWords(el, skip) {
+    const raw = (n) => {
+      if (n.nodeType === 3) return n.nodeValue || '';
+      if (n.nodeType !== 1 || (skip && skip(n))) return '';
+      return String(n.tagName).toUpperCase() === 'BR' ? '\n' : Array.from(n.childNodes || []).map(raw).join('');
+    };
+    return el ? raw(el).replace(/\u00a0/g, ' ').split('\n').map((l) => l.replace(/[ \t\r]+/g, ' ').trim()).join('\n')
+      .replace(/\n{3,}/g, '\n\n').trim() : '';
+  }
+
+  // The contributor named on a note or discussion: the chip's text without the
+  // initial or picture drawn before it.
+  function fsContributor(item) {
+    const chip = fsAll(item, (e) => e.getAttribute('data-gray-chip') !== null)[0];
+    return fsWords(chip, (e) => e.getAttribute('data-position') === 'start') || null;
+  }
+
+  // The parts of a list, without the lines and spaces drawn between them.
+  function fsListItems(list) {
+    return Array.from((list && list.childNodes) || []).filter((c) => c.nodeType === 1 && fsWords(c));
+  }
+
+  function fsNoteFrom(item) {
+    const ps = fsByTag(item, 'P').map((p) => fsWords(p)).filter(Boolean);
+    if (!ps.length) return null;
+    const button = fsAll(item, (e) => /^note_/.test(e.getAttribute('data-testid') || ''))[0];
+    return {
+      id: button ? button.getAttribute('data-testid').slice(5) : null,
+      // FamilySearch fills an untitled note's title with the start of its text.
+      title: ps.length > 1 ? ps[0] : null,
+      text: ps.length > 1 ? ps.slice(1).join('\n\n') : ps[0],
+      author: fsContributor(item),
+      // "Last Changed: 4 May 2016": the day, as the page writes it.
+      lastChanged: fsWords(fsByTest(item, 'attribution:last-changed')).replace(/^[^:]*:\s*/, '') || null,
+    };
+  }
+
+  function fsDiscussionFrom(item) {
+    // The first part holds the discussion itself; its comments come after it.
+    const main = Array.from(item.childNodes || []).filter((c) => c.nodeType === 1)[0];
+    const head = main ? fsByTag(main, 'H2')[0] : null;
+    if (!head) return null;
+    const count = /\((\d+)\)/.exec(fsWords(fsByTest(item, 'toggle-comments-button')));
+    return {
+      title: fsWords(head),
+      text: fsByTag(main, 'P').map((p) => fsWords(p)).filter(Boolean).join('\n\n'),
+      author: fsContributor(main),
+      date: fsWords(fsAll(main, (e) => e.getAttribute('data-secondary') !== null)[0]) || null,
+      // How many comments the page counts (null: it gives no number). Their
+      // words are not on the page until each is opened, and are not read.
+      commentCount: count ? Number(count[1]) : null,
+    };
+  }
+
+  // The notes and discussions on the page at `href`: { ok, record, notes,
+  // discussions, missing, title } or { ok:false, error }. `missing` says in
+  // words which entries could not be read.
+  function fsCollaborateFrom(doc, href) {
+    const page = fsParseCollaboratePage(href);
+    if (!page) return { ok: false, error: 'this is not a FamilySearch Collaborate page' };
+    const again = '. Wait until the page shows them, then press Capture again';
+    const shown = fsWords(fsByTest(doc, 'pid')).toUpperCase();
+    const name = fsWords(fsByTest(doc, 'fullName'));
+    // FamilySearch changes the page without reloading it: the person drawn must
+    // be the one in the address, or their notes would be filed as another's.
+    // The Collaborate tab is drawn for that person too, and counts their notes and
+    // discussions: "Collaborate (31)".
+    const tab = fsByTest(doc, 'collaborate-tab');
+    const tabPage = tab && fsParseCollaboratePage(new URL(tab.getAttribute('href') || '', href).href);
+    if (shown !== page.pid || !name || !tabPage || tabPage.pid !== page.pid) {
+      return { ok: false, error: 'FamilySearch has not finished showing this person’s notes and discussions' + again };
+    }
+    const missing = [];
+    let seen = 0;
+    let closedPart = '';
+    const read = (word, one) => {
+      const card = fsByTest(doc, 'section-card-' + word);
+      const list = card && fsByTest(card, word + '-list');
+      if (!list) {
+        // The section's own heading button, not a note's "More" button after it.
+        const heading = card && fsAll(card, (e) => e.getAttribute('aria-expanded') !== null)[0];
+        if (heading && heading.getAttribute('aria-expanded') === 'false') {
+          closedPart += ' The ' + word[0].toUpperCase() + word.slice(1) + ' part of the page is closed: open it.';
+        }
+        return [];
+      }
+      const items = fsListItems(list);
+      const got = items.map(one).filter(Boolean);
+      seen += items.length;
+      if (got.length < items.length) missing.push((items.length - got.length) + ' of the ' + items.length + ' ' + word);
+      return got;
+    };
+    const notes = read('notes', fsNoteFrom);
+    const discussions = read('discussions', fsDiscussionFrom);
+    // Fewer than the tab counts: still loading. Another number: the lists may be
+    // the last person's, left on the page. Neither is saved as this person's.
+    const count = /\((\d+)\)\s*$/.exec(fsWords(tab).replace(/(\d)[,.\s](?=\d{3})/g, '$1'));
+    if (seen && (!count || Number(count[1]) !== seen)) {
+      return { ok: false, error: 'the page has not finished loading: its Collaborate tab ' +
+        (count ? 'counts ' + count[1] + ' notes and discussions, and ' + seen + (seen === 1 ? ' is' : ' are') + ' shown'
+          : 'does not say yet how many notes and discussions there are') + '.' + closedPart +
+        ' Wait a moment, then try again. If it stays like this, reload the page' };
+    }
+    if (!notes.length && !discussions.length) {
+      return { ok: false, error: 'the page shows no notes or discussions to save. If the Notes or Discussions part ' +
+        'is closed, open it; if it is still loading, wait. Then press Capture again' };
+    }
+    return { ok: true, record: { pid: page.pid, name, url: page.url }, notes, discussions, missing,
+      title: name + ' (' + page.pid + ') - FamilySearch notes and discussions' };
+  }
+
+  function fsCollaborateCitation(record, accessed) {
+    return 'FamilySearch Family Tree, "' + record.name + ' (' + record.pid + ')," notes and discussions written by ' +
+      'FamilySearch users (' + record.url + ' : accessed ' + accessed + ').';
+  }
+
+  // The page's notes and discussions as one text file, each with who wrote it
+  // and when. Comment marks are escaped, so nothing in the text can hide a part.
+  function fsCollaborateText(info, accessed) {
+    const by = (who, when) => [who || 'Contributor not shown', when].filter(Boolean).join(', ');
+    const out = ['# ' + info.record.name + ' (FamilySearch ' + info.record.pid + '): notes and discussions',
+      'What FamilySearch users wrote on ' + info.record.url + ', as it read on ' + accessed +
+        '. These are other people’s statements, not evidence: look for the records they name.'];
+    if (info.notes.length) out.push('## Notes');
+    info.notes.forEach((n, i) => {
+      // A title that is only the start of the text is not said twice.
+      const own = n.title && n.text.indexOf(n.title) !== 0 ? ': ' + n.title : '';
+      out.push('### Note ' + (i + 1) + own, by(n.author, n.lastChanged && 'last changed ' + n.lastChanged), n.text);
+    });
+    if (info.discussions.length) out.push('## Discussions');
+    info.discussions.forEach((d, i) => {
+      out.push('### Discussion ' + (i + 1) + ': ' + d.title, by(d.author, d.date), d.text);
+      if (d.commentCount) {
+        out.push('(' + d.commentCount + (d.commentCount === 1 ? ' comment' : ' comments') + ' on FamilySearch, not saved here.)');
+      }
+    });
+    return out.filter(Boolean).join('\n\n').replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;') + '\n';
+  }
   // FHA-SYNC-END familysearch
 
   // The researcher's FamilySearch login, read from the page at the moment of
@@ -2552,6 +2818,15 @@
     const info = await fsRecordInfo(location.href, fsDeps());
     if (info.ok) info.bundleTitle = fsTitle(info.record, formTitle, '');
     return info;
+  }
+
+  // The notes and discussions on a tree person's Collaborate page, with their
+  // text file and citation. Read from the page alone.
+  function familysearchCollaborateInfo(accessed) {
+    const info = fsCollaborateFrom(document, location.href);
+    if (!info.ok) return info;
+    return Object.assign({}, info, { text: fsCollaborateText(info, accessed),
+      citation: fsCollaborateCitation(info.record, accessed) });
   }
 
   // Before Capture: can this page's image be saved from here? On a record,
@@ -5257,23 +5532,28 @@
     // An Internet Archive book page: the book's own title, not the tab's
     // "… : Free Download, Borrow, and Streaming : Internet Archive".
     const iaPage = iaBookPage(url);
+    // A FamilySearch tree person's Collaborate page: the form names that
+    // person only. Whoever wrote the notes is never offered as family.
+    const collab = fsParseCollaboratePage(url) ? fsCollaborateFrom(document, url) : null;
     return {
       url,
       canonical,
-      title: fagRec ? memorial.title : photoInfo && photoInfo.media.title ? photoInfo.media.title
+      title: collab && collab.ok ? collab.title : fagRec ? memorial.title : photoInfo && photoInfo.media.title ? photoInfo.media.title
         : iaPage ? String(title || '').split(' : ')[0] || title : title,
       sourceDate: fagRec ? memorial.hints.sourceDate : photoInfo ? photoInfo.hints.sourceDate || '' : sourceDate,
       // A shared item is a photo unless its Ancestry category says it is a
       // document (ancMediaKind: an obituary, a certificate…).
       sourceType: fagRec ? memorial.hints.sourceType
         : iaPage ? 'book'
+        : collab ? 'website'
         : ancPhoto ? (photoInfo && photoInfo.hints.sourceType) || 'photo' : undefined,
       repository: fagRec ? 'Find a Grave' : iaPage ? 'Internet Archive' : hostnameOf(url) || null,
       people: fagRec ? [fagRec.name].concat(fagRec.family.map((f) => f.name)).filter(Boolean)
         .filter((n, i, a) => a.indexOf(n) === i)
         // A shared item's people come only from its own Details - never
         // harvested from its page, which names other members.
-        : photoInfo ? (photoInfo.details.linkedTo || []).slice() : ancPhoto ? [] : harvestPeople(),
+        : photoInfo ? (photoInfo.details.linkedTo || []).slice() : ancPhoto ? []
+        : collab ? (collab.ok ? [collab.record.name] : []) : harvestPeople(),
       // A Find a Grave memorial page (not its gallery): Capture saves the
       // memorial's own facts and citation and its photos at full size.
       findagraveMemorial: !!fagMemorialPage(url),
@@ -5285,6 +5565,9 @@
       // A WikiTree profile or free-space page: Capture saves what WikiTree says,
       // the page's own text and its cited sources as a list (the panel reads them).
       wikitreePage: !!wtParsePage(url),
+      // The tree person whose Collaborate page this is: Capture saves its
+      // notes and discussions as text.
+      familysearchCollaborate: collab ? fsParseCollaboratePage(url).pid : null,
       imageUrl: detectImage(stale),
       pdfUrl: detectPdf(),
       recipeHint: recipeHint(url),
@@ -5344,7 +5627,7 @@
       : '<!DOCTYPE html>\n';
     const page = document.documentElement.cloneNode(true);
     stripSeenIt(page);
-    return doctype + page.outerHTML;
+    return withoutLogin(doctype + page.outerHTML);
   }
 
   // ── asset fetch, case (a) ────────────────────────────────────────────────────
@@ -6261,7 +6544,8 @@
       }
     }
 
-    return '<!DOCTYPE html>\n' + clone.outerHTML;
+    // Last, so a picture whose address needs the login is still fetched and kept.
+    return withoutLogin('<!DOCTYPE html>\n' + clone.outerHTML);
   }
 
   // A question whose request threw - the connection dropped, an answer that
@@ -6326,6 +6610,13 @@
           .then(sendResponse)
           .catch((e) => sendResponse(brokeOff(e)));
         return true; // async response
+      case 'familysearchCollaborateInfo':
+        try {
+          sendResponse(familysearchCollaborateInfo(msg.accessed));
+        } catch (e) {
+          sendResponse(brokeOff(e));
+        }
+        return;
       case 'familysearchImageInfo':
         familysearchImageInfo(msg.accessed)
           .then(sendResponse)

@@ -221,6 +221,17 @@ test('content.js Newspapers.com parsers are a verbatim copy of lib/newspapers-pa
   assert.strictEqual(copy, canon);
 });
 
+test('content.js takes a login out of addresses by a verbatim copy of lib/login-values.js', () => {
+  const lib = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'login-values.js'), 'utf8');
+  const begin = '// FHA-SYNC-BEGIN login-values\n';
+  const end = '// FHA-SYNC-END login-values';
+  const canon = lib.slice(lib.indexOf(begin) + begin.length, lib.indexOf(end));
+  assert.ok(canon.includes('function stripLoginValues'), 'lib sync markers not found');
+  const copy = extractBlock(/\/\/ FHA-SYNC-BEGIN login-values\n/, '  ' + end)
+    .split('\n').map((l) => l.replace(/^ {2}/, '')).join('\n');
+  assert.strictEqual(copy, canon);
+});
+
 test('content.js FamilySearch readers are a verbatim copy of lib/familysearch-record.js', () => {
   // Including the login rule (fsAuthHeaders): a drift there is the one that
   // would send a researcher's session where it must not go.

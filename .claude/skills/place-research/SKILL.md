@@ -73,6 +73,8 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    # or merge the cluster into an existing place:
    fha confirm place <c-id> <c-id> --into <l-id> --dry-run
    ```
+   Give a new place its whole modern location up to the country; what it belonged to in the past goes in `history:`. If the county is not known, leave it out and let step 5 look it up. When the preview stops because the archive already writes one of the names another way, read him both spellings and run the command he picks (`--keep-spelling` keeps the new one).
+
    This mints (or merges) the `l-id` in `places.yaml` **and** relinks the named claims' `place:`, so the cluster stops showing up as unlinked. Preview first, then apply. You never hand-write the registry entry or hand-relink the claims.
 
 4. **Lint both surfaces, once for all the places worked on, with the index current.** `fha confirm place` brings the index up to date itself and says so ("The search index is up to date with this change."); run a full `fha index`, which is slow on a big archive, only when a command tells you to. A `history:` or page text edited by hand is not in the index yet, so pick it up first with `fha index --changed`, or `fha places lint` checks the old entry.
@@ -86,7 +88,9 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    ```
    fha places geocode --place <l-id> --dry-run   # what GeoNames found: coordinates, missing county/state/country
    ```
-   Show the human the match in plain words. Only on their yes to that match, run it without `--dry-run` and answer the tool's `[y/N]` with their yes (in a shell that cannot type, `echo y | fha places geocode --place <l-id>`). If it lists several candidates, read them out and let the human pick; the tool prints the `fha places set <l-id> --coords "LAT, LON"` for each, and you run the one they chose. You never type coordinates of your own into the registry.
+   It also works the other way: a place that has coordinates and says no country keeps them, and gets the county, state and country of the nearest town.
+
+   Show the human the match in plain words. Only on their yes to that match, run it without `--dry-run` and answer the tool's `[y/N]` with their yes (in a shell that cannot type, `echo y | fha places geocode --place <l-id>`). If it lists several candidates, read them out and let the human pick; the tool prints the `fha places set <l-id> --coords "LAT, LON"` for each, and you run the one they chose. For a place that has coordinates it offers a hierarchy only when every word already there fits them; otherwise it says where the coordinates are and changes nothing. Read him that line and let him say which is wrong. When it says no GeoNames data covers the coordinates, ask which country they are in and run it again with `--country NAME`. You never type coordinates of your own into the registry.
 
    Report plainly: "I added Fairview's history from territory to statehood and joined the three loose 'Fairview City' census mentions into one place. I left the map coordinates as they were." (Cosmetic: a relinked claim's place shows as a clickable `[[l-…]]` in an affected person's timeline only after that person's next `fha views timeline <p-id>`. The label text is unchanged until then, and a later `review-claims` or `write-biography` pass picks it up; regenerate now only if you want the link live.)
 
