@@ -111,7 +111,7 @@
           claim's own data - editing the actual fact, never minting a
           duplicate (the wireframe's every-row edit affordance, with the
           claim context the round-2 codex fix found missing). -#}
-      <a class="wb-vital-edit" href="#" data-wb-open="tpl-claim-edit" data-wb-args='{{ {"claim_id": row.claim_id} | tojson }}' data-wb-prefill='{{ {"claim_type": row.claim_type, "value": row.value_raw, "date": row.date_raw, "place_text": row.place_text_raw, "place": row.place_id_raw, "persons": row.persons_ids} | tojson }}'>edit</a>
+      <a class="wb-vital-edit" href="#" data-wb-open="tpl-claim-edit" data-wb-args='{{ {"claim_id": row.claim_id} | tojson }}' data-wb-prefill='{{ {"claim_type": row.claim_type, "value": row.value_raw, "date": row.date_raw, "place_text": row.place_text_raw, "place": row.place_id_raw, "persons": row.persons_ids, "roles": row.roles} | tojson }}'>edit</a>
       {%- endif %}</dd>
     {%- endif %}
     {% endfor %}
