@@ -386,7 +386,7 @@ class CalendarTests(_Base):
         self.config(BOTH_ON)
         self.build()
         panel = self.calendar_panel()
-        self.assertIn('<a href="calendar.html" data-cal-link>The whole family calendar</a>', panel)
+        self.assertIn('<a href="calendar.html" data-cal-link>Explore the family calendar</a>', panel)
         self.assertTrue((self.out / 'calendar.html').exists())
         # A static page cannot know today: nothing in it reads as a date,
         # and nothing in it says what a missing script would have shown.
@@ -411,7 +411,7 @@ class CalendarTests(_Base):
         self.build()
         panel = self.calendar_panel()
         self.assertFalse(self.data_file().exists())
-        self.assertIn('The whole family calendar', panel)
+        self.assertIn('Explore the family calendar', panel)
         self.assertNotIn('cal-week', panel)
 
     def test_a_life_mark_is_named_for_each_kind_in_the_data(self):

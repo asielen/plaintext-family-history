@@ -7,7 +7,9 @@
 //   - each note and discussion is saved in its writer's words, with who wrote
 //     it and when, and says it is a statement and not evidence;
 //   - the people who wrote them are never offered as family;
-//   - comments the page only counts, and parts it did not show, are said;
+//   - the comments under a discussion are opened and saved with their writers;
+//     those that do not open, and parts the page did not show, are said;
+//   - a person with no notes at all has nothing to save, and is told so;
 //   - a page still showing another person saves nothing;
 //   - a page the archive already holds is said before Capture.
 //
@@ -19,10 +21,10 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
 const { openPanel, settle } = require('./panel-harness.js');
 const { parse } = require('./mini-dom.js');
+const { contentScript } = require('./familysearch-pages.js');
 const fsr = require('../src/lib/familysearch-record.js');
 
 const HTML = fs.readFileSync(path.join(__dirname, '..', '..', 'tests', 'fixtures', 'capture-samples',
@@ -55,9 +57,9 @@ test('each note and discussion is read with its writer, its day and its full tex
   ]);
   assert.deepStrictEqual(r.discussions, [
     { title: 'Questions about the farm', text: 'Did he buy the Fairview farm before or after the wedding?',
-      author: 'Hartley Helper', date: 'March 9, 2009', commentCount: 1 },
+      author: 'Hartley Helper', date: 'March 9, 2009', commentCount: 1, comments: [] },
     { title: 'Which birth year is right?', text: 'The census says 1842; the gravestone says 1843.',
-      author: 'colecousin', date: 'January 22, 2017', commentCount: 0 },
+      author: 'colecousin', date: 'January 22, 2017', commentCount: 0, comments: [] },
   ]);
 });
 
@@ -101,7 +103,7 @@ test('a closed or absent part stops the save; an entry it could not read is said
     .replace('Collaborate (4)', 'Collaborate (5)');
   assert.deepStrictEqual([read(odd).ok, read(odd).missing], [true, ['1 of the 3 notes']]);
   const none = noDiscussions.replace('data-testid="notes-list"', 'data-testid="other2"').replace('(4)', '(0)');
-  assert.match(read(none).error, /shows no notes or discussions/);
+  assert.match(read(none.replace('(0)', '')).error, /shows no notes or discussions/);
 });
 
 test('the text says whose words they are, and nothing in them can hide a part of the file', () => {
@@ -114,32 +116,20 @@ test('the text says whose words they are, and nothing in them can hide a part of
   assert.ok(!t.includes('<!--') && t.includes('&lt;!-- private --&gt;'));
 });
 
-// The whole content.js on the page, as Chrome runs it.
-function contentScript(url, html) {
-  const tree = parse(html);
-  const listeners = [];
-  const document = { title: tree.title, cookie: '', doctype: null, body: { innerText: '', textContent: '' },
-    documentElement: { cloneNode: () => ({ querySelectorAll: () => [], outerHTML: '<html></html>' }) },
-    scripts: [], images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
-    childNodes: tree.childNodes };
-  const box = { document, location: new URL(url), navigator: { userAgent: 'test' }, URL, Blob, TextDecoder, setTimeout,
-    clearTimeout, console, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
-    fetch: async () => { throw new Error('FamilySearch must not be asked'); },
-    chrome: { runtime: { getManifest: () => ({ version: '9.9.9' }), onMessage: { addListener: (f) => listeners.push(f) } } } };
-  box.window = box;
-  box.self = box;
-  vm.createContext(box);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8'), box);
-  return (msg) => new Promise((resolve) => listeners[0](msg, {}, (r) => resolve(JSON.parse(JSON.stringify(r)))));
-}
+// Two discussions: the first counts one comment, the second none.
+const FARM = [{ day: '16 March 2019', author: 'colecousin', time: '2:05 PM', text: 'After it: see the deed.\nBook 4, page 9.' }];
 
 function open(opts = {}) {
-  const html = opts.html || HTML;
-  return openPanel(Object.assign({ url: URL_EN, respond: async (msg, tab) => {
-    if (msg.action === 'pagehtml' || msg.action === 'singlefile') return { ok: true, html };
-    return contentScript(tab.url, html)(msg);
+  const pages = [];
+  const p = openPanel(Object.assign({ url: URL_EN, respond: async (msg, tab) => {
+    if (msg.action === 'pagehtml' || msg.action === 'singlefile') return { ok: true, html: HTML };
+    const ask = contentScript(tab.url, { html: opts.html || HTML, comments: opts.comments, onPress: opts.onPress });
+    pages.push(ask);
+    return ask(msg);
   } }, opts));
+  return p.then((panel) => Object.assign(panel, { presses: () => pages.flatMap((x) => x.presses) }));
 }
+const fileText = (b, name) => b.assets.find((a) => a.filename === name).blob.text();
 
 test('Capture saves one bundle: the text, the data and the page copy, with no writer offered as family', async () => {
   const p = await open();
@@ -190,4 +180,57 @@ test('when the page shows another person, nothing is staged and the panel says t
   await p.capture();
   assert.strictEqual(p.written.length, 0);
   assert.match(p.result(), /has not finished showing this person’s notes/);
+});
+
+test('the comments a discussion counts are opened, and saved with who wrote each and when', async () => {
+  const p = await open({ comments: [FARM] });
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.deepStrictEqual(p.presses(), [0], 'only the discussion that counts a comment is opened');
+  const text = await fileText(p.written[0], 'collaborate.md');
+  assert.match(text, /\n#### Comment 1\n\ncolecousin, 16 March 2019, 2:05 PM\n\nAfter it: see the deed\.\n\nBook 4, page 9\.\n/);
+  assert.ok(!/not saved here|Report Abuse/.test(text));
+  const data = JSON.parse(await fileText(p.written[0], 'record-data.json'));
+  assert.deepStrictEqual(data.discussions.map((d) => [d.commentCount, d.comments]), [
+    [1, [{ text: 'After it: see the deed.\n\nBook 4, page 9.', author: 'colecousin', date: '16 March 2019, 2:05 PM' }]], [0, []]]);
+  const notes = p.capJson(p.written[0]).notes;
+  assert.match(notes, /\(2 notes, 2 discussions and 1 comment\)/);
+  assert.ok(!/not in the saved text/.test(notes + p.result()));
+  assert.deepStrictEqual([...p.capJson(p.written[0]).people], ['Calvin Hartley']);
+});
+
+test('a day written once stands for every comment under it; comments that did not all come are counted', async () => {
+  const html = HTML.replace('View Comments (1)', 'View Comments (3)');
+  const two = [FARM[0], { author: 'HartleyKin7', time: '9:40 AM', text: 'Thank you.' }];
+  const p = await open({ html, comments: [two] });
+  await p.capture();
+  const text = await fileText(p.written[0], 'collaborate.md');
+  assert.match(text, /#### Comment 2\n\nHartleyKin7, 16 March 2019, 9:40 AM\n\nThank you\.\n\n\(1 comment on FamilySearch, not saved here\.\)/);
+  assert.match(p.capJson(p.written[0]).notes, /1 comment under the discussions is not in the saved text/);
+});
+
+test('comments already open are read without pressing anything', async () => {
+  const ask = contentScript(URL_EN, { html: HTML, comments: [FARM] });
+  for (const msg of [1, 2]) assert.strictEqual((await ask({ action: 'familysearchCollaborateInfo', accessed: '2026-12-31' })).discussions[0].comments.length, 1, msg);
+  assert.deepStrictEqual(ask.presses, [0]);
+});
+
+test('a "slow down" while the comments open stops the capture: no more are opened and nothing is saved', async () => {
+  const html = HTML.replace('View Comments (0)', 'View Comments (2)');
+  const p = await open({ html, onPress: (n, entries) => entries.push({ startTime: 200, responseStatus: 429,
+    name: 'https://www.familysearch.org/service/discussions' }) });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.deepStrictEqual(p.presses(), [0]);
+  assert.match(p.result(), /asked us to slow down \(HTTP 429\)/);
+});
+
+test('a person with no notes or discussions has nothing to save, and Capture says so', async () => {
+  const cut = (html, a, b) => html.slice(0, html.indexOf(a)) + html.slice(html.indexOf(b));
+  const html = cut(HTML, '<div data-testid="section-card-notes"', '</main>').replace('Collaborate (4)', 'Collaborate (0)');
+  const p = await open({ html });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /there is nothing to save for this person/);
+  assert.ok(!/closed|loading/.test(p.result()));
 });

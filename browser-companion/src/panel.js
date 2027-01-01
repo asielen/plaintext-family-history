@@ -2889,15 +2889,22 @@
   // bundle for the person: collaborate.md (their words, each with who wrote it
   // and when; role transcript, the page's own text and no machine reading),
   // record-data.json (the same as data, role site-data) and the page copy when
-  // she ticked it. Read from the open page only: FamilySearch is asked for
-  // nothing. It is filed as what other people say, never as evidence, and
-  // whoever wrote it is not a name hint: they are not the family.
+  // she ticked it. Read from the open page only, once the comments it counts
+  // have been opened on it (content.js); any it could not read are counted. It
+  // is filed as what other people say, never as evidence, and whoever wrote it
+  // is not a name hint: they are not the family.
   async function captureCollaborate(pageHtml, wantPageCopy, form, recordUrl, opts = {}) {
     const accessed = captureJson.accessedDate();
+    setStageResult('Reading the notes and discussions, and opening their comments…', '');
     const info = await autoFetch('FamilySearch notes and discussions',
       { action: 'familysearchCollaborateInfo', accessed }, { recordUrl });
     if (!info || !info.ok) throw new Error((info && info.error) || 'could not read the notes and discussions');
+    if (opts.expectKey && info.refused) {
+      throw new Error(info.refused === 401 ? 'FamilySearch asked you to sign in (HTTP 401) while the comments were being opened, so nothing was saved'
+        : 'FamilySearch refused the comments (HTTP ' + info.refused + '), so nothing was saved');
+    }
     const rec = info.record;
+    notQueued(opts, 'fscollab:' + rec.pid, 'the notes and discussions of ' + rec.pid);
     await checkTabStillOn(recordUrl, [rec.pid]);
     const pageCopy = await recordPageCopy('early', !!wantPageCopy, recordUrl, [rec.pid]);
     const dropped = form.dropped;
@@ -2906,7 +2913,7 @@
     const data = {
       note: 'Captured from FamilySearch by the archive capture extension: the notes and discussions FamilySearch users ' +
         'wrote about one tree person. They are other people\'s statements, not evidence. "commentCount" is how many ' +
-        'comments the page counts under a discussion; their text is not saved. "missing" lists entries that could not be read.',
+        'comments the page counts under a discussion, and "comments" the ones that could be read. "missing" lists entries that could not be read.',
       collaborate: Object.assign({}, rec, { accessed }),
       citation: info.citation,
       notes: info.notes,
@@ -2924,8 +2931,10 @@
       blob: writtenFile(JSON.stringify(data, null, 2) + '\n', 'application/json') });
 
     const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
-    const saved = plural(info.notes.length, 'note') + ' and ' + plural(info.discussions.length, 'discussion');
-    const comments = info.discussions.reduce((n, d) => n + (d.commentCount || 0), 0);
+    const read = info.discussions.reduce((n, d) => n + d.comments.length, 0);
+    const saved = read ? plural(info.notes.length, 'note') + ', ' + plural(info.discussions.length, 'discussion') + ' and ' +
+      plural(read, 'comment') : plural(info.notes.length, 'note') + ' and ' + plural(info.discussions.length, 'discussion');
+    const comments = info.discussions.reduce((n, d) => n + Math.max(0, (d.commentCount || 0) - d.comments.length), 0);
     const warning = [
       info.missing.length ? 'Not saved: ' + info.missing.join('; ') + '.' : '',
       comments ? plural(comments, 'comment') + ' under the discussions ' + (comments === 1 ? 'is' : 'are') +
@@ -2955,7 +2964,10 @@
     });
     const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
     reportStaged(st.where, st.viaHost, null, [warning, st.hostWarning].filter(Boolean).join('\n') || null);
-    return { bundle: st.bundle, where: st.where, note: saved + ' saved' };
+    return { key: 'fscollab:' + rec.pid, record: { collabPid: rec.pid, name: rec.name }, bundle: st.bundle, where: st.where,
+      lacks: comments || info.missing.length ? { comments, entries: info.missing.length } : null,
+      note: saved + ' saved' + (comments ? '; ' + plural(comments, 'comment') + ' not saved' : '') +
+        (info.missing.length ? '; not saved: ' + info.missing.join('; ') : '') };
   }
 
   // ── one item of FamilySearch Memories ───────────────────────────────────────
@@ -2964,16 +2976,24 @@
   // description, place, date, who added it, who is tagged; role site-data) and
   // the page copy when she ticked it, or when no file could be saved. A tagged
   // person is a name hint only when FamilySearch says they have died; whoever
-  // added the item is never one.
+  // added the item is never one. A batch (`opts.expectKey`) has already asked
+  // Seen It, and stops at a refusal instead of saving the item without its file.
   async function captureMemory(pageHtml, wantPageCopy, form, recordUrl, opts = {}) {
     const accessed = captureJson.accessedDate();
     await state.fsFollowing;
     if (state.fsClears !== form.fsClears) form = formSnapshot();
     const info = await autoFetch('FamilySearch item details', { action: 'familysearchMemoryInfo', accessed }, { recordUrl });
+    const stopAtRefusal = (r) => {
+      const why = String((r && !r.ok && r.error) || '');
+      if (!opts.expectKey || !/HTTP 40[13]\b/.test(why)) return;
+      throw new Error(/asked you to sign in/.test(why) ? why : 'FamilySearch refused this item (HTTP 403), so nothing was saved');
+    };
+    stopAtRefusal(info);
     if (!info || !info.ok) throw new Error((info && info.error) || 'could not read this item');
     const mem = info.memory;
+    notQueued(opts, 'fsmem:' + mem.memoryId, 'FamilySearch memory ' + mem.memoryId);
     await checkTabStillOn(recordUrl);
-    const held = await seenItImage('fsmem:' + mem.memoryId);
+    const held = opts.expectKey ? null : await seenItImage('fsmem:' + mem.memoryId);
     if (held && state.fsMemoryTold !== mem.memoryId) {
       state.fsMemoryTold = mem.memoryId;
       throw new Error('the archive already has this item' + src(held) + ', so nothing was saved. To save it again as a ' +
@@ -2990,6 +3010,7 @@
     const assets = [];
     let fileWarning = null;
     let fileWhy = null;
+    let fileLater = false;
     let sizeNote = '';
     if (dropped) {
       assets.push({ filename: 'record.' + dropped.ext, blob: dropped.blob, role: 'record',
@@ -3008,7 +3029,11 @@
         } else if (got && got.slowDown) {
           // Nothing more is asked of FamilySearch, a page copy's pictures included.
           throw new Error(got.error);
-        } else why = (got && got.error) || 'no answer from the page';
+        } else {
+          stopAtRefusal(got);
+          why = (got && got.error) || 'no answer from the page';
+          fileLater = !got || !!got.transient;
+        }
       }
       if (!assets.length) {
         fileWhy = 'The item’s file was not saved: ' + why + '.';
@@ -3075,7 +3100,8 @@
     reportStaged(st.where, st.viaHost, null, [cleared ? MEMORY_CLEARED : '', say, st.hostWarning].filter(Boolean).join('\n') || null,
       fileWarning && 'The item’s details were saved, but its file was not: download the file on FamilySearch, drop it into the ' +
         'panel and press Capture again.');
-    return { bundle: st.bundle, where: st.where, note: fileWarning ? 'file not saved' : null };
+    return { key: 'fsmem:' + mem.memoryId, record: { memoryId: mem.memoryId, name: mem.title }, bundle: st.bundle, where: st.where,
+      partial: fileLater, lacks: hasFile ? null : { file: true }, note: fileWhy };
   }
 
   // Items open one after another over the same list, and the address never
@@ -4381,7 +4407,7 @@
       if (wantEvidence && state.fsCollab && !evidenceUrl()) {
         const got = await captureCollaborate(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
         resetForNext();
-        outcome = Object.assign({ ok: true, site: null }, got);
+        outcome = Object.assign({ ok: true, site: 'familysearch' }, got);
         return outcome;
       }
 
@@ -4389,7 +4415,7 @@
       if (wantEvidence && state.fsMemory && !evidenceUrl()) {
         const got = await captureMemory(pageResp.html, wantPageCopy, form, recordUrl, siteOpts);
         resetForNext();
-        outcome = Object.assign({ ok: true, site: null }, got);
+        outcome = Object.assign({ ok: true, site: 'familysearch' }, got);
         return outcome;
       }
 

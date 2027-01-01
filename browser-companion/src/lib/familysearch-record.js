@@ -2,7 +2,7 @@
 // FamilySearch record: which record a page is, FamilySearch's own data for it
 // (GEDCOM X, through its data service, with the signed-in session), its image,
 // and what the record says about itself for filing. It also reads a tree
-// person's Collaborate page (notes and discussions), from the open page alone,
+// person's Collaborate page (notes, discussions and comments), from the open page alone,
 // and one item of FamilySearch Memories.
 //
 // The browser-side content.js DOES NOT import this file (it is an injected
@@ -442,6 +442,7 @@ function fsFailure(message, status) {
   const e = new Error(message);
   e.transient = status == null || status === 429 || status >= 500;
   e.slowDown = status === 429 || status === 503;
+  e.status = status;
   return e;
 }
 
@@ -608,10 +609,12 @@ async function fsImage(imageId, d, desc) {
 }
 
 // ── a tree person's Collaborate page ──────────────────────────────────────
-// What other people wrote about a tree person: notes, and discussions. The
-// page is read as it stands (checked on a saved page): nothing is clicked and
-// FamilySearch is asked for nothing. The class names are generated, so the
-// reader goes by the page's own test ids and the order of its parts.
+// What other people wrote about a tree person: notes, and discussions with
+// their comments. The page is read as it stands (checked on a saved page); only
+// a discussion's own "View Comments" button is pressed, at Capture, because its
+// comments are not on the page before that (fsOpenComments). The class names are
+// generated, so the reader goes by the page's own test ids and attributes and
+// the order of its parts.
 
 // The Collaborate page an address is: { pid, url }, or null.
 function fsParseCollaboratePage(href) {
@@ -659,6 +662,28 @@ function fsContributor(item) {
   return fsWords(chip, (e) => e.getAttribute('data-position') === 'start') || null;
 }
 
+// How many entries a person's tab counts, "Memories (6)": { count, pid } of the
+// tab `id`, whose link names a person. `count` is null when it gives no number
+// (yet). Null when the page has no such tab.
+function fsTabCount(doc, id, href) {
+  const tab = fsByTest(doc, id);
+  if (!tab) return null;
+  let path = '';
+  try {
+    path = new URL(tab.getAttribute('href') || '', href).pathname;
+  } catch (e) {
+    /* no person named */
+  }
+  const pid = /\/([A-Z0-9]{4}-[A-Z0-9]{2,4})\/?$/i.exec(path);
+  const count = fsCountIn(fsWords(tab));
+  return { count, pid: pid ? pid[1].toUpperCase() : null };
+}
+// The number at the end of "Collaborate (1,204)", or null.
+function fsCountIn(words) {
+  const m = /\((\d+)\)\s*$/.exec(words.replace(/(\d)[,.\s](?=\d{3})/g, '$1'));
+  return m ? Number(m[1]) : null;
+}
+
 // The parts of a list, without the lines and spaces drawn between them.
 function fsListItems(list) {
   return Array.from((list && list.childNodes) || []).filter((c) => c.nodeType === 1 && fsWords(c));
@@ -684,21 +709,87 @@ function fsDiscussionFrom(item) {
   const main = Array.from(item.childNodes || []).filter((c) => c.nodeType === 1)[0];
   const head = main ? fsByTag(main, 'H2')[0] : null;
   if (!head) return null;
-  const count = /\((\d+)\)/.exec(fsWords(fsByTest(item, 'toggle-comments-button')));
+  const part = fsCommentsPart(item);
   return {
     title: fsWords(head),
     text: fsByTag(main, 'P').map((p) => fsWords(p)).filter(Boolean).join('\n\n'),
     author: fsContributor(main),
     date: fsWords(fsAll(main, (e) => e.getAttribute('data-secondary') !== null)[0]) || null,
-    // How many comments the page counts (null: it gives no number). Their
-    // words are not on the page until each is opened, and are not read.
-    commentCount: count ? Number(count[1]) : null,
+    // How many comments the page counts (null: it gives no number), and the
+    // ones on the page. Their words are not there until they are opened.
+    commentCount: part ? part.count : null,
+    comments: part ? fsCommentBoxes(part.panel).map(fsCommentFrom).filter(Boolean) : [],
   };
+}
+
+// A discussion's comments: { button, count, panel, closed }. `panel` is what the
+// button opens, the part after the button's own row; the page marks it inert
+// while it is closed. Null when the discussion has no such button.
+function fsCommentsPart(item) {
+  const button = fsByTest(item, 'toggle-comments-button');
+  if (!button) return null;
+  const parts = Array.from(item.childNodes || []).filter((c) => c.nodeType === 1);
+  const panel = parts.slice(parts.findIndex((c) => fsAll(c, (e) => e === button).length) + 1)
+    .find((c) => c.getAttribute('aria-hidden') !== 'true') || null;
+  const words = fsWords(button);
+  return { button, count: fsCountIn(words), panel,
+    closed: /^View\b/i.test(words) || (!!panel && fsAll(panel, (e) => e.getAttribute('inert') !== null).length > 0) };
+}
+
+// The comments drawn in a discussion's panel, one element each.
+const fsCommentBoxes = (panel) => fsAll(panel, (e) => e.getAttribute('right-aligned') !== null);
+
+// One comment: { text, author, date }, or null when it has no words. Its writer
+// and the time stand over it; the day stands once, over all of that day's.
+function fsCommentFrom(box) {
+  const bubble = fsAll(box, (e) => e.getAttribute('current-is-author') !== null)[0];
+  const text = fsByTag(bubble, 'P').map((p) => fsWords(p)).filter(Boolean).join('\n\n');
+  if (!text) return null;
+  const isTime = (w) => /^\d{1,2}[:.]\d{2}(\s*[ap]\.?m\.?)?$/i.test(w);
+  const head = Array.from(box.childNodes || []).filter((c) => c.nodeType === 1)[0];
+  const over = (fsAll(head, (e) => e === bubble).length ? [] : fsByTag(head, 'SPAN')).map((e) => fsWords(e)).filter(Boolean);
+  const row = box.parentNode;
+  const before = Array.from(row.parentNode.childNodes).filter((c) => c.nodeType === 1);
+  const day = before.slice(0, before.indexOf(row)).reverse().find((c) => String(c.tagName).toUpperCase() === 'SPAN');
+  return { text, author: over.find((w) => !isTime(w)) || null,
+    // As the page writes them: "16 March 2019, 2:05 PM".
+    date: [fsWords(day), over.find(isTime)].filter(Boolean).join(', ') || null };
+}
+
+const fsNotSaved = (d) => Math.max(0, (d.commentCount || 0) - d.comments.length);
+
+// Open the comments of each discussion that counts some, one after another, and
+// wait for them to be drawn. Only "View Comments" is pressed, once for each. One
+// that shows nothing in FS_COMMENT_TRIES looks is left (its number is said as not
+// saved); after two such in a row no more are opened. `d`: { click(el),
+// sleep(ms), refused() }, where refused() is the HTTP status of a FamilySearch
+// refusal met meanwhile: it ends the opening. Answers that status, or null.
+const FS_COMMENT_TRIES = 24;
+async function fsOpenComments(doc, d) {
+  const pid = fsWords(fsByTest(doc, 'pid'));
+  const items = () => fsListItems(fsByTest(doc, 'discussions-list'));
+  let missed = 0;
+  for (let i = 0; i < items().length && missed < 2; i++) {
+    // Read anew each time: the page may draw the list again.
+    const part = () => (fsWords(fsByTest(doc, 'pid')) === pid && items()[i] && fsCommentsPart(items()[i])) || null;
+    const short = () => {
+      const p = part();
+      return !!p && p.count > 0 && fsCommentBoxes(p.panel).length < p.count;
+    };
+    if (!short()) continue;
+    if (part().closed) d.click(part().button);
+    for (let n = 0; n < FS_COMMENT_TRIES && short() && !d.refused(); n++) await d.sleep(500);
+    if (d.refused()) return d.refused();
+    missed = short() ? missed + 1 : 0;
+    await d.sleep(1000);
+  }
+  return null;
 }
 
 // The notes and discussions on the page at `href`: { ok, record, notes,
 // discussions, missing, title } or { ok:false, error }. `missing` says in
-// words which entries could not be read.
+// words which entries could not be read. `nothing` is true when FamilySearch
+// counts none for this person.
 function fsCollaborateFrom(doc, href) {
   const page = fsParseCollaboratePage(href);
   if (!page) return { ok: false, error: 'this is not a FamilySearch Collaborate page' };
@@ -738,10 +829,14 @@ function fsCollaborateFrom(doc, href) {
   const discussions = read('discussions', fsDiscussionFrom);
   // Fewer than the tab counts: still loading. Another number: the lists may be
   // the last person's, left on the page. Neither is saved as this person's.
-  const count = /\((\d+)\)\s*$/.exec(fsWords(tab).replace(/(\d)[,.\s](?=\d{3})/g, '$1'));
-  if (seen && (!count || Number(count[1]) !== seen)) {
+  const count = fsCountIn(fsWords(tab));
+  if (!seen && count === 0) {
+    return { ok: false, nothing: true, error: 'there is nothing to save for this person: FamilySearch counts no notes or ' +
+      'discussions (its tab reads “Collaborate (0)”)' };
+  }
+  if (seen && count !== seen) {
     return { ok: false, error: 'the page has not finished loading: its Collaborate tab ' +
-      (count ? 'counts ' + count[1] + ' notes and discussions, and ' + seen + (seen === 1 ? ' is' : ' are') + ' shown'
+      (count !== null ? 'counts ' + count + ' notes and discussions, and ' + seen + (seen === 1 ? ' is' : ' are') + ' shown'
         : 'does not say yet how many notes and discussions there are') + '.' + closedPart +
       ' Wait a moment, then try again. If it stays like this, reload the page' };
   }
@@ -774,9 +869,9 @@ function fsCollaborateText(info, accessed) {
   if (info.discussions.length) out.push('## Discussions');
   info.discussions.forEach((d, i) => {
     out.push('### Discussion ' + (i + 1) + ': ' + d.title, by(d.author, d.date), d.text);
-    if (d.commentCount) {
-      out.push('(' + d.commentCount + (d.commentCount === 1 ? ' comment' : ' comments') + ' on FamilySearch, not saved here.)');
-    }
+    d.comments.forEach((c, n) => out.push('#### Comment ' + (n + 1), by(c.author, c.date), c.text));
+    const left = fsNotSaved(d);
+    if (left) out.push('(' + left + (left === 1 ? ' comment' : ' comments') + ' on FamilySearch, not saved here.)');
   });
   return out.filter(Boolean).join('\n\n').replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;') + '\n';
 }
@@ -1250,6 +1345,10 @@ module.exports = {
   fsMemoryCitation,
   fsMemoryFile,
   fsParseCollaboratePage,
+  fsWords,
+  fsByTest,
+  fsTabCount,
+  fsOpenComments,
   fsCollaborateFrom,
   fsCollaborateCitation,
   fsCollaborateText,

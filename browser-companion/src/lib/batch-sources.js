@@ -20,7 +20,8 @@
 //     request at all;
 //   - a FamilySearch tree person is read from FamilySearch's own data
 //     service (fsJson), under its login rule: the Bearer token goes only to
-//     https familysearch.org or a subdomain of it (fsAuthHeaders);
+//     https familysearch.org or a subdomain of it (fsAuthHeaders). The list of a
+//     person's Memories is the one question the page's own Memories tab asks;
 //   - the Newspapers.com list is one same-origin GET per page of 24, on
 //     https newspapers.com only, as the site's own "My Clippings" page asks.
 //
@@ -31,6 +32,7 @@
 //   batchFsPersonPid        the tree person a FamilySearch address names
 //   batchFsItem             the record or film image a source's address names
 //   batchFsPersonSources    a FamilySearch tree person's records and film images (data service)
+//   batchFsPersonPages      a FamilySearch tree person's Memories and Collaborate page
 //   batchFagLinks           the Find a Grave memorials a page links to
 //   batchNpUsername         who is signed in, from the page's own data
 //   batchNpClippingsList    one page of the member's own clippings list
@@ -38,7 +40,7 @@
 'use strict';
 
 const { ancElements, ancText, ancTag, ancById, ancParseRecordPage, ancParseMediaPage } = require('./ancestry-record.js');
-const { fsJson, fsParseRecordPage, fsParseImagePage } = require('./familysearch-record.js');
+const { fsJson, fsParseRecordPage, fsParseImagePage, fsWords, fsByTest, fsTabCount } = require('./familysearch-record.js');
 const { fagParseMemorial } = require('./findagrave-record.js');
 const { npObjectAt } = require('./newspapers-page-data.js');
 
@@ -359,6 +361,53 @@ async function batchFsPersonSources(href, d) {
     slowDown };
 }
 
+// What a FamilySearch tree person has beside their sources: the Collaborate page
+// and every item on the Memories tab. `root` is any tab of that person's page.
+// The tabs there count both ("Memories (6)"), and a count of 0 means nothing is
+// asked for. The Memories list shows its items as buttons without a link or a
+// number, and draws them only as it is scrolled, so the items' numbers come from
+// the question that tab itself asks, once, for the whole list. `listed` is how
+// many it named, to hold against `memories.count`.
+// { ok, person, pid, collaborate: { count }, memories: { count, listed, items:
+// [{ memoryId, title }], error? }, slowDown, refused }. `refused`: FamilySearch
+// answered 401 or 403, and nothing is to be queued or asked.
+async function batchFsPersonPages(root, href, d) {
+  const pid = batchFsPersonPid(href);
+  if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
+  const tabs = ['collaborate-tab', 'memories-tab'].map((id) => fsTabCount(root, id, href));
+  // FamilySearch goes from person to person without a new page: the tabs must be
+  // this person's, with their numbers drawn.
+  if (fsWords(fsByTest(root, 'pid')).toUpperCase() !== pid || !tabs.every((t) => t && t.pid === pid && t.count !== null)) {
+    return { ok: false, error: 'FamilySearch has not finished showing how many notes and memories this person has. Wait ' +
+      'until the tabs show their numbers, then press the button again' };
+  }
+  const memories = { count: tabs[1].count, listed: 0, items: [] };
+  const out = { ok: true, person: fsWords(fsByTest(root, 'fullName')) || null, pid, collaborate: { count: tabs[0].count }, memories,
+    slowDown: false, refused: false };
+  if (!memories.count) return out;
+  try {
+    const j = await fsJson('/service/memories/presentation/persons/personsByTreePersonId/' + pid + '/artifacts' +
+      '?includeAssociatedArtifacts=true&includeDatesPlaces=true&includeContactName=true&artifactCategory=ANY&community=true' +
+      '&profile=skeleton', 'application/json', d);
+    const seen = new Set();
+    for (const a of Array.isArray(j && j.artifact) ? j.artifact : []) {
+      const memoryId = String((a && a.id) || '');
+      if (!/^[1-9]\d*$/.test(memoryId) || seen.has(memoryId)) continue;
+      seen.add(memoryId);
+      memories.items.push({ memoryId, title: batchWords(a.title || a.originalFilename).slice(0, 200) });
+    }
+    memories.listed = memories.items.length;
+  } catch (e) {
+    out.refused = e.status === 401 || e.status === 403;
+    memories.error = !out.refused ? e.message
+      : /asked you to sign in/.test(e.message) ? 'FamilySearch asked you to sign in (HTTP ' + e.status + '). Sign in to FamilySearch in ' +
+        'this tab, reload the page, then press the button again'
+        : 'FamilySearch refused the list of this person’s Memories (HTTP 403)';
+    out.slowDown = !!e.slowDown;
+  }
+  return out;
+}
+
 // The Find a Grave memorials a page names, each only from where it means
 // "these memorials" (PR #224 Codex 4504294850):
 //   - on Find a Grave, every memorial the page links to (a memorial's own
@@ -483,6 +532,7 @@ module.exports = {
   batchAncGallery,
   batchFsPersonPid,
   batchFsPersonSources,
+  batchFsPersonPages,
   batchFagLinks,
   batchNpUsername,
   batchNpClippingsList,

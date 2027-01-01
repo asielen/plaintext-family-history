@@ -335,8 +335,8 @@ CODE MAP
           a day, and those of each day of the calendar's month pages
       ._featured_person / ._week_news: the home page's featured ancestor
           (only site.featured_person) and the clippings dated to a day,
-          shown by "This week in the family", from the newspaper records
-          that pass the shared gates (._public_newspapers)
+          shown as cards by the workbench's "This week in the family",
+          from ._dated_newspapers
       ._family_lines / ._home_places_ranked / ._birth_periods: "Explore a
           family line", "Explore the places" with no map, and the People by
           time pages (._group_place_ties: where
@@ -1133,9 +1133,9 @@ _HOME_PEDIGREE_GENERATIONS_MAX = 8
 
 # The home page's ways in (TOOLING §12, "Home"). "Explore a family
 # line" shows the family names with the most people, and "Explore the places",
-# when it has no map to draw, the places with the most people. "This week
-# in the family" carries the clippings dated to the week's days (a card quotes
-# the first words of the article, `_WEEK_NEWS_OPENING_WORDS`).
+# when it has no map to draw, the places with the most people. A
+# clipping's card in the workbench's week quotes the first words of the article
+# (`_WEEK_NEWS_OPENING_WORDS`).
 _FEATURED_MIN_WORDS_DEFAULT = 150
 _WEEK_NEWS_OPENING_WORDS = 40
 _HOME_FAMILY_LINES = 4
@@ -36320,12 +36320,12 @@ class _SiteBuilder:
         return out
 
     def _week_news(self, page_dir: Path) -> list[list]:
-        """The clippings "This week in the family" may show, as one short
-        record each for `data/calendar-data.js` (`news`):
+        """The clippings the workbench's "This week in the family" picks its
+        cards from, as one short record each:
         `[month-day "12-20", year, title, paper, "20 December 1883",
         excerpt, page address]`.
 
-        A relative opening the home page on 20 December sees the clippings
+        The owner opening the workbench on 20 December sees the clippings
         printed on 20 December in any year, in the clipping's own words. A
         record qualifies when it is one of `_dated_newspapers`, the ones the
         calendar's month pages list. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
@@ -36374,8 +36374,8 @@ class _SiteBuilder:
         return self._paper_names[sid]
 
     def _paper_or_holder(self, sid: str) -> str:
-        """What the home card and the Stories list print beside a newspaper
-        article: its `newspaper:` (`_paper_name`), else its `repository:`
+        """What the calendar's month pages, the Stories list and the workbench's
+        week print beside a newspaper article: its `newspaper:` (`_paper_name`), else its `repository:`
         as plain words. Captures made before `newspaper:` existed carry the
         paper's name in `repository:`, so an archive full of them keeps
         showing it (SPEC §14). The source page shows the two apart."""
@@ -36739,7 +36739,7 @@ class _SiteBuilder:
         name and one sentence (the owner's `hero.tagline` is the only
         opening line), the featured ancestor the owner chose
         (`_featured_person`), the owner's own words from `notes/home.md`,
-        "This week in the family" with the week's clippings (`_week_news`,
+        "This week in the family" (`_family_calendar`,
         behind `site.calendar`), the first story; then the bands: the family
         lines (`_family_lines`), the family trees, the places (the Places
         page's own map, `_places_map`), the owner's own pages and what was
@@ -37012,9 +37012,11 @@ class _SiteBuilder:
         marked or ranked by how near they are to the root person: the week
         reads the same whoever the archive was started from.
 
-        The same file carries `news`, the clippings of `_week_news`, which
-        the script shows as up to three cards for the days of the week in
-        any year; a file is written when there is an event or a clipping."""
+        The same file carries `years` (`site: calendar_box_years`), so the
+        script takes dates from the calendar squares' years before older
+        ones, and `news`, how many of `_dated_newspapers` were printed on
+        each day of the year, for the one line that says how many the week
+        has; a file is written when there is an event or an article."""
         people: list[list] = []
         slot_of: dict[str, int] = {}
 
@@ -37065,7 +37067,7 @@ class _SiteBuilder:
                 if see:
                     record += [None] * (5 - len(record)) + [see]
                 events.append(record)
-        news = self._week_news(page_dir)
+        news = Counter(f'{date:%m-%d}' for date, _sid in self._dated_newspapers())
         if not events and not news:
             return {'count': 0}
         marks = {t: self._symbol_href(m, page_dir) for t, m in
@@ -37073,8 +37075,8 @@ class _SiteBuilder:
                   ('marriage', 'mark-married'), ('death', 'mark-died'),
                   ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
         self._write_data_js('calendar-data.js', 'FHA_CALENDAR',
-                            {'marks': marks, 'people': people, 'places': places, 'pages': pages, 'events': events,
-                             'news': news},
+                            {'marks': marks, 'people': people, 'places': places, 'pages': pages,
+                             'years': self.calendar_box_years, 'events': events, 'news': dict(sorted(news.items()))},
                             'the home page cannot list the dates near today')
         return {'count': len(events) + len(news)}
 
@@ -37340,8 +37342,7 @@ class _SiteBuilder:
             entry = self._calendar_event_entry(ev, page_dir)
             entry['ago'] = calendar_years_ago_phrase(ev['years_ago'])
             entries.append(entry)
-        # The week's clippings, as on the shared home page (`_week_news`):
-        # printed on one of these seven days in any year, at most three,
+        # The week's clippings (`_week_news`): printed on one of these seven days in any year, at most three,
         # today's first. The workbench applies none of the shared gates.
         days = {}
         for i in range(7):
