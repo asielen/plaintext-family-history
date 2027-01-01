@@ -85,6 +85,8 @@
     if (siteName === 'newspapers') return 'Newspapers.com clipping';
     if (siteName === 'findagrave') return 'Find a Grave memorial';
     if (siteName === 'ancestry') return it && it.mediaId ? 'Ancestry photo or document' : 'Ancestry record';
+    if (it && it.memoryId) return 'FamilySearch Memories item';
+    if (it && it.collabPid) return 'FamilySearch notes and discussions';
     return isFilmImage(siteName, it) ? 'FamilySearch film image' : 'FamilySearch record';
   }
   const isFilmImage = (siteName, it) => siteName === 'familysearch' && !!(it && it.imageId);
@@ -95,7 +97,7 @@
     return {
       key,
       group: groupOf(it.state),
-      title: text(it.title).trim() || kindOf(siteName, it) + ' ' + (isFilmImage(siteName, it) ? it.imageId : key),
+      title: text(it.title).trim() || kindOf(siteName, it) + ' ' + (isFilmImage(siteName, it) ? it.imageId : it.memoryId || it.collabPid || key),
       // Said under a titled film image: its title ("Deed book, 1871") does not
       // tell her there is only a picture to read, no index of who is in it.
       kind: isFilmImage(siteName, it) && text(it.title).trim() ? kindOf(siteName, it) : '',
