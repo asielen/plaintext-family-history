@@ -53,6 +53,7 @@
 //   addClippings              queue the member's own Newspapers.com clippings
 //   addFoundClippings         queue clippings found on Ancestry, whoever made them
 //   markNothing               a page with nothing on it to save: done, and said as such
+//   markLacks / requeueWithoutFile   what a saved entry is without; those lacking a file queued again
 //   markHeld / markDone / markPartial / markRetry / markSetAside   what became of one entry
 //   requeuePartials / requeueSetAside    a later Start; "Try the set-aside ones again"
 //   unsavedCounts / clearUnsaved          what "Clear the records still to save" would
@@ -341,10 +342,18 @@
     for (const p of list) if (entry.foundFor.indexOf(p) < 0) entry.foundFor.push(p);
   }
 
+  // A done entry, queued again as if never tried.
+  function reopen(it) {
+    for (const f of ['nothing', 'lacks', 'bundle', 'doneAt', 'note', 'partialTries']) delete it[f];
+    it.state = 'queued';
+    it.tries = 0;
+  }
+
   // Queue records ({ dbId, recordId } | { fsId } | { imageId } | { memorialId, slug },
   // with optional persons, foundFor and title). An entry already there is
   // never reset: a done record stays done however often it is queued again. One
-  // exception: a page that had nothing on it, when `r.count` says it has now.
+  // exception: a page that had nothing on it, when `r.count` says it has now, or
+  // when a list names it again (`r.relist`).
   function addRecords(siteName, L, records, from) {
     const site = SITES[siteName];
     let added = 0;
@@ -357,10 +366,8 @@
         for (const p of r.persons || []) if (p && prev.persons.indexOf(p) < 0) prev.persons.push(p);
         addFoundFor(prev, r.foundFor);
         if (!prev.title && r.title) prev.title = String(r.title).slice(0, 200);
-        if (prev.nothing && isDone(prev) && r.count > 0) {
-          for (const f of ['nothing', 'bundle', 'doneAt', 'note']) delete prev[f];
-          prev.state = 'queued';
-          prev.tries = 0;
+        if (prev.nothing && isDone(prev) && (r.count > 0 || r.relist)) {
+          reopen(prev);
           added++;
         }
         continue;
@@ -491,6 +498,7 @@
     delete it.ownRefusal;
     delete it.again;
     delete it.nothing;
+    delete it.lacks;
     if (note) it.note = note;
     else delete it.note;
     logEvent(L, 'done ' + key + ' -> ' + bundle + (note ? ' (' + note + ')' : ''), now);
@@ -508,14 +516,32 @@
     if (L.items[key]) L.items[key].nothing = true;
   }
 
+  // What a saved entry was saved without: { file: true }, { comments: n } or
+  // { entries: n }. Kept beside its state; a later full save takes it off.
+  function markLacks(L, key, lacks) {
+    const it = L.items[key];
+    if (it && lacks && typeof lacks === 'object') it.lacks = lacks;
+  }
+
+  // "Try the ones saved without a file again": done entries that lack their file
+  // are queued again. Only on that press, since an item FamilySearch gives no
+  // file for would be saved a second time without it.
+  function requeueWithoutFile(L, now) {
+    const keys = L.order.filter((k) => isDone(L.items[k]) && L.items[k].lacks && L.items[k].lacks.file);
+    for (const k of keys) reopen(L.items[k]);
+    if (keys.length) logEvent(L, 'queued again: ' + keys.length + ' saved without a file', now);
+    return keys.length;
+  }
+
   // Set aside with the reason: the page shown was not a record the batch can
   // save as the one queued. Not tried again until the owner presses "Try the
   // set-aside ones again" (requeueSetAside); the reading copy lists it.
   // A record done stays done: a result that arrives after it was saved (a
   // batch capture still on its way when she saved it by hand, in another
   // window) never sets it aside, tries it again, counts a stop against it or
-  // marks it saved in part. Nothing re-opens a done record; Seen It is what
-  // says whether the archive holds it.
+  // marks it saved in part. Only the owner re-opens one: a page that had
+  // nothing on it (addRecords), or an item saved without its file
+  // (requeueWithoutFile). Seen It is what says whether the archive holds it.
   const isDone = (it) => !!it && it.state === 'done';
 
   function markSetAside(L, key, reason, now) {
@@ -1182,7 +1208,7 @@
   const api = {
     PACING, loadSteps, slowPageWords, slowSkipsLine, SITES, NP_LIST_MAX_PAGES, MAX_PER_RUN, MAX_TRIES, MAX_PARTIAL, MAX_FAILS_IN_A_ROW, MAX_TROUBLE_TRIES,
     between, npClipUrl, npClipIdOf, ancMediaUrl, newLedger, repair, logEvent, addRecords, addClippings, addFoundClippings,
-    isDone, markDone, markHeld, markNothing, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
+    isDone, markDone, markHeld, markNothing, markLacks, requeueWithoutFile, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
     unsavedCounts, clearUnsaved,
     isCooldown, nextPending, counts, stopRule, causeOf,
     ensurePacing, planRateLimit, planAfterCapture, classifyError,

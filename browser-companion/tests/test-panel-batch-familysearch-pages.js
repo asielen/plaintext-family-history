@@ -163,8 +163,14 @@ test('a "slow down" or a refusal while the list is asked for: nothing is tried a
   const r = site({ status: { '/personsByTreePersonId/': 401 } });
   const q = await open(r);
   await press(q, 'fs-pages');
-  assert.match(said(q), /The Memories were not queued: FamilySearch asked you to sign in/);
-  assert.deepStrictEqual([r.calls.length, states(q)], [1, { 'fscollab:KWCB-X7M': 'queued' }]);
+  assert.match(said(q), /nothing was queued: FamilySearch asked you to sign in \(HTTP 401\).*then press the button again/);
+  assert.deepStrictEqual([r.calls.length, states(q)], [1, {}]);
+  const f = site({ status: { '/personsByTreePersonId/': 403 } });
+  const t = await open(f);
+  await press(t, 'fs-pages');
+  assert.match(said(t), /nothing was queued: FamilySearch refused the list of this person’s Memories \(HTTP 403\)/);
+  assert.ok(!/restricted|center/.test(said(t)), said(t));
+  assert.deepStrictEqual([f.calls.length, states(t)], [1, {}]);
 });
 
 test('a pasted list is queued and run; an empty Collaborate page is counted, and never opened again', async () => {
@@ -245,4 +251,72 @@ test('an item saved by hand joins the queue as done; with the switch off nothing
     assert.strictEqual(p.written.length, 1, p.result());
     assert.deepStrictEqual(states(p), on ? { 'fsmem:5550001': 'done' } : {});
   }
+});
+
+const style = (p) => p.batchEl('fs-status').className;
+const ONE = EMPTY.replace('Memories (0)', 'Memories (1)');
+
+test('an item saved without its file is said at the end, and one press queues it again', async () => {
+  const status = { '/original.jpg': 404, '/orchestration/download/': 404 };
+  const s = site({ listed: [5550001], person: ONE, status });
+  const p = await open(s);
+  await press(p, 'fs-pages');
+  await press(p, 'fs-start');
+  assert.match(said(p), /^Finished\. 1 done, 0 to go\. Not everything was saved: 1 was saved without its file \(Calvin and Ethel at Fairview\)\./);
+  assert.match(said(p), /Try the ones saved without a file again/);
+  assert.match(style(p), /warn/);
+  delete status['/original.jpg'];
+  await press(p, 'fs-files');
+  assert.match(said(p), /^1 record saved without its file is queued again/);
+  assert.deepStrictEqual(states(p), { 'fsmem:5550001': 'queued' });
+  await press(p, 'fs-start');
+  assert.match(said(p), /^Finished\. 1 done, 0 to go\.$/);
+  assert.ok(!/warn/.test(style(p)));
+  assert.ok(p.written[1].assets.some((a) => a.filename === 'record.jpg'));
+  await press(p, 'fs-files');
+  assert.match(said(p), /^Nothing was saved without its file\./);
+});
+
+test('comments that could not be read are said at the end, with whose page it is', async () => {
+  const p = await open(site({ person: counts(EMPTY, 4, 0).replace('Collaborate (0)', 'Collaborate (4)'),
+    collab: COLLABORATE.replace('View Comments (1)', 'View Comments (3)') }));
+  await press(p, 'fs-pages');
+  await press(p, 'fs-start');
+  assert.match(said(p), /^Finished\. 1 done.*Not everything was saved: 2 comments were not saved \(Calvin Hartley: notes and discussions\)\./);
+  assert.match(style(p), /warn/);
+});
+
+test('a run stopped or paused after such an item says it too', async () => {
+  const two = EMPTY.replace('Memories (0)', 'Memories (2)');
+  const s = site({ listed: [5550001, 5550002], person: two, status: { '/orchestration/download/': 404, '/5550001/original.jpg': 404, '/5550002/original.jpg': 403 } });
+  const p = await open(s);
+  await press(p, 'fs-pages');
+  await press(p, 'fs-start');
+  assert.match(said(p), /^Stopped: .*1 was saved without its file/);
+  const q = await open(site({ listed: [5550001, 5550002], person: two, status: { '/orchestration/download/': 404, '/5550001/original.jpg': 404 } }));
+  await press(q, 'fs-pages');
+  for (const P of [q.window.FHA.captureBatch.PACING, q.worker.PACING]) P.betweenMs = [60000, 60000];
+  const run = q.batchEl('fs-start').fire('click');
+  for (let i = 0; i < 400 && !(q.written.length && /Pausing before/.test(said(q))); i++) await new Promise((r) => setTimeout(r, 10));
+  await q.batchEl('fs-pause').fire('click');
+  await run;
+  for (let i = 0; i < 400 && !/^Paused/.test(said(q)); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.match(said(q), /^Paused\. .*1 was saved without its file/);
+  assert.match(style(q), /warn/);
+});
+
+test('a Collaborate page once found empty is queued again when a list names it', async () => {
+  const o = { collab: EMPTY };
+  const p = await open(site(o));
+  const box = p.batchEl('lists-paste');
+  const paste = async () => {
+    box.value = COLLAB;
+    await press(p, 'lists-paste-add');
+  };
+  await paste();
+  await press(p, 'fs-start');
+  assert.match(said(p), /1 page had nothing to save/);
+  await paste();
+  assert.match(p.batchEl('lists-status').textContent, /^Added 1 record \(FamilySearch 1\)\./);
+  assert.deepStrictEqual(states(p), { 'fscollab:KWCB-X7M': 'queued' });
 });

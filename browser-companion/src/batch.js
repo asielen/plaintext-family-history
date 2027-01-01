@@ -270,8 +270,29 @@
     function passedOver() {
       const n = active || {};
       return (n.held ? ' ' + plural(n.held, 'was', 'were') + ' already in your archive.' : '') +
-        (n.nothing ? ' ' + plural(n.nothing, 'page', 'pages') + ' had nothing to save.' : '');
+        (n.nothing ? ' ' + plural(n.nothing, 'page', 'pages') + ' had nothing to save.' : '') + lackingWords(n.lacking || []);
     }
+
+    // What this run saved without all of it ([{ title, file, comments, entries,
+    // partial }]), named, and what she can do about it; '' when nothing is missing.
+    function lackingWords(list) {
+      const of = (what) => {
+        const some = list.filter((x) => x[what]);
+        const names = some.slice(0, 3).map((x) => x.title).join('; ') + (some.length > 3 ? '; and ' + (some.length - 3) + ' more' : '');
+        return { n: some.reduce((sum, x) => sum + Number(x[what]), 0), names: ' (' + names + ')' };
+      };
+      const [file, comments, entries] = ['file', 'comments', 'entries'].map(of);
+      const parts = [];
+      if (file.n) parts.push(file.n + (file.n === 1 ? ' was saved without its file' : ' were saved without their files') + file.names);
+      if (comments.n) parts.push(plural(comments.n, 'comment was', 'comments were') + ' not saved' + comments.names);
+      if (entries.n) parts.push(plural(entries.n, 'note or discussion', 'notes and discussions') + ' could not be read' + entries.names);
+      if (!parts.length) return '';
+      return ' Not everything was saved: ' + parts.join('; ') + '. The reasons are in “Open the list of records still to save”; tick “Also show the records already saved” there.' +
+        (list.some((x) => x.file && !x.partial) ? ' To ask for a missing file once more, press “' + FILES_AGAIN + '”, then Start.' : '') +
+        (comments.n || entries.n ? ' To try a Collaborate page again, open it and press Capture.' : '');
+    }
+
+    const FILES_AGAIN = 'Try the ones saved without a file again';
 
     function breakLabel(siteName, kind) {
       const name = CB().SITES[siteName].name;
@@ -290,6 +311,7 @@
         u.pause.disabled = !active || active.site !== name;
         if (u.relist) u.relist.disabled = !!active;
         u.retry.disabled = !!active;
+        if (u.files) u.files.disabled = !!active;
         u.clear.disabled = !!active;
         // A run starting withdraws a question about clearing its queue.
         if (active) u.clearAsk.style.display = 'none';
@@ -898,7 +920,7 @@
           (added && kept && kept.file ? ' ' + plural(added, 'record', 'records') + ' this run could not save ' +
             (added === 1 ? 'is' : 'are') + ' listed in ' + kept.file + '.' : '') +
           (unwritten ? ' ' + unwritten : ''),
-          c.failed ? 'warn' : 'ok');
+          c.failed || active.lacking ? 'warn' : 'ok');
       } catch (e) {
         if (e instanceof Stop && e.kind === 'storage') {
           // Nothing more is downloaded, and nothing more is written.
@@ -910,7 +932,7 @@
         }
         if (e instanceof Paused) {
           if (L) await applyQuietly(siteName, L, [['log', 'paused']]);
-          say(siteName, 'Paused. ' + countsLine(L) + passedOver() + ' Press Start to carry on.');
+          say(siteName, 'Paused. ' + countsLine(L) + passedOver() + ' Press Start to carry on.', active && active.lacking ? 'warn' : '');
         } else {
           const slow = e instanceof Stop && e.kind === 'slowdown';
           if (L) {
@@ -1087,7 +1109,10 @@
           ? ((out.results || []).find((r) => r.ok) || {}).bundle : out.bundle;
         await apply(siteName, L, [out.partial
           ? ['markPartial', item.key, bundle || '(staged)', out.note || null, out.imageKey || null]
-          : ['markDone', item.key, bundle || '(staged)', out.note || null]], false);
+          : ['markDone', item.key, bundle || '(staged)', out.note || null]].concat(out.lacks ? [['markLacks', item.key, out.lacks]] : []), false);
+        if (out.lacks) {
+          (active.lacking = active.lacking || []).push(Object.assign({ title: item.title || lib.name + ' ' + item.key, partial: !!out.partial }, out.lacks));
+        }
         active.fails = 0;
         if (metSlowDown) {
           await slowDownBreak(siteName, L);
@@ -1529,6 +1554,10 @@
         say(siteName, 'Could not read this page: ' + ((r && r.error) || 'no answer') + '.', 'warn');
         return;
       }
+      if (r.refused) {
+        say(siteName, 'Stopped, and nothing was queued: ' + r.memories.error + '.', 'error');
+        return;
+      }
       const who = r.person || r.pid;
       const persons = r.person ? [r.person] : [];
       const m = r.memories;
@@ -1832,7 +1861,8 @@
         merge[siteName] = [];
         for (const e of bySite[siteName]) {
           const prev = L.items[e.key];
-          if (!prev) {
+          // A page that had nothing on it when last opened: the list asks for it anew.
+          if (!prev || (prev.nothing && CB().isDone(prev))) {
             fresh[siteName].push(e);
             continue;
           }
@@ -1880,7 +1910,7 @@
         const op = siteName === 'newspapers'
           ? ['addFound', send.map((e) => ({ id: e.record.id, url: e.record.url, title: e.record.title,
             persons: e.record.foundFor, foundFor: e.record.foundFor })), from, what]
-          : ['addRecords', send.map((e) => Object.assign({ persons: e.record.foundFor }, e.record)), from, what];
+          : ['addRecords', send.map((e) => Object.assign({ persons: e.record.foundFor, relist: true }, e.record)), from, what];
         const [n] = await apply(siteName, null, [op], true);
         added[siteName] = n;
         inQueue += list.length - n;
@@ -2222,6 +2252,16 @@
         say(siteName, (n ? n + ' set-aside record' + (n === 1 ? ' is' : 's are') + ' queued again; press Start to try them. '
           : 'Nothing is set aside. ') + countsLine(L), n ? 'ok' : '');
       }));
+      if (site.pagesAction) {
+        u.files = tagged(el('button', { type: 'button', textContent: FILES_AGAIN }, sec), site.short + '-files');
+        u.files.addEventListener('click', guarded(siteName, 'Queuing the ones saved without a file again', async () => {
+          if (active) return say(siteName, 'Pause the batch first, then press this again.', 'warn');
+          const L = {};
+          const [n] = await apply(siteName, L, [['requeueWithoutFile']], true);
+          say(siteName, (n ? plural(n, 'record saved without its file is', 'records saved without their files are') + ' queued again; press Start to try ' +
+            (n === 1 ? 'it' : 'them') + '. ' : 'Nothing was saved without its file. ') + countsLine(L), n ? 'ok' : '');
+        }));
+      }
       u.clear = tagged(el('button', { type: 'button', textContent: 'Clear the records still to save…' }, sec),
         site.short + '-clear');
       u.clear.addEventListener('click', guarded(siteName, 'Counting the records not yet saved', () => askClear(siteName)));

@@ -2965,6 +2965,7 @@
     const st = await stageBundle(captureJson.bundleName(title), pageHtml, cap, assets, opts);
     reportStaged(st.where, st.viaHost, null, [warning, st.hostWarning].filter(Boolean).join('\n') || null);
     return { key: 'fscollab:' + rec.pid, record: { collabPid: rec.pid, name: rec.name }, bundle: st.bundle, where: st.where,
+      lacks: comments || info.missing.length ? { comments, entries: info.missing.length } : null,
       note: saved + ' saved' + (comments ? '; ' + plural(comments, 'comment') + ' not saved' : '') +
         (info.missing.length ? '; not saved: ' + info.missing.join('; ') : '') };
   }
@@ -3100,7 +3101,7 @@
       fileWarning && 'The item’s details were saved, but its file was not: download the file on FamilySearch, drop it into the ' +
         'panel and press Capture again.');
     return { key: 'fsmem:' + mem.memoryId, record: { memoryId: mem.memoryId, name: mem.title }, bundle: st.bundle, where: st.where,
-      partial: fileLater, note: fileWhy };
+      partial: fileLater, lacks: hasFile ? null : { file: true }, note: fileWhy };
   }
 
   // Items open one after another over the same list, and the address never

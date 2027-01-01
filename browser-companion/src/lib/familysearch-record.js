@@ -442,6 +442,7 @@ function fsFailure(message, status) {
   const e = new Error(message);
   e.transient = status == null || status === 429 || status >= 500;
   e.slowDown = status === 429 || status === 503;
+  e.status = status;
   return e;
 }
 

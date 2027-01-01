@@ -88,6 +88,7 @@
       log(L, text) { CB.logEvent(L, String(text || '')); },
       markHeld(L, key, where) { CB.markHeld(L, key, where); },
       markNothing(L, key, note) { CB.markNothing(L, key, note || null); },
+      markLacks(L, key, lacks) { CB.markLacks(L, key, lacks); },
       markDone(L, key, bundle, note) { CB.markDone(L, key, bundle, note || null); },
       // Records another downloader already saved (a capture log, importLists):
       // each [key, bundle, note] is marked done unless it is not queued or is
@@ -187,6 +188,7 @@
         L.user = null;
       },
       requeueSetAside(L) { return CB.requeueSetAside(L); },
+      requeueWithoutFile(L) { return CB.requeueWithoutFile(L); },
       // "Clear the records still to save". Refused before any change while a
       // batch run holds the lease (applyIntent checks it, in the same turn).
       // Only the records the owner was asked about (`keys`, as the panel
@@ -230,8 +232,12 @@
         if (L.items[key].imageId) L.items[key].partialTries = 0;
         CB.markPartial(L, key, out.bundle, 'saved by hand' + (out.note ? ', ' + out.note : ''));
         if (out.imageKey && L.items[key]) L.items[key].imageKey = out.imageKey;
+        CB.markLacks(L, key, out.lacks);
       } else {
-        CB.markDone(L, key, out.bundle, 'saved by hand');
+        // Saved in full before: a later save without the file takes nothing away.
+        const whole = CB.isDone(L.items[key]) && !L.items[key].lacks && !L.items[key].nothing;
+        CB.markDone(L, key, out.bundle, 'saved by hand' + (out.lacks && out.note ? ', ' + out.note : ''));
+        if (!whole) CB.markLacks(L, key, out.lacks);
       }
     }
 

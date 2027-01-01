@@ -2383,6 +2383,7 @@
     const e = new Error(message);
     e.transient = status == null || status === 429 || status >= 500;
     e.slowDown = status === 429 || status === 503;
+    e.status = status;
     return e;
   }
 
@@ -5710,7 +5711,8 @@
   // the question that tab itself asks, once, for the whole list. `listed` is how
   // many it named, to hold against `memories.count`.
   // { ok, person, pid, collaborate: { count }, memories: { count, listed, items:
-  // [{ memoryId, title }], error? }, slowDown }.
+  // [{ memoryId, title }], error? }, slowDown, refused }. `refused`: FamilySearch
+  // answered 401 or 403, and nothing is to be queued or asked.
   async function batchFsPersonPages(root, href, d) {
     const pid = batchFsPersonPid(href);
     if (!pid) return { ok: false, error: 'open a person in the FamilySearch Family Tree, then press the button again' };
@@ -5723,7 +5725,7 @@
     }
     const memories = { count: tabs[1].count, listed: 0, items: [] };
     const out = { ok: true, person: fsWords(fsByTest(root, 'fullName')) || null, pid, collaborate: { count: tabs[0].count }, memories,
-      slowDown: false };
+      slowDown: false, refused: false };
     if (!memories.count) return out;
     try {
       const j = await fsJson('/service/memories/presentation/persons/personsByTreePersonId/' + pid + '/artifacts' +
@@ -5738,7 +5740,11 @@
       }
       memories.listed = memories.items.length;
     } catch (e) {
-      memories.error = e.message;
+      out.refused = e.status === 401 || e.status === 403;
+      memories.error = !out.refused ? e.message
+        : /asked you to sign in/.test(e.message) ? 'FamilySearch asked you to sign in (HTTP ' + e.status + '). Sign in to FamilySearch in ' +
+          'this tab, reload the page, then press the button again'
+          : 'FamilySearch refused the list of this person’s Memories (HTTP 403)';
       out.slowDown = !!e.slowDown;
     }
     return out;
