@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "3f278ba3db362f0f041344009f1fec48276b65cff603c5ac03170c4b32100fa3",
+      "sha256": "8d98b03925c9207a8735c9cf7a238ebd38a90ed254699dea8b840c1506d26b4f",
       "spec_version": "2.108",
       "src": "browser-companion/manifest.json"
     },
@@ -745,14 +745,14 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "f6dbb1dd799c5b3b646b9ff4660f9e90ab6071da32aa15dd6e05ed5d34625f9b",
+      "sha256": "d105aca31a1dbc1417c39f8c57a7a64b7b8fb541e32945ef03e504bad55af5e4",
       "spec_version": "2.108",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "313db8a3541da38e465b89e9a1b2fa4b67ba8054c49d485a7ad3ce2dd7567666",
+      "sha256": "872625d0130f970a455741df61b2eaa5b6d62f5a13ae3e42f8947d52ee90bd9b",
       "spec_version": "2.108",
       "src": "browser-companion/src/content.js"
     },
@@ -773,21 +773,21 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-list.js",
       "category": "operating",
-      "sha256": "ddcbd386dcc866884786f195f8c3044f082dae56f18612aa252186b313c7e053",
+      "sha256": "ab94467184ae678f6e95adae36c008eeef01fca4b901c3754cc4a7ed0c86869e",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
-      "sha256": "a2c84df35a31953025c8fbcf63a2bfefa0be9f8caadfda9a63a4ed5707fd8a80",
+      "sha256": "ced923c25bd64f1f959eb96e3bc76ba27726fa319000ecc55d42d5c4ca1ff877",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-sources.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-store.js",
       "category": "operating",
-      "sha256": "4fc6a727f0fa6ea46f18f5d0abf9ed0a97f110373ae99da0e189ad9791aab6b1",
+      "sha256": "16318b93a3382af20ca845bc582d98a3e80fc30d07442b63a1279307d7ed43c4",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/batch-store.js"
     },
@@ -801,7 +801,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "3b940583c90f20358f95729e1cb75152e878a90415eacc509526436a4d712c82",
+      "sha256": "78263de22e994a4e0166cfd3f91ef64fa267299afecf023e1c1aa0c13fc540f8",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -829,7 +829,7 @@
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
-      "sha256": "3c812106e23b980031116b3dbf289f8e54732955a976db67cb6d5ac6a5b8ec91",
+      "sha256": "ec4f72fb1246d638031b220a0c55b42067de094c4492645654285b15ca9c9842",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },
@@ -941,7 +941,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "a28166a753f921b44d12ae5fc6a085de0910528fd45e10d236dc1b6ed388ab8a",
+      "sha256": "ba4230207e68449d41582d3519858080e553dd978c1d289e453ae349a38a25da",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.js"
     },

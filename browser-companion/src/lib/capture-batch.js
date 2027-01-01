@@ -46,11 +46,13 @@
 //   ancMediaUrl               an Ancestry gallery item's viewer address, checked
 //   SITES                     each site's ledger name, keys and record address
 //                             (Ancestry's: records, and a person's gallery items;
-//                             FamilySearch's: records, and film images)
+//                             FamilySearch's: records, film images, Memories items
+//                             and Collaborate pages)
 //   newLedger                 an empty ledger (the archive copy's shape)
 //   addRecords                queue records; a done one stays done
 //   addClippings              queue the member's own Newspapers.com clippings
 //   addFoundClippings         queue clippings found on Ancestry, whoever made them
+//   markNothing               a page with nothing on it to save: done, and said as such
 //   markHeld / markDone / markPartial / markRetry / markSetAside   what became of one entry
 //   requeuePartials / requeueSetAside    a later Start; "Try the set-aside ones again"
 //   unsavedCounts / clearUnsaved          what "Clear the records still to save" would
@@ -215,6 +217,15 @@
     return 'https://www.ancestry.com/mediaui-viewer/' + m[1].toLowerCase() + 'media/' + m[2].toLowerCase();
   }
 
+  // One item of FamilySearch Memories ({ memoryId }), or a tree person's
+  // Collaborate page ({ collabPid }), under the key Seen It knows it by; null
+  // for any other record, and for an id that is not one.
+  const isFsPage = (it) => !!it && (it.memoryId != null || it.collabPid != null);
+  function fsPageKey(it) {
+    if (it.memoryId != null) return /^[1-9]\d{0,17}$/.test(String(it.memoryId)) ? 'fsmem:' + it.memoryId : null;
+    return /^[A-Z0-9]{4}-[A-Z0-9]{2,4}$/i.test(String(it.collabPid)) ? 'fscollab:' + String(it.collabPid).toUpperCase() : null;
+  }
+  const fsRecordKey = (it) => (isFsPage(it) ? fsPageKey(it) : it.imageId ? fsImageKey(it) : 'fsrec:' + String(it.fsId).toUpperCase());
   const fsImageKey = (it) => 'fsimg:' + String(it.imageId).toUpperCase();
 
   const SITES = {
@@ -245,19 +256,22 @@
     },
     // An indexed record ({ fsId }, keyed by its id) or a film image with no
     // index entry ({ imageId }, a deed book page or tax list, keyed as Seen It
-    // knows it, "fsimg:{imageId}"): the two kinds of key never meet.
+    // knows it, "fsimg:{imageId}"), a Memories item ("fsmem:{memoryId}") or a
+    // person's Collaborate page ("fscollab:{person id}"): the kinds of key never meet.
     familysearch: {
       name: 'FamilySearch',
       storageKey: 'fsBatchLedger',
       ledgerFile: '_familysearch-batch-ledger.json',
-      keyOf: (r) => (r && r.imageId
+      keyOf: (r) => (isFsPage(r) ? fsPageKey(r) : r && r.imageId
         ? (FS_ID.test(String(r.imageId)) ? fsImageKey(r) : null)
         : r && FS_ID.test(String(r.fsId || '')) ? String(r.fsId).toUpperCase() : null),
-      seenIt: (it) => (it.imageId ? fsImageKey(it) : 'fsrec:' + String(it.fsId).toUpperCase()),
-      captureKey: (it) => (it.imageId ? fsImageKey(it) : 'fsrec:' + String(it.fsId).toUpperCase()),
-      urlOf: (it) => 'https://www.familysearch.org/ark:/61903/' +
-        (it.imageId ? '3:1:' + String(it.imageId).toUpperCase() : '1:1:' + String(it.fsId).toUpperCase()),
-      fields: ['fsId', 'imageId'],
+      seenIt: fsRecordKey,
+      captureKey: fsRecordKey,
+      urlOf: (it) => 'https://www.familysearch.org/' +
+        (it.memoryId != null ? 'memories/memory/' + it.memoryId
+          : it.collabPid != null ? 'en/tree/person/collaborate/' + String(it.collabPid).toUpperCase()
+            : it.imageId ? 'ark:/61903/3:1:' + String(it.imageId).toUpperCase() : 'ark:/61903/1:1:' + String(it.fsId).toUpperCase()),
+      fields: ['fsId', 'imageId', 'memoryId', 'collabPid'],
     },
     findagrave: {
       name: 'Find a Grave',
@@ -329,7 +343,8 @@
 
   // Queue records ({ dbId, recordId } | { fsId } | { imageId } | { memorialId, slug },
   // with optional persons, foundFor and title). An entry already there is
-  // never reset: a done record stays done however often it is queued again.
+  // never reset: a done record stays done however often it is queued again. One
+  // exception: a page that had nothing on it, when `r.count` says it has now.
   function addRecords(siteName, L, records, from) {
     const site = SITES[siteName];
     let added = 0;
@@ -342,12 +357,19 @@
         for (const p of r.persons || []) if (p && prev.persons.indexOf(p) < 0) prev.persons.push(p);
         addFoundFor(prev, r.foundFor);
         if (!prev.title && r.title) prev.title = String(r.title).slice(0, 200);
+        if (prev.nothing && isDone(prev) && r.count > 0) {
+          for (const f of ['nothing', 'bundle', 'doneAt', 'note']) delete prev[f];
+          prev.state = 'queued';
+          prev.tries = 0;
+          added++;
+        }
         continue;
       }
       const entry = { key };
       for (const f of site.fields) if (r[f] != null && r[f] !== '') entry[f] = String(r[f]);
       if (entry.fsId) entry.fsId = entry.fsId.toUpperCase();
       if (entry.imageId) entry.imageId = entry.imageId.toUpperCase();
+      if (entry.collabPid) entry.collabPid = entry.collabPid.toUpperCase();
       if (entry.mediaId) entry.mediaId = entry.mediaId.toLowerCase();
       if (entry.slug && !SLUG.test(entry.slug)) delete entry.slug;
       entry.url = site.urlOf(entry);
@@ -468,6 +490,7 @@
     it.stops = 0;
     delete it.ownRefusal;
     delete it.again;
+    delete it.nothing;
     if (note) it.note = note;
     else delete it.note;
     logEvent(L, 'done ' + key + ' -> ' + bundle + (note ? ' (' + note + ')' : ''), now);
@@ -476,6 +499,13 @@
   // The archive already holds it (Seen It said so): done, nothing fetched.
   function markHeld(L, key, where, now) {
     markDone(L, key, '(already ' + where + ')', null, now);
+  }
+
+  // The site says this page has nothing on it to save: never opened again
+  // (unless addRecords is told it has something now).
+  function markNothing(L, key, note, now) {
+    markDone(L, key, '(nothing to save)', note, now);
+    if (L.items[key]) L.items[key].nothing = true;
   }
 
   // Set aside with the reason: the page shown was not a record the batch can
@@ -730,7 +760,8 @@
   const SLOWDOWN_RE = /slow down|HTTP 429|HTTP 503|too many requests/i;
   const RECORD_RE = new RegExp([
     'HTTP 404', 'HTTP 410', 'no memorial at this address', 'no record at this address', 'not the one queued',
-    'is not a record page', 'is not a photo or document page', 'is not a film image page', 'not one the batch can save', 'marks no area',
+    'is not a record page', 'is not a photo or document page', 'is not a film image page', 'is not a Memories item', 'is not a Collaborate page',
+    'not one the batch can save', 'marks no area',
     'tick at least one of your clippings', 'none of the clippings on this page are yours', 'restricted to a FamilySearch center',
     'too small to be the full record',
   ].join('|'), 'i');
@@ -756,6 +787,11 @@
     'its file could not be found on the page',
     // A film image's picture that broke off part way (MAX_PARTIAL tries).
     'picture did not finish downloading',
+    // A FamilySearch Memories item or Collaborate page not drawn yet, or whose
+    // words and picture could not be matched to the item asked for.
+    'is not showing the item', 'shows another item than', 'still changing to this item', 'could not make sure',
+    'another item was opened', 'could not read this story', 'has not finished (?:showing|loading)',
+    'shows no notes or discussions',
   ].join('|'), 'i');
   // The cause in a message, without the advice the panel or a site puts after
   // it ("Reload the page and open the panel again", "- sign in and reload the
@@ -766,7 +802,7 @@
   const ADVICE_RE = new RegExp('(?:[.;,]\\s+|\\s+-\\s+)(?:then\\s+)?(?:' + [
     'reload', 'sign in', 'press capture', 'wait a (?:few minutes|moment)', 'try again', 'check (?:your|the page|you are)',
     'you can use', 'use [^.]{0,30}.s download', 'open (?:the panel|your clipping)', 'clip the item',
-    'search find a grave', 'go back to', 'it can be saved', 'or untick', 'or drop',
+    'click the info tab', 'search find a grave', 'go back to', 'it can be saved', 'or untick', 'or drop',
   ].join('|') + ')\\b[\\s\\S]*$', 'i');
   function causeOf(message) {
     return String(message || '').replace(ADVICE_RE, '');
@@ -897,7 +933,7 @@
 
   const LIST_NOT_UNDERSTOOD = '# not understood:';
   const LIST_SITES_WORDS = 'an Ancestry record or gallery item, a FamilySearch record (ark:/61903/1:1:…) or film image ' +
-    '(ark:/61903/3:1:…), a Find a Grave memorial or a Newspapers.com clipping';
+    '(ark:/61903/3:1:…), Memories item (/memories/memory/…) or Collaborate page (/tree/person/collaborate/…), a Find a Grave memorial or a Newspapers.com clipping';
 
   // One address -> { site, record } or { error }. `record` holds only the
   // fields its site's keyOf checks (and Newspapers.com's own clipping address,
@@ -937,8 +973,16 @@
         const p = /1:1:([A-Z0-9]+(?:-[A-Z0-9]+)+)/i.exec(u.searchParams.get('personArk') || '');
         return { site: 'familysearch', record: p ? { fsId: p[1].toUpperCase() } : { imageId: img[1].toUpperCase() } };
       }
-      return bad('a FamilySearch page that is not an indexed record or a film image (a record address has ' +
-        '/ark:/61903/1:1:, a film image /ark:/61903/3:1:)');
+      const mem = /^\/(?:[a-z]{2}\/)?memories\/memory\/(\d+)\/?$/i.exec(u.pathname);
+      if (mem) return { site: 'familysearch', record: { memoryId: mem[1] } };
+      const collab = /^\/(?:[a-z]{2}\/)?tree\/person\/collaborate\/([A-Z0-9]{4}-[A-Z0-9]{2,4})\/?$/i.exec(u.pathname);
+      if (collab) return { site: 'familysearch', record: { collabPid: collab[1].toUpperCase() } };
+      if (/\/tree\/person\/memories\//i.test(u.pathname)) {
+        return bad('a person’s whole Memories list; open it and press “Add this person’s Memories and Collaborate page”');
+      }
+      return bad('a FamilySearch page that is not an indexed record, a film image, a Memories item or a Collaborate page (a ' +
+        'record address has /ark:/61903/1:1:, a film image /ark:/61903/3:1:, a Memories item /memories/memory/{number}, a ' +
+        'Collaborate page /tree/person/collaborate/{person id})');
     }
     if (/(^|\.)findagrave\.com$/.test(host)) {
       const m = /^\/(?:[a-z]{2}\/)?memorial\/(\d+)(?:\/([A-Za-z0-9_-]{1,120}))?/.exec(u.pathname);
@@ -1138,7 +1182,7 @@
   const api = {
     PACING, loadSteps, slowPageWords, slowSkipsLine, SITES, NP_LIST_MAX_PAGES, MAX_PER_RUN, MAX_TRIES, MAX_PARTIAL, MAX_FAILS_IN_A_ROW, MAX_TROUBLE_TRIES,
     between, npClipUrl, npClipIdOf, ancMediaUrl, newLedger, repair, logEvent, addRecords, addClippings, addFoundClippings,
-    isDone, markDone, markHeld, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
+    isDone, markDone, markHeld, markNothing, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
     unsavedCounts, clearUnsaved,
     isCooldown, nextPending, counts, stopRule, causeOf,
     ensurePacing, planRateLimit, planAfterCapture, classifyError,

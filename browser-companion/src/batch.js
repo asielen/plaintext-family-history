@@ -38,6 +38,18 @@
 // is opened at its own address and saved as Capture saves one by hand
 // (panel.js captureFamilySearchImage), one at a time with the same gaps.
 //
+// "Add this person's Memories and Collaborate page", on any tab of a tree
+// person's page, queues every photo, document and story on their Memories tab
+// (fsmem:{number}) and the page of what other people wrote about them
+// (fscollab:{person id}). FamilySearch's own tabs count both: a 0 there means
+// nothing is queued and nothing opened. The items' numbers come from the one
+// question the Memories tab itself asks (lib/batch-sources.js
+// batchFsPersonPages), and when they are not as many as the tab counts, she is
+// told. Each item is then opened at its own address, never over the list, and
+// saved as Capture saves it there. A list file or pasted list may name either
+// kind of page too; a Collaborate page that turns out to count 0 is noted as
+// having nothing to save, and counted when the run ends.
+//
 // Either way the clipping keeps the person it was found for (its
 // `foundFor`, apart from the people any other queueing adds): the
 // Newspapers.com batch ticks them on the clipping's form when it saves it.
@@ -131,11 +143,13 @@
 //   readClippingsList      Newspapers.com: queue the member's own clippings
 //   queueFrom*             fill a queue from a file or a page she has open (a person's
 //                          sources, an Ancestry person's gallery)
+//   queuePersonPages       a FamilySearch person's Memories and Collaborate page
 //   importLists / checkLists / addFromPicked
 //                          queue every record a list file names (batch-add*.txt
 //                          or .json: from the download folder through the archive's
 //                          helper, or a file she picks), then take the queued lines
 //                          out of the file
+//   addFromPasted          the same for a list pasted into the panel
 //   recordManual           a record saved by hand joins its ledger
 //   treeLeads / keepLeads / leadSaved
 //                          the list of links no batch could save: written, added to,
@@ -194,11 +208,16 @@
     },
     familysearch: {
       short: 'fs',
-      title: 'FamilySearch: a tree person’s sources',
+      title: 'FamilySearch: a tree person’s sources, Memories and Collaborate page',
       hostRe: /^https:\/\/(www\.)?familysearch\.org\//i,
       prefillFlag: 'familysearchRecord',
       // A film image with no index entry.
       imagePrefillFlag: 'familysearchImagePage',
+      // One item of Memories, and a person's Collaborate page.
+      memoryPrefillFlag: 'familysearchMemory',
+      collabPrefillFlag: 'familysearchCollaborate',
+      pagesAction: 'familysearchPersonPages',
+      pagesLabel: 'Add this person’s Memories and Collaborate page',
       personAction: 'familysearchPersonSources',
       personLabel: 'Add the sources of the person in front of you',
       empty: 'Open a person in the FamilySearch Family Tree and add their sources first.',
@@ -245,6 +264,13 @@
       return c.done + ' done, ' +
         (c.partial ? c.partial + ' saved in part (tried again at the next Start), ' : '') +
         c.queued + ' to go' + (c.failed ? ', ' + c.failed + ' set aside' : '') + '.';
+    }
+
+    // What this run passed over without saving anything, for its last line.
+    function passedOver() {
+      const n = active || {};
+      return (n.held ? ' ' + plural(n.held, 'was', 'were') + ' already in your archive.' : '') +
+        (n.nothing ? ' ' + plural(n.nothing, 'page', 'pages') + ' had nothing to save.' : '');
     }
 
     function breakLabel(siteName, kind) {
@@ -866,7 +892,7 @@
         const added = FHA.treeLeads.setAsideLeads(CB(), { [siteName]: { items: L.items,
           order: L.order.filter((k) => !asideBefore.has(k)) } }, FHA.loginValues.stripLoginValues).length;
         const unwritten = added && kept ? leadsFailed(kept.error) : '';
-        say(siteName, 'Finished. ' + countsLine(L) +
+        say(siteName, 'Finished. ' + countsLine(L) + passedOver() +
           (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
           (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : '') +
           (added && kept && kept.file ? ' ' + plural(added, 'record', 'records') + ' this run could not save ' +
@@ -884,7 +910,7 @@
         }
         if (e instanceof Paused) {
           if (L) await applyQuietly(siteName, L, [['log', 'paused']]);
-          say(siteName, 'Paused. ' + countsLine(L) + ' Press Start to carry on.');
+          say(siteName, 'Paused. ' + countsLine(L) + passedOver() + ' Press Start to carry on.');
         } else {
           const slow = e instanceof Stop && e.kind === 'slowdown';
           if (L) {
@@ -898,7 +924,7 @@
           say(siteName, 'Stopped: ' + e.message + '. ' + (slow
             ? 'Press Start to carry on; it waits until about ' + fmtWhen((L.pacing || {}).resumeAt) + ' before its next request. '
             : e.kind === 'halt' ? ''
-              : 'Look at the tab (signed in? a security check?), then press Start to carry on. ') + countsLine(L) +
+              : 'Look at the tab (signed in? a security check?), then press Start to carry on. ') + countsLine(L) + passedOver() +
             (active && active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : ''), 'error');
         }
       } finally {
@@ -933,6 +959,7 @@
           ? 'in the archive' + (held.source ? ', source ' + held.source : '')
           : 'waiting in the inbox to be filed']], true);
         active.fails = 0;
+        active.held = (active.held || 0) + 1;
         return;
       }
       say(siteName, 'Saving ' + (item.title || lib.name + ' ' + item.key) + '… ' + countsLine(L));
@@ -969,8 +996,13 @@
       // slow script on a slow line) is read again, twice, before it is
       // judged; the site is asked nothing more, only the open tab is read.
       const flag = item.mediaId ? SITE_UI[siteName].mediaPrefillFlag
-        : item.imageId ? SITE_UI[siteName].imagePrefillFlag : SITE_UI[siteName].prefillFlag;
-      const showsRecord = (pg) => pg.ok && flag && pg.prefill[flag];
+        : item.imageId ? SITE_UI[siteName].imagePrefillFlag : item.memoryId ? SITE_UI[siteName].memoryPrefillFlag
+          : item.collabPid ? SITE_UI[siteName].collabPrefillFlag : SITE_UI[siteName].prefillFlag;
+      // A Memories item or Collaborate page is told by its address alone, so it
+      // must also say that what Capture reads is drawn. A count of 0 is waited on
+      // as well: the page may not have counted yet.
+      const drawnLate = !!(item.memoryId || item.collabPid);
+      const showsRecord = (pg) => pg.ok && flag && pg.prefill[flag] && (!drawnLate || pg.prefill.familysearchReady);
       for (let again = 1; again <= 2 && !page.slowDown && !showsRecord(page); again++) {
         say(siteName, 'This page is slow to show its record. Waiting a little longer (' + (again + 1) + ' of 3).', 'warn');
         await nap(CB().PACING.readRetryMs);
@@ -990,6 +1022,12 @@
       if (!page.ok) throw new Stop(page.error + ' (' + url + ')');
       // The site served this record's page: what follows is its answer.
       active.answered = true;
+      if (item.collabPid && page.prefill.familysearchNothing && page.prefill[flag] === item.collabPid) {
+        await apply(siteName, L, [['markNothing', item.key, 'FamilySearch counts no notes or discussions for this person']], true);
+        active.fails = 0;
+        active.nothing = (active.nothing || 0) + 1;
+        return finishRecord(siteName, L);
+      }
       // A gallery item that is a copy of a Newspapers.com clipping: the
       // original is what is saved, by the Newspapers.com batch. Only when
       // the tab still shows the item queued: one Ancestry sent on to another
@@ -1023,6 +1061,8 @@
         out = { ok: false, error: item.mediaId
           ? 'the page it opened is not a photo or document page (it may have been removed, or made private)'
           : item.imageId ? 'the page it opened is not a film image page (it may have moved or been removed)'
+          : item.memoryId ? 'the page it opened is not a Memories item (it may have been removed, or made private)'
+          : item.collabPid ? 'the page it opened is not a Collaborate page (the person may have been merged or removed)'
           : 'the page it opened is not a record page (it may have moved or been removed)' };
       } else {
         if (active.onCapture) active.onCapture();
@@ -1457,6 +1497,79 @@
       }
     }
 
+    // A FamilySearch tree person's Memories and Collaborate page, from any tab of
+    // that person's page (batchFsPersonPages says what is read). What the archive
+    // holds (Seen It, asked once for them all) and what is in the queue already is
+    // left out, and every count is said.
+    async function queuePersonPages(siteName) {
+      const site = SITE_UI[siteName];
+      const tab = await hooks.queryActiveTab();
+      if (!tab || !tab.id || !site.hostRe.test(tab.url || '')) {
+        say(siteName, 'Switch to a tab showing a person in the FamilySearch Family Tree, then press again.', 'warn');
+        return;
+      }
+      if (active && tab.id === active.tabId) {
+        say(siteName, 'That tab is the one the batch is moving. Open the person in another tab and press there.', 'warn');
+        return;
+      }
+      const L = await refresh(siteName);
+      if (L.pacing && CB().isCooldown(L.pacing) && L.pacing.resumeAt > Date.now()) {
+        say(siteName, breakLabel(siteName, L.pacing.resumeReason) + '. Press again after about ' + fmtWhen(L.pacing.resumeAt) + '.', 'warn');
+        return;
+      }
+      await hooks.injectContent(tab.id);
+      const r = await hooks.sendToTab(tab.id, { action: site.pagesAction });
+      if (r && r.slowDown) {
+        await slowDownBreak(siteName, L);
+        say(siteName, 'FamilySearch asked us to slow down while this page was read, so nothing was queued; no batch asks it ' +
+          'anything before about ' + fmtWhen(L.pacing.resumeAt) + '. Press again after that.', 'warn');
+        return;
+      }
+      if (!r || !r.ok) {
+        say(siteName, 'Could not read this page: ' + ((r && r.error) || 'no answer') + '.', 'warn');
+        return;
+      }
+      const who = r.person || r.pid;
+      const persons = r.person ? [r.person] : [];
+      const m = r.memories;
+      const found = m.items.map((x) => Object.assign({ persons }, x));
+      if (r.collaborate.count) {
+        found.unshift({ collabPid: r.pid, count: r.collaborate.count, persons, title: who + ': notes and discussions' });
+      }
+      const said = [who + ': ' + (r.collaborate.count ? 'a Collaborate page with ' + plural(r.collaborate.count, 'note or discussion',
+        'notes and discussions') : 'nothing on the Collaborate page (0), skipped') + '; ' +
+        (m.count ? plural(m.count, 'memory', 'memories') : 'no Memories (0), skipped') + '.'];
+      if (m.error) said.push('The Memories were not queued: ' + m.error + '.');
+      else if (m.listed !== m.count) {
+        said.push('FamilySearch counts ' + m.count + ' on the Memories tab but named ' + m.listed + ', so ' +
+          (m.listed < m.count ? 'some may be missing. Look through the Memories tab, and press Capture on any that is not saved.'
+            : 'the tab may be out of date. All ' + m.listed + ' are counted here.'));
+      }
+      // What to queue, and what is left out with the reason.
+      const SITE = CB().SITES[siteName];
+      const n = { saved: 0, queued: 0, aside: 0, held: 0 };
+      let send = [];
+      for (const x of found) {
+        const prev = L.items[SITE.keyOf(x)];
+        if (!prev || (prev.nothing && x.count)) send.push(x);
+        else n[CB().isDone(prev) ? 'saved' : prev.state === 'failed' ? 'aside' : 'queued']++;
+      }
+      const seen = await hooks.seenItAsk(send.map((x) => SITE.seenIt(x)));
+      const fresh = send.filter((x) => !seen.held[SITE.seenIt(x)]);
+      n.held = send.length - fresh.length;
+      send = fresh;
+      const added = send.length ? (await apply(siteName, L, [['addRecords', send, 'page: ' + who, who + '’s Memories and Collaborate page']],
+        true))[0] : 0;
+      const left = [[n.held, 'already in your archive'], [n.saved, 'already saved by the batch'], [n.queued, 'already in the queue'],
+        [n.aside, 'set aside before']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]);
+      if (found.length) said.push(added + ' new to the queue' + (left.length ? '; ' + left.join(', ') : '') + '.');
+      if (send.length && !seen.answered) {
+        said.push('Seen It did not answer, so these were not checked against your archive yet; the batch asks about each before saving it.');
+      }
+      said.push(countsLine(L) + (added ? ' Press Start to download them.' : ''));
+      say(siteName, said.join(' '), m.error || (m.listed !== m.count) ? 'warn' : added ? 'ok' : '');
+    }
+
     // The records of the batch whose button was pressed, queued and said.
     async function queueOwn(siteName, r, tab, who, elsewhere) {
       if (!r.sources.length && elsewhere.said) {
@@ -1649,8 +1762,9 @@
 
     // Queue what `files` ([{ name, text, stamp? }]) list. `canWrite`: the
     // files are the helper's, and what is left of each is written back.
-    // `skipped`: lists the helper did not read, with the reason.
-    async function importLists(files, canWrite, skipped) {
+    // `skipped`: lists the helper did not read, with the reason. `pasted`: the
+    // one list is what she pasted, and the box keeps what is left of it.
+    async function importLists(files, canWrite, skipped, pasted) {
       const logs = [];
       const rest = [];
       for (const f of files) {
@@ -1808,6 +1922,9 @@
           if (windows && (!r || !r.ok || r.changed)) left.push(windows + '.');
         }
         if (left.length) text += ' ' + left.join(' ');
+      } else if (pasted) {
+        listsUi.paste.value = CB().remainingListText(files[0].text, parsed[0].p) || '';
+        if (bad.length) text += ' What was not understood is still in the box, with the reason.';
       } else {
         for (const { f } of parsed) {
           if (f.encoding) text += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
@@ -1914,6 +2031,24 @@
       } catch (e) {
         listSay('Could not finish adding the list: ' + ((e && e.message) || e) + '. Pick it again to add the rest; ' +
           'records already added are not added twice.', 'error');
+      }
+    }
+
+    // A list pasted into the panel: the same lines as a list file.
+    async function addFromPasted() {
+      const text = String(listsUi.paste.value || '').trim();
+      if (!text) {
+        listSay('Paste one address per line into the box first.', 'warn');
+        return;
+      }
+      listsUi.pasteAdd.disabled = true;
+      try {
+        await importLists([{ name: 'the pasted list', text }], false, [], true);
+      } catch (e) {
+        listSay('Could not finish adding the pasted list: ' + ((e && e.message) || e) + '. Press “Add the pasted addresses” again to ' +
+          'add the rest; records already added are not added twice.', 'error');
+      } finally {
+        listsUi.pasteAdd.disabled = false;
       }
     }
 
@@ -2042,6 +2177,10 @@
       lists.file = tagged(el('input', { type: 'file', multiple: true, accept: '.txt,.json,text/plain,application/json' }, lab),
         'lists-file');
       lists.file.addEventListener('change', () => addFromPicked(lists.file));
+      const plab = el('label', { className: 'mini', textContent: 'Or paste the addresses here, one per line ' }, sec);
+      lists.paste = tagged(el('textarea', { rows: 3, value: '' }, plab), 'lists-paste');
+      lists.pasteAdd = tagged(el('button', { type: 'button', textContent: 'Add the pasted addresses' }, sec), 'lists-paste-add');
+      lists.pasteAdd.addEventListener('click', addFromPasted);
       lists.status = tagged(el('div', { className: 'stage-result' }, sec), 'lists-status');
     }
     for (const siteName of Object.keys(SITE_UI)) {
@@ -2062,6 +2201,10 @@
       if (site.galleryAction) {
         u.gallery = tagged(el('button', { type: 'button', textContent: site.galleryLabel }, sec), site.short + '-gallery');
         u.gallery.addEventListener('click', guarded(siteName, 'Reading the gallery', () => queueFromPage(siteName, true)));
+      }
+      if (site.pagesAction) {
+        u.pages = tagged(el('button', { type: 'button', textContent: site.pagesLabel }, sec), site.short + '-pages');
+        u.pages.addEventListener('click', guarded(siteName, 'Reading the page', () => queuePersonPages(siteName)));
       }
       if (siteName === 'newspapers') {
         u.relist = tagged(el('button', { type: 'button', textContent: 'Read my clippings list again' }, sec), 'np-relist');

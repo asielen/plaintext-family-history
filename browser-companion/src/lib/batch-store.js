@@ -87,6 +87,7 @@
       },
       log(L, text) { CB.logEvent(L, String(text || '')); },
       markHeld(L, key, where) { CB.markHeld(L, key, where); },
+      markNothing(L, key, note) { CB.markNothing(L, key, note || null); },
       markDone(L, key, bundle, note) { CB.markDone(L, key, bundle, note || null); },
       // Records another downloader already saved (a capture log, importLists):
       // each [key, bundle, note] is marked done unless it is not queued or is

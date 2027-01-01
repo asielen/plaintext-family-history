@@ -15,6 +15,7 @@ const vm = require('node:vm');
 
 const { openPanel } = require('./panel-harness.js');
 const { parse } = require('./mini-dom.js');
+const { comments } = require('./familysearch-pages.js');
 const { stripLoginValues } = require('../src/lib/login-values.js');
 
 const X = 'HARTLEY-LOGIN-0001';
@@ -152,6 +153,7 @@ function withLogin(html) {
 function contentScript(url, html) {
   const listeners = [];
   const tree = parse(html);
+  comments(tree, [[{ day: '16 March 2019', author: 'colecousin', time: '2:05 PM', text: 'See the deed.' }]]);
   const document = { title: tree.title, cookie: 'fssessionid=' + X, doctype: null, body: { innerText: '', textContent: '' }, baseURI: url,
     documentElement: { cloneNode: () => ({ querySelector: () => null, querySelectorAll: () => [], getAttributeNames: () => [], outerHTML: html }) },
     scripts: [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => ({ textContent: m[1] })), images: [], querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, childNodes: tree.childNodes };
