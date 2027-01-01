@@ -776,7 +776,9 @@ def _bundle_file_slug(stem: str, role: str, source_slug: str) -> str:
     `hartley-wedding-clipping_s-….jpg`, not `…-clipping-clipping_…`."""
     own = _slugify(stem)
     role_slug = _slugify(role) if role and role != 'primary' else ''
+    # A book capture's `page-1.jpg` files under its printed page, `page-236`.
     generic = (own in _GENERIC_CAPTURE_STEMS
+               or (role_slug.startswith('page-') and re.fullmatch(r'page-\d+', own) is not None)
                or (role_slug and (own == role_slug or own.startswith(f'{role_slug}-'))))
     # A title that slugs to nothing (`_slugify`'s 'source' fallback, as for a
     # Cyrillic title) or to the role word itself names no better than the

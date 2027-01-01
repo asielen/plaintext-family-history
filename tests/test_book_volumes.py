@@ -182,6 +182,8 @@ class ArchiveTests(unittest.TestCase):
                 title=None, source_date=None, dry_run=True)
         self.assertEqual(rc, 0, out.getvalue())
         self.assertIn('-page-236_', out.getvalue())
+        self.assertIn('annals-of-fairview-page-236_', out.getvalue())
+        self.assertNotIn('page-1-page-236', out.getvalue())
         self.assertNotIn('-page-1_', out.getvalue())
 
     def test_filing_a_second_page_says_which_source_holds_the_volume(self) -> None:
