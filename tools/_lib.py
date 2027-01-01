@@ -33145,10 +33145,11 @@ NARRATIVES_REL = 'notes/narratives'
 
 # The homepage's own sections a `notes/home.md` written for an older layout
 # may link (`[family tree](#tree)`), and the page each moved to. The home page
-# lists nothing in full now; these are its separate pages.
+# lists nothing in full now; these are its separate pages. `#places` is not
+# one of them: the home page's "Explore the places" has that id.
 HOME_MOVED_SECTIONS = {
     'tree': 'charts.html', 'pedigree': 'charts.html', 'people': 'people.html',
-    'places': 'places.html', 'sources': 'sources.html',
+    'sources': 'sources.html',
 }
 _HOME_SECTION_LINK_RE = re.compile(r'\]\(\s*#([A-Za-z-]+)\s*\)')
 

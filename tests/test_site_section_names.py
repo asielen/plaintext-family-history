@@ -178,8 +178,9 @@ class SectionNameTests(_Both):
         """Only additions: a rule written for the old markup keeps matching.
         The tokens are from the example archive's pages before this change
         (tests/fixtures/site_classes_before_section_names.json), by folder,
-        less the Files list's, which only the workbench draws, and the home
-        page's own search box, which the box in the masthead replaces."""
+        less the Files list's, which only the workbench draws, and three parts
+        the home page no longer has: its own search box, its time bar, and
+        the two columns the map and the chart buttons stood in."""
         before = json.loads((ROOT / 'tests' / 'fixtures'
                              / 'site_classes_before_section_names.json').read_text(encoding='utf-8'))
         now: dict[str, set[str]] = {}

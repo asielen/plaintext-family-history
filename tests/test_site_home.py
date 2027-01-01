@@ -1,15 +1,15 @@
 """
 test_site_home.py: the family site's home page (TOOLING §12, "Home").
 
-What a cousin sees when she opens the site: the family line over the site's
-name, a search box, a featured ancestor the owner chose, the main
-family lines, and other ways in (by place, by time of birth, the family
-chart). The full lists of people, places and records live on their own
+What a cousin sees when she opens the site: the welcome, this week in the
+family and one story, a featured ancestor when the owner chose one, then
+three bands to explore (a family line, the family trees, the places) and
+what was added lately. The full lists of people, places and records live on their own
 index pages, so the home page stays short on an archive of thousands.
 
 What must never reach the shared copy: a living, unknown, restricted or
-by-request person on the featured card, in a family line, in a "By time"
-list or count, or an article that rests on a private record or names one
+by-request person on the featured card, in a family line, in a half
+century's list or count, or an article that rests on a private record or names one
 of them, in the page or in the week's clippings the browser picks from.
 
 Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
@@ -219,7 +219,7 @@ class FeaturedPersonTests(_Home):
 
 
 class FamilyLineTests(_Home):
-    """"Start with a family line": the names with the most people, each with
+    """"Explore a family line": the names with the most people, each with
     its places in the order the family reached them and its first year."""
 
     def test_lines_rank_by_people_and_list_places_in_time_order(self):
@@ -349,7 +349,8 @@ class FamilyLineTests(_Home):
 
 
 class WaysInTests(_Home):
-    """By place, by time, by chart, and the examples under the search box."""
+    """The places, the family trees, the search box, and the half centuries
+    whose pages the People page leads to."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -366,10 +367,13 @@ class WaysInTests(_Home):
 
     def test_by_time_pages_list_the_people_born_then(self):
         self._run()
-        home = self.home()
-        self.assertIn('href="born/1800.html"', home)
-        self.assertNotIn('people-by-time.html#when', home)
-        self.assertIn('1800 to 1849', home)
+        # The home page has no time bar; People leads to these pages.
+        self.assertNotIn('1800 to 1849', self.home())
+        self.assertNotIn('period-bar', self.home())
+        self.assertIn('href="people-by-time.html"', self._read('people.html'))
+        by_time = self._read('people-by-time.html')
+        self.assertIn('href="born/1800.html"', by_time)
+        self.assertIn('1800 to 1849', by_time)
         page = self._read('born/1800.html')
         self.assertIn('People born 1800 to 1849', page)
         self.assertLess(page.index('Caleb Hartley'), page.index('Thomas Hartley'))
@@ -378,19 +382,32 @@ class WaysInTests(_Home):
     def test_by_time_never_lists_or_counts_the_living(self):
         self._run()
         self.assertFalse((self.out_dir / 'born' / '1950.html').exists())
-        self.assertNotIn('1950 to 1999', self.home())
-        m = re.search(r'aria-label="1800 to 1849, (\d+) people"', self.home())
+        by_time = self._read('people-by-time.html')
+        self.assertNotIn('1950 to 1999', by_time)
+        m = re.search(r'aria-label="1800 to 1849, (\d+) people"', by_time)
         self.assertEqual(m.group(1), '2')
         for page in (self.out_dir / 'born').glob('*.html'):
             self.assertNotIn('Living Larry', page.read_text(encoding='utf-8'))
 
-    def test_by_place_counts_only_people_the_site_shows(self):
-        # By place is a drawn map, so the place needs a position to be a pin.
+    def test_the_map_counts_only_people_the_site_shows(self):
+        # A pin needs a position, and a map two pins.
+        self._place(EASTON, 'Easton')
+        self._at(CALEB, EASTON, 1860)
         self.conn.execute('UPDATE places SET lat = 39.56, lon = -95.12 WHERE id = ?', (FAIRVIEW,))
+        self.conn.execute('UPDATE places SET lat = 40.69, lon = -75.22 WHERE id = ?', (EASTON,))
         self._run()
+        self.assertIn('class="drawn-map dm-wide"', self.home())
         m = re.search(r'aria-label="Fairview, (\d+) (person|people)"', self.home())
         self.assertEqual(m.group(1), '1')
-        self.assertIn('All 1 place', self.home())
+        self.assertIn('All 2 places', self.home())
+
+    def test_places_with_no_map_position_are_listed_by_name(self):
+        self._run()
+        home = self.home()
+        self.assertNotIn('drawn-map', home)
+        self.assertRegex(home, r'<ul class="leaders">\s*<li><a class="nm" href="places/' + FAIRVIEW)
+        self.assertIn('All 1 place<', home)
+        self.assertNotIn('no map position', home)
 
     def test_the_only_search_box_is_the_one_in_the_masthead(self):
         self._run()
@@ -407,7 +424,7 @@ class WaysInTests(_Home):
         home = self.home()
         self.assertNotIn('id="pedigree"', home)
         self.assertNotIn('pedigree-home-wrap', home)
-        # By chart: four buttons, each opening the Charts page on its chart.
+        # The family trees: a card for each chart, opening the Charts page on its chart.
         for kind in ('pedigree', 'fan', 'descendants'):
             self.assertIn(f'href="charts.html#type={kind}"', home)
         charts = self._read('charts.html')
@@ -503,7 +520,8 @@ class OldHomeTextTests(_Home):
         self.assertEqual(path.read_bytes().decode('utf-8'), self.OLD)   # his words untouched
 
     def test_new_style_links_draw_no_warning(self):
-        self._home_md('Browse the [people](people.html) or jump to [the top](#top).\n')
+        # `#places` is "Explore the places", a part of the home page itself.
+        self._home_md('Browse the [people](people.html), jump to [the top](#top) or see [the places](#places).\n')
         res = self._run()
         self.assertFalse([m for m in res['messages'] if 'notes/home.md' in m])
 
@@ -534,9 +552,9 @@ class HomeAuditTests(_Home):
         self._born(CALEB, 1810)
 
     def _two_months(self):
-        """Claims accepted in April, one a week after the rest: two days, one month."""
+        """Claims accepted in April, and one of them in May."""
         self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
-        self.conn.execute("UPDATE claims SET reviewed = '2026-04-09' "
+        self.conn.execute("UPDATE claims SET reviewed = '2026-05-09' "
                           "WHERE id = (SELECT MIN(id) FROM claims)")
 
     def test_recently_added_is_left_off_when_everything_was_added_on_one_day(self):
@@ -549,9 +567,20 @@ class HomeAuditTests(_Home):
         self.assertNotIn('Recently added', home)
         self.assertNotIn('home-recent', home)
         self.assertNotIn('id="recently-added"', home)
-        self._two_months()
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-09' "
+                          "WHERE id = (SELECT MIN(id) FROM claims)")
         self._run()
         self.assertIn('Recently added', self.home())
+
+    def test_recently_added_leaves_off_a_month_every_row_shares(self):
+        # "April 2026" six times over tells a reader nothing about the rows.
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-09' "
+                          "WHERE id = (SELECT MIN(id) FROM claims)")
+        self._config('  whats_new: true\n')
+        self._run()
+        recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S).group(0)
+        self.assertNotIn('2026', recent)
 
     def test_recently_added_shows_no_month_unless_whats_new_is_on(self):
         self._two_months()
@@ -567,6 +596,7 @@ class HomeAuditTests(_Home):
         self._run()
         recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S).group(0)
         self.assertIn('April 2026', recent)
+        self.assertIn('May 2026', recent)
 
     def test_the_family_line_is_the_one_visible_title(self):
         self._config('  archive_name: The Hartley Archive\n  hero:\n    title: The Hartley and Bradford families\n')
@@ -606,10 +636,10 @@ class HomeAuditTests(_Home):
         self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', lines)
         self.assertNotIn('page-family.svg', lines)
 
-    def test_no_places_means_no_by_place(self):
+    def test_no_places_means_no_places_band(self):
         self._config()
         self._run()
-        self.assertNotIn('By place', self.home())
+        self.assertNotIn('Explore the places', self.home())
         self.assertNotIn('All 0 places', self.home())
 
     def test_the_owners_words_sit_under_the_welcome(self):
@@ -618,7 +648,7 @@ class HomeAuditTests(_Home):
         self._config()
         self._run()
         home = self.home()
-        self.assertLess(home.index('Welcome, cousins.'), home.index('Start with a family line'))
+        self.assertLess(home.index('Welcome, cousins.'), home.index('Explore a family line'))
         self.assertLess(home.index('<h1>'), home.index('Welcome, cousins.'))
 
 
@@ -849,8 +879,7 @@ class HomeTopBalanceTests(_Home):
 
 class HomeDeltaTests(_Home):
     """The delta audit (9 Dec): four family cards with no picture differ,
-    the name boxes show their words, four periods fit a phone, no blank
-    under the story card, and a photo in the owner's words stays modest."""
+    the name boxes show their words, no blank under the story card, and a photo in the owner's words stays modest."""
 
     CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
 
@@ -874,10 +903,6 @@ class HomeDeltaTests(_Home):
         self.assertEqual(len(drawn), 3)
         self.assertEqual(len(set(drawn)), 3, drawn)
 
-    def test_four_periods_share_a_line_on_a_phone(self):
-        self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
-                                   r'\{ min-width: max\(25% - 1px, 5\.2rem\); \} \}')
-
     def test_the_newspaper_stories_sit_under_the_story_card(self):
         rule = re.search(r'\n\.home-stories \{([^}]*)\}', self.CSS).group(1)
         self.assertIn('grid-template-columns: minmax(0, 1fr);', rule)
@@ -889,6 +914,119 @@ class HomeDeltaTests(_Home):
         home_md = (ROOT / 'example-archive' / 'notes' / 'home.md').read_text(encoding='utf-8')
         self.assertNotIn('above', home_md)
         self.assertFalse(home_md.lstrip().startswith('#'))
+
+
+class HomeBandsTests(_Home):
+    """The top (the welcome, this week, one story) and the bands under it, in
+    the order a relative meets them, with any optional part missing."""
+
+    CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+    BANDS = ['Explore a family line', 'Explore the family trees', 'Explore the places', 'Recently added']
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._place(FAIRVIEW, 'Fairview')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._parent(THOMAS, CALEB)
+        self._born(THOMAS, '1840-06-15')
+        self._born(CALEB, 1812)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-09' "
+                          "WHERE id = (SELECT MIN(id) FROM claims)")
+
+    def _story(self) -> None:
+        path = self.archive_root / 'notes' / 'narratives' / 'to-fairview.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('---\ntitle: How the Hartleys came to Fairview\nshare: true\n---\n\nThey came by rail.\n',
+                        encoding='utf-8')
+
+    def _built(self, site_yaml: str = '') -> str:
+        self._config(site_yaml)
+        self._run()
+        return self.home()
+
+    def _bands(self, home: str) -> list:
+        return re.findall(r'<div class="sect-head home-head"><h2 class="section-heading"[^>]*>(.*?)</h2>', home)
+
+    def _top(self, home: str) -> str:
+        return re.search(r'<div class="(home-top[^"]*)"', home).group(1)
+
+    def test_the_bands_come_in_order_each_with_its_link(self):
+        home = self._built()
+        self.assertEqual(self._bands(home), self.BANDS)
+        for words, link in (('Explore the family trees', 'href="charts.html">All charts'),
+                            ('Explore the places', 'href="places.html">All 1 place')):
+            self.assertRegex(home, re.escape(words) + r'</h2> <a ' + re.escape(link) + '</a></div>')
+        self.assertNotIn('Or explore another way', home)
+
+    def test_four_cards_for_the_trees_and_three_with_the_search_off(self):
+        cards = re.search(r'<ul class="home-charts".*?</ul>', self._built(), re.S).group(0)
+        self.assertEqual(re.findall(r'<b>(.*?)</b>', cards),
+                         ['Family tree', 'Fan chart', 'Descendants', 'How are two people related?'])
+        self.assertEqual(cards.count('<svg class="chart-pic"'), 4)
+        self.assertIn('--tiles: 4', cards)
+        cards = re.search(r'<ul class="home-charts".*?</ul>', self._built('  search: false\n'), re.S).group(0)
+        self.assertEqual(cards.count('<li>'), 3)
+        self.assertIn('--tiles: 3', cards)
+        self.assertNotIn('related.html', cards)
+
+    def test_a_part_with_nothing_to_show_takes_its_heading_with_it(self):
+        self.assertEqual(self._bands(self._built('  surname_pages: false\n')), self.BANDS[1:])
+
+    def test_no_places_heading_over_nothing(self):
+        # Fairview has a page, but its only record is a draft, so no one is
+        # counted there and it has no map position.
+        self.conn.execute("UPDATE claims SET status = 'suggested' WHERE place_id = ?", (FAIRVIEW,))
+        home = self._built()
+        self.assertNotIn('Explore the places', home)
+        self.assertNotIn('id="places"', home)
+
+    def test_this_week_comes_before_the_story(self):
+        # The page's order is what a phone shows and a screen reader reads.
+        self._story()
+        home = self._built('  calendar: true\n')
+        order = [home.index(x) for x in ('class="home-welcome"', 'id="this-month"', 'id="home-stories"',
+                                         'id="family-lines"')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(self._top(home), 'home-top is-alone portrait-medium has-week has-story')
+        self.assertNotIn('home-second', home)
+
+    def test_the_top_with_no_week_or_no_story(self):
+        self.assertEqual(self._top(self._built()), 'home-top is-alone portrait-medium')
+        self.assertEqual(self._top(self._built('  calendar: true\n')), 'home-top is-alone portrait-medium has-week')
+        self._story()
+        self.assertEqual(self._top(self._built()), 'home-top is-alone portrait-medium has-story')
+
+    def test_beside_a_featured_ancestor_the_week_and_story_come_under(self):
+        self._story()
+        home = self._built(f'  calendar: true\n  featured_person: {CALEB}\n')
+        self.assertNotIn('has-', self._top(home))
+        order = [home.index(x) for x in ('class="home-ancestor"', 'class="home-second"', 'id="this-month"',
+                                         'id="home-stories"', 'id="family-lines"')]
+        self.assertEqual(order, sorted(order))
+
+    def test_no_dates_or_no_script_leaves_only_the_link(self):
+        # A box with a heading and nothing in it looks broken.
+        self.conn.execute("UPDATE claims SET date_edtf = '1840' WHERE date_edtf = '1840-06-15'")
+        home = self._built('  calendar: true\n')
+        week = re.search(r'<section id="this-month".*?</section>', home, re.S).group(0)
+        self.assertIn('data-empty', week.split('>', 1)[0])
+        self.assertIn('href="calendar.html"', week)
+        self.assertNotIn('cal-week', week)
+        self.assertNotIn('has-week', self._top(home))
+        self.assertLess(home.index('id="this-month"'), home.index('id="family-lines"'))
+        self.assertRegex(self.CSS, r'@media \(scripting: none\) \{\s*\.section-this-month \{[^}]*background: none;'
+                                   r'[^}]*\}\s*\.section-this-month > h2 \{ display: none; \}')
+        self.assertIn('.section-this-month[data-empty] > h2 { display: none; }', self.CSS)
+
+    def test_a_rule_for_the_old_ways_in_still_finds_its_parts(self):
+        home = self._built()
+        for name in ('family-trees', 'places'):
+            tag = re.search(r'<section id="' + name + r'"[^>]*>', home).group(0)
+            self.assertIn('section-other-ways', tag)
+            self.assertIn('home-section', tag)
 
 
 class HomeFamilyFirstTests(_Home):
