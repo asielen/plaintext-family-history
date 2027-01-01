@@ -6,6 +6,7 @@ Run: python -m pytest tests/test_book_volumes.py -q   (from the repo root)
 
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -161,6 +162,27 @@ class ArchiveTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             result = lint.run_lint(self.root, load_fha_yaml(self.root), changed_ref='HEAD')
         self.assertIn('W223', str(result))
+
+    def test_a_captured_page_is_filed_under_its_printed_number(self) -> None:
+        folder = self.root / 'inbox' / 'capture'
+        folder.mkdir(parents=True)
+        for n in (1, 2):
+            (folder / f'page-{n}.jpg').write_bytes(b'\xff\xd8 page %d' % n)
+        (folder / 'site.json').write_text(json.dumps({'pages': [
+            {'file': 'page-1.jpg', 'printed': '236'}, {'file': 'page-2.jpg', 'printed': ''}]}),
+            encoding='utf-8')
+        (folder / 'notes.md').write_text(
+            '---\nsource_type: book\ntitle: Annals of Fairview\nfiles:\n'
+            '  - file: page-1.jpg\n    role: page-1\n  - file: page-2.jpg\n    role: page-2\n'
+            '  - file: site.json\n    role: site-data\n---\n', encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = process.process_bundle(
+                self.root, load_fha_yaml(self.root), folder, source_type=None, slug=None,
+                title=None, source_date=None, dry_run=True)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn('-page-236_', out.getvalue())
+        self.assertNotIn('-page-1_', out.getvalue())
 
     def test_filing_a_second_page_says_which_source_holds_the_volume(self) -> None:
         said = self._file('page236.txt', dry_run=True)
