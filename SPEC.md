@@ -722,7 +722,7 @@ The deliberate style difference (person files underscored, source files hyphenat
 | Role | Meaning |
 |---|---|
 | `front`, `back` | the two faces of a photo, card or page |
-| `page-N` | the Nth page of a multi-page document |
+| `page-N` | the Nth page of a multi-page document; in a book, the printed page N |
 | `clipping` | a cut newspaper item |
 | `recording` (also `audio`), `transcript`, `translation` | an audio/video recording, a text transcript of it or of a document, an English rendering of a non-English original (`transcription` is an older spelling of `transcript` and means the same) |
 | `extracted-text` | the text layer a tool dumped out of a PDF, page-marked (`fha source extract`) |

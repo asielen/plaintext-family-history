@@ -10,6 +10,7 @@ none.
 Run: python -m pytest tests/test_source_merge_book.py -q   (from the repo root)
 """
 
+import json
 import unittest
 
 from test_source_merge import (KEEP, MARGARET, RETIRE, THOMAS, MergeTestCase, _claim, _record)
@@ -25,6 +26,13 @@ class PageNumberTests(unittest.TestCase):
         self.assertEqual(book_pages_in('page xiv'), ['xiv'])
         self.assertEqual(book_pages_in('S.P. Smith, Map 12'), [])
         self.assertEqual(book_pages_in('p. 12, scan n20 (printed page not known)'), [])
+
+    def test_a_page_list_is_read_whole(self) -> None:
+        self.assertEqual(book_pages_in('pp. 165, 220'), ['165', '220'])
+        self.assertEqual(book_pages_in('pp. 4 and 6'), ['4', '6'])
+        self.assertEqual(book_pages_in('pp. 8, 9, 50; digital images'), ['8', '9', '50'])
+        self.assertEqual(source._without_page('History (1881), pp. 165, 220; images.'),
+                         'History (1881); images.')
 
     def test_the_offered_citation_drops_the_page(self) -> None:
         self.assertEqual(
@@ -58,6 +66,57 @@ class BookMergeTests(MergeTestCase):
                        '    role: transcript'],
                 claims=[claim], people=[pid])))
         return records
+
+    def _capture(self, sid: str, pid: str, cid: str, printed: list[str], *,
+                 site_data: bool = True):
+        """A record as the browser add-on's book capture files it: pictures
+        `role: page-1`.. by capture order, and the site data naming each page."""
+        (self.docs / 'book').mkdir(exist_ok=True)
+        (self.archive / 'sources' / 'book').mkdir(exist_ok=True)
+        stem = f'fairview-{pid[2:6]}'
+        files, pages = [], []
+        for n, page in enumerate(printed, 1):
+            name = f'{stem}-page-{n}_{sid}.jpg'
+            self._put(self.docs / 'book' / name, f'{sid}{n}'.encode(), [f'SOURCE: {sid}'])
+            files += [f'  - file: documents/book/{name}', f'    role: page-{n}',
+                      f'    original_filename: page-{n}.jpg']
+            pages.append({'file': f'page-{n}.jpg', 'printed': page})
+        if site_data:
+            name = f'{stem}-record-data-site-data_{sid}.json'
+            self._put(self.docs / 'book' / name, json.dumps({'pages': pages}).encode())
+            files += [f'  - file: documents/book/{name}', '    role: site-data']
+        span = printed[0] if len(printed) == 1 else f'{printed[0]}-{printed[-1]}'
+        return self._write(f'sources/book/{stem}_{sid}.md', _record(
+            sid, title='History of Fairview', citation=f'Mason, History, pp. {span}.',
+            source_type='book', files=files, claims=[_claim(cid, 'Farmed', pid)], people=[pid]))
+
+    def test_an_add_on_capture_takes_its_printed_pages(self) -> None:
+        keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'])
+        self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['317', '318'])
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        rec = read_record(keeper)
+        self.assertEqual([e.get('role') for e in rec['meta']['files'] if e['file'].endswith('.jpg')],
+                         ['page-114', 'page-317', 'page-318'])
+        # Which of two pages the claim is on is not known, so it is not guessed.
+        self.assertEqual([c.get('anchor') for c in rec['claims']], ['p. 114', None])
+        self.assertIn('--page N', out)
+
+    def test_capture_order_without_site_data_follows_the_citation(self) -> None:
+        keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'], site_data=False)
+        self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['317', '318'], site_data=False)
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual([e.get('role') for e in read_record(keeper)['meta']['files']],
+                         ['page-114', 'page-317', 'page-318'])
+
+    def test_a_keeper_merged_before_says_what_has_no_page(self) -> None:
+        keeper, _ = self._pages()
+        keeper.write_text(keeper.read_text(encoding='utf-8').replace(
+            'created:', 'merged_from:\n  - source: s-9z8y7x6w5v\ncreated:'), encoding='utf-8')
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn('--keeper-page N', out)
 
     def test_without_the_flag_different_people_still_refuse(self) -> None:
         self._pages()

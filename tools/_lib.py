@@ -14399,22 +14399,26 @@ def files_entry_role(entry) -> str:
 
 
 # A book's page as a record, a citation or a claim's anchor writes it:
-# `p. 236`, `pp. 317-318`, `page 12`, `p. xiv`.
-_BOOK_PAGE_RE = re.compile(
-    r'(?<![A-Za-z])(?:pp?\.|pages?\b|pg\.)\s*'
-    r'(\d+(?:\s*[-\u2013]\s*\d+)?|[ivxl]+(?![A-Za-z]))', re.I)
+# `p. 236`, `pp. 317-318`, `pp. 4, 9 and 12`, `page xiv`.
+_PAGE_NUMBER = r'(?:\d+|[ivxl]+(?![A-Za-z]))(?:\s*[-\u2013]\s*(?:\d+|[ivxl]+(?![A-Za-z])))?'
+BOOK_PAGES_RE = re.compile(
+    rf'(?<![A-Za-z])(?:pp?\.|pages?\b|pg\.)\s*'
+    rf'({_PAGE_NUMBER}(?:\s*(?:,\s*and\b|,|\band\b|&)\s*{_PAGE_NUMBER}(?![A-Za-z0-9]))*)', re.I)
 
 
 def book_pages_in(text) -> list[str]:
-    """The page numbers a citation or a claim's `anchor:` names, as labels
-    (`236`, `317-318`, `xiv`), each once and in the order written.
+    """The pages a citation or a claim's `anchor:` names, as labels (`236`,
+    `317-318`, `xiv`), each once and in the order written. A list
+    (`pp. 165, 220`) gives every one, so it is never read as its first.
 
     A citation that says a page number is not known names none that can be
     trusted, so it gives nothing."""
     said = str(text or '')
     if 'printed page not known' in said.lower():
         return []
-    labels = [re.sub(r'\s*[-\u2013]\s*', '-', m).lower() for m in _BOOK_PAGE_RE.findall(said)]
+    labels = [re.sub(r'\s*[-\u2013]\s*', '-', n).lower()
+              for pages in BOOK_PAGES_RE.findall(said)
+              for n in re.findall(_PAGE_NUMBER, pages, re.I)]
     return list(dict.fromkeys(labels))
 
 
