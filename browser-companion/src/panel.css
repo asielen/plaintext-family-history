@@ -217,6 +217,7 @@ button.primary:hover { filter: brightness(1.05); background: var(--accent); }
 }
 .handoff.show { display: block; }
 .handoff .h-title { font-size: 16px; font-weight: 700; color: var(--ok); margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.handoff .h-title.missed { color: var(--warn); }
 .handoff .h-body { font-size: 14.5px; margin: 0 0 12px; }
 .cmd-row { display: flex; gap: 8px; align-items: stretch; }
 .cmd {

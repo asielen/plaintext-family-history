@@ -1177,6 +1177,17 @@ class RecordsFiledByTheArchiveTools(_TempHome):
         # another tab of a person's page is not their notes and discussions
         self.assertNotIn('fscollab:KWCB-X7P', items)
 
+    def test_a_familysearch_memory_is_held_only_with_its_own_file(self):
+        archive = self.make_archive()
+        for name, number, saved in (('a', '5550001', True), ('b', '5550002', False)):
+            _json(archive / 'inbox' / name / 'record-data.json',
+                  {'memory': {'memoryId': number, 'imageSaved': saved}})
+            _json(archive / 'inbox' / name / 'capture.json',
+                  {'url': 'https://www.familysearch.org/memories/memory/' + number})
+        items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertEqual(items['fsmem:5550001']['state'], 'captured')
+        self.assertNotIn('fsmem:5550002', items)
+
     def test_inbox_stubs_from_capture_ingest_count_as_captured(self):
         archive = self.make_archive()
         _write(archive / 'inbox' / 'hartley-obit.notes.md',

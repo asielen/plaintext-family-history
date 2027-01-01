@@ -109,6 +109,26 @@ class IngestTestCase(unittest.TestCase):
         self.assertIn('grave-1', primary[0]['file'])
         self.assertEqual(primary[0]['role'], 'grave-1')
 
+    def test_a_familysearch_story_keeps_its_words_as_the_main_file(self) -> None:
+        words = 'The Barn at Fairview\r\nSe\u00f1or Hartley raised it.\n'.encode('utf-8')
+        link = 'https://www.familysearch.org/memories/memory/5550001'
+        bundle = _make_bundle(
+            self.staging, 'the-barn', page_html=_sample('familysearch-memory-open'),
+            capture_json={
+                'schema': 2, 'url': link, 'title': 'The barn', 'source_type': 'other', 'recipe_hint': 'familysearch',
+                'assets': [{'file': 'page-snapshot.html', 'role': 'webpage'},
+                           {'file': 'record.txt', 'role': 'record', 'is_primary': True},
+                           {'file': 'record-data.json', 'role': 'site-data'}],
+            }, asset=('record.txt', words))
+        (bundle / 'page-snapshot.html').write_text('<p>x</p>', encoding='utf-8')
+        (bundle / 'record-data.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(self._ingest().exit_code, 0)
+        kept = [p for p in (self.archive / 'inbox').rglob('*.txt') if p.read_bytes() == words]
+        self.assertEqual(len(kept), 1)
+        notes = '\n'.join(p.read_text(encoding='utf-8') for p in (self.archive / 'inbox').rglob('*notes.md'))
+        self.assertIn(link, notes)
+        self.assertIn('The barn', notes)
+
     def test_a_wikitree_capture_files_its_held_sources_as_source_n_and_keeps_the_id_line(self) -> None:
         # #423: a WikiTree profile's capture files the page text, the scan and
         # the transcription WikiTree holds for its cited sources (`source-N`,

@@ -2,7 +2,8 @@
 // FamilySearch record: which record a page is, FamilySearch's own data for it
 // (GEDCOM X, through its data service, with the signed-in session), its image,
 // and what the record says about itself for filing. It also reads a tree
-// person's Collaborate page (notes and discussions), from the open page alone.
+// person's Collaborate page (notes and discussions), from the open page alone,
+// and one item of FamilySearch Memories.
 //
 // The browser-side content.js DOES NOT import this file (it is an injected
 // classic script that cannot use ES imports); it carries a copy of the block
@@ -779,9 +780,475 @@ function fsCollaborateText(info, accessed) {
   });
   return out.filter(Boolean).join('\n\n').replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;') + '\n';
 }
+
+// ── one item of FamilySearch Memories ─────────────────────────────────────
+// A photo, document or other item someone shared: its file, title and
+// description, where and when it is from, who added it and who is tagged.
+// Opened from a person's Memories tab it lies over the list and the address
+// does not change, so its number is taken from the requests the page has just
+// made, and trusted only when FamilySearch's answer for that number names the
+// very file the page is showing: its picture, or for a story its own words. At
+// the item's own address the number is there.
+
+// The item an address is: { memoryId, url }, or null.
+function fsParseMemoryPage(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch (e) {
+    return null;
+  }
+  if (!FS_HOST_RE.test(u.hostname)) return null;
+  const m = /^\/(?:[a-z]{2}\/)?memories\/memory\/(\d+)\/?$/i.exec(u.pathname);
+  return m ? { memoryId: m[1], url: 'https://www.familysearch.org/memories/memory/' + m[1] } : null;
+}
+
+// A tree person's Memories tab, where items open over the list.
+function fsIsMemoriesList(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch (e) {
+    return false;
+  }
+  return FS_HOST_RE.test(u.hostname) &&
+    /^\/(?:[a-z]{2}\/)?tree\/person\/memories\/[A-Z0-9]{4}-[A-Z0-9]{2,4}\/?$/i.test(u.pathname);
+}
+
+// The number of the item the page last asked about, from the browser's list of
+// the page's own requests ([{ name, startTime }]), or null. That list stops
+// growing when it is full, so this can be an earlier item: check it.
+function fsNewestMemory(entries) {
+  let last = null;
+  for (const e of entries || []) {
+    const m = /^https:\/\/[^/]*familysearch\.org\/service\/memories\/manager\/artifacts\/(\d+)\/(?:tags|comments|albums|visits)(?:\?|$)/i
+      .exec(String(e.name || ''));
+    if (m && (!last || e.startTime >= last.at)) last = { id: m[1], at: e.startTime };
+  }
+  return last;
+}
+const fsLastMemoryAsked = (entries) => (fsNewestMemory(entries) || { id: null }).id;
+
+// What the open item's panel shows: { title, description, place, date,
+// contributor, fileName, stored }, null when no item is open. `stored` is
+// FamilySearch's storage name for the picture, from the addresses of the
+// pieces it is drawn in. A field the page marks as empty is null; `unread` names
+// the ones it does not show, and `info` is false when its Info tab is not open.
+// `said` is the text beside the panel (a story's own), piece by piece (fsSaid).
+function fsMemoryDrawn(doc) {
+  const tile = /\/deepzoomcloud\/dzpatron\/v1\/([^/?]+)\/image_files\//;
+  const isPanel = (e) => String(e.tagName).toUpperCase() === 'ASIDE' && e.getAttribute('aria-label') === 'Details';
+  const tiles = (root) => fsByTag(root, 'IMG').map((i) => tile.exec(i.getAttribute('src') || '')).filter(Boolean).map((m) => m[1]);
+  const root = fsAll(doc, (e) => e.getAttribute('role') === 'dialog').find((e) => fsAll(e, isPanel).length || tiles(e).length) ||
+    (fsAll(doc, isPanel).length ? doc : null);
+  if (!root) return null;
+  const all = fsAll(fsAll(root, isPanel)[0], () => true);
+  const at = (label) => all.findIndex((e) => String(e.tagName).toUpperCase() === 'STRONG' && fsWords(e) === label);
+  // A labelled field: the words of its box without the label.
+  const field = (label) => {
+    const strong = all[at(label)];
+    if (!strong || fsByTag(strong.parentNode, 'EM').length) return null;
+    return fsWords(strong.parentNode, (e) => e === strong || String(e.tagName).toUpperCase() === 'BUTTON') || null;
+  };
+  const after = (label, pred) => {
+    const i = at(label);
+    const el = i < 0 ? null : all.slice(i + 1).find(pred);
+    return el || null;
+  };
+  const chip = after('Contributed By', (e) => e.getAttribute('data-gray-chip') !== null);
+  const file = after('Upload File Name', (e) => String(e.tagName).toUpperCase() === 'P');
+  const stored = Array.from(new Set(tiles(root)));
+  const place = field('Place');
+  const date = field('Date');
+  const contributor = fsWords(chip, (e) => e.getAttribute('data-position') === 'start') || null;
+  const markedEmpty = (label) => at(label) >= 0 && fsByTag(all[at(label)].parentNode, 'EM').length > 0;
+  return {
+    title: field('Title'), description: field('Description'), place, date, contributor,
+    info: ['Place', 'Date', 'Contributed By'].some((label) => at(label) >= 0),
+    unread: [!place && !markedEmpty('Place') && 'the place', !date && !markedEmpty('Date') && 'the date',
+      !contributor && 'who added it'].filter(Boolean),
+    fileName: fsWords(file) || null,
+    said: fsSaid(root, isPanel),
+    // Pieces of two pictures: the page is changing from one item to the next.
+    stored: stored.length === 1 ? stored[0] : null,
+    changing: stored.length > 1,
+  };
+}
+
+// Is the item drawn the one FamilySearch describes? Only the picture proves it:
+// two items may both be called scan.jpg. true, false, or null when no picture
+// is drawn to tell by.
+function fsMemoryIsDrawn(drawn, artifact) {
+  if (drawn && drawn.changing) return false;
+  if (!drawn || !drawn.stored || !artifact) return null;
+  return drawn.stored === artifact.apid;
+}
+
+// A text's letters and numbers alone, to compare words however they are laid out.
+function fsLetters(text) {
+  return String(text || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+// The pieces of text under `root`, in order: [{ node, letters }]. Left out:
+// `skip`, the pop-up's own header (the title is there, twice), headings, buttons.
+function fsSaid(root, skip) {
+  const out = [];
+  const walk = (n) => {
+    if (n.nodeType === 3) {
+      const letters = fsLetters(n.nodeValue);
+      if (letters) out.push({ node: n, letters });
+    } else if (n.nodeType === 1 && !skip(n) && !/^(?:SCRIPT|STYLE|HEADER|NAV|BUTTON|H[1-6])$/i.test(n.tagName) &&
+      n.getAttribute('role') !== 'button') {
+      for (const c of Array.from(n.childNodes || [])) walk(c);
+    }
+  };
+  for (const c of Array.from(root.childNodes || [])) walk(c);
+  return out;
+}
+
+// Is the text `story` (as fsLetters) the story on the page, whole? 'whole', or
+// 'start' when the page shows its first 200 letters or more and no other words,
+// or null. A longer story can hold this one, so what is drawn must also begin
+// and end where it does: no words before or after it in the same block, nor in a
+// block drawn the same way beside it (the next paragraph). Words the page draws
+// in another way, such as a caption, do not count, and neither do links.
+function fsStoryOnPage(story, said) {
+  const shown = said.map((s) => s.letters).join('');
+  const holds = new Set();
+  for (const s of said) {
+    const line = [];
+    let n = s.node;
+    for (; n && String(n.tagName).toUpperCase() !== 'A'; n = n.parentNode) line.push(n);
+    if (!n) line.forEach((x) => holds.add(x));
+  }
+  const ownWords = (e) => Array.from(e.childNodes || []).some((c) => c.nodeType === 3 && holds.has(c));
+  const alike = (a, b) => a.nodeType === 1 && a.tagName === b.tagName &&
+    (a.getAttribute('class') || '') === (b.getAttribute('class') || '') &&
+    (!!a.getAttribute('class') || String(a.tagName).toUpperCase() === 'P' || (ownWords(a) && ownWords(b)));
+  // Do words go on beside the piece `node`, after it or before it?
+  const goesOn = (node, after) => {
+    for (let n = node; n && n.parentNode; n = n.parentNode) {
+      const all = Array.from(n.parentNode.childNodes);
+      const i = all.indexOf(n);
+      if ((after ? all.slice(i + 1) : all.slice(0, i)).some((s) => holds.has(s) && (s.nodeType === 3 || alike(n, s)))) return true;
+    }
+    return false;
+  };
+  // The piece holding letter `at`, and whether `at` is its first or last.
+  const pieceAt = (at) => {
+    let from = 0;
+    for (const s of said) {
+      if (at < from + s.letters.length) return { node: s.node, first: at === from, last: at === from + s.letters.length - 1 };
+      from += s.letters.length;
+    }
+    return null;
+  };
+  const lead = story.slice(0, 200);
+  for (let i = shown.indexOf(lead); lead && i >= 0; i = shown.indexOf(lead, i + 1)) {
+    const begin = pieceAt(i);
+    if (!begin.first || goesOn(begin.node, false)) continue;
+    let n = lead.length;
+    while (n < story.length && shown[i + n] === story[n]) n++;
+    const end = pieceAt(i + n - 1);
+    if (end.last && !goesOn(end.node, true)) return n === story.length ? 'whole' : 'start';
+  }
+  return null;
+}
+
+// Do a story's words prove it is the one on the page? When the page shows only
+// the start, or the story is a few words that could be on any page, `agrees` must
+// hold too: FamilySearch's own title for this number is the one shown. The file
+// name is no help: every story is called story.txt.
+function fsStoryShown(text, drawn, agrees) {
+  const story = fsLetters(text);
+  const how = fsStoryOnPage(story, drawn.said);
+  return how === 'whole' ? story.length >= 40 || !!agrees : how === 'start' && !!agrees;
+}
+
+// Is the newest item number in the list surely the last one the page asked about?
+// Not when the browser's list was full: later items then left no trace. Since
+// `d.requestsFrom` it has kept everything again (content.js keepMoreRequests).
+function fsNewestIsSure(entries, d) {
+  const list = Array.from(entries || []);
+  if (list.length < (d.requestLimit || 250)) return true;
+  const newest = fsNewestMemory(list);
+  return !!newest && d.requestsFrom > 0 && list.length < 10000 && newest.at >= d.requestsFrom;
+}
+
+// Are the words in the panel about the item FamilySearch describes? Going from
+// one item to the next, the picture can change before they do. The title and
+// the file name must agree wherever both give one, and at least one must be there.
+function fsPanelIsOf(drawn, artifact) {
+  const words = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const pairs = [[words(drawn.title), words(artifact.title)], [words(drawn.fileName), words(artifact.originalFilename)]]
+    .filter((p) => p[0] && p[1]);
+  return pairs.length > 0 && pairs.every((p) => p[0] === p[1]);
+}
+
+// Has the page asked about this item and no other since it was opened? Pressing
+// Next asks about the next one. A browser keeps 250 requests unless it is asked
+// for more (`limit`): a list that long may have missed it, so it proves nothing.
+function fsAskedOnly(entries, memoryId, limit) {
+  const list = Array.from(entries || []);
+  return list.length < (limit || 250) && fsLastMemoryAsked(list) === memoryId && !fsAskedOther(list, memoryId);
+}
+function fsAskedOther(entries, memoryId) {
+  return Array.from(entries || []).some((e) => {
+    const id = fsLastMemoryAsked([e]);
+    return id && id !== memoryId;
+  });
+}
+
+// Is the item read before the save still the one on the page? `was` is what the
+// page showed then (fsMemoryInfo's `shown`).
+function fsMemoryStill(doc, entries, memoryId, was) {
+  const now = fsMemoryDrawn(doc);
+  if (!was) return !now || !fsAskedOther(entries, memoryId);
+  if (!now || now.changing || now.stored !== was.stored) return false;
+  // A story read over a list: other items may have been opened before it.
+  if (was.story) {
+    return now.title === was.title && fsStoryShown(was.story.text, now, was.story.agrees) && fsLastMemoryAsked(entries) === memoryId;
+  }
+  return !!now.stored || (now.fileName === was.fileName && now.title === was.title && !fsAskedOther(entries, memoryId));
+}
+
+// At most this many tagged people are looked up (20 to a question, as the page asks).
+const FS_MEMORY_TAGS = 100;
+
+// The item open on the page at `href`: { ok, memory, tagged, people, missing,
+// file, shown } or { ok:false, error }. It asks FamilySearch the questions its own
+// page asks when an item opens: who is tagged, the item those tags are on, and
+// whether each tagged tree person is living. `entries` as fsLastMemoryAsked,
+// `d.requestLimit` how many of them the browser keeps; `d.requestsFrom`, when its
+// list was full, the time since when it has kept them all (fsNewestIsSure).
+async function fsMemoryInfo(doc, href, entries, d) {
+  const page = fsParseMemoryPage(href);
+  const drawn = fsMemoryDrawn(doc);
+  const byAddress = page ? '. Reload the page, then press Capture'
+    : '. Press Share on the item, copy its link, open that link in this tab, then press Capture there';
+  // Opened again, the item is asked about anew, and the page then says its number.
+  const reopen = page ? byAddress : '. Close the item, open it again, then press Capture. If that does not help, press Share ' +
+    'on the item, copy its link, open that link in this tab, then press Capture there';
+  if (!page && !fsIsMemoriesList(href)) return { ok: false, error: 'this is not a FamilySearch Memories page' };
+  if (!page && !drawn) {
+    return { ok: false, error: 'no item is open. Open the photo, document or story to save, then press Capture. To save ' +
+      'the list itself, choose “No, the page copy is the record”' };
+  }
+  if (!drawn || !drawn.info) {
+    return { ok: false, error: 'the page is not showing the item’s place, date and who added it, so nothing was saved. ' +
+      'Click the Info tab beside the item (open its details first if they are closed), then press Capture again. ' +
+      'The panel can read them only when FamilySearch is in English' };
+  }
+  const memoryId = page ? page.memoryId : fsLastMemoryAsked(entries);
+  if (!memoryId) return { ok: false, error: 'the page does not say which item this is' + reopen };
+
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const path = '/memories/orchestration/personTags/';
+  const inTwenties = async (kind, ids) => {
+    const got = [];
+    for (let i = 0; i < ids.length; i += 20) {
+      const j = await fsJson(path + kind + '/' + ids.slice(i, i + 20).join(','), 'application/json', d);
+      got.push(...list(j && j.fulfilled));
+    }
+    return got;
+  };
+  let tags;
+  let personas;
+  let tree;
+  const unique = (a) => Array.from(new Set(a.filter(Boolean)));
+  const pidOf = (p) => ((list(p && p.treePersonInfo)[0] || {}).treePersonId) || null;
+  try {
+    const j = await fsJson('/service/memories/manager/artifacts/' + memoryId + '/tags', 'application/json', d);
+    tags = list(j && j.photoTag).filter((t) => String(t.artifactId) === memoryId);
+    personas = await inTwenties('personas', unique(tags.map((t) => t.personaId)).slice(0, FS_MEMORY_TAGS));
+    tree = await inTwenties('treePersons', unique(personas.map(pidOf)));
+  } catch (e) {
+    return { ok: false, error: e.message, transient: !!e.transient, slowDown: !!e.slowDown };
+  }
+  const a = personas.map((p) => p.memoryArtifact).find((x) => x && String(x.id) === memoryId) || null;
+  const same = fsMemoryIsDrawn(drawn, a);
+  // Pressing Next can show another item than the address names. The picture
+  // proves the item; at an address just opened, so does a page that has asked
+  // about no other. Anything else is refused, never guessed.
+  if (page && same === false) {
+    return { ok: false, error: 'the page shows another item than the one in its address. Reload the page, check it is ' +
+      'the item you mean, then press Capture again' };
+  }
+  if (drawn.changing) return { ok: false, error: 'the page is still changing to this item' + byAddress };
+  const agrees = !!a && fsPanelIsOf(drawn, a);
+  // A story has no picture to go by. Its words, as FamilySearch gives them for
+  // this number, are its file and also the proof that it is the one on the page.
+  const file = fsMemoryFileOf(memoryId, a, drawn, d.base);
+  let story = null;
+  let proven = same === true || !!(page && fsAskedOnly(entries, memoryId, d.requestLimit));
+  if (!proven && same === null && file && file.story && !drawn.stored && (!a || agrees)) {
+    if (!page && !fsNewestIsSure(entries, d)) { // an address names its own number
+      return { ok: false, error: 'could not make sure which item is open: the page has asked for more than the browser ' +
+        'keeps track of, so nothing was saved' + reopen };
+    }
+    const got = await fsMemoryStory(file, d);
+    if (!got.ok) {
+      return { ok: false, transient: !!got.transient, slowDown: !!got.slowDown,
+        error: 'could not read this story’s words from FamilySearch, so nothing was saved: ' + got.error };
+    }
+    if (fsStoryShown(got.text, drawn, agrees)) story = { text: got.text, agrees };
+    if (!story) {
+      return { ok: false, error: 'could not make sure which item is open: the words on the page are not the ones ' +
+        'FamilySearch gives for this story, so nothing was saved' + reopen };
+    }
+    proven = true;
+    file.got = got; // read once, saved as it is
+  }
+  if (!proven) return { ok: false, error: 'could not make sure which item is open, so nothing was saved' + byAddress };
+  if (a && !agrees) {
+    return { ok: false, error: 'could not make sure the details on the page are this item’s, so nothing was saved' + byAddress };
+  }
+  const missing = drawn.unread.map((what) => what + ' (the page did not show it)');
+  const living = new Map(tree.map((p) => [p.id, typeof p.living === 'boolean' ? p.living : null]));
+  const byPersona = new Map(personas.map((p) => [p.id, p]));
+  const tagged = unique(tags.map((t) => t.personaId || t.title)).map((id) => {
+    const t = tags.find((x) => (x.personaId || x.title) === id);
+    const pid = pidOf(byPersona.get(t.personaId));
+    return { name: String(t.title || '').trim(), pid, living: living.has(pid) ? living.get(pid) : null };
+  }).filter((t) => t.name);
+  const words = (v) => String(v || '').trim() || null;
+  const memory = {
+    memoryId, url: 'https://www.familysearch.org/memories/memory/' + memoryId,
+    title: a ? words(a.title) : words(drawn.title),
+    description: a ? words(a.description) : words(drawn.description),
+    place: words(drawn.place),
+    date: words(drawn.date),
+    contributor: words(drawn.contributor),
+    fileName: a ? words(a.originalFilename) : words(drawn.fileName),
+    mimeType: a ? words(a.mimeType) : null,
+    category: a ? words(a.contentCategory) || words(a.category) : null,
+  };
+  return {
+    ok: true, memory, tagged, missing,
+    // Only someone FamilySearch says has died is offered as a name.
+    people: unique(tagged.filter((t) => t.living === false).map((t) => t.name)),
+    sourceDate: ancDateToEdtf(memory.date) || '',
+    file,
+    // Whether FamilySearch described the item: it does so only through a tag.
+    described: !!a,
+    // What the page showed, to check before saving that it still does.
+    shown: { stored: drawn.stored, fileName: drawn.fileName, title: drawn.title, story },
+  };
+}
+
+// Where the item's own file is: { url, size, download } for a picture or PDF,
+// `url` from FamilySearch's description of it; { url, story: true } for a story;
+// null when there is none to fetch. `download` is the address the page's own
+// Download button asks. It goes by the item's number and has the file even when
+// nothing is at the described address, as happens with some scanned pages.
+function fsMemoryFileOf(memoryId, a, drawn, base) {
+  const type = (a && a.mimeType) || '';
+  const download = new URL('/memories/orchestration/download/' + memoryId, base).href;
+  if (/^(image\/|application\/pdf$)/.test(type)) {
+    return { url: a.originalUrl ? String(a.originalUrl) : download, size: Number(a.size) || 0, download };
+  }
+  const story = a ? /^text\//.test(type) || a.category === 'STORY' || a.contentCategory === 'STORY'
+    : /\.txt$/i.test(drawn.fileName || '');
+  return story ? { url: download, story: true } : null;
+}
+
+// Asked as the page's own Download button asks, with the login of fsAuthHeaders.
+function fsAskDownload(url, d) {
+  return d.fetch(url, { credentials: 'include',
+    headers: Object.assign({ Accept: 'application/json' }, fsAuthHeaders(url, d.base, d.token)) });
+}
+
+// A story's words, as Download gives them: { ok, text, base64, ext, contentType }
+// or { ok:false, error }.
+async function fsMemoryStory(file, d) {
+  let r;
+  try {
+    r = await fsAskDownload(file.url, d);
+  } catch (e) {
+    return { ok: false, transient: true, error: 'could not reach FamilySearch - check your internet connection' };
+  }
+  if (!r.ok) {
+    const f = fsFailure(fsStatusMessage(r.status, 'record', !!d.token), r.status);
+    return { ok: false, error: f.message, transient: f.transient, slowDown: f.slowDown };
+  }
+  try {
+    const blob = await r.blob();
+    const type = String(blob.type || '');
+    if (!/^text\/plain\s*(?:;|$)/i.test(type)) return { ok: false, error: 'FamilySearch sent something other than the story' };
+    if (!blob.size) return { ok: false, error: 'FamilySearch sent an empty story' };
+    return { ok: true, text: await blob.text(), base64: await d.toBase64(blob), ext: 'txt', contentType: type };
+  } catch (e) {
+    return { ok: false, transient: true, error: 'the story broke off while it was coming down from FamilySearch' };
+  }
+}
+
+function fsMemoryCitation(memory, accessed) {
+  return (memory.title ? '"' + memory.title + '," ' : 'Untitled item, ') + 'FamilySearch Memories' +
+    (memory.contributor ? ', contributed by ' + memory.contributor : '') + ' (' + memory.url + ' : accessed ' + accessed + ').';
+}
+
+// The item's file as it was uploaded: { ok, base64, ext, contentType, sizeNote }
+// or { ok:false, error }. `sizeNote` is set when it is not the size stated. `file`
+// is fsMemoryInfo's. Only https on familysearch.org. When nothing is at the
+// described address (404), Download's address is asked, once; no other refusal
+// leads there.
+async function fsMemoryFile(file, d) {
+  if (file.story) {
+    const got = file.got || await fsMemoryStory(file, d);
+    return got.ok ? { ok: true, base64: got.base64, ext: got.ext, contentType: got.contentType } : got;
+  }
+  let u;
+  try {
+    u = new URL(file.url);
+  } catch (e) {
+    return { ok: false, error: 'FamilySearch gave no address for the file' };
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || !FS_HOST_RE.test(u.hostname)) {
+    return { ok: false, error: 'the file is not at a FamilySearch address, so it was not fetched' };
+  }
+  let r;
+  try {
+    const described = file.url !== file.download;
+    r = described ? await d.fetch(u.href, { headers: fsAuthHeaders(u.href, d.base, d.token) }) : await fsAskDownload(file.url, d);
+    if (r.status === 404 && described && file.download) {
+      file.url = file.download;
+      r = await fsAskDownload(file.url, d);
+    }
+  } catch (e) {
+    return { ok: false, transient: true, error: 'could not reach FamilySearch for the file - check your internet connection' };
+  }
+  if (!r.ok) {
+    const f = fsFailure(r.status === 404 ? 'FamilySearch has no file for this item (HTTP 404)'
+      : fsStatusMessage(r.status, 'image', !!d.token), r.status);
+    return { ok: false, error: f.message, transient: f.transient, slowDown: f.slowDown };
+  }
+  try {
+    const blob = await r.blob();
+    const type = String(blob.type || '').split(';')[0].trim().toLowerCase();
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/tiff': 'tif', 'image/gif': 'gif', 'image/bmp': 'bmp',
+      'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' }[type];
+    if (!ext) return { ok: false, error: 'FamilySearch sent something other than a picture or a PDF' };
+    if (blob.size < 30 * 1024 && blob.size !== file.size) {
+      return { ok: false, error: 'the file came back too small to be the original (' + Math.round(blob.size / 1024) + ' KB)' };
+    }
+    const bytes = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ',') + ' bytes';
+    return { ok: true, base64: await d.toBase64(blob), ext, contentType: type,
+      sizeNote: file.size && blob.size !== file.size ? 'The saved file is ' + bytes(blob.size) + ', and FamilySearch says ' +
+        'the original is ' + bytes(file.size) + '. Compare it with the one on FamilySearch.' : undefined };
+  } catch (e) {
+    return { ok: false, transient: true, error: 'the file broke off while it was coming down from FamilySearch' };
+  }
+}
 // FHA-SYNC-END familysearch
 
 module.exports = {
+  fsParseMemoryPage,
+  fsIsMemoriesList,
+  fsLastMemoryAsked,
+  fsMemoryDrawn,
+  fsMemoryInfo,
+  fsMemoryCitation,
+  fsMemoryFile,
   fsParseCollaboratePage,
   fsCollaborateFrom,
   fsCollaborateCitation,

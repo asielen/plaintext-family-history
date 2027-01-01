@@ -251,6 +251,32 @@ def _extract_collaborate(html: str, pid: str) -> dict:
     }
 
 
+_MEMORY_RE = re.compile(r'familysearch\.org/(?:[a-z]{2}/)?memories/memory/(\d+)(?![\w-])', re.I)
+
+
+def _extract_memory(memory_id: str) -> dict:
+    """One item of FamilySearch Memories (a photo or document someone shared).
+
+    The saved page is often the person's whole list with the item over it, so
+    nothing on it is read: its names may be living people's and its years are
+    other people's lives. The add-on sends what FamilySearch says of the item.
+    """
+    link = f'https://www.familysearch.org/memories/memory/{memory_id}'
+    return {
+        'title': f'FamilySearch memory {memory_id}',
+        'source_type': 'other',
+        'citation': f'FamilySearch Memories, item {memory_id} ({link} : accessed {_today()}).',
+        'repository': 'FamilySearch',
+        'source_date': None,
+        'external_links': [{'url': link}],
+        'people': [],
+        'body': '',
+        'collection': 'FamilySearch Memories',
+        'terms': memory_id,
+        'source_class': None,
+    }
+
+
 def detect(html: str, url: str | None) -> bool:
     if 'familysearch.org' in domain_of(url):
         return True
@@ -313,6 +339,9 @@ def extract(html: str, url: str | None) -> dict:
     collaborate = _COLLABORATE_RE.search(url or '')
     if collaborate:
         return _extract_collaborate(html, collaborate.group(1).upper())
+    memory = _MEMORY_RE.search(url or '')
+    if memory:
+        return _extract_memory(memory.group(1))
     image_id = _ark_image(url)
     # A film image shows no record's facts; a record page reached through its
     # image's address (a subject and "Others on This Record") is read as a record.
