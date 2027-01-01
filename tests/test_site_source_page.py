@@ -1153,6 +1153,17 @@ class ReadAlongsideTests(_SourcePage):
                                roles=['page-114', 'page-236'])
         self.assertRegex(page, r'>Page 236 <a class="tr-page-link" [^>]*data-scan-goto="1">')
 
+    def test_a_page_of_a_spread_opens_the_spread(self):
+        page = self.seed_pages([None, None], '## Page 317\nA\n\n## Page 318\nB\n',
+                               roles=['page-114', 'page-317-318'])
+        self.assertRegex(page, r'>Page 317 <a class="tr-page-link" [^>]*data-scan-goto="1">')
+        self.assertRegex(page, r'>Page 318 <a class="tr-page-link" [^>]*data-scan-goto="1">')
+
+    def test_a_page_never_saved_opens_no_other_page(self):
+        page = self.seed_pages([None, None], '## Page 237\nDear sister\n',
+                               roles=['page-114', 'page-236'])
+        self.assertNotIn('tr-page-link', page)
+
     def test_a_sideways_scan_turns_with_the_viewers_rotate_button_and_keeps_its_turn(self):
         page = self.seed_pages([None, None], '## Page 1\nDear sister\n\n## Page 2\nYour Margaret\n')
         root = page[page.index('<div class="ws"'):page.index('>', page.index('<div class="ws"'))]
