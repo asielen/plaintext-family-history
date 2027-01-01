@@ -118,6 +118,26 @@ class BookMergeTests(MergeTestCase):
         self.assertEqual([e.get('role') for e in read_record(keeper)['meta']['files']],
                          ['page-114', 'page-317', 'page-318'])
 
+    def test_one_anchor_never_narrows_a_cited_range(self) -> None:
+        keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'])
+        self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['317', '318'], site_data=False)
+        retiree = next((self.archive / 'sources' / 'book').glob(f'*_{RETIRE}.md'))
+        retiree.write_text(retiree.read_text(encoding='utf-8').replace(
+            'value: Farmed', 'value: Farmed\n  anchor: p. 317'), encoding='utf-8')
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual([e.get('role') for e in read_record(keeper)['meta']['files']
+                          if e['file'].endswith('.jpg')], ['page-114', 'page-317', 'page-318'])
+
+    def test_an_anchor_outside_the_cited_page_leaves_it_untold(self) -> None:
+        keeper, _ = self._pages(retiree_claim=_claim('c-6f7g8h9jka', 'Margaret taught', MARGARET)
+                                + '  anchor: p. 300\n')
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual([e.get('role') for e in read_record(keeper)['meta']['files']
+                          if e['file'].endswith('.jpg')], ['page-114', 'record'])
+        self.assertIn('--page N', out)
+
     def test_a_keeper_merged_before_says_what_has_no_page(self) -> None:
         keeper, _ = self._pages()
         keeper.write_text(keeper.read_text(encoding='utf-8').replace(

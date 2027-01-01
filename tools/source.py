@@ -2386,9 +2386,11 @@ def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
 
     What the owner types wins. A record already merged has no one page by
     itself. Then the capture's own site data, picture by picture; then the one
-    page its claims' anchors name, else the one its citation names (never for
-    a record holding a PDF: perhaps the whole book, whose anchors count PDF
-    pages). Several pages and no site data is not one page."""
+    page or range its citation names, else the one page its claims' anchors
+    name (never for a record holding a PDF: perhaps the whole book, whose
+    anchors count PDF pages). An anchor outside what the citation names, or
+    several pages and no site data, is not one page: only part of a record may
+    have claims yet, so one anchor never narrows a cited range."""
     entries = [_entry_as_dict(e) for e in _as_list(meta.get('files'))]
     pictures = [e for e in entries if _is_page_picture(e)]
     captured = {} if typed or meta.get('merged_from') else _captured_pages(entries, fha_config,
@@ -2406,8 +2408,13 @@ def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
         elif not any(str(e.get('file') or '').lower().endswith('.pdf') for e in entries):
             anchored = {p for c in claims if isinstance(c, dict)
                         for p in book_pages_in(c.get('anchor'))}
-            named = anchored or set(book_pages_in(meta.get('citation')))
-            label = anchor_page = named.pop() if len(named) == 1 else None
+            cited = set(book_pages_in(meta.get('citation')))
+            named = cited or anchored
+            if len(named) == 1:
+                one = named.pop()
+                if all(set(_span(a)) <= set(_span(one)) for a in anchored):
+                    label = one
+                    anchor_page = one if len(_span(one)) == 1 else None
     if label:
         # Pictures numbered by capture take the range's pages in turn.
         ordered = sorted((e for e in pictures if _capture_order(e)), key=_capture_order)

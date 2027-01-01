@@ -1020,7 +1020,7 @@ class ReadAlongsideTests(_SourcePage):
     finds its page of the scan, by the label the record gives the file, and
     the reader may read with the scan turning beside the text (#704)."""
 
-    def seed_pages(self, copies, text, translation=None):
+    def seed_pages(self, copies, text, translation=None, roles=None):
         from PIL import Image
         self.seed_couple()
         self.source('s-eeeeeeeeee', 'Letter from Margaret', source_type='letter', date='1880')
@@ -1031,7 +1031,7 @@ class ReadAlongsideTests(_SourcePage):
             img.parent.mkdir(parents=True, exist_ok=True)
             Image.new('RGB', (60, 40), (20 * n, 90, 90)).save(img)
             self.conn.execute('INSERT INTO source_files(source_id, path, role, copy) VALUES (?,?,?,?)',
-                              ('s-eeeeeeeeee', rel, 'page', copy))
+                              ('s-eeeeeeeeee', rel, roles[n] if roles else 'page', copy))
         if text is not None:
             self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
                       text=text)
@@ -1147,6 +1147,11 @@ class ReadAlongsideTests(_SourcePage):
         # the scan already, and turn with it.
         self.assertNotIn('data-alongside', page)
         self.assertNotIn('Read alongside', page)
+
+    def test_a_heading_finds_a_books_page_by_its_role(self):
+        page = self.seed_pages([None, None], '## Page 236\nDear sister\n',
+                               roles=['page-114', 'page-236'])
+        self.assertRegex(page, r'>Page 236 <a class="tr-page-link" [^>]*data-scan-goto="1">')
 
     def test_a_sideways_scan_turns_with_the_viewers_rotate_button_and_keeps_its_turn(self):
         page = self.seed_pages([None, None], '## Page 1\nDear sister\n\n## Page 2\nYour Margaret\n')
