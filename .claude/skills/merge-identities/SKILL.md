@@ -14,7 +14,7 @@ Genealogy keeps asking "are these two records the same human?" or "is this one r
 
 "Is all of this really Thomas?", or "I think two Mary Coles got mixed together", is one person's records, checked one by one: read [`same-name.md`](same-name.md) first. It reports, and what he confirms comes back here. `process-source` and `review-claims` use its step 2 before a death, burial or marriage is attached to anyone.
 
-Two *source* records that are one piece of evidence (an index entry and the document it indexes, one record saved from two sites) are not this skill. They merge with `fha source merge <keep> <other>`: run it with `--dry-run`, show the human what moves, and run it for real only on his yes. It refuses when the two sources' accepted claims are about different people.
+Two *source* records that are one piece of evidence (an index entry and the document it indexes, one record saved from two sites) are not this skill. They merge with `fha source merge <keep> <other>`: run it with `--dry-run`, show the human what moves, and run it for real only on his yes. It refuses when the two sources' accepted claims are about different people, unless they are two pages of one volume of one book: then add `--same-book`, which labels each page picture and claim with its page (`--keeper-page` and `--page` give a page the record does not say). Different volumes and editions stay separate sources.
 
 ## The contract for this skill (state it before you start)
 

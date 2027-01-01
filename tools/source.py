@@ -214,6 +214,9 @@ CODE MAP
   _protection_gap             - two records kept out of shared output in different ways
   _same_protection_command    - the one command that would make them agree, if any
   _merge_notes_paragraph / _differing_fields - the dated Notes paragraph
+  _book_pages / _paged / _anchor_claims / _plan_keeper_labels / _title_offer
+                              - `merge --same-book`: each record's page, its
+                                files and claim anchors labelled with it
   run_source_merge            - fold one source into another; returns a Result
   _emit / _cmd_source_note / _cmd_source_edit_note / _cmd_source_extract /
   _cmd_source_clear_keyword / _cmd_source_set_primary / _cmd_source_merge /
@@ -273,6 +276,12 @@ from _lib import (
     EXIT_ERRORS,
     ExiftoolUnavailableError,
     files_entry_role,
+    FILENAME_SOURCE_ID_RE,
+    book_page_of_role,
+    book_pages_in,
+    BOOK_PAGES_RE,
+    claim_item_key_indent,
+    _claim_spans,
     frontmatter_key_line_indexes,
     frontmatter_value_end,
     link_field_refs,
@@ -1258,7 +1267,7 @@ _ITEM_START_RE = re.compile(r'^(?P<indent> *)-(?P<gap> +|$)(?P<body>.*)$')
 _ITEM_KEY_RE = re.compile(r'^(?P<key>[A-Za-z_][A-Za-z0-9_-]*):(?: |$)')
 # The order `fha process` writes an entry's keys in (_render_scaffold_file_entry);
 # a key this verb has to ADD goes after the nearest one before it here.
-_ENTRY_KEY_ORDER = ('file', 'role', 'copy', 'is_primary')
+_ENTRY_KEY_ORDER = ('file', 'role', 'copy', 'is_primary', 'original_filename')
 
 
 def _is_true(value) -> bool:
@@ -2168,6 +2177,8 @@ def _role_said(plan: dict) -> str:
     copied = f', copy: {copy}' if copy else ''
     if how == 'kept':
         return f', keeping its role: {role}{copied}'
+    if how == 'page':
+        return f', as role: {role}{copied}'
     if how == 'text':
         return (f', as role: transcript{copied} (a text file joining a source that holds '
                 'the document as a scan, photo, PDF or recording; if it is not a '
@@ -2240,7 +2251,8 @@ def _placed_by_a_tool(src: Path, documents_root: Path, retiree_sid: str) -> bool
             and same_dir(parent.parent.parent, documents_root))
 
 
-def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str) -> str | None:
+def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str,
+                      was: tuple[str, str] = ('', '')) -> str | None:
     """The descriptive part of a retiree file's own name, or None when it has none.
 
     `aunt-letter-pp317-318_s-….md` keeps `aunt-letter-pp317-318`, so a reading
@@ -2253,6 +2265,10 @@ def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str) 
     if not re.search(r'[a-z0-9]', stem, re.I):
         return None
     own = slugify(stem)
+    # A file given a page label loses the name its old role and copy gave it.
+    old_role, old_copy = was
+    if (old_role, old_copy) != ('', '') and (old_role, old_copy) != (role, copy):
+        own = _strip_suffix_tail('-' + own, '', old_role, old_copy or None).lstrip('-') or own
     # Cut with a leading hyphen, so a name that is only its role
     # (`transcript_s-….md` as `transcript`) leaves nothing and takes the
     # keeper's slug rather than becoming `transcript-transcript`.
@@ -2308,14 +2324,281 @@ def _merged_file_keywords(src: Path, alias: str, *, keeper_sid: str, retiree_sid
             [kw for kw in written if kw != canonical])
 
 
+# ── Two pages of one book (`--same-book`) ─────────────────────────────────────
+
+_BOOK_IMAGE_ROLES = ('', 'record', 'page')
+_BOOK_COMPANION_ROLES = ('transcript', 'transcription', 'translation', 'extracted-text',
+                         'webpage', 'site-data')
+
+
+def _holds_page_image(name: str) -> bool:
+    """A picture of a page, as against a PDF (which may be the whole book)."""
+    return PurePosixPath(name.replace('\\', '/')).suffix.lower() in PICTURE_SUFFIXES
+
+
+def _capture_order(entry: dict) -> int | None:
+    """N when a file's `role: page-N` is only its place in one capture: the
+    browser add-on saves a book's pictures as `page-1.jpg` with `role: page-1`,
+    `page-2`, whatever pages they are."""
+    m = re.fullmatch(r'page-(\d+)', files_entry_role(entry))
+    stem = PurePosixPath(str(entry.get('original_filename') or '')).stem
+    return int(m.group(1)) if m and stem == files_entry_role(entry) else None
+
+
+def _is_page_picture(entry: dict) -> bool:
+    """A picture of a page whose page is not yet in its role."""
+    return (_holds_page_image(str(entry.get('file') or ''))
+            and (files_entry_role(entry) in _BOOK_IMAGE_ROLES or _capture_order(entry) is not None))
+
+
+def _captured_pages(entries: list[dict], fha_config: dict, archive_root: Path) -> dict[str, str]:
+    """{the name a capture gave a picture: its printed page}, from the site
+    data saved beside the pictures (`pages: [{file, printed}]`)."""
+    out: dict[str, str] = {}
+    for entry in entries:
+        if files_entry_role(entry) != 'site-data':
+            continue
+        try:
+            data = json.loads(resolve_path(str(entry.get('file') or ''), fha_config, archive_root)
+                              .read_text(encoding='utf-8-sig'))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        pages = data.get('pages') if isinstance(data, dict) else None
+        for page in pages if isinstance(pages, list) else []:
+            if isinstance(page, dict) and page.get('file'):
+                label = str(page.get('printed') or '').strip().lower()
+                out[str(page['file'])] = label if book_page_of_role(f'page-{label}') else ''
+    return out
+
+
+def _span(label: str) -> list[str]:
+    """`317-319` as its pages; any other label as itself."""
+    m = re.fullmatch(r'(\d+)-(\d+)', label)
+    if not m or not 0 < int(m.group(2)) - int(m.group(1)) < 50:
+        return [label]
+    return [str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)]
+
+
+def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
+                archive_root: Path) -> tuple[str | None, str | None, dict[str, str]]:
+    """What one book record says about its page: (the record's page, the page
+    to put on claim anchors that give none, {alias: page} for each picture).
+
+    What the owner types wins. A record already merged has no one page by
+    itself. Then the capture's own site data, picture by picture; then the one
+    page or range its citation names, else the one page its claims' anchors
+    name (never for a record holding a PDF: perhaps the whole book, whose
+    anchors count PDF pages). An anchor outside what the citation names, or
+    several pages and no site data, is not one page: only part of a record may
+    have claims yet, so one anchor never narrows a cited range."""
+    entries = [_entry_as_dict(e) for e in _as_list(meta.get('files'))]
+    pictures = [e for e in entries if _is_page_picture(e)]
+    captured = {} if typed or meta.get('merged_from') else _captured_pages(entries, fha_config,
+                                                                          archive_root)
+    own = {str(e['file']).replace('\\', '/'): page for e in pictures
+           if (page := captured.get(str(e.get('original_filename') or '')))}
+    label = typed
+    anchor_page = typed
+    if not typed and not meta.get('merged_from'):
+        if captured:
+            found = list(dict.fromkeys(p for p in captured.values() if p))
+            if found and all(captured.values()):
+                label = found[0] if len(found) == 1 else f'{found[0]}-{found[-1]}'
+                anchor_page = found[0] if len(found) == 1 else None
+        elif not any(str(e.get('file') or '').lower().endswith('.pdf') for e in entries):
+            anchored = {p for c in claims if isinstance(c, dict)
+                        for p in book_pages_in(c.get('anchor'))}
+            cited = set(book_pages_in(meta.get('citation')))
+            named = cited or anchored
+            if len(named) == 1:
+                one = named.pop()
+                if all(set(_span(a)) <= set(_span(one)) for a in anchored):
+                    label = one
+                    anchor_page = one if len(_span(one)) == 1 else None
+    if label:
+        # Pictures numbered by capture take the range's pages in turn.
+        ordered = sorted((e for e in pictures if _capture_order(e)), key=_capture_order)
+        turns = _span(label)
+        by_turn = dict(zip((str(e['file']) for e in ordered), turns)) if len(ordered) == len(turns) else {}
+        for e in pictures:
+            alias = str(e['file']).replace('\\', '/')
+            own.setdefault(alias, by_turn.get(str(e['file']), label))
+    return label, anchor_page, own
+
+
+def _paged(entry: dict, src: Path, role: str, copy: str, page: str | None,
+           pictures: dict[str, str]) -> tuple[str, str]:
+    """(role, copy) a file takes once its page is known: a page picture is
+    `role: page-N`; its transcript, saved web page and site data carry
+    `page-N` as their copy label. Anything else keeps what it had."""
+    own = pictures.get(str(entry.get('file') or '').replace('\\', '/'))
+    if own:
+        return f'page-{own}', copy
+    if page and role in _BOOK_COMPANION_ROLES and src.suffix.lower() != '.pdf':
+        if copy.startswith('page-'):
+            return role, copy
+        return role, f'page-{page}' + (f'-{copy}' if copy else '')
+    return role, copy
+
+
+def _copy_choices(copy: str) -> list[str]:
+    """The copy labels to try, in order, when a role and copy are taken: a
+    page label keeps the page (`page-236-b`)."""
+    if copy.startswith('page-'):
+        return [f'{copy}-{c}' for c in _MERGE_COPY_LETTERS]
+    return [c for c in _MERGE_COPY_LETTERS if c != copy]
+
+
+def _anchored(claim: dict, page: str) -> str | None:
+    """The `anchor:` a claim on page `page` should read, or None when its
+    anchor already gives a page."""
+    anchor = str(claim.get('anchor') or '').strip()
+    if book_pages_in(anchor) or re.fullmatch(r'\d+', anchor):
+        return None
+    said = f'pp. {page}' if '-' in page else f'p. {page}'
+    return f'{said}: {anchor}' if anchor else said
+
+
+def _anchor_claims(text: str, claims: list, page: str, record: str) -> tuple[str, list]:
+    """`text` and its claims with the page put in every anchor that gives none.
+
+    Each change is one `anchor:` line, and the block must then read back as
+    exactly the claims expected, or nothing is merged."""
+    expected = [dict(c) if isinstance(c, dict) else c for c in claims]
+    wanted = {}
+    for claim in expected:
+        if isinstance(claim, dict) and claim.get('id') and (new := _anchored(claim, page)):
+            claim['anchor'] = new
+            wanted[normalize_id(str(claim['id']))] = new
+    if not wanted:
+        return text, claims
+    lines = text.split('\n')
+    block = _find_claims_block(lines)
+    base, spans = _claim_spans(lines, *block) if block else ('', [])
+    # Last item first, so an added line moves no item still to be changed.
+    for start, end in reversed(spans):
+        parsed = claims_in_text('## Claims\n```yaml\n' + '\n'.join(
+            ln.rstrip('\r') for ln in lines[start:end]) + '\n```\n')
+        cid = normalize_id(str(parsed[0].get('id'))) if parsed and isinstance(parsed[0], dict) else ''
+        if cid not in wanted:
+            continue
+        indent = claim_item_key_indent(lines[start:end], base)
+        value = yaml_inline(wanted[cid])
+        row = next((i for i in range(start, end)
+                    if re.match(rf'^(?:{indent}|{base}-[ ]+)anchor:(\s|$)', lines[i])), None)
+        if row is None:
+            last = max(i for i in range(start, end) if lines[i].strip())
+            cr = '\r' if lines[last].endswith('\r') else ''
+            lines.insert(last + 1, f'{indent}anchor: {value}{cr}')
+        else:
+            cr = '\r' if lines[row].endswith('\r') else ''
+            head = lines[row][:lines[row].index('anchor:')]
+            lines[row] = f'{head}anchor: {value}{_trailing_comment(lines[row])}{cr}'
+    new_text = '\n'.join(lines)
+    if claims_in_text(new_text) != expected:
+        cid, anchor = next(iter(wanted.items()))
+        raise _MergeRefused(
+            f'the page could not be written into the claims of {record} safely. Give each of '
+            f'its claims an anchor naming its page first, e.g. `{fha_launcher()} claim '
+            f'{fmt_id_display(cid)} --anchor "{anchor}"`, then run the merge again. Nothing was '
+            'written.', next_step='fha claim --help')
+    return new_text, expected
+
+
+def _without_page(text: str) -> str:
+    """A title or citation with its page number taken out, or unchanged."""
+    out, kept_to = '', 0
+    for m in BOOK_PAGES_RE.finditer(text):
+        # The whole of what names the page goes, or none of it: what stands
+        # before and after must show it is a part of its own.
+        before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
+        if before.endswith('(') and after.startswith(')'):
+            cut, resume = len(before[:-1].rstrip()), len(text) - len(after) + 1
+        elif before.endswith((',', ';', ':')) and (not after or after[0] in ',;.('):
+            cut, resume = len(before) - 1, m.end()
+        else:
+            continue
+        out += text[kept_to:cut]
+        kept_to = resume
+    if not kept_to:
+        return text
+    out += text[kept_to:]
+    # With the page gone from the words, the link opens the book, not that page.
+    return re.sub(r'(https?://(?:www\.)?archive\.org/details/[^/\s)]+)/page/[^/\s)]+', r'\1', out)
+
+
+def _title_offer(keeper_sid: str, meta: dict) -> list[tuple[str, str]]:
+    """(what, command) for a kept title or citation that still names one page
+    of the book. Offered, never written: they are the owner's words."""
+    shown, out = fmt_id_display(keeper_sid), []
+    title = str(meta.get('title') or '').strip()
+    if title and (new := _without_page(title).strip()) and new != title:
+        out.append(('title', f'{fha_launcher()} source set-title {shown} {shell_last_word(new)}'))
+    citation = ' '.join(str(meta.get('citation') or '').split())
+    if citation and (new := _without_page(citation).strip()) and new != citation:
+        out.append(('citation', f'{fha_launcher()} source set {shown} --citation {shell_last_word(new)}'))
+    return out
+
+
+def _plan_keeper_labels(
+    archive_root: Path, fha_config: dict, *, keeper_sid: str, keeper_meta: dict,
+    keeper_path: Path, keeper_entries: list[dict], page: str | None,
+    pictures: dict[str, str], first_move: dict | None, used: set, planned_dests: set,
+) -> list[dict]:
+    """What labelling the kept record's own page files changes: for each, its
+    new role and copy, and the new name when a tool named it. A photo, a
+    shared file and a name the owner chose keep their names."""
+    out = []
+    for item, entry in enumerate(keeper_entries):
+        alias = str(entry.get('file') or '').strip().replace('\\', '/')
+        src = resolve_path(alias, fha_config, archive_root)
+        role, copy = files_entry_role(entry), str(entry.get('copy') or '').strip()
+        new_role, new_copy = _paged(entry, src, role, copy, page, pictures)
+        if (new_role, new_copy) == (role, copy):
+            continue
+        used.discard((role, copy))
+        if (new_role, new_copy) in used:
+            new_copy = next((c for c in _copy_choices(new_copy) if (new_role, c) not in used), new_copy)
+        used.add((new_role, new_copy))
+        shared = listed_by_another_record(archive_root, alias, keeper_path)
+        if first_move is not None and alias == first_move['old_alias']:
+            alias, src = first_move['new_alias'], first_move['dest']
+        real = first_move['src'] if first_move is not None and src == first_move['dest'] else src
+        dest, new_alias = src, alias
+        m = FILENAME_SOURCE_ID_RE.search(src.stem)
+        if (alias.startswith('documents/') and real.is_file() and not shared
+                and m and m.group(1).lower() == keeper_sid):
+            base = _merged_file_slug(src, frozenset({keeper_sid}), new_role, new_copy, (role, copy))
+            if base is not None:
+                suffix = (f'-{slugify(new_copy)}' if new_copy else '')
+                suffix += f'-{slugify(new_role)}' if new_role else ''
+                target = src.parent / f'{base}{suffix}_{fmt_id_display(keeper_sid)}{src.suffix}'
+                if (_file_key(target) != _file_key(src) and not target.exists()
+                        and _file_key(target) not in planned_dests):
+                    dest = target
+                    new_alias = path_to_alias(dest, 'documents', fha_config, archive_root)
+        planned_dests.add(_file_key(dest))
+        out.append({'item': item, 'alias': alias, 'new_alias': new_alias, 'src': src, 'dest': dest,
+                    'role': new_role, 'copy': new_copy,
+                    'original': src.name if dest != src and not str(
+                        entry.get('original_filename') or '').strip() else ''})
+    return out
+
+
 def _plan_merge_files(
     archive_root: Path, fha_config: dict, *, keeper_sid: str, retiree_sid: str,
     keeper_meta: dict, keeper_path: Path, keeper_text: str, retiree_meta: dict,
-    retiree_path: Path, warnings: list[str],
-) -> tuple[list[dict], dict | None]:
+    retiree_path: Path, warnings: list[str], page: str | None = None,
+    keeper_page: str | None = None, pictures: dict[str, str] | None = None,
+    keeper_pictures: dict[str, str] | None = None,
+) -> tuple[list[dict], dict | None, list[dict]]:
     """Work out, without writing, what happens to each of the retiree's files.
 
-    Returns (plans, first_move). One plan entry per `files:` entry: where the
+    `page` and `keeper_page` (`--same-book`) are the printed pages of the
+    retiree and the keeper, and `pictures` / `keeper_pictures` the page of each
+    page picture (`_book_pages`); their files are then labelled with them.
+
+    Returns (plans, first_move, relabels). One plan entry per `files:` entry: where the
     file is (`src`), where it goes and what it is called (`dest`; the same
     for a photo), the role it takes and why, the keyword change, and the
     keeper `files:` entry it becomes (None for a file the keeper lists too).
@@ -2354,7 +2637,7 @@ def _plan_merge_files(
     """
     entries = retiree_meta.get('files')
     if entries is None:
-        return [], None
+        entries = []
     if not isinstance(entries, list):
         raise _MergeRefused(
             f"{fmt_id_display(retiree_sid)}'s files: list could not be read as a list. "
@@ -2430,6 +2713,13 @@ def _plan_merge_files(
     planned_dests: set[str] = set()
     if first_move is not None:
         planned_dests.add(_file_key(first_move['dest']))
+    relabels: list[dict] = []
+    if keeper_page or keeper_pictures:
+        relabels = _plan_keeper_labels(
+            archive_root, fha_config, keeper_sid=keeper_sid, keeper_meta=keeper_meta,
+            keeper_path=keeper_path, keeper_entries=keeper_entries, page=keeper_page,
+            pictures=keeper_pictures or {},
+            first_move=first_move, used=used, planned_dests=planned_dests)
     plans: list[dict] = []
     for it in items:
         entry, alias, src, root_alias = it['entry'], it['alias'], it['src'], it['root']
@@ -2448,6 +2738,12 @@ def _plan_merge_files(
             continue
         role, how = _merged_file_role(entry, src, keeper_entries)
         copy = str(entry.get('copy') or '').strip()
+        was = (files_entry_role(entry), copy)
+        if page or pictures:
+            paged = _paged(entry, src, role, copy, page, pictures or {})
+            if paged != (role, copy):
+                role, copy = paged
+                how = 'page'
         new_entry = {k: v for k, v in entry.items() if k != 'is_primary'}
         if role:
             new_entry['role'] = role
@@ -2458,7 +2754,7 @@ def _plan_merge_files(
             return (r, c) in used
 
         if _taken(role, copy):
-            copy = next((c for c in _MERGE_COPY_LETTERS if not _taken(role, c)), '')
+            copy = next((c for c in _copy_choices(copy) if not _taken(role, c)), '')
             if not copy:
                 raise _MergeRefused(
                     f'the keeper already has every copy letter in use for role '
@@ -2468,10 +2764,9 @@ def _plan_merge_files(
             folder = home if it['moves'] and home is not None else src.parent
             # The name SPEC §13 gives it on the keeper; when another file
             # already has that name, the next free copy letter.
-            candidates = [copy] + [c for c in _MERGE_COPY_LETTERS
-                                   if c != copy and not _taken(role, c)]
+            candidates = [copy] + [c for c in _copy_choices(copy) if not _taken(role, c)]
             for candidate in candidates:
-                base = _merged_file_slug(src, retired, role, candidate)
+                base = _merged_file_slug(src, retired, role, candidate, was)
                 if base is None:
                     base = attachment_base(without_retired_sid(src, retired), keeper_meta,
                                            keeper_path, keeper_shown, role, candidate or None)
@@ -2525,13 +2820,14 @@ def _plan_merge_files(
             'role': role, 'copy': copy, 'how': how, 'said': {},
             'new_folder': dest.parent != src.parent and not same_dir(dest.parent, src.parent),
         })
-    if first_move is not None and not any(p['new_folder'] for p in plans):
+    if (first_move is not None and not any(p['new_folder'] for p in plans)
+            and not any(r['src'] == first_move['dest'] for r in relabels)):
         first_move = None
-    return plans, first_move
+    return plans, first_move, relabels
 
 
 def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
-                    first_move: dict | None) -> dict[str, str]:
+                    first_move: dict | None, relabels: list[dict] = ()) -> dict[str, str]:
     """`pictures:` of the merge note (SPEC §14): the picture a portrait or a
     picture in a story placed by each id of the two records shows while each
     still has its own (`_lib.picture_shown`), by its path after the merge. The
@@ -2542,6 +2838,10 @@ def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
     now = {p['alias'].casefold(): p['new_alias'] for p in plans}
     if first_move is not None:
         now[first_move['old_alias'].casefold()] = first_move['new_alias']
+    for r in relabels:
+        old = next((k for k, v in now.items() if v.casefold() == r['alias'].casefold()),
+                   r['alias'].casefold())
+        now[old] = r['new_alias']
 
     def after(path: str) -> str:
         return now.get(path.casefold(), path)
@@ -2558,6 +2858,44 @@ def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
     pictures = {p.casefold() for p in [*shown.values(), *listed]
                 if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES}
     return shown if len(pictures) > 1 else {}
+
+
+def _keeper_moves(first_move: dict | None, relabels: list[dict]) -> list[dict]:
+    """The kept record's own files that got a new path, as `merged_from:`
+    lists them: where each was before the merge and where it is after."""
+    moves = {}
+    if first_move is not None:
+        moves[first_move['new_alias']] = first_move['old_alias']
+    for r in relabels:
+        if r['dest'] != r['src']:
+            moves[r['new_alias']] = moves.pop(r['alias'], r['alias'])
+    return [{'from': old, 'to': new} for new, old in moves.items()]
+
+
+def _label_keeper_entries(text: str, relabels: list[dict], name: str) -> tuple[str, dict]:
+    """The kept record's text with its own page files relabelled, and the
+    frontmatter it then reads as."""
+    for r in relabels:
+        hits = 1
+        if r['new_alias'] != r['alias']:
+            text, hits = rewrite_file_line(text, r['alias'], r['new_alias'])
+        lines: list[str] | None = text.split('\n')
+        problem = None if hits == 1 else 'its file: line was not found once'
+        sets = [('role', r['role']), ('copy', r['copy']), ('original_filename', r['original'])]
+        for key, value in sets:
+            if problem is None and value:
+                lines, problem = _set_entry_key(lines, r['item'], key, yaml_inline(value), '')
+        if problem:
+            raise _MergeRefused(
+                f'the files: list of {name} could not be labelled with the page ({problem}), so '
+                'nothing was written. Run `fha lint --format-write` to tidy it, then run the '
+                'merge again.', exit_code=EXIT_FAILURE, next_step='fha lint --format-write')
+        text = '\n'.join(lines)
+    meta = parse_frontmatter_strict(text)
+    if meta is None:
+        raise _MergeRefused(f'{name} would not read back once labelled, so nothing was written.',
+                            exit_code=EXIT_FAILURE, next_step='fha lint')
+    return text, meta
 
 
 def _merge_notes_paragraph(
@@ -2833,7 +3171,8 @@ def _read_merge_record(path: Path, shown: str) -> tuple[str, dict, list]:
 
 def run_source_merge(
     archive_root: Path, fha_config: dict, keeper_id: str, retiree_id: str, *,
-    dry_run: bool = False,
+    dry_run: bool = False, same_book: bool = False, page: str | None = None,
+    keeper_page: str | None = None,
 ) -> Result:
     """Merge the retiree source into the keeper; return a `_lib.Result`.
 
@@ -2860,6 +3199,11 @@ def run_source_merge(
         `places:`, `external_links:` and `ai_passes:`, without repeats;
       - a `merged_from:` entry (retiree id, title, date, each file's old and
         new name, the claim ids) so the merge can be undone by hand later.
+
+    `same_book` (`--same-book`): the two records are pages of one volume
+    (SPEC §9), so both must be `source_type: book` and their claims may be
+    about different people. Each record's page (`page`, `keeper_page`, else
+    what it says itself, `_book_pages`) labels its page files and claim anchors.
 
     Refusals (every one before the first write, and the same under
     `--dry-run`): an invalid or repeated id, an id that is not a source,
@@ -2889,7 +3233,8 @@ def run_source_merge(
                           'files': [], 'claims': []})
     try:
         return _run_source_merge(archive_root, fha_config, keeper_id, retiree_id,
-                                 dry_run=dry_run, result=result)
+                                 dry_run=dry_run, result=result, same_book=same_book,
+                                 page=page, keeper_page=keeper_page)
     except _MergeRefused as refusal:
         return result_fail(result, refusal.status, refusal.message,
                            exit_code=refusal.exit_code,
@@ -2920,7 +3265,8 @@ def _check_merge_ids(keeper_id: str, retiree_id: str) -> tuple[str, str]:
 
 
 def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
-                      retiree_id: str, *, dry_run: bool, result: Result) -> Result:
+                      retiree_id: str, *, dry_run: bool, result: Result,
+                      same_book: bool, page: str | None, keeper_page: str | None) -> Result:
     """`run_source_merge`'s body: preflight everything, then write, then report."""
     keeper_sid, retiree_sid = _check_merge_ids(keeper_id, retiree_id)
     keeper_shown, retiree_shown = fmt_id_display(keeper_sid), fmt_id_display(retiree_sid)
@@ -2948,13 +3294,38 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     keeper_label = _source_label(keeper_text, keeper_sid)
     retiree_label = _source_label(retiree_text, retiree_sid)
 
+    typed = {'--page': page, '--keeper-page': keeper_page}
+    for flag, value in typed.items():
+        if value is None:
+            continue
+        if not same_book:
+            raise _MergeRefused(f'{flag} names a page of a book, so it goes with --same-book. '
+                                'Nothing was written.')
+        label = re.sub(r'\s*[-\u2013]\s*', '-', str(value).strip()).lower()
+        if not book_page_of_role(f'page-{label}'):
+            raise _MergeRefused(f'{value!r} is not a page number. Give it as printed, e.g. '
+                                f'`{flag} 236`, `{flag} 317-318` or `{flag} xiv`. Nothing was '
+                                'written.')
+        typed[flag] = label
+    page, keeper_page = typed['--page'], typed['--keeper-page']
+    if same_book:
+        other = [f'{label} is `source_type: {str(meta.get("source_type") or "").strip() or "(none)"}`'
+                 for label, meta in ((keeper_label, keeper_meta), (retiree_label, retiree_meta))
+                 if str(meta.get('source_type') or '').strip().lower() != 'book']
+        if other:
+            raise _MergeRefused(
+                f'--same-book is for two records of one book, and {" and ".join(other)}. If it is '
+                'a book, set that first (`fha source set <s-id> --type book`), then run the merge '
+                'again. Nothing was written.', next_step='fha source set --help')
+
     # ── Refusals about what the two records say ──
     # A claim naming a merged person counts for the survivor (SPEC §9), so a
     # record citing the old p-id is about the same person as one citing the new.
     survivors = scan_person_merge_survivors(archive_root)
     keeper_people = {survivors.get(p, p) for p in _accepted_claim_people(keeper_claims)}
     retiree_people = {survivors.get(p, p) for p in _accepted_claim_people(retiree_claims)}
-    if keeper_people and retiree_people and not (keeper_people & retiree_people):
+    # Two pages of one book are normally about different people.
+    if not same_book and keeper_people and retiree_people and not (keeper_people & retiree_people):
         names = record_display_names(archive_root, keeper_people | retiree_people)
 
         def _who(ids: set[str]) -> str:
@@ -2965,7 +3336,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             f'are about {_who(keeper_people)}; those on {retiree_label} are about '
             f'{_who(retiree_people)}, and no one is on both. If they really are one record, '
             'correct the person on the wrong claims first (`fha claim <c-id> --help` shows '
-            'how), then run the merge again. Nothing was written.',
+            'how), then run the merge again. If they are two pages of one book, add '
+            '--same-book. Nothing was written.',
             next_step='fha claim --help')
     gap = _protection_gap(keeper_meta, retiree_meta)
     if gap is not None:
@@ -2998,13 +3370,40 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
 
     # ── The files ──
     warnings: list[str] = []
-    plans, first_move = _plan_merge_files(
+    keeper_anchor = anchor = None
+    keeper_pictures: dict[str, str] = {}
+    pictures_paged: dict[str, str] = {}
+    if same_book:
+        keeper_page, keeper_anchor, keeper_pictures = _book_pages(
+            keeper_meta, keeper_claims, keeper_page, fha_config, archive_root)
+        page, anchor, pictures_paged = _book_pages(
+            retiree_meta, retiree_claims, page, fha_config, archive_root)
+        for label, meta, claims, found, anchored_at, flag in (
+                (keeper_label, keeper_meta, keeper_claims, keeper_page, keeper_anchor,
+                 '--keeper-page'),
+                (retiree_label, retiree_meta, retiree_claims, page, anchor, '--page')):
+            files = [_entry_as_dict(e) for e in _as_list(meta.get('files'))]
+            whole = any(str(e.get('file') or '').lower().endswith('.pdf') for e in files)
+            left = []
+            if not found and any(_is_page_picture(e) for e in files):
+                left.append('pictures')
+            if not anchored_at and not whole and any(
+                    isinstance(c, dict) and _anchored(c, '0') for c in claims):
+                left.append('claims')
+            if left:
+                warnings.append(
+                    f'no one page could be told for {label}, so {" and ".join(left)} with no '
+                    f'page are left without one. If they are all from one page, give it with '
+                    f'`{flag} N` (before merging).')
+    plans, first_move, relabels = _plan_merge_files(
         archive_root, fha_config, keeper_sid=keeper_sid, retiree_sid=retiree_sid,
         keeper_meta=keeper_meta, keeper_path=keeper_path, keeper_text=keeper_text,
-        retiree_meta=retiree_meta, retiree_path=retiree_path, warnings=warnings)
+        retiree_meta=retiree_meta, retiree_path=retiree_path, warnings=warnings,
+        page=page if same_book else None, keeper_page=keeper_page if same_book else None,
+        pictures=pictures_paged, keeper_pictures=keeper_pictures)
 
     pictures = _pictures_by_id(archive_root, ((retiree_sid, retiree_meta), (keeper_sid, keeper_meta)),
-                               plans, first_move)
+                               plans, first_move, relabels)
 
     # ── The keeper's new text, built and checked before anything is written ──
     today = _merge_today()
@@ -3023,7 +3422,22 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                 'its new folder safely, so nothing was written. Run `fha lint --format-write` '
                 'to tidy it, then run the merge again.', exit_code=EXIT_FAILURE,
                 next_step='fha lint --format-write')
+    if relabels:
+        base_text, base_meta = _label_keeper_entries(base_text, relabels, keeper_path.name)
     keeper_meta = base_meta
+    # With a page known, every anchor that gives none gets it.
+    merged_retiree_text = retiree_text
+    anchored = 0
+    if keeper_anchor:
+        base_text, new_claims = _anchor_claims(base_text, keeper_claims, keeper_anchor,
+                                               keeper_label)
+        anchored += sum(a != b for a, b in zip(keeper_claims, new_claims))
+        keeper_claims = new_claims
+    if anchor:
+        merged_retiree_text, new_claims = _anchor_claims(retiree_text, retiree_claims, anchor,
+                                                         retiree_label)
+        anchored += sum(a != b for a, b in zip(retiree_claims, new_claims))
+        retiree_claims = new_claims
     lines = base_text.split('\n')
     retiree_aliases = [retiree_shown, *_as_list(retiree_meta.get('aliases'))]
     additions = {
@@ -3043,8 +3457,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             'date': today,
             # The keeper's own file, when it moved into the new folder, is
             # listed too: an undo by hand reads every move here (SPEC §14).
-            'files': ([{'from': first_move['old_alias'], 'to': first_move['new_alias']}]
-                      if first_move is not None else [])
+            'files': _keeper_moves(first_move, relabels)
                      + [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
             'claims': [fmt_id_display(c) for c in retiree_cids],
             **({'pictures': pictures} if pictures else {}),
@@ -3059,7 +3472,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         lines = _extend_frontmatter_list(lines, key, all_items, new_items, cr)
         planned_meta[key] = all_items
 
-    lines = _merge_claims_text(lines, retiree_text.split('\n'), cr)
+    lines = _merge_claims_text(lines, merged_retiree_text.split('\n'), cr)
     differences = _differing_fields(keeper_meta, retiree_meta) + [
         (p['alias'], p['said']) for p in plans if p['said']]
 
@@ -3138,8 +3551,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                                       step=True)
     # A scan that stays home for somebody set aside is listed by its path.
     moves = {p['alias']: p['new_alias'] for p in plans if p['dest'] != p['src']}
-    if first_move is not None:
-        moves[first_move['old_alias']] = first_move['new_alias']
+    moves.update({m['from']: m['to'] for m in _keeper_moves(first_move, relabels)
+                  if m['from'] != m['to']})
     held_lists = held_photos_moved(archive_root, moves)
 
     # ── The preview: the same lines for --dry-run and for the real run ──
@@ -3176,6 +3589,13 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                            f'files of {keeper_shown}, and move its own file '
                            f'{first_move["old_alias"]} into it, name unchanged (a source with '
                            'more than one file keeps them in its own folder)')
+    for r in relabels:
+        label = f'role: {r["role"]}' + (f', copy: {r["copy"]}' if r['copy'] else '')
+        move = (f'rename {r["alias"]} to {r["new_alias"]}, as ' if r['dest'] != r['src']
+                else f'list {r["alias"]} as ')
+        result.add('info', f'  {move}{label}')
+    if anchored:
+        result.add('info', f'  put the page in front of the anchor of {anchored} claim(s)')
     for p in plans:
         keyword = (f', and set its SOURCE: keyword to {keeper_shown}'
                    if p['add'] or p['remove'] else '')
@@ -3228,6 +3648,10 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                            + path.relative_to(archive_root).as_posix())
     for text in warnings:
         result.add('warning', text)
+    offers = _title_offer(keeper_sid, keeper_meta) if same_book else []
+    for what, command in offers:
+        result.add('info', f"  the kept {what} names one page; for the whole book's, run "
+                           f'(after the merge) `{command}`')
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', 'Nothing was written. Run the same command without --dry-run '
@@ -3275,6 +3699,9 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     try:
         if first_move is not None:
             _move(first_move['src'], first_move['dest'])
+        for r in relabels:
+            if r['dest'] != r['src']:
+                _move(r['src'], r['dest'])
         for p in plans:
             src, dest = p['src'], p['dest']
             if dest != src:
@@ -3368,6 +3795,9 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         result.add('info', links_line)
     if first_move is not None:
         result.note_changed(first_move['dest'])
+    for r in relabels:
+        if r['dest'] != r['src']:
+            result.note_changed(r['dest'])
     for p in plans:
         if p['dest'] != p['src'] or p['add'] or p['remove']:
             result.note_changed(p['dest'])
@@ -4709,7 +5139,9 @@ def _cmd_source_merge(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     return _emit_write('fha source merge', args, archive_root, run_source_merge(
         archive_root, fha_config, args.keeper, args.retiree,
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=bool(getattr(args, 'dry_run', False)),
+        same_book=bool(getattr(args, 'same_book', False)),
+        page=getattr(args, 'page', None), keeper_page=getattr(args, 'keeper_page', None)))
 
 
 _MERGE_DESCRIPTION = """Make two source records for one piece of evidence into one.
@@ -4728,7 +5160,15 @@ entry lists what moved. `fha undo` takes back a merge made lately; for an
 older one that entry says what to put back by hand.
 
 Refused, with nothing written, when the two records' accepted claims are
-about different people. Preview first with --dry-run."""
+about different people, unless they are two pages of one book:
+
+  fha source merge s-2b3c4d5e6f s-7q2x9c4m1k --same-book --dry-run
+
+With --same-book both records must be books. Each page picture is listed as
+role: page-N, its transcript and saved web page take page-N as their copy
+label, and a claim anchor with no page gets "p. N:". A page that the claims
+and citation do not give is set with --keeper-page (the first id) or --page
+(the second). Preview first with --dry-run."""
 
 
 def _add_merge_arguments(sub: argparse._SubParsersAction) -> None:
@@ -4747,6 +5187,12 @@ def _add_merge_arguments(sub: argparse._SubParsersAction) -> None:
                    help='Archive root (auto-detected if omitted).')
     m.add_argument('--dry-run', action='store_true', dest='dry_run',
                    help='Preview the merge without writing.')
+    m.add_argument('--same-book', action='store_true', dest='same_book',
+                   help='The two are pages of one volume of one edition of a book.')
+    m.add_argument('--page', metavar='N',
+                   help='With --same-book: the printed page of the second record (236, 317-318, xiv).')
+    m.add_argument('--keeper-page', metavar='N', dest='keeper_page',
+                   help='With --same-book: the printed page of the record to keep.')
     m.set_defaults(func=_cmd_source_merge)
 
 

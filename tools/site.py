@@ -690,7 +690,7 @@ from _lib import (
     same_name_key,
     file_path_key,
     same_photo_key,
-    scan_order, scan_rank, scan_variant,
+    book_page_of_role, scan_order, scan_rank, scan_variant,
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
@@ -17758,8 +17758,10 @@ class _SiteBuilder:
         (`_transcript_to_html`), and `pages`, the page headings it holds.
 
         A page heading finds its page of the scan by the label the record
-        gives that file (`copy: p2055`), else by its place in the text (the
-        second heading, the second page), and links to it, so a reader
+        gives that file (`copy: p2055`), else the page its role names
+        (`role: page-236`), else, where no file names a label or a printed
+        page, by its place in the text (the second heading, the second page),
+        and links to it, so a reader
         without script still opens the right page. With no scan, a heading
         opens the record's PDF at that page (`#page=N`: its place among the
         headings; a plain "Page N" heading's own N, since "p. 2055" is the
@@ -17779,6 +17781,19 @@ class _SiteBuilder:
         for k, s in enumerate(scans):
             if s.get('copy'):
                 by_copy.setdefault(_page_match_key(s['copy']), k)
+        by_page: dict[str, int] = {}
+        role_pages = []
+        for k, s in enumerate(scans):
+            if page := book_page_of_role(scan_variant(s.get('role'))[0]):
+                role_pages.append(page)
+                by_page.setdefault(_page_match_key(page), k)
+                first, _, last = page.partition('-')
+                if last and 0 < int(last) - int(first) < 50:     # a spread, each of its pages
+                    for n in range(int(first), int(last) + 1):
+                        by_page.setdefault(str(n), k)
+        # Roles that only count the pictures (1, 2, 3) leave the text's order
+        # to say which is which; a printed page number does not.
+        in_order = not by_copy and role_pages == [str(n) for n in range(1, len(role_pages) + 1)]
         pdf = next((f['link_href'] for f in files
                     if (f.get('link_href') or '').lower().endswith('.pdf')), None)
         # The link is the site's own words, in its language, inside a text
@@ -17786,8 +17801,8 @@ class _SiteBuilder:
         link_attrs = 'target="_blank" rel="noopener" lang="en" dir="ltr"'
 
         def page_link(n: int, key: str, label: str = '') -> str:
-            k = by_copy.get(_page_match_key(key))
-            if k is None and not by_copy and n < len(scans):
+            k = by_copy.get(_page_match_key(key), by_page.get(_page_match_key(key)))
+            if k is None and in_order and n < len(scans):
                 k = n   # no page carries a label: the text's order is the scan's
             if k is not None:
                 name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')

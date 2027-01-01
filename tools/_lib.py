@@ -14398,6 +14398,39 @@ def files_entry_role(entry) -> str:
     return str(entry.get('role') or '').strip()
 
 
+# A book's page as a record, a citation or a claim's anchor writes it:
+# `p. 236`, `pp. 317-318`, `pp. 4, 9 and 12`, `page xiv`.
+_PAGE_NUMBER = r'(?:\d+|[ivxl]+(?![A-Za-z]))(?:\s*[-\u2013]\s*(?:\d+|[ivxl]+(?![A-Za-z])))?'
+# Only the plural (`pp.`, `pages`) heads a list: after `p. 164` a comma and a
+# number is a family, a child or a year, not another page.
+BOOK_PAGES_RE = re.compile(
+    rf'(?<![A-Za-z])(?:(?:pp\.?|pages\b)\s*'
+    rf'(?P<list>{_PAGE_NUMBER}(?:\s*(?:,\s*and\b|,|\band\b|&)\s*{_PAGE_NUMBER}(?![A-Za-z0-9]))*)'
+    rf'|(?:p\.|page\b|pg\.)\s*(?P<one>{_PAGE_NUMBER}))', re.I)
+
+
+def book_pages_in(text) -> list[str]:
+    """The pages a citation or a claim's `anchor:` names, as labels (`236`,
+    `317-318`, `xiv`), each once and in the order written. A list
+    (`pp. 165, 220`) gives every one, so it is never read as its first.
+
+    A citation that says a page number is not known names none that can be
+    trusted, so it gives nothing."""
+    said = str(text or '')
+    if 'printed page not known' in said.lower():
+        return []
+    labels = [re.sub(r'\s*[-\u2013]\s*', '-', n).lower()
+              for m in BOOK_PAGES_RE.finditer(said)
+              for n in re.findall(_PAGE_NUMBER, m.group('list') or m.group('one'), re.I)]
+    return list(dict.fromkeys(labels))
+
+
+def book_page_of_role(role) -> str:
+    """The page a file's `role:` names (`page-236` is '236'), or ''."""
+    m = re.match(r'^page-(\d+(?:-\d+)?|[ivxl]+)$', str(role or '').strip(), re.I)
+    return m.group(1).lower() if m else ''
+
+
 # A role's tail that says "another scan of this one, not another page":
 # `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
 _SCAN_VARIANT_RE = re.compile(

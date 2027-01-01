@@ -293,11 +293,12 @@ fha source restrict <s-id> [--off]                 keep a source out of the shar
                             change, as for a person)
 fha source clear-needs-info <s-id>                 take the "needs details" mark off a source
                             filed from a bare file, when its file name says enough
-fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one piece of
+fha source merge <keeper> <retiree> [--same-book] [--dry-run]    fold a second record of one piece of
                             evidence into the first: files re-keyed (documents renamed,
                             photos keyword only), claims moved with their ids, notes and
                             links added, retiree record removed, its id kept in aliases:;
-                            refused when the accepted claims are about different people
+                            refused when the accepted claims are about different people, unless
+                            --same-book says they are two pages of one book volume
 fha set-aside <s-id> --alone --reason "…" [--apply]   take out a record filed by mistake (another
                             man's census page) with its claims; everyone it names stays, and
                             the plan says first which facts and ties no other record gives
