@@ -1,17 +1,17 @@
 {% extends "base.html" %}
 {% import "_parts.html" as parts %}
-{% block title %}Family calendar {{ year }} - {{ site_title }}{% endblock %}
+{% block title %}Family calendar - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The year's front page (fha.yaml `site: calendar: true`, TOOLING §12): a
-    card for each month, which opens that month's page (calendar-month.html).
-    The counts are of the events those pages show, never of what the site's
-    privacy rules left off; a month with newspaper articles and no event
-    gives the number of those. The ids m-1 to m-12 keep a bookmark into the year
-    pointing at its month. vendor/fha-calendar.js puts this month's card
-    first and runs the box, which finds a name in data/calendar-data.js, the
-    home page's own file. -#}
-<article class="wall-calendar"{% if bar %} data-index="calendar-year"{% endif %} data-year="{{ year }}">
-  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family calendar {{ year }}</h1>
+{#- The calendar's front page (fha.yaml `site: calendar: true`, TOOLING §12):
+    a card for each month, which opens that month's page (calendar-month.html).
+    With nothing after its address vendor/fha-calendar.js goes straight to
+    today's month; "#all" stays here. The counts are of the events those pages
+    show, never of what the site's privacy rules left off; a month with
+    newspaper articles and no event gives the number of those. The ids m-1 to
+    m-12 keep a bookmark into the year pointing at its month. The box finds a
+    name in data/calendar-data.js, the home page's own file. -#}
+<article class="wall-calendar" id="all"{% if bar %} data-index="calendar-year"{% endif %}>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family calendar</h1>
   <p class="note">Births, marriages, deaths and other dated events in the lives of the family's ancestors, by the day of the year. Only dates recorded to the month or the day appear; a year alone cannot be placed. <a href="index.html">Back to the home page</a>.</p>
   {% if bar %}{{ parts.filter_bar('Find a name in the calendar', search={'label': 'Find a name in the whole year', 'placeholder': 'Find a name in the whole year', 'short': 'Find a name'}, clear='Show the whole year') }}
   <ul class="wall-found" data-index-list hidden></ul>

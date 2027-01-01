@@ -3556,9 +3556,26 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-month td { height: 6.5rem; vertical-align: top; border: 1px solid var(--rule);
                  font-size: var(--text-xs); padding: 2px 4px; overflow: hidden; }
 .wall-month .day-num { font-weight: 700; }
+/* The day's number is the link to the day, drawn as a plain number until the
+   square is pointed at. */
+.wall-month a.day-num { color: inherit; text-decoration: none; }
+.wall-month td[data-day]:hover a.day-num, .wall-month a.day-num:focus-visible { text-decoration: underline; }
 .wall-month .wall-line { display: block; line-height: 1.25; }
 .wall-mark { width: 1rem; height: 1rem; vertical-align: -0.2em; }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
+.wall-key { white-space: nowrap; }
+/* The year shown, and whose ancestors. */
+.wall-choose { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-6); margin: var(--space-3) 0; }
+.wall-when, .wall-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; max-width: none; }
+.wall-pick { flex: 1 1 20rem; }
+.wall-when[hidden], .wall-pick[hidden] { display: none; }
+.wall-when input { width: 5.5rem; }
+.wall-when a { margin-left: var(--space-2); }
+.wall-pick input { width: min(22rem, 100%); }
+.wall-pick ul { list-style: none; padding: 0; margin: 0; width: 100%; display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: none; }
+.wall-pick ul[hidden] { display: none; }
+.wall-pick li { margin: 0; }
+.wall-of { font-weight: 700; margin: var(--space-2) 0; }
 /* A square with anything on its day goes to the day in the list when clicked
    (vendor/fha-calendar.js marks it), and the day gone to is marked. The room
    kept over it is the filter bar's, which stays at the top of the screen. */
@@ -3582,13 +3599,13 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-chosen { display: none; }
 /* Room for a finger. */
 @media (pointer: coarse), (max-width: 40rem) {
-  .wall-calendar :is(.fbar, .wall-print) :is(.pill, .ctl, .seg > button, label:not(.visually-hidden)) { min-height: 2.75rem; }
+  .wall-calendar :is(.fbar, .wall-print, .wall-when, .wall-pick) :is(.pill, .ctl, .seg > button, input:not([type="checkbox"]), label:not(.visually-hidden)) { min-height: 2.75rem; }
   .wall-found a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 }
 /* The grid as paper has it, for the moment the script measures it before
    printing: as wide as a Letter sheet on its side, narrower than A4's. */
 .wall-calendar .wall-month-block .wall-month.for-paper { display: table; width: 10.2in; }
-.prints-list .for-paper .wall-line:has(> a[href^="#d-"]), .for-paper .wall-news-mark { display: none; }
+.for-paper .wall-news-mark { display: none; }
 .wall-month.for-paper :is(th, td) { font-size: var(--wall-pt, 8pt); padding: 1px 3px; }
 .wall-month.for-paper td { height: var(--wall-row, 0.6in); }
 .wall-month.for-paper .wall-line { line-height: 1.15; }
@@ -4105,9 +4122,8 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* A month of the family calendar, for the wall: the grid under its title on
      one sheet on its side, and the legend. The list prints only when the reader
      asks (.prints-list, vendor/fha-calendar.js), from the next sheet on, or
-     under the grid in a month with nothing in its squares (.is-bare). A
-     square's "2 more on this day" says that the day has events the sheet does
-     not list, so it goes when the list is there. The site's name is at the foot: a masthead on
+     under the grid in a month with nothing in its squares (.is-bare). The
+     site's name is at the foot: a masthead on
      another kind of page would have a sheet of its own. A grid too tall for a
      sheet even in small type runs on to the next, between weeks: a week's row
      is kept whole (table tr, above). */
@@ -4119,7 +4135,8 @@ table.family-children th:nth-child(2) { width: 38%; }
   .wall-month td { height: var(--wall-row, 0.6in); }
   .wall-month .wall-line { line-height: 1.15; }
   .wall-calendar:not(.prints-list) :is(.wall-days, .wall-legend-list, .wall-legend:not(:has(.wall-legend-marks))) { display: none; }
-  .prints-list .wall-month .wall-line:has(> a[href^="#d-"]) { display: none; }
+  .wall-month a.day-num { text-decoration: none; }
+  .wall-of { font-size: 10pt; margin: 0 0 0.05in; }
   /* The newspaper articles stay on the screen, with all that leads to them. */
   .wall-news, .wall-news-mark, .wall-news-legend, .wall-only-news { display: none; }
   .wall-days { break-before: page; }

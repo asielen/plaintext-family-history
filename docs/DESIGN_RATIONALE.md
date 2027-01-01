@@ -1109,12 +1109,13 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 
 ## 57. A day square on the family calendar shows whom to remember, and the list has the rest
 
-**The rule.** On the family site a day's square shows births and marriages of the last 150 years, newest first, at most four. The list under the grid has every event of the day, and the square says how many more there are and links them. The private printed calendar shows the first three events of the day, whatever they are.
+**The rule.** On the family site a day's square shows births and marriages of the last 150 years, newest first, at most four. The list under the grid has every event of the day, newest first. The day's number links it there and the square says nothing about how much more there is. The private printed calendar shows the first three events of the day, whatever they are.
 
 **Why.** A relative opens the month to see whose birthday or anniversary is coming. In a tree of eleven thousand events the oldest came first, so a square held three people of the 1600s and his grandmother was behind a link. The owner can move the limit (`calendar_box_years`), since a young tree and a deep one need different years.
 
 **Rejected.**
 
+- **"2 more on this day" in the square.** It was on nearly every day of a large tree, so it told nothing and crowded the names.
 - **Every kind of event in the square, newest first.** A day's deaths and burials would still push a birthday behind the link.
 - **Leaving old events off the page.** They are part of the family's record. The list has room for them.
 - **Changing the printed calendar too.** Paper has no link to follow, and the owner prints his own with living relatives on it.
@@ -1123,9 +1124,9 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 
 ## 58. A printed month of the family calendar is one sheet, and its list is asked for
 
-**The rule.** Printing a month gives the grid alone on one sheet on its side, its type as large as fits. The day-by-day list follows only when the reader ticks "Also print the full list". A square's "2 more on this day" prints only without the list. A month with nothing in its squares prints its list unless the reader says otherwise, and a list narrowed by choices says which.
+**The rule.** Printing a month gives the grid alone on one sheet on its side, its type as large as fits. The day-by-day list follows only when the reader ticks "Also print the full list". A month with nothing in its squares prints its list unless the reader says otherwise, and a list narrowed by choices says which.
 
-**Why.** The sheet goes on a wall or a refrigerator. A busy month's list runs to many sheets that nobody asked for. Without it, "2 more on this day" is the only sign that the day has more; beside the list it says nothing new, and beside a narrowed list its number is wrong. A month whose events are all from before the squares' first year would print as an empty calendar, and some of a list would pass for all of it once it is on paper.
+**Why.** The sheet goes on a wall or a refrigerator. A busy month's list runs to many sheets that nobody asked for. A month whose events are all from before the squares' first year would print as an empty calendar, and some of a list would pass for all of it once it is on paper.
 
 **Rejected.**
 
@@ -1133,3 +1134,16 @@ The site folder's `pages/` may already hold pages he copied there himself, so th
 - **Cutting off what does not fit a square.** A birthday would be missing with nothing to say so.
 
 ---
+
+---
+
+## 59. The family calendar is drawn for the year the reader is in
+
+**The rule.** The month pages hold each event once, under its month and day. The browser lays out the grid for today's year, or any year asked for. The calendar opens on today's month. A reader may narrow it to one person's ancestors; no one is chosen to begin with.
+
+**Why.** The site is a snapshot, and a calendar printed from last year's build has every date on the wrong weekday. The events do not change from year to year, so only the layout has to. A cousin printing a wall calendar wants their own line on it, not the whole tree.
+
+**Rejected.**
+
+- **A rebuild each January.** The owner would have to remember, and a copy already sent to a relative could not be updated.
+- **One page for all twelve months.** A page a month stays small, old links keep working, and without script each still shows its month.
