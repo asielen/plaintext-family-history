@@ -16540,7 +16540,9 @@ class _SiteBuilder:
                     book_page_of_role(f.get('role')) for f in files
                     if Path(f.get('path') or '').suffix.lower() == '.pdf') else set())
                 if any(Path(f.get('path') or '').suffix.lower() == '.pdf' and not f.get('kept_home')
-                       and str(f.get('role') or '').strip().lower() in whole for f in files):
+                       and str(f.get('role') or '').strip().lower() in whole
+                       and resolve_path(f['path'], self.fha_config, self.archive_root).is_file()
+                       for f in files):
                     online = next((w['url'] for w in web_links
                                    if w.get('site') in ('archive.org', 'www.archive.org')), None)
                     whole_book = {'url': online}

@@ -99,6 +99,13 @@ class BookPageTests(base._Base):
         page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
         self.assertNotIn('The whole book is kept', page)
 
+    def test_a_whole_book_pdf_that_is_gone_is_not_said_to_be_kept(self) -> None:
+        self.seed()
+        (self.root / f'documents/book/fairview_{BOOK}.pdf').unlink()
+        self.build()
+        page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
+        self.assertNotIn('The whole book is kept', page)
+
     def test_a_cited_range_links_its_first_saved_page(self) -> None:
         page = self.page(anchor='pp. 235-236')
         self.assertIn('href="#page-2" data-scan-goto="1">See page 236</a>', page)
