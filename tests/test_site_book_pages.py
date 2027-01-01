@@ -78,11 +78,26 @@ class BookPageTests(base._Base):
         self.assertLess(page.index('Page 114'), page.index('Page 236'))
 
     def test_a_title_page_does_not_turn_page_numbers_off(self) -> None:
-        page = self.page(roles=('page-236', 'title-page', 'page-114'))
+        page = self.page(roles=('page-236', 'page-title', 'page-114'))
         self.assertIn('>See page 236</a>', page)
         self.assertIn('The whole book is kept in the archive', page)
         self.assertNotIn('Page 3', page)
         self.assertNotIn('First page of', page)
+
+    def test_a_title_page_and_a_main_picture_open_the_book(self) -> None:
+        page = self.page(roles=('page-2', 'page-title', 'record'), primary='record')
+        self.assertLess(page.index('History of Fairview, picture'), page.index('Page 2 of'))
+        self.assertLess(page.index('History of Fairview, page title'), page.index('Page 2 of'))
+
+    def test_page_pdfs_mean_an_unnamed_pdf_may_not_be_the_book(self) -> None:
+        self.seed()
+        rel = f'documents/book/fairview-page-9_{BOOK}.pdf'
+        (self.root / rel).write_bytes(b'%PDF-1.4 one page')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          (BOOK, rel, 'page-9'))
+        self.build()
+        page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
+        self.assertNotIn('The whole book is kept', page)
 
     def test_a_cited_range_links_its_first_saved_page(self) -> None:
         page = self.page(anchor='pp. 235-236')

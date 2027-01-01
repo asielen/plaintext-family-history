@@ -16534,9 +16534,13 @@ class _SiteBuilder:
                              if (page := book_page_of_role(f.get('role')))
                              and not set(page_span(page)) <= pictured}
                 pdfs = [p for p in pdfs if p['path'] in page_pdfs]
+                # Beside PDFs of single pages, one with no role may be an
+                # extract, so only a role that says so makes it the book.
+                whole = _WHOLE_BOOK_ROLES - ({''} if any(
+                    book_page_of_role(f.get('role')) for f in files
+                    if Path(f.get('path') or '').suffix.lower() == '.pdf') else set())
                 if any(Path(f.get('path') or '').suffix.lower() == '.pdf' and not f.get('kept_home')
-                       and str(f.get('role') or '').strip().lower() in _WHOLE_BOOK_ROLES
-                       for f in files):
+                       and str(f.get('role') or '').strip().lower() in whole for f in files):
                     online = next((w['url'] for w in web_links
                                    if w.get('site') in ('archive.org', 'www.archive.org')), None)
                     whole_book = {'url': online}
@@ -18112,9 +18116,10 @@ class _SiteBuilder:
         the record names as its main one, else the page itself, else a
         rescan before a copy, else the first listed.
 
-        A book's pictures (`book`) stand in the book's order whichever is the
-        main one, each numbered by its own role: its cover and title page
-        first, then the pages, then the rest."""
+        A book's pictures (`book`) stand in the book's order, each numbered by
+        its own role, whichever numbered page is the main one: first the
+        cover, the title page and a main picture that has no number, then the
+        pages, then the rest."""
         slots: list[list[dict]] = []
         by_base: dict[str, list[dict]] = {}
         for entry in ordered:
@@ -18148,8 +18153,11 @@ class _SiteBuilder:
                 at = page_position(scan.get('role'))
                 if at:
                     return 1, at
-                return (0 if str(scan.get('role') or '').lower().startswith(('cover', 'front', 'title'))
-                        else 2), (0, 0)
+                # The owner's main picture opens the book, as a cover or title
+                # page does.
+                opens = scan.get('_primary') or re.match(
+                    r'(page-)?(cover|front|title)', str(scan.get('role') or '').lower())
+                return (0 if opens else 2), (0, 0)
             scans.sort(key=place)
         return scans
 
