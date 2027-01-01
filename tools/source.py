@@ -2500,12 +2500,22 @@ def _anchor_claims(text: str, claims: list, page: str, record: str) -> tuple[str
 
 def _without_page(text: str) -> str:
     """A title or citation with its page number taken out, or unchanged."""
-    # The whole of a page list goes, or none of it.
-    page = BOOK_PAGES_RE.pattern + r'(?![A-Za-z0-9])'
-    out = re.sub(rf'\s*\(\s*{page}\s*\)', '', text, flags=re.I)
-    out = re.sub(rf'\s*[,;:]\s*{page}(?=\s*(?:[,;.(]|$))', '', out, flags=re.I)
-    if out == text:
+    out, kept_to = '', 0
+    for m in BOOK_PAGES_RE.finditer(text):
+        # The whole of what names the page goes, or none of it: what stands
+        # before and after must show it is a part of its own.
+        before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
+        if before.endswith('(') and after.startswith(')'):
+            cut, resume = len(before[:-1].rstrip()), len(text) - len(after) + 1
+        elif before.endswith((',', ';', ':')) and (not after or after[0] in ',;.('):
+            cut, resume = len(before) - 1, m.end()
+        else:
+            continue
+        out += text[kept_to:cut]
+        kept_to = resume
+    if not kept_to:
         return text
+    out += text[kept_to:]
     # With the page gone from the words, the link opens the book, not that page.
     return re.sub(r'(https?://(?:www\.)?archive\.org/details/[^/\s)]+)/page/[^/\s)]+', r'\1', out)
 

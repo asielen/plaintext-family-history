@@ -14401,9 +14401,12 @@ def files_entry_role(entry) -> str:
 # A book's page as a record, a citation or a claim's anchor writes it:
 # `p. 236`, `pp. 317-318`, `pp. 4, 9 and 12`, `page xiv`.
 _PAGE_NUMBER = r'(?:\d+|[ivxl]+(?![A-Za-z]))(?:\s*[-\u2013]\s*(?:\d+|[ivxl]+(?![A-Za-z])))?'
+# Only the plural (`pp.`, `pages`) heads a list: after `p. 164` a comma and a
+# number is a family, a child or a year, not another page.
 BOOK_PAGES_RE = re.compile(
-    rf'(?<![A-Za-z])(?:pp?\.|pages?\b|pg\.)\s*'
-    rf'({_PAGE_NUMBER}(?:\s*(?:,\s*and\b|,|\band\b|&)\s*{_PAGE_NUMBER}(?![A-Za-z0-9]))*)', re.I)
+    rf'(?<![A-Za-z])(?:(?:pp\.?|pages\b)\s*'
+    rf'(?P<list>{_PAGE_NUMBER}(?:\s*(?:,\s*and\b|,|\band\b|&)\s*{_PAGE_NUMBER}(?![A-Za-z0-9]))*)'
+    rf'|(?:p\.|page\b|pg\.)\s*(?P<one>{_PAGE_NUMBER}))', re.I)
 
 
 def book_pages_in(text) -> list[str]:
@@ -14417,8 +14420,8 @@ def book_pages_in(text) -> list[str]:
     if 'printed page not known' in said.lower():
         return []
     labels = [re.sub(r'\s*[-\u2013]\s*', '-', n).lower()
-              for pages in BOOK_PAGES_RE.findall(said)
-              for n in re.findall(_PAGE_NUMBER, pages, re.I)]
+              for m in BOOK_PAGES_RE.finditer(said)
+              for n in re.findall(_PAGE_NUMBER, m.group('list') or m.group('one'), re.I)]
     return list(dict.fromkeys(labels))
 
 
