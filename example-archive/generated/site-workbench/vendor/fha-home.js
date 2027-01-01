@@ -19,7 +19,7 @@
  * address]; up to three whose month-day falls in the same window are shown
  * as cards, today's first, then the nearest to today. It also points the
  * calendar link at this month's page (calendar/06.html). Without it the
- * section is its heading and the link to the whole year.
+ * page shows only the link to the whole year.
  *
  * Plain script, no network beyond the site's own files. Text is set with
  * textContent, never as HTML. */

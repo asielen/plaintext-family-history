@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_figures.html" import drawn_map, period_bar %}
+{% from "_figures.html" import drawn_map, chart_drawing %}
 {% from "_icons.html" import icon %}
 {% import "_parts.html" as parts %}
 {% block title %}{{ site_title }}{% endblock %}
@@ -7,7 +7,50 @@
 {#- The home page (TOOLING §12, "Home"): a few clear ways in and one real
     piece of the family's history. Nothing here is listed in full; the
     People, Places and Sources pages do that. Every name and count is one
-    the site already shows. -#}
+    the site already shows. The top holds the welcome, this week and one
+    story; under it every part is a band with the same ruled heading. -#}
+
+{#- A band's heading: the words at the left, the link to all of it at the right. -#}
+{%- macro band_head(words, href=none, all=none, cls=none) -%}
+<div class="sect-head home-head"><h2 class="section-heading">{{ words }}</h2>{% if href %} <a{% if cls %} class="{{ cls }}"{% endif %} href="{{ href }}">{{ all }}</a>{% endif %}</div>
+{%- endmacro %}
+
+{#- This week in the family. fha.yaml `site: calendar: true` (TOOLING §12).
+    The site is a snapshot and cannot know today, so the page holds no date
+    and no data: vendor/fha-home.js lists the week around today, and up to
+    three newspaper clippings printed on the week's days of any year, from
+    data/calendar-data.js. With no script the style sheet leaves only the
+    link. `data-empty`: the records hold no date to list, so the build
+    leaves only the link itself. -#}
+{%- macro this_week() -%}
+{{ section_open('this-month', 'family-calendar', {'data-empty': not calendar.count}) }}
+      <h2 class="section-heading">This week in the family</h2>
+      {%- if calendar.count %}
+      <ul class="family-calendar-events" id="cal-week" hidden></ul>
+      <p class="note" data-cal-empty hidden>No family dates fall in the week around today.</p>
+      <ul class="cal-news" id="cal-news" hidden></ul>
+      {%- endif %}
+      <p><a href="calendar.html" data-cal-link>The whole family calendar</a></p>
+    </section>
+{%- endmacro %}
+
+{#- One story, small: the picture at the left, the words beside it. -#}
+{%- macro one_story(s) -%}
+{{ section_open('home-stories', 'home-section') }}
+      <h2 class="section-heading page-kind">A story</h2>
+      <div class="home-stories is-one">
+        <ul class="pcards is-wide home-story" data-size="l">
+          <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
+                            drawn=s.picture.drawn if s.picture else false, focus=s.picture.focus if s.picture else none, fit='whole' if s.picture and s.picture.drawn else 'cover',
+                            text=s.summary) }}</li>
+        </ul>
+      </div>
+      {%- if has_stories %}
+      <p class="after-list"><a href="stories.html">All stories &amp; events</a></p>
+      {%- endif %}
+    </section>
+{%- endmacro %}
+{%- set week_panel = calendar and calendar.count %}
 <article class="home">
   {%- if hero.image %}
   {#- The banner photograph (site.hero): the top of the sheet itself, edge
@@ -29,7 +72,10 @@
       set (site.hero.portrait_size), as tall as its own shape. -#}
   {#- `is-short`: his words are short or missing, so the featured
       picture is held lower and the welcome beside it leaves no hole. -#}
-  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}"{% if featured_person and not intro_long and featured_person.shape %} style="--portrait-ratio: {{ featured_person.shape.ratio }}"{% endif %}>
+  {#- With no featured ancestor, this week stands beside the welcome and the
+      story under it (`has-week`, `has-story`); with one, the two stand
+      under him, each the full width. On a phone this week comes before the story. -#}
+  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}{% if not featured_person %}{% if week_panel %} has-week{% endif %}{% if home_story %} has-story{% endif %}{% endif %}"{% if featured_person and not intro_long and featured_person.shape %} style="--portrait-ratio: {{ featured_person.shape.ratio }}"{% endif %}>
     <div class="home-welcome">
       {#- One visible title: the family line when there is one (the masthead
           keeps the archive's name), else the archive's name (the masthead
@@ -37,11 +83,13 @@
       <h1>{{ hero.title or site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
-      {#- His own words (notes/home.md) under the title, beside the
-          featured ancestor, with any photo he placed in them, so the two
-          columns end near each other and a line such as "start with a
-          family line below" points the right way. -#}
+      {#- His own words (notes/home.md) under the title, with any photo he
+          placed in them, so a line such as "start with a family line
+          below" points the right way. -#}
       <div class="home-intro">{{ intro }}</div>
+      {%- if calendar and not calendar.count %}
+      {{ this_week() }}
+      {%- endif %}
     </div>
     {% if featured_person %}
     {% set fp = featured_person %}
@@ -57,8 +105,25 @@
         {% if fp.sentence %}<span class="home-ancestor-line">{{ fp.sentence }}</span>{% endif %}
       </div>
     </div>
+    {% else %}
+    {%- if week_panel %}
+    {{ this_week() }}
+    {%- endif %}
+    {%- if home_story %}
+    {{ one_story(home_story) }}
+    {%- endif %}
     {% endif %}
   </div>
+  {% if featured_person and (week_panel or home_story) %}
+  <div class="home-second">
+    {%- if week_panel %}
+    {{ this_week() }}
+    {%- endif %}
+    {%- if home_story %}
+    {{ one_story(home_story) }}
+    {%- endif %}
+  </div>
+  {% endif %}
   {% if workbench %}
   {#- The same jump-to-the-plain-file strip the person/source pages open with
       (owner request, review 2026-07-17): the homepage intro is notes/home.md. -#}
@@ -69,10 +134,12 @@
   </div>
   {% endif %}
 
-
   {% if family_lines %}
   {{ section_open('family-lines', 'home-section') }}
-    <h2 class="section-heading">Start with a family line</h2>
+    {#- A link to every family name only when the cards are not all of them. -#}
+    {% set more_names = family_name_count > family_lines | length %}
+    {{ band_head('Explore a family line', 'people.html' if more_names else none,
+                 'All ' ~ '{:,}'.format(family_name_count) ~ ' family names', 'home-lines-all') }}
     {#- A picture card each (T3): the line's oldest portrait, else its
         oldest photo, else a drawing chosen by the name; where the line
         moved, from when, and how many. -#}
@@ -85,78 +152,40 @@
           lines=[line.count ~ (' person' if line.count == 1 else ' people')]) }}</li>
       {% endfor %}
     </ul>
-    {% if family_name_count > family_lines | length %}<p class="home-lines-all"><a href="people.html">All {{ '{:,}'.format(family_name_count) }} family names</a></p>{% endif %}
   </section>
   {% endif %}
 
-  {% set by_place = place_count > 0 %}
-  {% set main_ways = by_place or periods %}
-  {% set side_ways = has_charts %}
-  {% if main_ways or side_ways %}
-  {#- The other ways in, in two columns that fill each other's height: the
-      map and the time bar on the left, the chart buttons on the right. A
-      part with nothing to show is left out, and the heading with them. -#}
-  {{ section_open('other-ways', 'home-section') }}
-    <h2 class="section-heading">Or explore another way</h2>
-    <div class="home-ways{% if not (main_ways and side_ways) %} is-one{% endif %}">
-      {% if main_ways %}
-      <div class="home-ways-main">
-      {% if by_place %}
-      <div class="home-way home-way-map">
-        <h3>By place</h3>
-        {{ drawn_map(home_map, 'Places where the family lived, by how many people', fallback=home_places) }}
-        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }}</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
-      </div>
-      {% endif %}
-      {% if periods %}
-      <div class="home-way home-way-time">
-        <h3>By time</h3>
-        <p class="note">People born in each half century.</p>
-        {{ period_bar(periods, 'People by the half century they were born in') }}
-      </div>
-      {% endif %}
-      </div>
-      {% endif %}
-      {% if side_ways %}
-      <div class="home-ways-side">
-      {% if has_charts %}
-      <div class="home-way">
-        <h3>By chart</h3>
-        {#- Four ways to draw the family (T6), each a small drawing of its
-            chart; each opens the Charts page on that chart. -#}
-        <ul class="home-charts">
-          <li><a href="charts.html#type=pedigree"><span>{{ icon('chart') }}Family tree</span></a></li>
-          <li><a href="charts.html#type=fan"><span>{{ icon('chart-fan') }}Fan chart</span></a></li>
-          <li><a href="charts.html#type=descendants"><span>{{ icon('chart-descendants') }}Descendants</span></a></li>
-          {% if has_related %}<li><a href="related.html"><span>{{ icon('chart-related') }}How related</span></a></li>{% endif %}
-        </ul>
-      </div>
-      {% endif %}
-      </div>
-      {% endif %}
-    </div>
+  {% if has_charts %}
+  {#- Four ways to draw the family (T6), each a small drawing of its chart;
+      each opens the Charts page on that chart. How two people are related
+      has a page of its own, built only with the site's search. -#}
+  {{ section_open('family-trees', 'home-section section-other-ways') }}
+    {{ band_head('Explore the family trees', 'charts.html', 'All charts') }}
+    <ul class="home-charts" style="--tiles: {{ 4 if has_related else 3 }}">
+      <li><a href="charts.html#type=pedigree">{{ chart_drawing('tree') }}<span><b>Family tree</b> <small>Parents, grandparents and further back.</small></span></a></li>
+      <li><a href="charts.html#type=fan">{{ chart_drawing('fan') }}<span><b>Fan chart</b> <small>The same ancestors in a half circle.</small></span></a></li>
+      <li><a href="charts.html#type=descendants">{{ chart_drawing('descendants') }}<span><b>Descendants</b> <small>Children, grandchildren and on down.</small></span></a></li>
+      {% if has_related %}<li><a href="related.html">{{ chart_drawing('related') }}<span><b>How are two people related?</b> <small>Pick any two people and see what joins them.</small></span></a></li>{% endif %}
+    </ul>
   </section>
   {% endif %}
 
-  {% if home_story %}
-  {{ section_open('home-stories', 'home-section') }}
-    <h2 class="section-heading">Stories</h2>
-    <div class="home-stories is-one">
-      {% set s = home_story %}
-      {#- The mock-up's wide card (T7): the picture at the left. -#}
-      <ul class="pcards is-wide home-story" data-size="l">
-        <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
-                          drawn=s.picture.drawn if s.picture else false, focus=s.picture.focus if s.picture else none, fit='whole' if s.picture and s.picture.drawn else 'cover',
-                          text=s.summary) }}</li>
-      </ul>
-    </div>
-    {% if has_stories %}<p class="after-list"><a href="stories.html">All stories &amp; events</a></p>{% endif %}
+  {% if home_map or home_places %}
+  {#- The Places page's own wide map; with too few places positioned to draw
+      one, the places with the most people, by name. -#}
+  {{ section_open('places', 'home-section home-way-map section-other-ways') }}
+    {{ band_head('Explore the places', 'places.html',
+                 'All ' ~ '{:,}'.format(place_count) ~ (' place' if place_count == 1 else ' places')) }}
+    {{ drawn_map(home_map or {'variants': []}, 'Places where the family lived, by how many people', fallback=home_places, note=false) }}
+    {%- if has_map %}
+    <p class="after-list"><a href="map.html">The family's places on a map</a></p>
+    {%- endif %}
   </section>
   {% endif %}
 
   {% if own_cards %}
   {{ section_open('own-pages', 'home-section') }}
-    <h2 class="section-heading">More pages</h2>
+    {{ band_head('More pages') }}
     {{ parts.own_cards(own_cards) }}
   </section>
   {% endif %}
@@ -165,8 +194,8 @@
   {#- Workbench only (TOOLING_INTERFACE §1b): the week `fha report` shows,
       everyone named, each person linked to their workbench page. -#}
   {% set wk = week_calendar %}
-  {{ section_open('this-week', 'family-calendar wb-week') }}
-  <h2 class="section-heading">This week in the family</h2>
+  {{ section_open('this-week', 'home-section family-calendar wb-week') }}
+  {{ band_head('This week in the family') }}
   <p class="note">{{ wk.first }} to {{ wk.last }}, from accepted records dated to the day.</p>
   {% if wk.events %}
   <ul class="index-list family-calendar-events">
@@ -188,39 +217,14 @@
   </section>
   {% endif -%}
 
-  {% if recent or calendar %}
-  {#- The foot of the page in two columns (T8): what is new, and this week
-      in the family's past with the week's clippings. -#}
-  <div class="home-foot">
-    {% if recent %}
-    {{ section_open('recently-added') }}
-      <h2 class="section-heading">Recently added</h2>
-      <ul class="home-recent">
-        {% for r in recent %}<li><span>{{ icon(r.kind) }}<span class="home-recent-text">{{ r.html }}<small>{{ r.label }}{% if r.when %} · {{ r.when }}{% endif %}</small></span></span></li>
-        {% endfor %}
-      </ul>
-      {% if has_whats_new %}<p><a href="whats-new.html">What's new on this site</a></p>{% endif %}
-    </section>
-    {% endif %}
-
-    {% if calendar %}
-    {#- fha.yaml `site: calendar: true` (TOOLING §12). The site is a snapshot
-        and cannot know today, so the page holds no date and no data:
-        vendor/fha-home.js lists the week around today, and up to three
-        newspaper clippings printed on the week's days of any year, from
-        data/calendar-data.js. Without it the section is its heading and the
-        link. -#}
-    {{ section_open('this-month', 'family-calendar') }}
-    <h2 class="section-heading">This week in the family</h2>
-    {% if calendar.count %}
-    <ul class="family-calendar-events" id="cal-week" hidden></ul>
-    <p class="note" data-cal-empty hidden>No family dates fall in the week around today.</p>
-    <ul class="cal-news" id="cal-news" hidden></ul>
-    {% endif %}
-    <p><a href="calendar.html" data-cal-link>The whole family calendar</a></p>
-    </section>
-    {% endif -%}
-  </div>
+  {% if recent %}
+  {{ section_open('recently-added', 'home-section home-foot') }}
+    {{ band_head('Recently added', 'whats-new.html' if has_whats_new else none, "What's new on this site") }}
+    <ul class="home-recent">
+      {% for r in recent %}<li><span>{{ icon(r.kind) }}<span class="home-recent-text">{{ r.html }}<small>{{ r.label }}{% if r.when %} · {{ r.when }}{% endif %}</small></span></span></li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endif %}
 
   {% if workbench %}
