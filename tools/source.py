@@ -280,6 +280,7 @@ from _lib import (
     book_page_of_role,
     book_pages_in,
     BOOK_PAGES_RE,
+    without_page,
     claim_item_key_indent,
     _claim_spans,
     frontmatter_key_line_indexes,
@@ -2505,37 +2506,15 @@ def _anchor_claims(text: str, claims: list, page: str, record: str) -> tuple[str
     return new_text, expected
 
 
-def _without_page(text: str) -> str:
-    """A title or citation with its page number taken out, or unchanged."""
-    out, kept_to = '', 0
-    for m in BOOK_PAGES_RE.finditer(text):
-        # The whole of what names the page goes, or none of it: what stands
-        # before and after must show it is a part of its own.
-        before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
-        if before.endswith('(') and after.startswith(')'):
-            cut, resume = len(before[:-1].rstrip()), len(text) - len(after) + 1
-        elif before.endswith((',', ';', ':')) and (not after or after[0] in ',;.('):
-            cut, resume = len(before) - 1, m.end()
-        else:
-            continue
-        out += text[kept_to:cut]
-        kept_to = resume
-    if not kept_to:
-        return text
-    out += text[kept_to:]
-    # With the page gone from the words, the link opens the book, not that page.
-    return re.sub(r'(https?://(?:www\.)?archive\.org/details/[^/\s)]+)/page/[^/\s)]+', r'\1', out)
-
-
 def _title_offer(keeper_sid: str, meta: dict) -> list[tuple[str, str]]:
     """(what, command) for a kept title or citation that still names one page
     of the book. Offered, never written: they are the owner's words."""
     shown, out = fmt_id_display(keeper_sid), []
     title = str(meta.get('title') or '').strip()
-    if title and (new := _without_page(title).strip()) and new != title:
+    if title and (new := without_page(title).strip()) and new != title:
         out.append(('title', f'{fha_launcher()} source set-title {shown} {shell_last_word(new)}'))
     citation = ' '.join(str(meta.get('citation') or '').split())
-    if citation and (new := _without_page(citation).strip()) and new != citation:
+    if citation and (new := without_page(citation).strip()) and new != citation:
         out.append(('citation', f'{fha_launcher()} source set {shown} --citation {shell_last_word(new)}'))
     return out
 

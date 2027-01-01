@@ -1,0 +1,105 @@
+"""Book volumes filed as several sources: the match, lint W223 and the line
+`fha process` says (SPEC §14, Books).
+
+Run: python -m pytest tests/test_book_volumes.py -q   (from the repo root)
+"""
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import index
+import lint
+import process
+from _lib import load_fha_yaml, same_book_volume, split_book_volumes
+
+
+def _book(title='History of Fairview, p. 114', *, url='', date='1881', kind='book', citation=''):
+    meta = {'source_type': kind, 'title': title, 'source_date': date, 'citation': citation}
+    if url:
+        meta['external_links'] = [{'url': url}]
+    return meta
+
+
+IA = 'https://archive.org/details/histfairview'
+HATHI = 'https://babel.hathitrust.org/cgi/pt?id=wu.89066&seq=12'
+
+
+class SameVolumeTests(unittest.TestCase):
+    def test_one_scanned_item_is_one_volume(self) -> None:
+        self.assertTrue(same_book_volume(_book(url=IA + '/page/114'), _book('Other', url=IA)))
+        self.assertTrue(same_book_volume(
+            _book(url=HATHI), _book('Other', url='https://hdl.handle.net/2027/wu.89066?seq=40')))
+
+    def test_title_and_year_without_an_item(self) -> None:
+        self.assertTrue(same_book_volume(_book(), _book('History of Fairview, p. 236')))
+        self.assertFalse(same_book_volume(_book(), _book(date='1902')))
+        self.assertFalse(same_book_volume(_book(date=''), _book(date='')))
+
+    def test_two_volumes_and_two_items_stay_apart(self) -> None:
+        self.assertFalse(same_book_volume(_book(citation='History, vol. 1.'),
+                                          _book(citation='History, vol. 2.')))
+        self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA + 'v2')))
+
+    def test_only_books(self) -> None:
+        self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA, kind='website')))
+
+    def test_an_unnamed_record_never_joins_two_items(self) -> None:
+        sources = {'s-1': _book(url=IA), 's-2': _book(url=IA + 'v2'), 's-3': _book(),
+                   's-4': _book(url=IA)}
+        self.assertEqual(split_book_volumes(sources), [['s-1', 's-4']])
+
+
+SID = 's-2b3c4d5e6f'
+
+
+class ArchiveTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for d in ('sources/book', 'documents/book', 'people', 'photos'):
+            (self.root / d).mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text('roots:\n  photos: photos\n  documents: documents\n',
+                                            encoding='utf-8')
+        (self.root / 'documents' / 'book' / f'held_{SID}.txt').write_text('p', encoding='utf-8')
+        (self.root / 'sources' / 'book' / f'held_{SID}.md').write_text(
+            f'---\nid: {SID}\ntitle: "History of Fairview, p. 114"\nsource_type: book\n'
+            'source_class: derivative\nsource_date: 1881\ncitation: History.\npeople: []\n'
+            f'files:\n  - file: documents/book/held_{SID}.txt\n    is_primary: true\n---\n\n'
+            '## Claims\n```yaml\n```\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(self.root, load_fha_yaml(self.root))
+
+    def _file(self, name: str, **kwargs) -> str:
+        path = self.root / 'documents' / name
+        path.write_text('page text', encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = process.process_document(
+                self.root, load_fha_yaml(self.root), path, source_type='book', slug=None,
+                title='History of Fairview, p. 236', source_date='1881', **kwargs)
+        self.assertEqual(rc, 0, out.getvalue())
+        return out.getvalue()
+
+    def test_filing_a_second_page_says_which_source_holds_the_volume(self) -> None:
+        said = self._file('page236.txt', dry_run=True)
+        self.assertIn(f'already as {SID}', said)
+        self.assertIn(f'source merge {SID} <the id of this one> --same-book --dry-run', said)
+        said = self._file('page236.txt', dry_run=False)
+        self.assertIn(f'source merge {SID} s-', said)
+
+        findings, _ = lint._run_lint_core(self.root, load_fha_yaml(self.root))
+        split = [f for f in findings if f.code == 'W223']
+        self.assertEqual(len(split), 1)
+        self.assertIn('--same-book', split[0].message)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -14425,6 +14425,125 @@ def book_pages_in(text) -> list[str]:
     return list(dict.fromkeys(labels))
 
 
+def without_page(text: str) -> str:
+    """A title or citation with its page number taken out, or unchanged."""
+    out, kept_to = '', 0
+    for m in BOOK_PAGES_RE.finditer(text):
+        # The whole of what names the page goes, or none of it: what stands
+        # before and after must show it is a part of its own.
+        before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
+        if before.endswith('(') and after.startswith(')'):
+            cut, resume = len(before[:-1].rstrip()), len(text) - len(after) + 1
+        elif before.endswith((',', ';', ':')) and (not after or after[0] in ',;.('):
+            cut, resume = len(before) - 1, m.end()
+        else:
+            continue
+        out += text[kept_to:cut]
+        kept_to = resume
+    if not kept_to:
+        return text
+    out += text[kept_to:]
+    # With the page gone from the words, the link opens the book, not that page.
+    return re.sub(r'(https?://(?:www\.)?archive\.org/details/[^/\s)]+)/page/[^/\s)]+', r'\1', out)
+
+
+# ── One book volume (SPEC §14, Books) ────────────────────────────────────────
+
+_ARCHIVE_ORG_ID_RE = re.compile(r'archive\.org/(?:details|download|stream)/([A-Za-z0-9][A-Za-z0-9._-]*)', re.I)
+_HATHI_ID_RE = re.compile(
+    r'(?:hathitrust\.org/cgi/(?:pt|imgsrv/[a-z]+)\?(?:[^\s")\]]*?[&;])?id=|hdl\.handle\.net/2027/)'
+    r'([a-z0-9]{2,8}\.[^\s&;#?")\]]+)', re.I)
+
+
+def book_volume_ids(meta: dict) -> dict[str, set[str]]:
+    """{site: the ids of the scanned volume a record's links and citation
+    name}: an archive.org item, a HathiTrust volume."""
+    links = meta.get('external_links')
+    said = [str(meta.get('citation') or '')]
+    for link in links if isinstance(links, list) else []:
+        said.append(str(link.get('url') or '') if isinstance(link, dict) else str(link))
+    text = ' '.join(said)
+    found = {'archive.org': {m.rstrip('.').lower() for m in _ARCHIVE_ORG_ID_RE.findall(text)},
+             'HathiTrust': {m.rstrip('.,').lower() for m in _HATHI_ID_RE.findall(text)}}
+    return {site: ids for site, ids in found.items() if ids}
+
+
+def book_title_key(title) -> str:
+    """A book's title as two records of one volume both give it: the page a
+    capture added taken off, without case or punctuation. '' for none."""
+    bare = re.sub(r',?\s*\bscan n\d+\s*$', '', without_page(str(title or '').strip()), flags=re.I)
+    return ' '.join(re.findall(r'\w+', bare.casefold()))
+
+
+def _book_edition(meta: dict) -> tuple[str, str]:
+    """(volume number, year) a record gives its book, '' for what it does not."""
+    said = f'{meta.get("title") or ""} {meta.get("citation") or ""}'
+    volume = re.search(r'\bvol(?:ume|\.)?\s*(\d+|[ivxl]+)\b', said, re.I)
+    year = re.match(r'\d{4}', str(meta.get('source_date') or '').strip())
+    return (volume.group(1).lower() if volume else ''), (year.group(0) if year else '')
+
+
+def same_book_volume(a: dict, b: dict) -> bool:
+    """True when two `source_type: book` records look like one volume: the
+    same scanned item, or the same title, volume and year.
+
+    Two different items of one site are two volumes (or two scans only the
+    owner can call one), whatever their titles say, so a set's volumes under
+    one title are never paired."""
+    if any(str(m.get('source_type') or '').strip().lower() != 'book' for m in (a, b)):
+        return False
+    ids_a, ids_b = book_volume_ids(a), book_volume_ids(b)
+    if any(ids_a[site] & ids_b[site] for site in ids_a.keys() & ids_b.keys()):
+        return True
+    if ids_a.keys() & ids_b.keys():
+        return False
+    title = book_title_key(a.get('title'))
+    volume, year = _book_edition(a)
+    return bool(title and year) and (title, (volume, year)) == (book_title_key(b.get('title')),
+                                                               _book_edition(b))
+
+
+def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
+    """The ids (`sources` is {id: frontmatter}) of each book volume filed as
+    more than one source, each group and the groups in id order.
+
+    Records naming one scanned item are one volume. Records then sharing a
+    title, volume and year join them, unless those already name two items:
+    then which volume an unnamed record belongs to cannot be told."""
+    books = {sid: meta for sid, meta in sources.items()
+             if str(meta.get('source_type') or '').strip().lower() == 'book'}
+    parent = {sid: sid for sid in books}
+
+    def find(sid: str) -> str:
+        while parent[sid] != sid:
+            parent[sid] = parent[parent[sid]]
+            sid = parent[sid]
+        return sid
+
+    by_id: dict[tuple[str, str], str] = {}
+    by_title: dict[tuple, list[str]] = {}
+    ids = {}
+    for sid in sorted(books):
+        ids[sid] = book_volume_ids(books[sid])
+        for site, found in ids[sid].items():
+            for one in found:
+                parent[find(sid)] = find(by_id.setdefault((site, one), sid))
+        volume, year = _book_edition(books[sid])
+        title = book_title_key(books[sid].get('title'))
+        if title and year:
+            by_title.setdefault((title, volume, year), []).append(sid)
+    for members in by_title.values():
+        named = {find(sid) for sid in members if ids[sid]}
+        if len(named) > 1:
+            members = [sid for sid in members if not ids[sid]]
+        for sid in members[1:]:
+            parent[find(sid)] = find(members[0])
+    groups: dict[str, list[str]] = {}
+    for sid in sorted(books):
+        groups.setdefault(find(sid), []).append(sid)
+    return sorted(g for g in groups.values() if len(g) > 1)
+
+
 def book_page_of_role(role) -> str:
     """The page a file's `role:` names (`page-236` is '236'), or ''."""
     m = re.match(r'^page-(\d+(?:-\d+)?|[ivxl]+)$', str(role or '').strip(), re.I)

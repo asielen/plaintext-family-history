@@ -16,7 +16,7 @@ import unittest
 from test_source_merge import (KEEP, MARGARET, RETIRE, THOMAS, MergeTestCase, _claim, _record)
 
 import source
-from _lib import EXIT_CLEAN, EXIT_ERRORS, book_pages_in, read_record
+from _lib import EXIT_CLEAN, EXIT_ERRORS, book_pages_in, read_record, without_page
 
 
 class PageNumberTests(unittest.TestCase):
@@ -31,23 +31,23 @@ class PageNumberTests(unittest.TestCase):
         self.assertEqual(book_pages_in('pp. 165, 220'), ['165', '220'])
         self.assertEqual(book_pages_in('pp. 4 and 6'), ['4', '6'])
         self.assertEqual(book_pages_in('pp. 8, 9, 50; digital images'), ['8', '9', '50'])
-        self.assertEqual(source._without_page('History (1881), pp. 165, 220; images.'),
+        self.assertEqual(without_page('History (1881), pp. 165, 220; images.'),
                          'History (1881); images.')
 
     def test_a_number_after_one_page_is_not_a_second_page(self) -> None:
         self.assertEqual(book_pages_in('p. 164, iv. Ruth'), ['164'])
         self.assertEqual(book_pages_in('p. 34, 8'), ['34'])
-        self.assertEqual(source._without_page('Smith, History, p. 236, 1881.'),
+        self.assertEqual(without_page('Smith, History, p. 236, 1881.'),
                          'Smith, History, 1881.')
         cut_short = '(1867), pp. 1-2, 4 and 9: John Alden'
-        self.assertEqual(source._without_page(cut_short), cut_short)
+        self.assertEqual(without_page(cut_short), cut_short)
 
     def test_the_offered_citation_drops_the_page(self) -> None:
         self.assertEqual(
-            source._without_page('Mason, History (1881), p. 236; digital images '
+            without_page('Mason, History (1881), p. 236; digital images '
                                  '(https://archive.org/details/hist/page/236 : accessed 2026).'),
             'Mason, History (1881); digital images (https://archive.org/details/hist : accessed 2026).')
-        self.assertEqual(source._without_page('History of Fairview'), 'History of Fairview')
+        self.assertEqual(without_page('History of Fairview'), 'History of Fairview')
 
 
 class BookMergeTests(MergeTestCase):
