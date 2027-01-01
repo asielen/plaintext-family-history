@@ -346,6 +346,10 @@ from _lib import (
     format_exiftool_error,
     held_from_other_site,
     one_record_two_sites,
+    book_title_key,
+    book_volume_ids,
+    same_book_volume,
+    _open_index_for_lookup,
     RECORD_SITE_NAMES,
     site_data_reader,
     source_site_record,
@@ -3482,6 +3486,7 @@ def process_document(
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         if back_notes is not None:
             print(f'[dry-run] Would delete stub {back_notes.name} ({_SAYS_NOTHING})')
+        _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=True)
         return EXIT_CLEAN
 
     # Each undo carries a plain description so a rollback that cannot finish can
@@ -3571,6 +3576,7 @@ def process_document(
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
     if back_notes is not None:
         print(f'Deleted stub {back_notes.name} ({_SAYS_NOTHING})')
+    _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=False)
     return EXIT_CLEAN
 
 
@@ -3843,6 +3849,7 @@ def process_photo(
             print(f'[dry-run] people: {", ".join(new_people)}')
         if sidecar is not None:
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
+        _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=True)
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup, written)
@@ -3890,6 +3897,7 @@ def process_photo(
         print(note)
     if sidecar is not None:
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
+    _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=False)
     return EXIT_CLEAN
 
 
@@ -4097,6 +4105,7 @@ def process_photo_group(
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         for notes in empty_notes or ():
             print(f'[dry-run] Would delete stub {notes.name} ({_SAYS_NOTHING})')
+        _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=True)
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup, written)
@@ -4161,6 +4170,7 @@ def process_photo_group(
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
     for notes in empty_notes or ():
         print(f'Deleted stub {notes.name} ({_SAYS_NOTHING})')
+    _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=False)
     return EXIT_CLEAN
 
 
@@ -4811,6 +4821,93 @@ def _held_from_other_site(archive_root: Path, fha_config: dict, record, sid: str
     return {'source_id': None if dry_run else sid, 'held': its_id, 'title': its_title, 'site': site,
             'command': command, 'said': said,
             'matches': [{'held': one[0], 'folder': one[1] or None, 'title': one[2]} for one in likely]}
+
+
+def _held_volume(
+    archive_root: Path, fha_config: dict, filed_text: str, sid: str, *, dry_run: bool,
+) -> dict | None:
+    """The book source that already holds this volume, with the line that
+    says so, or None.
+
+    For him: he saved page 114 in the spring and page 236 today, or now has
+    the whole book. One volume is one source (SPEC §14), so the run says which
+    source it is and how to join them. It is filed all the same, since only he
+    can say the two are one volume. `_lib.same_book_volume` decides. Only a
+    held book with the same title, or whose record names this one's scanned
+    item, is read to ask it. A book of this batch counts too. A `restricted:`
+    record is passed over, as `fha source merge` refuses two records with
+    different marks.
+    """
+    meta = parse_frontmatter_strict(filed_text) or {}
+    key = book_title_key(meta.get('title'))
+    if (str(meta.get('source_type') or '').strip().lower() != 'book' or not key
+            or _restricted_type_of(meta.get('restricted')) is not None):
+        return None
+    held: list[tuple[str, str]] = []
+    items = [one for found in book_volume_ids(meta).values() for one in found]
+    texts = _RUN.book_texts if _RUN is not None else {}
+    conn = _open_index_for_lookup(archive_root, ('sources',))
+    if conn is not None:
+        try:
+            rows = conn.execute("SELECT id, path, title FROM sources WHERE source_type = 'book' "
+                                'AND restricted = 0 ORDER BY id').fetchall()
+        finally:
+            conn.close()
+        for other, path, title in rows:
+            if normalize_id(other) == normalize_id(sid):
+                continue
+            titled = book_title_key(title) == key
+            if not titled and not items:
+                continue
+            with contextlib.suppress(Exception):
+                record = Path(archive_root) / path.replace('\\', '/')
+                if not titled:
+                    if path not in texts:
+                        texts[path] = record.read_text(encoding='utf-8', errors='replace').lower()
+                    if not any(item in texts[path] for item in items):
+                        continue
+                theirs = read_record(record)['meta']
+                if same_book_volume(meta, theirs):
+                    held.append((fmt_id_display(other), str(theirs.get('title') or '')))
+    if not held and _RUN is not None:
+        for one in [*_RUN.planned.values()] if dry_run else _RUN.filed:
+            theirs = one.get('book')
+            if (theirs and normalize_id(one['source_id']) != normalize_id(sid)
+                    and _restricted_type_of(theirs.get('restricted')) is None
+                    and same_book_volume(meta, theirs)):
+                # A preview has no id for it that he could type yet.
+                held.append(('' if dry_run else fmt_id_display(one['source_id']),
+                             str(theirs.get('title') or '')))
+                break
+    if not held:
+        return None
+    its_id, its_title = held[0]
+    mine = '<the id of this one>' if dry_run else sid
+    command = _fha(f'source merge {its_id or "<its id>"} {mine} --same-book --dry-run')
+    already = (f'filed as {its_id}' if its_id else 'in this batch')
+    said = (f'This book volume is already {already}: "{its_title}". One volume is one source. '
+            + (f'Once this is filed, `{command}` shows what joining them would do.' if dry_run
+               else f'To see what joining them would do, run `{command}`.'))
+    return {'source_id': None if dry_run else sid, 'held': its_id or None, 'title': its_title,
+            'site': None, 'command': command, 'said': said,
+            'matches': [{'held': i or None, 'folder': None, 'title': t} for i, t in held]}
+
+
+def _say_held_volume(
+    archive_root: Path, fha_config: dict, filed_text: str, sid: str, report: dict | None, *,
+    dry_run: bool,
+) -> None:
+    """`_held_volume` for a file filed by itself: print the line and keep it
+    in the report. It only advises, so nothing in it may stop the filing."""
+    with contextlib.suppress(Exception):
+        found = _held_volume(archive_root, fha_config, filed_text, sid, dry_run=dry_run)
+        if report is not None:
+            report.update(book=parse_frontmatter_strict(filed_text), looks_like=found)
+            if _RUN is not None and not dry_run:
+                report.setdefault('source_id', sid)
+                _RUN.filed.append(report)
+        if found is not None:
+            print(f'[dry-run] {found["said"]}' if dry_run else found['said'])
 
 
 def _bundle_attach_target(
@@ -5542,6 +5639,12 @@ def process_bundle(
             if record is not None and attach is None and not _own_source_asked(sidecar_meta):
                 looks_like = _held_from_other_site(archive_root, fha_config, record, sid,
                                                    str(filed_as.get('title') or ''), dry_run=dry_run, unread=unread)
+    book = None
+    if attach is None:
+        with contextlib.suppress(Exception):
+            book = parse_frontmatter_strict(text)
+            if looks_like is None and not _own_source_asked(sidecar_meta):
+                looks_like = _held_volume(archive_root, fha_config, text, sid, dry_run=dry_run)
     not_compared = '' if not unread else (
         f'Could not read {", ".join(unread)}, so this was not compared with {"it" if len(unread) == 1 else "them"}. '
         f'Open {"it" if len(unread) == 1 else "each"} in a text editor and save it as UTF-8; if that does not help, '
@@ -5550,6 +5653,7 @@ def process_bundle(
     if report is not None:
         report.update(text=text, home=doc_dir if doc_count >= SOURCE_FOLDER_MIN_FILES else None,
                       site_record=record, files_at=files_at, folder=_rel(folder, archive_root), looks_like=looks_like,
+                      book=book,
                       not_compared=not_compared)
     into = ''
     if attach is not None:
@@ -8669,6 +8773,7 @@ class _BatchRun:
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
         self.planned: dict[str, dict] = {}          # a folder in the preview -> what it becomes (`report`)
         self.filed: list[dict] = []                 # the folders filed so far, the same way
+        self.book_texts: dict[str, str] = {}        # held book records read, for `_held_volume`
         self.site_subjects: dict = {}               # whose entries the held sources have (`held_from_other_site`)
 
     def read_names(self) -> None:
@@ -10858,6 +10963,8 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
             # be its last word (#277).
             _report_relocations(relocate_undo, back_relocate_undo)
         args.result_source_id = mint_report.get('source_id')
+        if rc == EXIT_CLEAN and mint_report.get('looks_like'):
+            args.result_looks_like = [mint_report['looks_like']]
         return rc
     except ProcessError as e:
         put_back()

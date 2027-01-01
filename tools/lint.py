@@ -75,6 +75,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     one_record_two_sites,             # W162's rule, shared with fha compare and fha process
+    without_page,
+    split_book_volumes,                # W223
     RECORD_SITE_NAMES,
     PERSON_FRONTMATTER_KEY_ORDER,
     SOURCE_FRONTMATTER_KEY_ORDER,
@@ -5420,6 +5422,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
 
+    # W223: one book volume filed as several sources (SPEC §14, Books)
+    _check_split_volumes(registry, findings)
+
     # W107 (claims): a claim still naming a merged person. Once an error
     # (E016, retired): SPEC §9 has the tools count such a claim for the
     # survivor everywhere - timelines, the tree, pages, exports - so nothing
@@ -7965,6 +7970,28 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding],
                     f'`fha source merge {fmt_id_display(first[0])} {fmt_id_display(second[0])} --dry-run` '
                     'keeps the first (swap the two ids to keep the other; keep the one with the '
                     'record\'s image), then run it again without --dry-run.')))
+
+
+def _check_split_volumes(registry: Registry, findings: list[Finding]) -> None:
+    """W223: one volume of one book filed as several sources.
+
+    A book is often saved a page at a time, and each page filed by itself
+    counts its one author again (SPEC §14, Books; §8.5). The records of a
+    volume are matched by `_lib.split_book_volumes`: the same scanned item, or
+    the same title, volume and year. A warning, never a fix: only the owner
+    knows whether two are one volume."""
+    for group in split_book_volumes(registry.source_meta):
+        meta = registry.source_meta[group[0]]
+        shown = [fmt_id_display(sid) for sid in group]
+        listed = ', '.join(shown[:6]) + (f' and {len(shown) - 6} more' if len(shown) > 6 else '')
+        paths = [registry.source_paths.get(sid, registry.archive_root / str(sid)) for sid in group]
+        # `--changed` keeps a finding by its file: the one just filed, if any.
+        path = next((p for p in paths if registry.reports_on(p)), paths[0])
+        findings.append(Finding('W', 'W223', path, (
+            f'{len(group)} sources look like one book volume, "{without_page(str(meta.get("title") or ""))}": '
+            f'{listed}. One volume is one source, or its author counts more than once. If they are '
+            f'one volume, fold them together one at a time: `{fha_launcher()} source merge '
+            f'{shown[0]} {shown[1]} --same-book --dry-run`, then run it again without --dry-run.')))
 
 
 def _check_untranscribed_evidence(
