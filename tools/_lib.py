@@ -14612,6 +14612,28 @@ def book_page_of_role(role) -> str:
     return m.group(1).lower() if m else ''
 
 
+def page_span(label: str) -> list[str]:
+    """`317-319` as its pages; any other label as itself."""
+    m = re.fullmatch(r'(\d+)-(\d+)', label)
+    if not m or not 0 < int(m.group(2)) - int(m.group(1)) < 50:
+        return [label]
+    return [str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)]
+
+
+def page_position(role) -> tuple[int, int] | None:
+    """Where a `role: page-N` picture stands among a record's pages: front
+    pages numbered in roman before the rest, and a picture of several pages
+    (`page-317-318`) by its first. None for any other role."""
+    label = book_page_of_role(scan_variant(role)[0].replace('page', 'page-', 1).replace('--', '-'))
+    if not label:
+        return None
+    first = label.split('-')[0]
+    if first.isdigit():
+        return 1, int(first)
+    values = [{'i': 1, 'v': 5, 'x': 10, 'l': 50}[c] for c in first]
+    return 0, sum(-v if v < max(values[i:]) else v for i, v in enumerate(values))
+
+
 # A role's tail that says "another scan of this one, not another page":
 # `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
 _SCAN_VARIANT_RE = re.compile(
@@ -14654,10 +14676,10 @@ def scan_order(files) -> list[int]:
     code shows (`picture_shown`) and the one the site makes full size all take
     the first of these, so they agree."""
     ranks = [scan_rank(p, r) for p, r in files]
-    pages = [re.fullmatch(r'page-?(\d+)', scan_variant(r)[0]) for _p, r in files]
+    pages = [page_position(r) for _p, r in files]
     by_page = bool(files) and all(pages) and min(ranks) >= 3
     order = sorted(range(len(files)), key=lambda i: (
-        ranks[i], (int(pages[i].group(1)), scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
+        ranks[i], (pages[i], scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
     opens = next((i for i in order if ranks[i] < 3 or scan_variant(files[i][1])[0] != 'back'), None)
     return sorted(order, key=lambda i: i != opens)
 

@@ -690,7 +690,8 @@ from _lib import (
     same_name_key,
     file_path_key,
     same_photo_key,
-    book_page_of_role, scan_order, scan_rank, scan_variant,
+    book_page_of_role, book_pages_in, page_position, page_span,
+    scan_order, scan_rank, scan_variant,
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
@@ -8030,6 +8031,20 @@ def _written_by_transcription(path: str, role: str) -> bool:
             and 'whisper' in _name_and_role_words(path, role))
 
 
+def _book_page_link(pages: list[str] | None, scans: list[dict]) -> dict | None:
+    """The link under a fact of a book to the picture of its page: {'at':
+    the picture's place in the viewer, 'label', 'href': the picture itself,
+    where the link goes without script}, or None when no picture is of that
+    page. Of a range the fact cites, the first page that
+    has a picture."""
+    for one in [n for page in pages or [] for n in page_span(page)]:
+        for k, scan in enumerate(scans, 1):
+            shown = str(scan.get('page_no') or '')
+            if shown and one in page_span(shown):
+                return {'at': k, 'label': shown, 'href': scan.get('link_href')}
+    return None
+
+
 def _documents_by_citation(files: list[dict], shown_texts: set[str], drawn: set[str]) -> list[dict]:
     """The files of a record its page links by the citation, as [{'href',
     'words'}]: whatever is part of the record and not already in view
@@ -10415,6 +10430,9 @@ def _index_range_text(first: int, last: int, total: int, everything: int,
 # What a capture's three newspaper pictures are, in the viewer's words, for a
 # record that has a clipping (the page's "Page 2" would suggest a document of
 # pages). Keyed by the role.
+# The `role:` values of a book's PDF that is the whole of it.
+_WHOLE_BOOK_ROLES = frozenset({'', 'book', 'whole-book', 'complete-copy', 'full-book'})
+
 _SCAN_ROLE_NAMES = {'clipping': 'The clipping', 'annotated': 'Where it sits on the page',
                     'page': 'Full page'}
 # The same names as a transcript's page link says them ("See the full page").
@@ -16306,6 +16324,7 @@ class _SiteBuilder:
                 **self._edit_people(c['id']),
             })
             anchors.append(c['anchor'])
+            claims[-1]['anchor_pages'] = book_pages_in(c['anchor'])
             shown_rows.append(c)
         return claims, anchors, shown_rows
 
@@ -16481,7 +16500,7 @@ class _SiteBuilder:
         def scans_and_words(files, scans, recordings):
             """The viewer's pages and the record's words, which link the
             scans and the PDF the way this site does."""
-            pictures = self._source_pictures(title, scans, page_dir)
+            pictures = self._source_pictures(title, scans, page_dir, book=source_type == 'book')
             texts = self._source_texts(sid)
             return (pictures,
                     self._source_text_view(texts[0], scans, files, recordings,
@@ -16501,6 +16520,33 @@ class _SiteBuilder:
         for f, words in zip(videos + unplayed, _open_words([(f['recording'], f) for f in videos + unplayed])):
             f['open_words'] = words
         pdfs = self._source_pdfs(sid, title, files, page_dir)
+        # A book with pictures of its pages shows those and no other (SPEC
+        # §14, Books): not a cover drawn from the whole book's PDF, which the
+        # family site says is kept instead.
+        whole_book = None
+        if source_type == 'book' and any(s.get('page_no') for s in scans):
+            for claim in claims:
+                claim['page_link'] = _book_page_link(claim.get('anchor_pages'), scans)
+            if not self._for_preview():
+                # A PDF of one page the book has no picture of keeps its
+                # first page in view; no other PDF's cover is a page of it.
+                pictured = {n for s in scans if s.get('page_no') for n in page_span(str(s['page_no']))}
+                page_pdfs = {f.get('path') for f in files
+                             if (page := book_page_of_role(f.get('role')))
+                             and not set(page_span(page)) <= pictured}
+                pdfs = [p for p in pdfs if p['path'] in page_pdfs]
+                # Beside PDFs of single pages, one with no role may be an
+                # extract, so only a role that says so makes it the book.
+                whole = _WHOLE_BOOK_ROLES - ({''} if any(
+                    book_page_of_role(f.get('role')) for f in files
+                    if Path(f.get('path') or '').suffix.lower() == '.pdf') else set())
+                if any(Path(f.get('path') or '').suffix.lower() == '.pdf' and not f.get('kept_home')
+                       and str(f.get('role') or '').strip().lower() in whole
+                       and resolve_path(f['path'], self.fha_config, self.archive_root).is_file()
+                       for f in files):
+                    online = next((w['url'] for w in web_links
+                                   if w.get('site') in ('archive.org', 'www.archive.org')), None)
+                    whole_book = {'url': online}
 
         def documents(files, scans, transcript, translation) -> list[dict]:
             held = [x for s in scans for x in (s, *s.get('others', []))]
@@ -16581,6 +16627,7 @@ class _SiteBuilder:
             'record_links': record_links,
             'summary': summary,
             'players': players, 'videos': videos, 'unplayed': unplayed, 'pdfs': pdfs,
+            'whole_book': whole_book,
             # A photo that is this record: a link back to its own page.
             'photo_href': self._source_photo_href(sid, page_dir),
             # The scans, largest first on the page: the record's main image,
@@ -17688,7 +17735,8 @@ class _SiteBuilder:
             'unchecked': unchecked,
         }
 
-    def _source_pictures(self, title: str, scans: list[dict], page_dir: Path) -> list[dict]:
+    def _source_pictures(self, title: str, scans: list[dict], page_dir: Path,
+                         book: bool = False) -> list[dict]:
         """A record's scans as the shared viewer's items (`_viewer.html`): the
         web copy its file entry made, its shape (so the table holds the page's
         place before it loads), "Page 2" for a record of several pages, what
@@ -17717,6 +17765,7 @@ class _SiteBuilder:
                 kind_seen[name] = kind_seen.get(name, 0) + 1
                 by_role[n] = (f'{name} {kind_seen[name]}' if name == 'Full page'
                               else f'{name}, part {kind_seen[name]}')
+        paged_book = book and any(s.get('page_no') for s in scans)
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
             side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
@@ -17727,16 +17776,25 @@ class _SiteBuilder:
             # own "Page 2" ("Page, copy p2056"): never a bare "page" or "scan",
             # nor the side already named in the chip.
             said = (bool(kind) and not s.get('kind_by_type') and not side and not named
-                    and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
+                    and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind)
+                    and not (book and re.fullmatch(r'record|page (\d+([ -]\d+)?|[ivxl]+)', kind)))
             size = None
             if s.get('path'):
                 try:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            label = named or side or (f'Page {s.get("page_no") or n}' if many else 'The record')
+            # A book's one saved page is still that page of it. Its title page
+            # or map is no "Page 2": it is named for what the record says.
+            one_page = book and not many and s.get('page_no')
+            if paged_book and not s.get('page_no') and not named and not side:
+                named = (kind[:1].upper() + kind[1:] if said else f'Picture {n}')
+                said = False
+            label = named or side or (f'Page {s.get("page_no") or n}' if many or one_page
+                                      else 'The record')
             alt = (f'{title}, {label[:1].lower()}{label[1:]}' if named
-                   else f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+                   else f'{label} of {title}' if many or one_page
+                   else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
                 'index': n, 'src': s['thumb_href'],
                 # The other scans of this page: rescans and format copies.
@@ -17787,10 +17845,8 @@ class _SiteBuilder:
             if page := book_page_of_role(scan_variant(s.get('role'))[0]):
                 role_pages.append(page)
                 by_page.setdefault(_page_match_key(page), k)
-                first, _, last = page.partition('-')
-                if last and 0 < int(last) - int(first) < 50:     # a spread, each of its pages
-                    for n in range(int(first), int(last) + 1):
-                        by_page.setdefault(str(n), k)
+                for each in page_span(page):     # a spread, each of its pages
+                    by_page.setdefault(each, k)
         # Roles that only count the pictures (1, 2, 3) leave the text's order
         # to say which is which; a printed page number does not.
         in_order = not by_copy and role_pages == [str(n) for n in range(1, len(role_pages) + 1)]
@@ -17809,7 +17865,8 @@ class _SiteBuilder:
                 words = ('See the scan' if len(scans) == 1
                          else next((_SCAN_ROLE_LINKS[key] + name[len(key):].lower()
                                     for key in _SCAN_ROLE_LINKS if name.startswith(key)), None)
-                         or (f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name) else None)
+                         or (f'See {name[:1].lower()}{name[1:]}'
+                             if re.fullmatch(r'Page (\d+(-\d+)?|[ivxl]+)', name) else None)
                          or f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
                         f'{link_attrs} data-scan-goto="{k}">{words}</a>')
@@ -18035,8 +18092,10 @@ class _SiteBuilder:
                 self._warn_if_published_photo_went_unchecked()
         _name_files(entries, shared=not self._for_preview())
         picked = [entry for _rank, entry in candidates]
+        record = self.conn.execute('SELECT source_type FROM sources WHERE id = ?', (sid,)).fetchone()
         scans = self._one_scan_per_page(
-            [picked[i] for i in scan_order([(e.get('_primary'), e.get('role')) for e in picked])])
+            [picked[i] for i in scan_order([(e.get('_primary'), e.get('role')) for e in picked])],
+            book=bool(record) and record['source_type'] == 'book')
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -18048,7 +18107,7 @@ class _SiteBuilder:
         return entries, scans
 
     @staticmethod
-    def _one_scan_per_page(ordered: list[dict]) -> list[dict]:
+    def _one_scan_per_page(ordered: list[dict], book: bool = False) -> list[dict]:
         """The viewer's pages out of a record's pictures, in order: one per
         page the pictures show (#870). A rescan or a format copy of a page
         (`page-3-rescan-a`, `page-3-jpg-copy`) is not a page of its own: it
@@ -18058,7 +18117,12 @@ class _SiteBuilder:
         page". Three pictures with one plain role (the pages of one
         record) stay three pages. The picture shown for a page is the one
         the record names as its main one, else the page itself, else a
-        rescan before a copy, else the first listed."""
+        rescan before a copy, else the first listed.
+
+        A book's pictures (`book`) stand in the book's order, each numbered by
+        its own role, whichever numbered page is the main one: first the
+        cover, the title page and a main picture that has no number, then the
+        pages, then the rest."""
         slots: list[list[dict]] = []
         by_base: dict[str, list[dict]] = {}
         for entry in ordered:
@@ -18074,20 +18138,30 @@ class _SiteBuilder:
                 by_base[base] = slot
         # Pages whose roles all carry a page number are named by it ("Page
         # 10" is page 10, wherever it stands; `scan_order` ordered them).
-        numbers = [re.fullmatch(r'page-?(\d+)', scan_variant(m.get('role'))[0])
-                   for slot in slots for m in slot[:1]]
-        numbered = bool(numbers) and all(numbers) and \
-            len({int(x.group(1)) for x in numbers}) == len(numbers)
+        numbers = [page_position(m.get('role')) for slot in slots for m in slot[:1]]
+        numbered = bool(numbers) and all(numbers) and len(set(numbers)) == len(numbers)
         scans = []
         for slot in slots:
             best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
                                                        scan_variant(m[1].get('role'))[1], m[0]))[1]
-            if numbered:
-                best['page_no'] = int(re.fullmatch(r'page-?(\d+)', scan_variant(slot[0].get('role'))[0]).group(1))
+            if numbered or (book and page_position(slot[0].get('role'))):
+                label = re.sub(r'^page-?', '', scan_variant(slot[0].get('role'))[0])
+                best['page_no'] = int(label) if label.isdigit() else label
             rest = [m for m in slot if m is not best]
             if rest:
                 best['others'] = sorted(rest, key=lambda m: scan_variant(m.get('role'))[1])
             scans.append(best)
+        if book and any(s.get('page_no') for s in scans):
+            def place(scan: dict) -> tuple:
+                at = page_position(scan.get('role'))
+                if at:
+                    return 1, at
+                # The owner's main picture opens the book, as a cover or title
+                # page does.
+                opens = scan.get('_primary') or re.match(
+                    r'(page-)?(cover|front|title)', str(scan.get('role') or '').lower())
+                return (0 if opens else 2), (0, 0)
+            scans.sort(key=place)
         return scans
 
     def _words_file_kept_home(self, sid: str, path: str, role: str | None) -> bool:
