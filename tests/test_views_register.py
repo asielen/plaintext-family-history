@@ -183,6 +183,45 @@ class RegisterPrivacyTests(_RegBase):
         self.assertIn('3 living relatives are counted but not named', text)
 
 
+class RegisterTitleLinkTests(_RegBase):
+    def sources(self):
+        return [(sid, title, f'Copied for [[{GL}|Kit]] from [[{T}|Thomas]] (TODO ask Rose).', *rest)
+                if title == 'Grandchildren register' else (sid, title, cite, *rest)
+                for sid, title, cite, *rest in super().sources()]
+
+    def test_a_living_person_linked_in_a_citation_is_not_named(self):
+        text = self.reg_text()
+        self.assertIn('Grandchildren register. Copied for [Living Person] from Thomas.', text)
+        self.assertNotIn(GL, text)
+        self.assertNotIn('Kit', text)
+
+
+class RegisterTitleLinkHeldBackTests(_RegBase):
+    """The people a report withholds for a reason her own record's `living:`
+    line does not show."""
+    KEPT, OLD, ZOE = 'p-kpkpkpkpkp', 'p-kqkqkqkqkq', 'p-krkrkrkrkr'
+
+    def people(self):
+        return super().people() + [
+            (self.KEPT, 'Agnes Mott', 'F', 'false', ''),
+            (self.OLD, 'Aggie Mott', 'F', 'true', f'status: merged\nmerged_into: {self.KEPT}\n'),
+            (self.ZOE, 'Zoe Quill', 'F', 'false', '')]
+
+    def sources(self):
+        return [(sid, title, f'Copied for [[{self.KEPT}]] and [[{self.ZOE}|Zoe]].', *rest)
+                if title == 'Grandchildren register' else (sid, title, cite, *rest)
+                for sid, title, cite, *rest in super().sources()]
+
+    def test_a_survivor_held_as_living_and_an_unreadable_file(self):
+        path = next(self.root.rglob(f'*{self.ZOE}.md'))
+        path.write_bytes(path.read_text(encoding='utf-8').replace('Zoe', 'Zo\xeb').encode('cp1252'))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            R.index_mod.build_index(self.root, {})
+        _result, out, err = self.run_reg()
+        text = next(self.root.rglob('*register*.md')).read_text(encoding='utf-8')
+        self.assertIn('Copied for [Living Person] and [Restricted Person].', text, out + err)
+
+
 class RegisterCousinTests(_RegBase):
     """Anna married her uncle Abel (a child of Thomas): their son Xavier is
     listed in full under the first family that reaches him, and pointed to

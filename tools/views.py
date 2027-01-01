@@ -273,6 +273,7 @@ from _lib import (
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
+    export_line_words,    # a title or citation as plain words (printed reports),
     export_privacy,       # what an export must withhold, read once (printed reports),
     export_tie_ok,        # may a walk over the family use this tie (D16),
     person_restricted,    # asked to be left out (any `restricted:` value),
@@ -7581,6 +7582,7 @@ class _Footnotes:
 
     def lines(self) -> list[str]:
         out = []
+        words = export_line_words(self.rp.conn, self.rp.archive_root, self.rp.privacy)
         for n, key in enumerate(self.order, 1):
             if key == _REPORT_WITHHELD_KEY:
                 out.append(f'{n}. {_REPORT_WITHHELD_NOTE}')
@@ -7588,13 +7590,13 @@ class _Footnotes:
             row = self.rp.conn.execute(
                 "SELECT COALESCE(NULLIF(display_title, ''), title) AS title, path "
                 'FROM sources WHERE id = ?', (key,)).fetchone()
-            title = ' '.join(str(row['title'] if row else key).split()).rstrip('.')
+            title = ' '.join((words(row['title'] if row else '') or fmt_id_display(key)).split()).rstrip('.')
             citation = ''
             if row is not None and row['path']:
                 try:
                     rec = read_record(self.rp.archive_root / row['path'],
                                       on_decode_error=lambda _p: None)
-                    citation = ' '.join(str(rec['meta'].get('citation') or '').split())
+                    citation = ' '.join(words(rec['meta'].get('citation')).split())
                 except Exception:   # noqa: BLE001 - an unreadable record gives the title alone
                     citation = ''
             out.append(f'{n}. {title}. {citation}' if citation else f'{n}. {title}.')

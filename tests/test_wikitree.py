@@ -174,6 +174,66 @@ class WikitreeRenderTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_people_linked_in_a_citation_or_a_title_are_withheld_like_any_other(self):
+        # WikiTree is public: a record cited or titled with a link to someone
+        # who may be living goes out with [Living Person] in her place.
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        _add_person(conn, 'p-0000000009', 'Liz Doe', living='unknown', surname='Doe')
+        marr = self.root / 'sources' / 'marr.md'
+        marr.write_text(marr.read_text(encoding='utf-8').replace(
+            'John & Mary', '[[p-0000000001|John]] & Mary, kept by [[p-0000000009|Liz Doe]] (TODO ask Rose)'), encoding='utf-8')
+        birth = self.root / 'sources' / 'birth.md'
+        birth.write_text('\n'.join(ln for ln in birth.read_text(encoding='utf-8').splitlines()
+                                   if not ln.startswith('citation:')) + '\n', encoding='utf-8')
+        conn.execute('UPDATE sources SET title = ? WHERE id = ?',
+                     ('Birth cert from [[p-0000000009|Liz Doe]] (TODO ask Rose)', 's-0000000001'))
+        _add_claim(conn, 'c-0000000008', 'residence', ['p-0000000001'], status='suggested',
+                   reviewed='2026-01-02',
+                   value='Lived with [[p-0000000009|Liz Doe]] and [[p-0000000001|John]] (TODO ask Rose)')
+        conn.commit()
+        conn.close()
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok', r['messages'])
+        self.assertIn('Marriage record, John & Mary, kept by [Living Person], 1900.', r['text'])
+        self.assertIn('>Birth cert from [Living Person]', r['text'])
+        self.assertIn('noted in "Birth cert from [Living Person]"', r['text'])
+        self.assertIn('* Unconfirmed: Lived with [Living Person] and John - noted in', r['text'])
+        for word in ('Liz', 'p-0000000009', 'P-0000000009', 'TODO', 'ask Rose'):
+            self.assertNotIn(word, r['text'])
+
+    def test_a_linked_survivor_held_as_living_and_an_unreadable_file(self):
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        _add_person(conn, 'p-0000000009', 'Liz Doe', surname='Doe')
+        _add_person(conn, 'p-0000000008', 'Lizzie D.')
+        conn.execute("UPDATE persons SET living = 'true', status = 'merged', merged_into = 'p-0000000009' "
+                     "WHERE id = 'p-0000000008'")
+        _add_person(conn, 'p-0000000007', 'Zoe Jones')
+        (self.root / 'people' / 'p-0000000007.md').write_bytes(
+            '---\nid: p-0000000007\nname: Zo\xeb Jones\nliving: false\n---\n'.encode('cp1252'))
+        marr = self.root / 'sources' / 'marr.md'
+        marr.write_text(marr.read_text(encoding='utf-8').replace(
+            'John & Mary', 'John, [[p-0000000009]] & [[p-0000000007|Zoe]]'), encoding='utf-8')
+        conn.commit()
+        conn.close()
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok', r['messages'])
+        self.assertIn('Marriage record, John, [Living Person] & [Restricted Person], 1900.', r['text'])
+
+    def test_an_infobox_field_taken_from_a_claims_words_names_nobody_living(self):
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        _add_person(conn, 'p-0000000009', 'Liz Doe', living='unknown', surname='Doe')
+        _add_claim(conn, 'c-0000000008', 'military', ['p-0000000001'],
+                   value='Company A, says [[p-0000000009|Liz Doe]] (TODO ask Rose)')
+        out = wikitree._render_templates(
+            conn, self.root, 'p-0000000001', {'military': {'template': 'Army', 'fields': {'unit': 'value'}}})
+        conn.close()
+        self.assertEqual(out, ['{{Army|unit=Company A, says [Living Person]}}'])
+
     def test_event_links_leave_only_the_typed_words(self):
         # WikiTree carries no events (SPEC 21a invariant 4): a biography's
         # link to a wedding goes out as the words John typed, a bare link
@@ -408,7 +468,7 @@ class WikitreeRenderTests(unittest.TestCase):
              'citation: "Akt urodzenia, Kraków."\n---\n').encode('cp1252')
         )
         source_row = {'id': 'S-0000000001', 'title': 'Birth cert', 'path': 'sources/birth.md'}
-        citation = wikitree._source_reference(self.root, source_row)
+        citation = wikitree._source_reference(self.root, source_row, str)
         self.assertEqual(citation, 'Birth cert')
 
     def _reopen(self):

@@ -1023,7 +1023,7 @@ class SharedPhotoTestCase(unittest.TestCase):
                 self.assertEqual(process.process_bundle(
                     archive, config, bundle_dir, source_date=None, dry_run=False), EXIT_CLEAN)
             md = next((archive / 'sources').rglob('*.md'))
-            ref = wikitree._source_reference(archive, {'path': str(md.relative_to(archive)), 'title': 't', 'id': 'S-x'})
+            ref = wikitree._source_reference(archive, {'path': str(md.relative_to(archive)), 'title': 't', 'id': 'S-x'}, str)
             self.assertIn('{{Ancestry Record|6742|12345}}', ref)
             self.assertNotIn('Ancestry Image', ref)
 

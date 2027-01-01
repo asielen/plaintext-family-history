@@ -152,7 +152,7 @@ class PrintedReportTests(unittest.TestCase):
         class _Rp:
             def __init__(self):
                 self.conn = conn
-                self.archive_root = ROOT
+                self.archive_root, self.privacy = ROOT, None
 
             def source_info(self, _sid):
                 return None, True

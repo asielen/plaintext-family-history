@@ -113,6 +113,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     export_place_names,
+    export_line_words,
     export_privacy,
     public_source_sql,
     recorded_surname,
@@ -987,12 +988,15 @@ def _gedcom_payload(
 
         src_titles = {}
         if used_sources:
+            # A title may link the people it is about: it names only whom
+            # this file may name.
+            title_words = export_line_words(conn, archive_root, privacy, include_living=include_living)
             placeholders = ','.join('?' * len(used_sources))
             for row in conn.execute(
                 f'SELECT id, title FROM sources WHERE id IN ({placeholders})',
                 list(used_sources),
             ).fetchall():
-                src_titles[row['id']] = row['title']
+                src_titles[row['id']] = title_words(row['title'])
         src_xref = {sid: f'S{i}' for i, sid in enumerate(sorted(used_sources), start=1)}
 
         place_cache = _PlaceNames(conn)

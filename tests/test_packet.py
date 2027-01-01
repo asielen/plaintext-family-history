@@ -3657,6 +3657,29 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         # Everyone else in the record is untouched.
         self.assertIn('[[p-c4b26bb4bc|Ethel Hartley]]', copy)
 
+    def test_a_link_in_the_title_reads_restricted_person(self) -> None:
+        # A packet lists its records by title, in the README, the events page
+        # and the copied record itself.
+        text = self.census.read_bytes().decode('utf-8')
+        title = next(ln for ln in text.splitlines() if ln.startswith('title:'))
+        link = f'[[{self.WILBUR}|Wilbur Quentin Pellow]]'
+        self._write_census(title, f'title: "1880 census with {link}"\n'
+                                  f'display_note: >-\n  Shown to us\n  by {link}.')
+        everything, copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('1880 census with [Restricted Person]', readme)
+        self.assertIn('title: "1880 census with [Restricted Person]"', copy)
+        self.assertIn('  by [Restricted Person].', copy)
+
+    def test_a_link_in_the_title_to_someone_whose_file_cannot_be_read(self) -> None:
+        person = next(self.root.rglob(f'*{self.WILBUR}.md'))
+        person.write_bytes(b'---\nid: ' + self.WILBUR.encode() + b'\nname: Wilb\xfcr Pellow\nliving: false\n---\n')
+        title = next(ln for ln in self.census.read_text(encoding='utf-8').splitlines() if ln.startswith('title:'))
+        self._write_census(title, f'title: "1880 census with [[{self.WILBUR}|Wilbur]]"')
+        everything, _copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('1880 census with [Restricted Person]', readme)
+
     def test_a_plain_restriction_opens_with_the_flag_and_by_request_never(self) -> None:
         self._write_census(
             '## Notes\n',
