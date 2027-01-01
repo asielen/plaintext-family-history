@@ -962,7 +962,8 @@ class PacketEventsEndToEndTests(_FixtureArchive):
         packet._LIVING_LINK_NAMES = packet._WithheldLinkNames(
             self.conn, self.root, include_restricted=False, include_dna=False)
         try:
-            text = packet._build_events_text(self.conn, 'Thomas Hartley', [v], [])
+            text = packet._build_events_text(
+                self.conn, 'Thomas Hartley', [v], [], lambda title: title)
         finally:
             packet._LIVING_LINK_NAMES = saved
         self.assertIn(f'## [[{THOMAS}|Thomas]] is laid to rest [{E1}]', text)

@@ -3,12 +3,14 @@ import re
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import _lib
 import gedcom
 import gedcom_import
 from index import _DDL
@@ -336,6 +338,31 @@ class GedcomExportTests(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def test_a_person_linked_in_a_source_title_is_withheld_like_any_other(self):
+        # He filed the certificate as "Birth cert, kept by [[p-…|Liz Doe]]":
+        # a file for a cousin must not name Liz, who may be living, and must
+        # not print codes and brackets for the people it does name.
+        for pid, extra in (('p-0000000003', 'name_variants:\n  - value: Sally Smith\n    restricted: true\n'),):
+            path = self.root / 'people' / f'{pid}.md'
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f'---\nid: {pid}\nname: Sam Smith\nliving: false\n{extra}---\n', encoding='utf-8')
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.execute('UPDATE sources SET title = ? WHERE id = ?', (
+            'Birth cert of [[p-0000000001|Jack Smith]], kept by [[p-0000000004|Liz Doe]] '
+            'and [[p-0000000003|Sally Smith]], not [[Sally Smith]]', 's-0000000001'))
+        conn.commit()
+        conn.close()
+        future = time.time() + 5
+        os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
+        _lib.write_path_manifest(_lib.index_manifest_path(self.root), _lib.record_path_manifest(self.root))
+        text = gedcom.run_gedcom(self.root, None, all_persons=True)['text']
+        self.assertIn('1 TITL Birth cert of Jack Smith, kept by [Living Person] '
+                      'and Sam Smith, not Sam Smith\r\n', text)
+        for word in ('Liz', 'Sally', '[[', 'p-0000000004'):
+            self.assertNotIn(word, text)
+        text = gedcom.run_gedcom(self.root, None, all_persons=True, include_living=True)['text']
+        self.assertIn('kept by Liz Doe and Sam Smith', text)
 
     def test_descendants_selects_whole_tree(self):
         r = gedcom.run_gedcom(self.root, 'p-0000000001', mode='descendants')

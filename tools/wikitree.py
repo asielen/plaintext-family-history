@@ -99,6 +99,7 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -119,6 +120,7 @@ from _lib import (
     claim_date_order_sql,
     edtf_bounds,
     export_place_names,
+    export_line_words,
     export_privacy,
     claim_source_lookup,
     cited_source_ids,
@@ -287,10 +289,13 @@ def _external_link_urls(meta: dict) -> list[str]:
     return urls
 
 
-def _source_reference(archive_root: Path, source_row: sqlite3.Row) -> str:
+def _source_reference(archive_root: Path, source_row: sqlite3.Row,
+                      words: Callable[[str | None], str]) -> str:
     """Citation text for a source's `<ref>` definition: the record's `citation`
     field (collapsed to one line), falling back to its title, plus any Ancestry
-    record or image templates derived from its `external_links`."""
+    record or image templates derived from its `external_links`. `words`
+    (`_lib.export_line_words`) reads the people either one links as this
+    public page may name them."""
     citation = ''
     image_templates: list[str] = []
     try:
@@ -304,7 +309,8 @@ def _source_reference(archive_root: Path, source_row: sqlite3.Row) -> str:
     except Exception:
         pass
     if not citation:
-        citation = source_row['title'] or fmt_id_display(source_row['id'])
+        citation = source_row['title'] or ''
+    citation = words(citation) or fmt_id_display(source_row['id'])
     if image_templates:
         citation = f'{citation} ' + ' '.join(image_templates)
     return citation
@@ -1345,12 +1351,13 @@ def _research_notes_lines(
     rows = [r for r in rows
             if _claim_verdict(conn, privacy, r['id'], r['type'], carried) == CLAIM_SHOWN]
     items: list[str] = []
+    words = export_line_words(conn, archive_root, privacy)
     for r in rows:
         line = f"* Unconfirmed: {r['value']}"
         if r['date_edtf']:
             line += f" ({r['date_edtf']})"
-        if r['source_title']:
-            line += f' - noted in "{r["source_title"]}"'
+        if title := words(r['source_title']):
+            line += f' - noted in "{title}"'
         line += '. Not yet verified - corroboration welcome.'
         items.append(line)
     return items
@@ -1702,6 +1709,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
 
         # Reference definitions, in first-use order, for the sources actually cited.
         ref_defs: list[str] = []
+        line_words = export_line_words(conn, archive_root, privacy)
         if used_sources:
             placeholders = ','.join('?' * len(used_sources))
             src_rows = {
@@ -1716,7 +1724,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
                 if row is None:
                     ref_defs.append(f'<ref name="{fid}">{fid} (source record not found)</ref>')
                     continue
-                citation = _source_reference(archive_root, row)
+                citation = _source_reference(archive_root, row, line_words)
                 ref_defs.append(f'<ref name="{fid}">{citation}</ref>')
 
         template_lines = _render_templates(conn, archive_root, pid, templates, privacy, places)

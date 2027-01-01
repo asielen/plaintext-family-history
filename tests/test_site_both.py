@@ -153,6 +153,38 @@ class BothEqualsAloneTests(_BothCase):
         self.assert_each_site_as_alone()
 
 
+class TitleLinkTests(_BothCase):
+    CLIPPING = 'sources/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.md'
+
+    def prepare_archive(self) -> None:
+        path = self.root / self.CLIPPING
+        lines = path.read_text(encoding='utf-8').splitlines(keepends=True)
+        at = next(i for i, ln in enumerate(lines) if ln.startswith('title:'))
+        lines[at] = f'title: "Hunters return, lent by [[{IDA}]] (TODO ask where)"\n'
+        path.write_text(''.join(ln for ln in lines if not ln.startswith('display_title:')),
+                        encoding='utf-8', newline='\n')
+
+    def test_a_title_follows_the_person_it_links(self):
+        # Nothing but the title ties Ida to this clipping, so only the title
+        # can tell a quick build that the pages listing it are out of date.
+        self.both()
+        self.assert_each_site_as_alone()
+        page = Path('sources/s-ge9ac9h64p.html')
+        self.assertIn('lent by Ida Mae Castle<', (self.shared_out / page).read_text(encoding='utf-8'))
+        self.assertIn('lent by Ida Mae Castle (TODO ask where)', (self.linked_out / page).read_text(encoding='utf-8'))
+        self.set_field(IDA_FILE, 'name: Ida Mae Castle', 'name: Ida May Castle')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        self.both(changed=True)
+        self.assert_each_site_as_alone()
+        self.assertIn('lent by Ida May Castle<', (self.shared_out / page).read_text(encoding='utf-8'))
+        self.set_field(IDA_FILE, 'living: false', 'living: true')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        self.both()
+        self.assert_each_site_as_alone()
+        self.assertEqual([rel for rel, data in site_files(self.shared_out).items() if b'lent by Ida' in data], [])
+        self.assertIn('lent by [Living Person]', (self.shared_out / page).read_text(encoding='utf-8'))
+
+
 class FastReadTests(_BothCase):
     """A value the two sites decided differently, read whole the quick way
     (`set(x)`), still keeps the page that read it from being handed over:

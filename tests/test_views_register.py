@@ -183,6 +183,19 @@ class RegisterPrivacyTests(_RegBase):
         self.assertIn('3 living relatives are counted but not named', text)
 
 
+class RegisterTitleLinkTests(_RegBase):
+    def sources(self):
+        return [(sid, title, f'Copied for [[{GL}|Kit]] from [[{T}|Thomas]].', *rest)
+                if title == 'Grandchildren register' else (sid, title, cite, *rest)
+                for sid, title, cite, *rest in super().sources()]
+
+    def test_a_living_person_linked_in_a_citation_is_not_named(self):
+        text = self.reg_text()
+        self.assertIn('Grandchildren register. Copied for [Living Person] from Thomas.', text)
+        self.assertNotIn(GL, text)
+        self.assertNotIn('Kit', text)
+
+
 class RegisterCousinTests(_RegBase):
     """Anna married her uncle Abel (a child of Thomas): their son Xavier is
     listed in full under the first family that reaches him, and pointed to

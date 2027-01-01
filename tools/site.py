@@ -422,6 +422,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import datetime
 import functools
 import hashlib
@@ -4596,6 +4597,10 @@ def _ancestry_tree_setting(site_cfg: dict) -> tuple[str | None, str | None]:
 
 # A link, or a picture placed with `![[…]]`, in a one-line text (`_plain_line`).
 _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
+# What makes a one-line text need that reading: a link, a record ID or a
+# "(TODO …)" mark. And the fields of a record's row it is read for.
+_LINE_MARKS_RE = re.compile(rf'\[\[|\bTODO\b|(?:{ID_RE.pattern})', ID_RE.flags)
+_LINE_FIELDS = ('title', 'filing_title', 'display_note', 'repository')
 
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
@@ -12813,6 +12818,8 @@ class _SiteBuilder:
         # A shared build's anonymizer for place-page prose (made on first use,
         # after prepare(), from the same rules the event pages use).
         self._prose_anonymizer = None
+        # The records whose titles are being read as words (`_settle_titles`).
+        self._titling: frozenset = frozenset()
         # What each page of one record (`_build_unit`: a source, person,
         # place or event page) wrote and left for the pages built after it,
         # kept so `fha site --changed` can rebuild that page alone and put
@@ -13025,6 +13032,62 @@ class _SiteBuilder:
         self._load_identity_open()
 
         self._load_events()
+        self._settle_titles()
+
+    def _settle_titles(self) -> None:
+        """Make every record and event title plain words, once, before the
+        first page.
+
+        A letter filed as "Letter from [[p-…|Walter]]" reads "Letter from
+        [Living Person]" wherever the shared site names it: its page, the
+        lists, the search file, a picture's description. Each of those reads
+        the one row changed here, so a new list cannot forget to. A relative
+        who has died keeps her name, without the brackets and the code. The
+        owner's preview names everyone and keeps his "(TODO …)" marks
+        (`_plain_line`, `_line_words`).
+
+        The row's `display_note:` and `repository:` are free text printed
+        beside the title and are read the same way. Because the row itself
+        holds the words, `fha site --changed` sees a title change when a
+        person in it does, and `fha site --both` sees where the two sites
+        differ. Last in `prepare()`, since it asks who is withheld and which
+        records, places and events have pages. A record with no page here
+        keeps its row as read: nothing prints it."""
+        for sid in sorted(self.source_pages):
+            row = self.source_meta.get(sid)
+            if row is None or not any(_LINE_MARKS_RE.search(str(row[k] or '')) for k in _LINE_FIELDS):
+                continue
+            self._titling = frozenset({sid})
+            self.source_meta[sid] = {k: self._line_words(v) if k in _LINE_FIELDS else v
+                                     for k, v in row.items()}
+        for eid, view in list(self.event_views.items()):
+            if _LINE_MARKS_RE.search(view.title):
+                self._titling = frozenset({eid})
+                self.event_views[eid] = dataclasses.replace(view, title=self._line_words(view.title))
+        self._titling = frozenset()
+        # Made again on first use, as in a build with no such title.
+        self._prose_anonymizer = None
+
+    def _line_words(self, text):
+        """`text` as `_plain_line` reads it when it holds a link, a record
+        ID or a "(TODO …)" mark; any other text just as it was written."""
+        return self._plain_line(str(text)) if text and _LINE_MARKS_RE.search(str(text)) else text
+
+    def _linked_title(self, rid: str, title: str | None) -> str:
+        """The title of the record `rid`, for a line that links it by its
+        code alone. While the titles are being settled it may hold links of
+        its own, read the same way; two titles that link each other stop at
+        the second."""
+        if not title or not _LINE_MARKS_RE.search(title):
+            return title or ''
+        if rid in self._titling:
+            return ''
+        before = self._titling
+        self._titling = before | {rid}
+        try:
+            return self._plain_line(title) or ''
+        finally:
+            self._titling = before
 
     def _load_meta(self) -> None:
         """Read the persons, sources and places rows every decision starts from."""
@@ -16229,7 +16292,7 @@ class _SiteBuilder:
                                on_decode_error=_raise_friendly_decode_error)
             web_links = self._shown_web_links(rec['meta'])
             citation = _citation_with_capture(
-                _unless_unknown(rec['meta'].get('citation')), web_links)
+                self._line_words(_unless_unknown(rec['meta'].get('citation'))), web_links)
             record_body = rec.get('body') or ''
             # The paper's name, from the record already read here, so the
             # home card and the Stories list do not read the file again.
@@ -35573,10 +35636,10 @@ class _SiteBuilder:
                 return display or self.place_names.get(lid) or ''
             if kind == 'E':
                 view = self.event_views.get(rid)
-                return (display or view.title) if view else (display or '')
+                return (display or self._linked_title(rid, view.title)) if view else (display or '')
             if kind == 'S':
                 if rid in self.source_meta and (not self._withholds(lambda: rid not in self.source_pages)):
-                    return display or self.source_meta[rid]['title'] or ''
+                    return display or self._linked_title(rid, self.source_meta[rid]['title'])
                 return ''
             if kind is None and self._withholds(lambda: (
                     not self._alias_table_ok or self._name_is_sensitive(target.lower())
@@ -37565,8 +37628,10 @@ class _SiteBuilder:
             # The record's own date, as written ("1940~" is 1940; its
             # date_min would say 1939).
             year = _search_year(row['date_edtf'])
+            # "Living Person" in a title is a label, not a word to find it by.
+            words = title.replace(LIVING_PERSON_LABEL, ' ').replace(RESTRICTED_PERSON_LABEL, ' ')
             entry = {'title': title, 'href': f'sources/{_page_filename(sid)}',
-                     't': _search_tokens(title), 'year': year,
+                     't': _search_tokens(words), 'year': year,
                      'type': _source_type_label(row['source_type'])}
             if year:
                 entry['d'] = int(year) // 10 * 10

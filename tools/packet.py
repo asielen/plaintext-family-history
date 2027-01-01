@@ -2991,7 +2991,7 @@ def _event_place_text(view: PublicEvent, place_names: dict[str, str]) -> str:
 
 def _build_events_text(
     conn: sqlite3.Connection, person_name: str, views: list[PublicEvent],
-    messages: list[str],
+    messages: list[str], title_words: Callable[[str], str],
 ) -> str:
     """events.md for the packet, laid out like timeline.md: one section per
     event with its kind, date, place, the people it may name and its
@@ -3022,7 +3022,7 @@ def _build_events_text(
         if v.sources:
             # A semicolon, since a source title often holds a comma.
             lines.append('- Sources: ' + '; '.join(
-                f'[{fmt_id_display(s)}] {titles.get(s) or ""}'.rstrip()
+                f'[{fmt_id_display(s)}] {title_words(titles.get(s) or "")}'.rstrip()
                 for s in v.sources) + '\n')
         if v.story is None:
             messages.append(
@@ -3186,6 +3186,10 @@ _HOUSEHOLD_BLOCK_RE = re.compile(
     r'^##[ \t]+Household[ \t]*\r?\n(?:(?!^##[ \t]).)*?^```ya?ml[ \t]*\r?\n(.*?)^```',
     re.S | re.M | re.I)
 _HOUSEHOLD_ROWS_RE = re.compile(r'^rows:[ \t]*(?:#.*)?\r?\n', re.M)
+# A frontmatter field that is words for a reader, with the lines it runs on to.
+# `aliases:` keeps a source's title.
+_FRONT_WORDS_RE = re.compile(
+    r'^(?:title|display_title|display_note|citation|repository|aliases):.*(?:\n(?:[ \t]|-[ \t]).*)*', re.M)
 _TOP_LEVEL_KEY_RE = re.compile(r'^(?![-#\s])\S', re.M)
 
 
@@ -3203,10 +3207,11 @@ def _anonymize_source_links(text: str,
     audience). A household row that links such a person is left out whole,
     with no placeholder, as public output leaves it (SPEC §14), and a
     household block whose rows cannot be told apart is withheld whole
-    (`_drop_household_rows`). The
-    frontmatter and the `## Claims` block are left alone: the claims are the
-    redactor's (`_redact_source_record_text`), and a label inside YAML would
-    change what it says. Names typed as plain words stay as written (§18).
+    (`_drop_household_rows`). In the frontmatter, the lines a person wrote as
+    words (`_FRONT_WORDS_RE`: the title, its note, the citation, the holder)
+    are read like the prose. The rest of it and the `## Claims` block are left
+    alone: the claims are the redactor's (`_redact_source_record_text`), and a
+    label inside YAML would change what it says. Names typed as plain words stay as written (§18).
     The count covers prose links only, so the README can say how many links
     were changed without hinting at a removed row."""
     anonymize = _keeping_spacing(anonymize)
@@ -3222,7 +3227,7 @@ def _anonymize_source_links(text: str,
         blocks.append((hm.start(1), hm.end(1), 'household'))
     blocks.sort()
 
-    out: list[str] = [text[:body_start]]
+    out: list[str] = []
     links = 0
     pos = body_start
 
@@ -3233,6 +3238,7 @@ def _anonymize_source_links(text: str,
             links += new.count(RESTRICTED_PERSON_LABEL) - segment.count(RESTRICTED_PERSON_LABEL)
         return new
 
+    out.append(_FRONT_WORDS_RE.sub(lambda m: prose(m.group(0)), text[:body_start]))
     for start, end, kind in blocks:
         out.append(prose(text[pos:start]))
         block = text[start:end]
@@ -3695,6 +3701,7 @@ def _write_readme(
     redaction_notes: list[str],
     source_draft_files: list[str] | None = None,
     has_events: bool = False,
+    title_words: Callable[[str], str],
 ) -> None:
     lines = [
         f'fha packet - {person_name} ({fmt_id_display(pid)})\n',
@@ -3746,7 +3753,7 @@ def _write_readme(
     if included_sources:
         lines.append(f'\nIncluded sources ({len(included_sources)}):\n')
         for row in included_sources:
-            lines.append(f'  [{fmt_id_display(row["id"])}] {row["title"]}\n')
+            lines.append(f'  [{fmt_id_display(row["id"])}] {title_words(row["title"] or "")}\n')
         if source_draft_files:
             # Source records ship whole (only the profile's drafts are
             # withheld), so a written argument the AI drafted and he has not
@@ -4113,6 +4120,12 @@ def _packet_payload(
                                        index_merge_survivors(conn)),
             names={normalize_id(str(r[0])): r[1] or ''
                    for r in conn.execute('SELECT id, name FROM persons')})
+
+        def title_words(title: str) -> str:
+            """A record's title as the README and events.md list it: a link
+            to a relative this packet leaves out reads [Restricted Person]."""
+            return links_to_id_form(source_anonymizer(title), drop_names=_LIVING_LINK_NAMES)
+
         reworded: dict[str, str] = {}
         copy_plan, excluded_claim_ids = _source_copy_plan(
             conn, archive_root, list(included_ids),
@@ -4417,7 +4430,7 @@ def _packet_payload(
             )
             if packed_events:
                 (packet_dir / 'events.md').write_text(
-                    _build_events_text(conn, person_name, packed_events, messages),
+                    _build_events_text(conn, person_name, packed_events, messages, title_words),
                     encoding='utf-8',
                 )
 
@@ -4680,6 +4693,7 @@ def _packet_payload(
                 has_asset_files=any(p not in kept_out for paths in files_by_source.values() for p in paths), missing_assets=missing_assets,
                 redaction_notes=redaction_notes,
                 has_events=bool(packed_events),
+                title_words=title_words,
             )
 
             _zip_directory(packet_dir, zip_path)
