@@ -111,7 +111,7 @@ test('the item over the list is read with its words, place, date, contributor an
   const r = await read({ site: s });
   assert.strictEqual(r.ok, true, r.error);
   assert.deepStrictEqual(r.memory, { memoryId: '5550001', url: ITEM, title: 'Calvin and Ethel at Fairview', description: 'On the porch.',
-    place: 'Fairview, Ohio', date: '4 July 1901', contributor: 'colecousin', fileName: 'hartley-1901.jpg', mimeType: 'image/jpeg', category: 'PHOTO' });
+    place: 'Fairview, Ohio', date: '4 July 1901', contributor: 'colecousin', fileName: 'hartley-1901.jpg', mimeType: 'image/jpeg', category: 'PHOTO', storageName: 'TH-1-2-3-4' });
   assert.strictEqual(r.sourceDate, '1901-07-04');
   assert.deepStrictEqual(r.file, { url: ORIGINAL, size: 2048, download: DOWNLOAD });
   assert.deepStrictEqual(r.missing, []);
@@ -294,6 +294,7 @@ test('Capture saves one bundle for the open item, with no living person\'s name 
   const text = await b.assets.find((a) => a.filename === 'record-data.json').blob.text();
   const data = JSON.parse(text);
   assert.strictEqual(data.memory.imageSaved, true);
+  assert.strictEqual(data.memory.storageName, 'TH-1-2-3-4'); // the name its thumbnails go by, for Seen It
   assert.strictEqual(data.taggedLivingOrUnknown, 2);
   assert.deepStrictEqual(data.tagged[2], { name: 'Rose Hartley', pid: 'KWCB-X7P', living: true });
   assert.ok(!/TOKEN|originalUrl|ArtCtx/.test(text));

@@ -49,6 +49,8 @@ Then one step is yours: in `chrome://extensions`, click the **reload arrow** on 
 
 **Above Newspapers.com results,** if you have run the same search before, a banner says when, how many results it had, and what you opened, clipped and ruled out from it.
 
+**On FamilySearch Memories and Collaborate,** marks show only with a family archive connected (see [Advanced mode](#advanced-mode-connect-a-family-archive)). Looks at Memories items are not counted.
+
 ## "In your tree" on Ancestry, FamilySearch and Find a Grave
 
 Search results, record pages and memorials show **🌳** on records already attached to people in your tree, and on Find a Grave memorials your tree people link to. Seen It learns your tree two ways:
@@ -79,6 +81,8 @@ At the bottom of the Seen It window. Off by default, and **nobody needs it to us
 - shows, on each tree person and in the tree view, how many of their sources are saved; once you have opened an Ancestry person's **Gallery**, their gallery gets its own count beside it ("12 of 15 sources saved · 3 of 6 gallery items saved"), counting only the gallery pages you have opened, and each gallery photo is marked, saved or **○ not in archive**;
 - treats a Newspapers.com clipping saved to an Ancestry gallery as the clipping it is: once you have opened that photo on Ancestry, it counts as saved when the archive holds the clipping. Seen It goes by the sharer's line under the photo ("originally shared this article ... from Newspapers.com"), never by a clipping linked in a comment;
 - treats an entry in a Find a Grave Index (Ancestry's or FamilySearch's) as the memorial it indexes: once you have opened the entry, it counts as saved when the archive holds that memorial. When the archive only cites the memorial (a source links it, its photos not captured), the entry still counts as saved and its pill reads **📑 Memorial cited in archive**. On FamilySearch the memorial's id is in the entry's data, not on its page, so Seen It reads it once, only for a Find a Grave Index entry;
+- says whether the archive holds the FamilySearch Memories item you have open (a photo, document or story), at its own address or over a person's **Memories** list, and marks the held photos and documents in that list;
+- shows, on every tab of a FamilySearch person's page, when their **Collaborate** tab was saved and how many entries it had ("Collaborate saved 31 Dec 2026, 31 entries"), and **3 new since** when the tab counts more now;
 - puts a **?** on a tree-view person whose Facts page you have not opened yet, since their sources are counted from that page;
 - keeps the add-on's data in a folder you choose, so a sync tool (OneDrive, Dropbox, a network drive) can share it between your computers.
 
@@ -120,6 +124,10 @@ Then the scan stays "not saved", so the capture add-on still downloads it next t
 A FamilySearch film image the capture add-on saved without a record behind it (a deed found by paging a film) is marked saved by the same rule, on its picture. It is also known by where it sits: its film and its image number. The capture add-on asks about the images either side of the one being captured, so it can offer to add a deed's next page to the source that already holds the first.
 
 The notes and discussions saved from a FamilySearch person's Collaborate tab are known by that person's id. The capture add-on asks about them so it can say you already have that page. A photo, document or story from FamilySearch Memories is known by its number, once its own file is saved.
+
+FamilySearch's Memories list gives no numbers, so a picture there is matched by the picture itself: the storage name in its web address, which the capture add-on keeps with the item from its version 0.9.39. An unmarked picture may still be held. Items saved before that version are not marked in the list, and neither are stories, which have no picture. Opening the item tells: when Seen It is sure which item is open, its badge says **📚 In archive**, **📥 Captured, not filed** or **○ Not in archive**. When it is not sure it shows nothing. A title is never used to match.
+
+The Collaborate mark compares the number on the tab with the number when it was saved. Someone changing an entry that was already there does not show. When the page was saved more than once, the day and the numbers are the newest copy's, and the mark says **newest copy not filed** while that one waits in the inbox. Seen It asks FamilySearch nothing for any of these marks.
 
 A Find a Grave memorial counts as "linked" rather than "captured" when its photos did not all save, or when it is known only by its address (a capture whose memorial data is missing, an inbox note, a source that mentions it). Each memorial photo whose file is saved is remembered on its own, so the capture add-on does not download that photo again. A download that stopped part-way counts for nothing until it finishes.
 
@@ -190,7 +198,7 @@ It is not a secret and identifies no one: it is the same for every user, like th
 
 The one question other add-ons may ask is "which item keys does the archive hold"; Seen It never shares your looks, marks, searches or tree, and outside Advanced mode the answer is empty. The question is `{type: "knownKeys", prefix}` (every key starting with `rec:`, `fsrec:`, …) or `{type: "knownKeys", keys: [...]}` (only those keys; the answer's `sids` then names the source each filed key is in). An add-on may ask for the archive to be re-read first (`refresh: true`), but gets at most one fresh read every five minutes; the answer's `missing` lists archive folders the last read could not reach.
 
-The archive reader looks for these fields: a capture's `*site-data*.json` file carries its source's s-id and `imageSaved`; a source record is matched on its `external_links:` or `citation:` address, as `fha capture` and `fha process` write them; the inbox holds bundles and `*.notes.md` stubs.
+The archive reader looks for these fields: a capture's `*site-data*.json` file carries its source's s-id and `imageSaved` (and, for a Memories item, `storageName`); a source record is matched on its `external_links:` or `citation:` address, as `fha capture` and `fha process` write them; the inbox holds bundles and `*.notes.md` stubs.
 
 ### Files
 
@@ -200,6 +208,7 @@ The archive reader looks for these fields: a capture's `*site-data*.json` file c
 | `background.js` | the one place data is written; history import, sync, backups, the helper link |
 | `content.js`, `cliplist.js`, `searchrun.js`, `content.css` | Newspapers.com (`cliplist.js` keeps your clippings list; `searchrun.js` decides when a search counts as run again) |
 | `content-ancestry.js`, `content-familysearch.js`, `content-findagrave.js`, `content-ancestry.css` | Ancestry, FamilySearch, Find a Grave |
+| `fsmemories.js` | which FamilySearch Memories item is open or pictured, and what a Collaborate tab counts |
 | `sitekeys.js` | which record an Ancestry, FamilySearch or Find a Grave address is, shared by those sites' scripts and the history import |
 | `researchlog.js` | the research-log export and newspaper coverage |
 | `treefile.js` | reads an Ancestry tree file (GEDCOM) |
