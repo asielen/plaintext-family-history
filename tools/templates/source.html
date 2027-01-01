@@ -60,6 +60,7 @@
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
         <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif %}
           {{- c.detail }}
+          {%- if c.page_link %} <a class="claim-page" href="#page-{{ c.page_link.at }}">See page {{ c.page_link.label }}</a>{% endif %}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}{{ c.instead.stop }}</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
         <td class="say-for"><span class="say-type">{{ c.supports }}</span>{% if c.used_on_html %} <span class="say-who">{{ c.supports_prep }} {{ c.used_on_html }}</span>{% endif %}</td>{% call owner_only() %}
@@ -308,6 +309,9 @@
   {% endfor %}
   {% if source.players and source.transcript and not reads_here %}
   <p class="player-words"><a href="#transcription">Read the words, and follow along</a></p>
+  {% endif %}
+  {% if source.whole_book %}
+  <p class="note whole-book">The whole book is kept in the archive{% if source.whole_book.url %}; it is also at the <a href="{{ source.whole_book.url }}" target="_blank" rel="noopener">Internet Archive</a>{% endif %}.</p>
   {% endif %}
   {% if source.scans %}
   <div class="ws" data-viewer data-viewer-noun="page" data-viewer-keep-zoom data-viewer-keep-turn data-viewer-remember>
