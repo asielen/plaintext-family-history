@@ -127,7 +127,7 @@ The notes and discussions saved from a FamilySearch person's Collaborate tab are
 
 FamilySearch's Memories list gives no numbers, so a picture there is matched by the picture itself: the storage name in its web address, which the capture add-on keeps with the item from its version 0.9.39. An unmarked picture may still be held. Items saved before that version are not marked in the list, and neither are stories, which have no picture. Opening the item tells: when Seen It is sure which item is open, its badge says **📚 In archive**, **📥 Captured, not filed** or **○ Not in archive**. When it is not sure it shows nothing. A title is never used to match.
 
-The Collaborate mark compares the number on the tab with the number when it was saved. Someone changing an entry that was already there does not show. When the page was saved more than once, the day and the numbers are the newest copy's. Seen It asks FamilySearch nothing for any of these marks.
+The Collaborate mark compares the number on the tab with the number when it was saved. Someone changing an entry that was already there does not show. When the page was saved more than once, the day and the numbers are the newest copy's, and the mark says **newest copy not filed** while that one waits in the inbox. Seen It asks FamilySearch nothing for any of these marks.
 
 A Find a Grave memorial counts as "linked" rather than "captured" when its photos did not all save, or when it is known only by its address (a capture whose memorial data is missing, an inbox note, a source that mentions it). Each memorial photo whose file is saved is remembered on its own, so the capture add-on does not download that photo again. A download that stopped part-way counts for nothing until it finishes.
 

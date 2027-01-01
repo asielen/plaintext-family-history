@@ -53,6 +53,7 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
   };
   // The page's own requests, which a test hands over with fireRequests, and its clock.
   const watching = [];
+  const mutations = [];
   const timers = [];
   const keep = (t) => { timers.push(t); return t; };
   const context = vm.createContext({
@@ -67,7 +68,7 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
     clearTimeout,
     setInterval: (...a) => keep(setInterval(...a)),
     clearInterval,
-    MutationObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { constructor(fn) { mutations.push(fn); } observe() {} disconnect() {} },
     PerformanceObserver: class { constructor(fn) { watching.push(fn); } observe() {} },
     performance: { now: clock || (() => Date.now()) },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -96,6 +97,7 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
     sent,
     location,
     fireChange: (changes) => changed.forEach((fn) => fn(changes, 'local')),
+    fireMutation: () => mutations.forEach((fn) => fn([])),
     fireRequests: (entries) => watching.forEach((fn) => fn({ getEntries: () => entries })),
     stop: () => { for (const t of timers) { clearTimeout(t); clearInterval(t); } },
   };

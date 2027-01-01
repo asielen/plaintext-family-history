@@ -30,7 +30,9 @@
 //             fsmem:{number} (FamilySearch Memories) may also carry `picture`,
 //             FamilySearch's storage name for it, and fscollab:{person id} the
 //             newest capture's day (`saved`), its `entries`, and `counted`, the
-//             number the person's Collaborate tab showed then.
+//             number the person's Collaborate tab showed then, with
+//             `newestNotFiled` when that copy waits in the inbox and an
+//             earlier one is filed.
 //   anc:      { [rec:… | img:… | med:…]: { t: [lookStartMs], last, title, collection, name,
 //                                   dwellMs, mark, markAt, clip? } }
 //             Ancestry records, images and photos you opened, and your verdict on each.

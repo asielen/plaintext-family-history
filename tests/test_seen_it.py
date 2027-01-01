@@ -1231,7 +1231,21 @@ class RecordsFiledByTheArchiveTools(_TempHome):
         # a newer copy still in the inbox: filed all the same, with the newer numbers
         _json(archive / 'inbox' / 'n' / 'record-data.json', page('2027-03-01', 26, 10))
         _json(archive / 'inbox' / 'n' / 'capture.json', {})
-        self.assertEqual(scan(), dict(newest, saved='2027-03-01', entries=36, counted=36))
+        unfiled = dict(newest, saved='2027-03-01', entries=36, counted=36, newestNotFiled=True)
+        self.assertEqual(scan(), unfiled)
+        # filed that same day, with one more entry: that copy is the newest, and it is filed
+        sid = 's-ccccccccc1'
+        _json(docs / ('b-record-data-site-data_%s.json' % sid), page('2027-03-01', 27, 10))
+        filed = {'state': 'filed', 'where': 'websites', 'sid': sid, 'saved': '2027-03-01', 'entries': 37, 'counted': 37}
+        self.assertEqual(scan(), filed)
+
+    def test_two_collaborate_pages_saved_the_same_day_give_the_larger_numbers(self):
+        archive = self.make_archive()
+        for name, sid, notes in (('a', SID_A, 20), ('b', SID_B, 23), ('c', 's-ccccccccc1', 21)):
+            _json(archive / 'documents' / 'websites' / ('%s-record-data-site-data_%s.json' % (name, sid)),
+                  {'collaborate': {'pid': 'KWCB-X7M', 'accessed': '2026-12-31'}, 'notes': [{}] * notes, 'discussions': [], 'missing': []})
+        got = host.scan_known(host.scan_folders({'archive': str(archive)}))[0]['fscollab:KWCB-X7M']
+        self.assertEqual((got['sid'], got['entries'], got['counted']), (SID_B, 23, 23))
 
     def test_inbox_stubs_from_capture_ingest_count_as_captured(self):
         archive = self.make_archive()

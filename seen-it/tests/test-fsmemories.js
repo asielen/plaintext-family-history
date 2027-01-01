@@ -19,7 +19,7 @@ const img = (src) => Object.assign(fakeElement('img'), { getAttribute: (n) => (n
 // An item open over the page: a dialog with its details and the pieces of its picture.
 const dialog = (title, ...names) => Object.assign(fakeElement('div'), {
   getAttribute: (n) => (n === 'aria-label' ? title : null),
-  querySelector: (s) => (/aside/.test(s) ? {} : null),
+  querySelector: (s) => (/aside/.test(s) ? { querySelectorAll: () => [] } : null),
   querySelectorAll: (s) => (s === 'img' ? names.map((n) => img(tileUrl(n))) : []),
 });
 const pageWith = (...dialogs) => ({ querySelector: () => null, querySelectorAll: (s) => (/dialog/.test(s) ? dialogs : []) });
@@ -40,11 +40,14 @@ test('a thumbnail and the open picture name the same stored file, on FamilySearc
 
 test('what is drawn: nothing, one picture, or two while it changes', () => {
   assert.strictEqual(M.drawnItem(pageWith()), null);
-  assert.deepStrictEqual(M.drawnItem(pageWith(dialog('The barn', 'TH-1', 'TH-1'))), { title: 'The barn', stored: 'TH-1', changing: false });
-  assert.deepStrictEqual(M.drawnItem(pageWith(dialog('The barn', 'TH-1', 'TH-2'))), { title: 'The barn', stored: null, changing: true });
+  assert.deepStrictEqual(M.drawnItem(pageWith(dialog('The barn', 'TH-1', 'TH-1'))), { title: 'The barn', stored: 'TH-1', words: '', file: '', changing: false });
+  assert.deepStrictEqual(M.drawnItem(pageWith(dialog('The barn', 'TH-1', 'TH-2'))), { title: 'The barn', stored: null, words: '', file: '', changing: true });
 });
 
-const at = (title, stored = null) => ({ title, stored, changing: false });
+const at = (title, stored = null, more = {}) => ({ title, stored, words: '', file: stored ? 'scan.jpg' : 'story.txt', changing: false, ...more });
+// Two stories both called "Obituary", told apart by their words alone.
+const STORY = 'Calvin raised the barn at Fairview in 1874 with every neighbour on the ropes';
+const OTHER = 'Ethel kept the school at Fairview for thirty years and taught half the town';
 const ask = (t, id, when, heard = when + 200) => t.request(API + id + '/tags', when, heard);
 
 test('over the list, the number is the one the page asked about as the item opened', () => {
@@ -53,6 +56,7 @@ test('over the list, the number is the one the page asked about as the item open
   assert.strictEqual(t.open(1000), null);
   t.look(LIST, at('A'), 5000);
   ask(t, 1, 4990);
+  t.look(LIST, at('A'), 5300);
   assert.strictEqual(t.open(5300), null, 'not before it has settled');
   assert.strictEqual(t.open(6300), '1');
   // closed: nothing is open
@@ -72,11 +76,83 @@ test('Next: the last item\'s number is not shown for the next item', () => {
   ask(t, 1, 4990);
   t.look(LIST, at('A', 'TH-1'), 60000);
   assert.strictEqual(t.open(60000), '1');
-  t.look(LIST, { title: 'A', stored: null, changing: true }, 60500);
+  t.look(LIST, { ...at('A'), changing: true }, 60500);
   t.look(LIST, at('A', 'TH-2'), 61000);
   assert.strictEqual(t.open(65000), null);
   ask(t, 2, 60400, 65100);
+  t.look(LIST, at('A', 'TH-2'), 65100);
   assert.strictEqual(t.open(66200), '2');
+});
+
+test('two stories with the same title: the first one\'s number never shows for the second', () => {
+  const t = M.createTracker();
+  const story = (words) => at('Obituary', null, { words });
+  t.look(LIST, null, 1000);
+  t.look(LIST, story(STORY), 5000);
+  ask(t, 1, 5002);
+  t.look(LIST, story(STORY), 9000);
+  assert.strictEqual(t.open(9000), '1');
+  t.look(LIST, story(''), 9500); // the words go before the next ones come
+  t.look(LIST, story(OTHER), 9600);
+  for (const now of [9600, 11000, 30000]) assert.strictEqual(t.open(now), null);
+  ask(t, 2, 9501, 30000);
+  assert.strictEqual(t.open(31100), '2');
+  // the same words growing as they are drawn are the same story
+  t.look(LIST, story(OTHER + ' to read'), 32000);
+  assert.strictEqual(t.open(32000), '2');
+});
+
+test('paging quickly, or closing and opening another, never brings the last number along', () => {
+  const t = M.createTracker();
+  t.look(LIST, null, 1000);
+  t.look(LIST, at('A', 'TH-1'), 1100);
+  ask(t, 1, 1102);
+  t.look(LIST, at('A', 'TH-1'), 1150);
+  t.look(LIST, at('B', 'TH-2'), 1600);
+  for (const now of [1700, 2700, 9000]) assert.strictEqual(t.open(now), null);
+  t.look(LIST, at('B', 'TH-2'), 1650);
+  t.look(LIST, null, 1900);
+  t.look(LIST, at('C', 'TH-3'), 2000);
+  ask(t, 2, 1601, 3500); // the answer about B comes while C is open
+  assert.strictEqual(t.open(5000), null);
+  ask(t, 1, 5100); // asked again: A is open after all
+  assert.strictEqual(t.open(6400), '1');
+});
+
+test('from a photo to a story of the same title, or back, is a change', () => {
+  const photo = at('The barn', 'TH-1', { file: '' });
+  const story = at('The barn', null, { words: STORY, file: '' });
+  for (const [first, second] of [[photo, story], [story, photo]]) {
+    const t = M.createTracker();
+    t.look(LIST, null, 1000);
+    t.look(LIST, first, 5000);
+    ask(t, 1, 5001);
+    t.look(LIST, first, 7000);
+    assert.strictEqual(t.open(7000), '1');
+    t.look(LIST, second, 8000);
+    assert.strictEqual(t.open(9500), null);
+  }
+});
+
+test('the panel\'s words may change after the picture: still the same item', () => {
+  const t = M.createTracker();
+  t.look(LIST, null, 1000);
+  t.look(LIST, at('A', 'TH-1'), 5000);
+  ask(t, 1, 5001);
+  t.look(LIST, at('A', 'TH-1'), 6000);
+  t.look(LIST, at('A', null, { file: 'scan.jpg' }), 9000);
+  ask(t, 2, 8999);
+  t.look(LIST, at('A', 'TH-2'), 9300);
+  t.look(LIST, at('B', 'TH-2', { file: 'barn.jpg' }), 9800);
+  assert.strictEqual(t.open(10900), '2');
+});
+
+test('over the list, an item with nothing to notice a change by is never named', () => {
+  const t = M.createTracker();
+  t.look(LIST, null, 1000);
+  t.look(LIST, at('Obituary', null, { file: '' }), 5000);
+  ask(t, 1, 5001);
+  assert.strictEqual(t.open(9000), null);
 });
 
 test('at its own address an item is known at once, until Next shows another', () => {
@@ -124,7 +200,7 @@ async function open(pathname, { known = {}, advanced = true, dialogs = [], thumb
     fetch: async (url) => { calls.push(url); return { ok: false, status: 403 }; },
   });
   try {
-    await wait(50);
+    await wait(requests.length ? 500 : 50); // an item is opened once the page is there
     page.fireRequests(requests.map((id) => ({ name: API + id + '/tags', startTime: Date.now() })));
     await wait(ms);
   } finally {
@@ -150,10 +226,61 @@ test('at its own address an item says whether the archive holds it, and FamilySe
 test('over the list, a held picture is known by itself; a story by the page\'s own question', async () => {
   let r = await open(LIST, { known: { 'fsmem:55501': { ...FILED, picture: 'TH-1' } }, dialogs: [dialog('The barn', 'TH-1')] });
   assert.deepStrictEqual(pillsOf(r.badge), ['📚 In archive · ' + SID]);
-  r = await open(LIST, { known: { 'fsmem:55503': FILED }, dialogs: [dialog('A story')], requests: [55503], ms: 2400 });
+  const story = Object.assign(dialog('A story'), { childNodes: [{ nodeType: 3, nodeValue: STORY }] });
+  r = await open(LIST, { known: { 'fsmem:55503': FILED }, dialogs: [story], requests: [55503], ms: 2400 });
   assert.deepStrictEqual(pillsOf(r.badge), ['📚 In archive · ' + SID]);
-  r = await open(LIST, { known: { 'fsmem:55503': FILED }, dialogs: [dialog('A story')], ms: 2400 });
+  r = await open(LIST, { known: { 'fsmem:55503': FILED }, dialogs: [story], ms: 2400 });
   assert.strictEqual(r.badge, null, 'no number: nothing is said');
+});
+
+test('pressing Next drops the number at once, before the page has changed', async () => {
+  const button = { closest: () => ({ getAttribute: () => 'Next' }) };
+  const page = loadContentScript('content-familysearch.js', {
+    pathname: ITEM, origin: 'https://www.familysearch.org', storage: { settings: { advanced: true }, known: { 'fsmem:55501': FILED } },
+    querySelectorAll: (s) => (/dialog/.test(s) ? [dialog('Obituary')] : []),
+  });
+  try {
+    await wait(700);
+    assert.ok(byId(page, 'nsi-anc-badge'));
+    for (const fn of page.listeners.click || []) fn({ target: button });
+    assert.strictEqual(byId(page, 'nsi-anc-badge'), null);
+    await wait(1200);
+    assert.strictEqual(byId(page, 'nsi-anc-badge'), null);
+  } finally {
+    page.stop();
+  }
+});
+
+test('an item changed on the page loses the last one\'s badge at once', async () => {
+  let drawn = [dialog('The barn', 'TH-1')];
+  const page = loadContentScript('content-familysearch.js', {
+    pathname: LIST, origin: 'https://www.familysearch.org', storage: { settings: { advanced: true }, known: { 'fsmem:55501': { ...FILED, picture: 'TH-1' } } },
+    querySelectorAll: (s) => (/dialog/.test(s) ? drawn : []),
+  });
+  try {
+    await wait(600);
+    assert.ok(byId(page, 'nsi-anc-badge'));
+    drawn = [dialog('The barn', 'TH-2')];
+    page.fireMutation();
+    assert.strictEqual(byId(page, 'nsi-anc-badge'), null);
+  } finally {
+    page.stop();
+  }
+});
+
+test('the words and file name of the open item are read, without its panel, buttons and headings', () => {
+  const text = (s) => ({ nodeType: 3, nodeValue: s });
+  const el = (tagName, ...childNodes) => ({ nodeType: 1, tagName, childNodes, textContent: childNodes.map((c) => c.nodeValue || '').join(''), getAttribute: () => null });
+  const d = dialog('Obituary');
+  const aside = Object.assign(el('ASIDE', text('Contributed By colecousin')), {
+    querySelectorAll: () => [el('STRONG', text('Title')), el('P', text('Obituary')), el('STRONG', text('Upload File Name')), el('P', text('story.txt'))] });
+  d.querySelector = () => aside;
+  d.childNodes = [el('HEADER', text('Obituary')), el('DIV', el('H2', text('Obituary')), el('P', text(STORY)), el('BUTTON', text('More'))), aside];
+  const got = M.drawnItem(pageWith(d));
+  assert.strictEqual(got.words, STORY.replace(/ /g, ''));
+  assert.strictEqual(got.file, 'story.txt');
+  d.childNodes = [el('P', text('Loading'))];
+  assert.strictEqual(M.drawnItem(pageWith(d)).words, '', 'a few words are no sign of a story');
 });
 
 test('a number whose saved picture is another one is not the item open', async () => {
@@ -205,6 +332,10 @@ test('a saved Collaborate page says when, how many, and how many more there are 
   // two entries the capture could not read were counted then: they are not new
   assert.deepStrictEqual(await on({ ...held, entries: 29 }, 'Collaborate (31)'), [saved.replace('31 entries', '29 entries')]);
   assert.deepStrictEqual(await on({ ...held, state: 'captured' }, 'Collaborate (31)'), [saved.replace('📚', '📥') + ', not filed']);
+  assert.deepStrictEqual(await on({ ...held, newestNotFiled: true }, 'Collaborate (31)'), [saved + ', newest copy not filed']);
+  const r = await open('/en/tree/person/details/KWCB-X7M', { known: { 'fscollab:KWCB-X7M': { ...held, newestNotFiled: true } } });
+  assert.strictEqual(r.person.children[0].children[0].title, 'The newest copy of the notes and discussions on this person\'s Collaborate tab ' +
+    'is captured into the inbox, waiting to be filed. An earlier copy is in the family archive as ' + SID + '.');
   // held, but known only by its address: no day and no numbers are claimed
   assert.deepStrictEqual(await on(FILED, 'Collaborate (34)'), ['📚 Collaborate saved']);
   assert.strictEqual((await open('/en/tree/person/details/KWCB-X7N', { known: { 'fscollab:KWCB-X7M': held } })).person, null);

@@ -39,18 +39,45 @@
     return m ? m[1] : null;
   }
 
-  // The item drawn open on the page: { title, stored, changing }, null when none
-  // is. `title` is the pop-up's own label, used only to notice that another item
-  // has been opened. `changing`: pieces of two pictures, one giving way to the other.
+  // The letters and numbers of the text beside an open item's panel: a story's own
+  // words. The panel, buttons and headings are left out, and so is a text too
+  // short to be a story ("Loading...").
+  function wordsBeside(box, panel) {
+    const out = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) out.push(n.nodeValue || '');
+      else if (n.nodeType === 1 && n !== panel && !/^(?:SCRIPT|STYLE|HEADER|NAV|BUTTON|H[1-6])$/i.test(n.tagName) &&
+        n.getAttribute('role') !== 'button') for (const c of n.childNodes || []) walk(c);
+    };
+    for (const c of box.childNodes || []) walk(c);
+    const letters = out.join('').replace(/[^\p{L}\p{N}]+/gu, '');
+    return letters.length >= 40 ? letters : '';
+  }
+
+  // The name under "Upload File Name" in an open item's panel, or ''.
+  function fileNameIn(panel) {
+    const parts = panel ? [...panel.querySelectorAll('strong, p')] : [];
+    const i = parts.findIndex((e) => /^strong$/i.test(e.tagName) && String(e.textContent).trim() === 'Upload File Name');
+    const p = i < 0 ? null : parts.slice(i + 1).find((e) => /^p$/i.test(e.tagName));
+    return p ? String(p.textContent || '').trim() : '';
+  }
+
+  // The item drawn open on the page: { title, stored, words, file, changing },
+  // null when none is. `title` (the pop-up's own label), `words` and `file` are
+  // used only to notice that another item has been opened. `changing`: pieces of
+  // two pictures, one giving way to the other.
   function drawnItem(doc) {
     const tiles = (el) => [...new Set([...el.querySelectorAll('img')].map((i) => storageName(i.getAttribute('src'), 'tile')).filter(Boolean))];
-    const details = (el) => !!el.querySelector('aside[aria-label="Details"]');
+    const details = (el) => el.querySelector('aside[aria-label="Details"]');
     const box = [...doc.querySelectorAll('[role="dialog"]')].find((d) => details(d) || tiles(d).length);
-    if (!box && !details(doc) && !tiles(doc).length) return null;
+    const panel = details(box || doc);
     const stored = tiles(box || doc);
+    if (!box && !panel && !stored.length) return null;
     return {
       title: box ? String(box.getAttribute('aria-label') || '').trim() : '',
       stored: stored.length === 1 ? stored[0] : null,
+      words: box && !stored.length ? wordsBeside(box, panel) : '',
+      file: fileNameIn(panel),
       changing: stored.length > 1,
     };
   }
@@ -62,25 +89,36 @@
     return m ? m[1] : null;
   }
 
-  // Follows which item is open. The newest number the page asked about is the
-  // open item only when it was asked as that item opened: between pressing Next
-  // and the page's questions about the next item, the newest number is still the
-  // last item's. Times are the page's own clock (performance.now()).
+  // Follows which item is open. A number is the open item's only when the page
+  // asked about it after the last item was gone: between pressing Next and the
+  // page's questions about the next item, the newest number is still the last
+  // item's. Where it cannot be told, nothing is said: a wrong "In archive" would
+  // make him skip an item he does not have. Times are the page's own clock
+  // (performance.now()).
   //   request(name, startTime, now)   a request the browser lists
-  //   look(path, drawn, now)          what is drawn now (drawnItem), about once a second
+  //   look(path, drawn, now)          what is drawn now (drawnItem), at every change
+  //   turn(now)                       Next or Previous was pressed
   //   open(now)                       the open item's number, or null when not sure
-  const SLACK_MS = 2000;   // a page may ask first and draw a moment later
-  const SETTLE_MS = 1000;  // ... or draw first and ask a moment later
+  const SETTLE_MS = 1000;
+  const SIGNS = ['stored', 'words', 'title', 'file'];
   function createTracker() {
     let asked = null;      // { id, at, heard }
     let path = null;
     let page = null;       // the number in the address
-    let item = null;       // what is known of the item drawn: { title, stored }
+    let item = null;       // what is known of the item drawn, by SIGNS
     let moved = false;     // another item than the address's own has been opened
-    let seenAt = 0;        // when `item` was last drawn
+    let seenAt = 0;        // when `item` was last drawn whole
     let before = 0;        // when something else, or nothing, was last drawn
     let since = 0;         // when `item` was first drawn
-    const differ = (a, b) => !!a && !!b && a !== b;
+    // Is another item drawn? The picture decides, else a story's words (a text
+    // still being drawn grows). The panel's words can change after the picture,
+    // so they decide only when there is neither.
+    const another = (was, now) => {
+      if (was.stored && now.stored) return was.stored !== now.stored;
+      if (was.words && now.words) return !was.words.startsWith(now.words) && !now.words.startsWith(was.words);
+      if ((was.stored && now.words) || (was.words && now.stored)) return true;
+      return ['title', 'file'].some((s) => was[s] && now[s] && was[s] !== now[s]);
+    };
     return {
       request(name, startTime, now) {
         const id = askedAbout(name);
@@ -106,22 +144,30 @@
           since = now;
           return;
         }
-        if (item && (differ(item.title, drawn.title) || differ(item.stored, drawn.stored))) {
+        if (item && another(item, drawn)) {
           before = seenAt;
           item = null;
           moved = true;
         }
         if (!item) {
-          item = { title: '', stored: null };
+          item = {};
           since = now;
         }
-        if (drawn.title || drawn.stored) seenAt = now;
-        item.title = drawn.title || item.title;
-        item.stored = drawn.stored || item.stored;
+        // Half gone (its picture or its words already away) is not drawn whole:
+        // the page may have asked about the next item by then.
+        if (['stored', 'words'].every((s) => !item[s] || drawn[s])) seenAt = now;
+        for (const s of SIGNS) item[s] = drawn[s] || item[s];
+      },
+      turn(now) {
+        before = since = now;
+        item = null;
+        moved = true;
       },
       open(now) {
         if (page && !moved && (!asked || asked.id === page)) return page;
-        if (!item || !asked || asked.at < before - SLACK_MS) return null;
+        // With only a title, another item of that title could not be noticed.
+        if (!item || !(item.stored || item.words || item.file)) return null;
+        if (!asked || asked.at < before) return null;
         return now - Math.max(since, asked.heard) >= SETTLE_MS ? asked.id : null;
       },
     };

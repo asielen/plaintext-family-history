@@ -313,6 +313,28 @@
     return picture && stored && picture !== stored ? null : 'fsmem:' + id;
   }
 
+  // At every change of the page, not only at a render a moment later: what was
+  // drawn, and until when, is what tells one item's number from the next one's.
+  // Once more just after, so an item left again at once was still seen whole.
+  let lookTimer = null;
+  function followMemory() {
+    if (!adv() || !onMemories()) return;
+    renderBadge(openMemoryKey());
+    if (!lookTimer) {
+      lookTimer = setTimeout(() => {
+        lookTimer = null;
+        if (adv() && onMemories()) renderBadge(openMemoryKey());
+      }, 50);
+    }
+  }
+  // Only heard, never pressed by Seen It.
+  document.addEventListener('click', (e) => {
+    const b = onMemories() && e.target && e.target.closest ? e.target.closest('[role="dialog"] button[aria-label]') : null;
+    if (!b || !/^(?:next|previous)$/i.test(String(b.getAttribute('aria-label')).trim())) return;
+    memories.turn(clock());
+    followMemory();
+  }, true);
+
   // Once a second on a Memories page, besides every render: the item drawn is
   // followed as it changes, and a list fills in its pictures as it is scrolled.
   function renderMemories() {
@@ -405,9 +427,11 @@
     const entries = k.entries + (k.entries === 1 ? ' entry' : ' entries');
     const inbox = k.state === 'captured';
     const words = (inbox ? '📥 ' : '📚 ') + 'Collaborate saved' + (day ? ' ' + new Date(+day[1], day[2] - 1, +day[3], 12)
-      .toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + entries : '') + (inbox ? ', not filed' : '');
-    const out = [pill(inbox ? 'nsi-captured' : 'nsi-archive', words, 'The notes and discussions on this person\'s Collaborate tab are ' +
-      (inbox ? 'captured into the inbox, waiting to be filed.' : 'in the family archive' + (k.sid ? ' as ' + k.sid : '') + '.'))];
+      .toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + entries : '') + (inbox ? ', not filed' : k.newestNotFiled ? ', newest copy not filed' : '');
+    const archived = 'in the family archive' + (k.sid ? ' as ' + k.sid : '') + '.';
+    const out = [pill(inbox ? 'nsi-captured' : 'nsi-archive', words, (k.newestNotFiled ? 'The newest copy of the' : 'The') +
+      ' notes and discussions on this person\'s Collaborate tab ' + (k.newestNotFiled ? 'is captured into the inbox, waiting to be filed. ' +
+        'An earlier copy is ' + archived : inbox ? 'are captured into the inbox, waiting to be filed.' : 'are ' + archived))];
     const more = day && now !== null ? now - k.counted : 0;
     if (more > 0) {
       out.push(pill('nsi-new', more + ' new since', 'The Collaborate tab counted ' + k.counted + ' when it was saved and counts ' + now +
@@ -577,6 +601,9 @@
       // The tabs' numbers are drawn after the page, as text alone.
       if (adv()) renderPersonBadge(personFromPath(location.pathname));
     }, 1000);
-    new MutationObserver(scheduleRender).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(() => {
+      followMemory();
+      scheduleRender();
+    }).observe(document.body, { childList: true, subtree: true });
   })();
 })();

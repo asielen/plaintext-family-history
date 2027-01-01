@@ -956,6 +956,11 @@ def _about_from_site_data(data):
     return about
 
 
+def _copy_age(about):
+    """What orders two saved copies of one Collaborate page, older first."""
+    return about.get('saved', ''), about.get('counted', 0)
+
+
 def _keys_from_url(url):
     """The item key a captured page's address names (capture.json `url`)."""
     keys = []
@@ -1299,14 +1304,18 @@ def scan_known(folders, cache=None):
     beside = _FolderFiles()
     facts = cache.facts if cache is not None else _no_cache
 
+    newest = {}   # key -> the state of the copy its details are from
+
     def put(key, state, where, sid=None, about=None):
         old = out.get(key)
         # A person's Collaborate page may be saved again as it grows: the day
-        # and the numbers are the newest capture's, filed or not.
+        # and the numbers are the newest capture's, filed or not. Of two saved on
+        # one day, the one that counted more is the newer.
         details = {k: v for k, v in (old or {}).items() if k not in ('state', 'where', 'sid')}
-        newer = bool(about) and (not details or about.get('saved', '') > details.get('saved', ''))
+        newer = bool(about) and (not details or _copy_age(about) > _copy_age(details))
         if newer:
             details = about
+            newest[key] = state
         if old and rank[old['state']] >= rank[state]:
             old.update(details)
             if newer and sid and rank[old['state']] == rank[state]:
@@ -1429,6 +1438,9 @@ def scan_known(folders, cache=None):
                 continue
             for k in keys or []:
                 put(k, state, p.parent.name)
+    for key, state in newest.items():
+        if state == 'captured' and out[key]['state'] != 'captured' and out[key].get('saved'):
+            out[key]['newestNotFiled'] = True
     if cache is not None:
         cache.save()
     return out, missing
