@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import lint  # noqa: E402
 import site_settings as ss  # noqa: E402
-from _lib import SITE_SETTINGS, load_fha_yaml, shell_quote  # noqa: E402
+from _lib import HOME_SECTIONS, SITE_SETTINGS, load_fha_yaml, shell_quote  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_settings_tests', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -92,6 +92,12 @@ class _Base(unittest.TestCase):
 
     def site_cfg(self) -> dict:
         return yaml.safe_load(self.text())['site']
+
+    def refused(self, *words: str) -> str:
+        code, _out, err = run(self.root, *words)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.text(), CONFIG, 'a refused change must write nothing')
+        return err
 
 
 class SettingTests(_Base):
@@ -187,12 +193,6 @@ class SettingTests(_Base):
 
 
 class RefusalTests(_Base):
-    def refused(self, *words: str) -> str:
-        code, _out, err = run(self.root, *words)
-        self.assertEqual(code, 2, err)
-        self.assertEqual(self.text(), CONFIG, 'a refused change must write nothing')
-        return err
-
     def test_a_misspelt_name_gets_the_nearest_name(self) -> None:
         self.assertIn('`fan_degrees`', self.refused('set', 'fan_dgrees', '180'))
         self.assertIn('`hero.focus`', self.refused('set', 'focus', 'top'))
@@ -467,6 +467,82 @@ class WarningTests(_Base):
         self.assertIn('marked as living', out)
 
 
+class HomeSectionTests(_Base):
+    """`home.sections` and `home.headings.*`: the home page's order and words."""
+
+    def test_the_order_and_a_heading_are_written_under_home(self) -> None:
+        code, out, _err = run(self.root, 'set', 'home.sections', 'places, Family Lines, this_week')
+        self.assertEqual(code, 0)
+        self.assertIn('Left off the home page: home-stories, family-trees, own-pages, recently-added.', out)
+        self.assertIn('fha site set calendar true', out)
+        self.assertIn('fha site unset home.sections', out)
+        code, out, _err = run(self.root, 'set', 'home.headings.family-lines', 'The families: where to start')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.site_cfg()['home'], {
+            'sections': ['places', 'family-lines', 'this-week'],
+            'headings': {'family-lines': 'The families: where to start'}})
+        self.assertEqual(self.text(), CONFIG.replace(
+            '  albums: [Old Fairview]\n',
+            '  albums: [Old Fairview]\n  home:\n    sections: [places, family-lines, this-week]\n'
+            "    headings:\n      family-lines: 'The families: where to start'\n"))
+
+    def test_undo_puts_the_file_back_to_the_byte(self) -> None:
+        for newline in ('\n', '\r\n'):
+            self.write(CONFIG, newline)
+            before = self.text()
+            for name, value in (('home.sections', 'places'), ('home.headings.places', 'Where they lived')):
+                run(self.root, 'set', name, value)
+                self.assertNotEqual(self.text(), before)
+                code, out, _err = run(self.root, 'unset', name)
+                self.assertEqual(code, 0)
+                self.assertIn(f'site set {name} ', out)
+                self.assertEqual(self.text(), before)
+
+    def test_a_change_keeps_the_notes_around_it(self) -> None:
+        self.write('site:\n  home:   # mine\n    headings:\n      # the map\n      places: Our places   # old\n'
+                   '    sections:\n      - places\n      - own-pages\n  search: true\n')
+        self.assertEqual(run(self.root, 'set', 'home.headings.places', 'Where they lived')[0], 0)
+        code, out, _err = run(self.root, 'set', 'home.sections', 'own-pages')
+        self.assertEqual(code, 0)
+        self.assertIn(f'site set home.sections {shell_quote("places, own-pages")}', out)
+        self.assertEqual(self.text(), 'site:\n  home:   # mine\n    headings:\n      # the map\n'
+                         '      places: Where they lived   # old\n    sections: [own-pages]\n  search: true\n')
+
+    def test_a_name_that_is_no_section_is_refused_with_the_list(self) -> None:
+        err = self.refused('set', 'home.sections', 'places, famly-lines')
+        self.assertIn('no section "famly-lines"', err)
+        self.assertIn('Did you mean `family-lines`', err)
+        self.assertIn('recently-added', err)
+        self.assertIn('fha site unset home.sections', self.refused('set', 'home.sections', ' , '))
+        self.assertIn('`home.headings.places`', self.refused('set', 'home.headings.plases', 'x'))
+        self.assertIn('home.sections', self.refused('set', 'home', 'places'))
+        self.assertIn('home.headings.places', self.refused('set', 'home.headings', 'places'))
+        self.refused('set', 'home.headings.places', '')
+
+    def test_a_home_block_it_cannot_edit_is_left_alone(self) -> None:
+        for block in ('  home: {sections: [places]}\n', '  home: places\n'):
+            self.write('site:\n' + block)
+            code, _out, err = run(self.root, 'set', 'home.sections', 'own-pages')
+            self.assertEqual(code, 2)
+            self.assertIn('on one line', err)
+            self.assertEqual(self.text(), 'site:\n' + block)
+
+    def test_taking_out_the_whole_block_names_what_puts_each_part_back(self) -> None:
+        run(self.root, 'set', 'home.sections', 'places')
+        run(self.root, 'set', 'home.headings.places', 'Where they lived')
+        code, out, _err = run(self.root, 'unset', 'home')
+        self.assertEqual(code, 0)
+        self.assertIn('site set home.sections ', out)
+        self.assertIn('site set home.headings.places ', out)
+        self.assertEqual(self.text(), CONFIG)
+
+    def test_an_old_list_the_command_would_refuse_goes_back_with_fha_undo(self) -> None:
+        self.write('site:\n  home:\n    sections: [plases]\n')
+        _code, out, _err = run(self.root, 'set', 'home.sections', 'places')
+        self.assertIn('fha undo', out)
+        self.assertNotIn('site set home.sections', out)
+
+
 class ListTests(_Base):
     def test_the_list_shows_every_setting_with_its_value_or_its_default(self) -> None:
         code, out, _err = run(self.root, 'set', '--list')
@@ -498,6 +574,31 @@ class LintTests(_Base):
         self.assertEqual(len(found), 3, found)
         self.assertTrue(any('"fan_dgrees"' in m and '`fan_degrees`' in m for m in found), found)
         self.assertTrue(any('"hero.taglin"' in m and '`hero.tagline`' in m for m in found), found)
+
+    def test_the_home_pages_sections_are_known_and_a_misspelt_one_is_named(self) -> None:
+        good = ('  home:\n    sections: [places, this-week]\n    headings:\n'
+                '      places: Where they lived\n')
+        self.write(CONFIG.replace('  albums: [Old Fairview]\n', good))
+        self.assertEqual(self.w206(), [])
+        self.write(CONFIG.replace('  albums: [Old Fairview]\n',
+                                  good.replace('[places', '[plases').replace('  places:', '  plases:')
+                                  + '    section: x\n'))
+        found = self.w206()
+        self.assertEqual(len(found), 3, found)
+        for name, near in (('home.sections: plases', 'places'), ('home.headings.plases', 'home.headings.places'),
+                           ('home.section', 'home.sections')):
+            self.assertTrue(any(f'"{name}"' in m and f'`{near}`' in m for m in found), (name, found))
+
+    def test_home_settings_of_the_wrong_kind_are_an_e010_and_never_a_crash(self) -> None:
+        for block, name in (('  home: [places]\n', 'site: home'),
+                            ('  home:\n    sections: {places: 1}\n', 'site: home: sections'),
+                            ('  home:\n    headings: places\n', 'site: home: headings'),
+                            ('  home:\n    headings:\n      places: [a]\n', 'site: home: headings: places')):
+            with self.subTest(block=block):
+                self.write(CONFIG.replace('  albums: [Old Fairview]\n', block))
+                self.w206()
+                findings, _r = lint._run_lint_core(self.root, load_fha_yaml(self.root))
+                self.assertTrue(any(f.code == 'E010' and f'`{name}:`' in f.message for f in findings), findings)
 
     def test_a_correct_file_is_quiet(self) -> None:
         self.assertEqual(self.w206(), [])
@@ -534,9 +635,13 @@ class SameListAsTheBuildTests(unittest.TestCase):
         read = self.read_by_build()
         # Read through a table or a mapping rather than a literal `.get('x')`.
         indirect = {'hero', 'hero.image', 'hero.title', 'hero.tagline', 'hero.focus',
-                    'hero.portrait_size'}
+                    'hero.portrait_size', 'home', 'home.sections', 'home.headings'}
+        # One line for each section, read together from `home.headings`.
+        headings = {f'home.headings.{name}' for name in HOME_SECTIONS}
         for setting in SITE_SETTINGS:
             with self.subTest(setting=setting.name):
+                if setting.name in headings:
+                    continue
                 if setting.name in indirect:
                     key = setting.name.split('.')[-1]
                     self.assertTrue(any(f"get('{key}')" in s for s in self.sources), setting.name)

@@ -337,6 +337,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 @media (min-width: 52rem) {
   .home .home-top:not(.has-week) > .section-home-stories { border-top: 0; padding-top: 0; }
 }
+.home .section-home-stories.is-band { margin-top: var(--space-6); border-top: 0; padding-top: 0; }
 .home-head { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-4); }
 .home-head > h2 { font-size: var(--text-xl); margin: 0; }
 .home-head > a { font-size: var(--text-sm); white-space: nowrap; }

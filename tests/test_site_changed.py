@@ -498,6 +498,17 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertNotIn('id="d-22"', april)
         self.assert_matches_full()
 
+    def test_the_home_pages_sections_reach_the_page_in_a_quick_build(self) -> None:
+        self.edit('fha.yaml', '  timeline_record_pictures: true',
+                  '  calendar: true\n  home:\n    sections: [places, this-week]\n    headings:\n'
+                  '      places: Where they lived\n  timeline_record_pictures: true')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        home = (self.out / 'index.html').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'<section id="([a-z-]+)"', home), ['places', 'this-month'])
+        self.assertIn('Where they lived</h2>', home)
+        self.assert_matches_full()
+
     def test_a_quick_build_in_a_new_year_makes_the_new_years_calendar(self) -> None:
         """Nothing in the archive changed, only the year: every calendar
         page is made again, and switching the calendar off takes them all

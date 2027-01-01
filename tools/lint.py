@@ -209,6 +209,7 @@ from _lib import (
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
+    HOME_SECTIONS,                  # E010: the parts of `site: home: headings:`
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
@@ -7031,8 +7032,9 @@ def _own_pages_guard(registry: Registry) -> site_own_pages.Guard:
 
 # What fha.yaml settings hold (SPEC §12.4): settings under them, a list, or
 # one value. A `site:` part that takes several forms (`hero:`) is not here.
-_CONFIG_GROUPS = ('backup', 'biography', 'promotion', 'site', 'views')
-_CONFIG_LISTS = ('photos_ignore', 'inbox_triage_dirs', 'intake_defaults', 'site.albums')
+_CONFIG_GROUPS = ('backup', 'biography', 'promotion', 'site', 'site.home', 'site.home.headings', 'views')
+_CONFIG_LISTS = ('photos_ignore', 'inbox_triage_dirs', 'intake_defaults', 'site.albums',
+                 'site.home.sections')
 _CONFIG_VALUES = (
     'root_person', 'originals_backup', 'capture_staging', 'browser_extensions',
     'photos_filing_folder', 'backup.path', 'biography.style', 'promotion.claims_threshold',
@@ -7042,7 +7044,8 @@ _CONFIG_VALUES = (
         'ancestry_tree', 'base_path', 'fan_degrees', 'fan_generations', 'picture_workers',
         'completeness_rings', 'calendar', 'calendar_box_years', 'search', 'questions_page',
         'contact_email',
-        'surname_pages', 'timeline_record_pictures', 'whats_new', 'statistics', 'photos')))
+        'surname_pages', 'timeline_record_pictures', 'whats_new', 'statistics', 'photos')),
+    *(f'site.home.headings.{name}' for name in HOME_SECTIONS))
 
 
 def _check_config_shapes(registry, findings: list) -> None:
@@ -7059,9 +7062,9 @@ def _check_config_shapes(registry, findings: list) -> None:
             ('one value on the same line', _CONFIG_VALUES,
              lambda v: not isinstance(v, (list, dict)))):
         for name in names:
-            group, _dot, key = name.rpartition('.')
-            holder = registry.fha_config.get(group) if group else registry.fha_config
-            value = holder.get(key) if isinstance(holder, dict) else None
+            value = registry.fha_config
+            for key in name.split('.'):
+                value = value.get(key) if isinstance(value, dict) else None
             if value is not None and not fits(value):
                 findings.append(Finding('E', 'E010', path,
                     f'`{name.replace(".", ": ")}:` in fha.yaml should have {wanted}, but does not, '
@@ -7069,7 +7072,8 @@ def _check_config_shapes(registry, findings: list) -> None:
 
 
 def _check_site_settings(registry, findings: list) -> None:
-    """W206: a name under `site:` in fha.yaml (or under `site: hero:`) that the
+    """W206: a name under `site:` in fha.yaml (or under `hero:` or `home:`
+    there, or a section `home: sections:` lists) that the
     site build never reads, with the nearest real name when there is one. A
     misspelt setting does nothing, so the owner is told instead of left to
     wonder why the site ignored it. Report only; `fha site set` refuses the

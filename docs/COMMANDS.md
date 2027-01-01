@@ -3017,6 +3017,8 @@ Build a browsable family website you can open in any browser.
   fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
                           fha site set hero.focus "center 30%"; --dry-run shows it first
   fha site unset NAME     Take a setting out of fha.yaml; the site goes back to its own choice
+                          fha site set home.sections "this-week, places" orders the home
+                          page's sections (one left out is not shown)
   fha site set --list     Every setting, its value now and what it does
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger

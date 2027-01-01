@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from _lib import (
+    HOME_SECTIONS, home_section_suggest, home_section_words,
     SITE_SETTING_BY_NAME as BY_NAME, SITE_SETTINGS as SETTINGS, SiteSetting as Setting, site_setting_clean_name as clean_name,
     site_setting_suggest as suggest, site_setting_unknown_keys as unknown_keys,
     EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, fha_launcher, find_person_record_path,
@@ -85,7 +86,8 @@ def check_value(setting: Setting, raw: str, archive_root: Path | None = None,
     kind = setting.kind
     if kind == 'group':
         raise SettingError(f'`{setting.name}` has several parts, so set one of them: '
-                           + ', '.join(f'`{s.name}`' for s in SETTINGS if s.name.startswith('hero.'))
+                           + ', '.join(f'`{s.name}`' for s in SETTINGS if s.kind != 'group'
+                                       and s.name.startswith(setting.name + '.'))
                            + '.')
     if kind == 'bool':
         word = text.lower()
@@ -140,6 +142,23 @@ def check_value(setting: Setting, raw: str, archive_root: Path | None = None,
         cautions.append(
             'Note: the shared site will show every photo marked with one of these ALBUM: names. '
             'Living people and private records are still left out.')
+        return names, cautions
+    if kind == 'sections':
+        names = home_section_words(text) or []
+        every = ', '.join(HOME_SECTIONS)
+        if not names:
+            raise SettingError(f'{setting.name} needs at least one section, separated by commas: '
+                               f'{every}. To have them all in the usual order, use '
+                               f'`fha site unset {setting.name}`.')
+        for name in names:
+            if name not in HOME_SECTIONS:
+                near = home_section_suggest(name)
+                hint = (' Did you mean ' + ' or '.join(f'`{n}`' for n in near) + '?') if near else ''
+                raise SettingError(f'The home page has no section "{name}".{hint} '
+                                   f'It can have: {every}.')
+        left = [name for name in HOME_SECTIONS if name not in names]
+        if left:
+            cautions.append('Left off the home page: ' + ', '.join(left) + '.')
         return names, cautions
     if kind == 'person':
         if not text:
@@ -339,6 +358,8 @@ def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = Fals
             else:
                 _value, trailing = _split_comment(_KEY_RE.match(lines[k]).group('rest'))
                 lines[k:old_end] = [f'{" " * ci}{top}: {render(new_value)}{trailing}']
+    elif top != 'hero':
+        _edit_part(lines, site, end, ci, parts, new_value, remove)
     else:
         part = parts[1]
         if k is None:
@@ -383,6 +404,42 @@ def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = Fals
     return _finish(lines, nl)
 
 
+def _edit_part(lines: list[str], above: int, end: int, indent: int, parts: tuple[str, ...],
+               new_value, remove: bool) -> None:
+    """Set or take out a part of a part (`home: headings: places:`), however
+    deep. `above` is the line of the block it is in, which ends before `end`
+    and whose own lines stand at `indent`. A block left with nothing in it
+    goes too. (`hero:` is not done here: it may be a bare photo name.)"""
+    key = parts[0]
+    k = _find_key(lines, above + 1, end, indent, key)
+    if k is None:
+        if remove:
+            return
+        for deeper, name in enumerate(parts):
+            value = f' {render(new_value)}' if deeper == len(parts) - 1 else ''
+            lines.insert(end + deeper, f'{" " * (indent + 2 * deeper)}{name}:{value}')
+        return
+    key_end = _end_of(lines, k, end)
+    value, trailing = _split_comment(_KEY_RE.match(lines[k]).group('rest'))
+    if len(parts) == 1:
+        _keep_comments(lines, k, key_end, key)
+        lines[k:key_end] = [] if remove else [f'{" " * indent}{key}: {render(new_value)}{trailing}']
+        return
+    if not _empty_value(value):
+        raise SettingError(
+            f'`{key}:` in fha.yaml is written on one line, which this command does not '
+            'edit. Write its parts on lines of their own, then run it again.')
+    if value:                                    # `home: {}`
+        lines[k] = f'{" " * indent}{key}:{trailing}'
+    before = len(lines)
+    _edit_part(lines, k, key_end, _child_indent(lines, k, key_end, indent + 2), parts[1:],
+               new_value, remove)
+    key_end += len(lines) - before
+    if remove and all(_skippable(line) for line in lines[k + 1:key_end]):
+        _keep_comments(lines, k, key_end, key)
+        del lines[k:key_end]
+
+
 def _finish(lines: list[str], nl: str) -> str:
     out = '\n'.join(lines) + '\n'
     return out.replace('\n', nl) if nl != '\n' else out
@@ -406,11 +463,19 @@ def _expected(data: dict, parts: tuple[str, ...], value, remove: bool) -> dict:
     if not isinstance(site, dict):
         site = {}
         out['site'] = site
-    if len(parts) == 1:
-        if remove:
-            site.pop(parts[0], None)
-        else:
-            site[parts[0]] = value
+    if parts[0] != 'hero' or len(parts) == 1:
+        blocks = [site]                          # each block the setting is in, outermost first
+        for part in parts[:-1]:
+            if not isinstance(blocks[-1].get(part), dict):
+                blocks[-1][part] = {}
+            blocks.append(blocks[-1][part])
+        if not remove:
+            blocks[-1][parts[-1]] = value
+            return out
+        blocks[-1].pop(parts[-1], None)
+        for block, part in reversed(list(zip(blocks, parts[:-1]))):
+            if not block[part]:
+                del block[part]
         return out
     hero = site.get(parts[0])
     if isinstance(hero, str) and hero.strip():
@@ -458,20 +523,29 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
-def _hero_parts(old) -> list[tuple[str, object]]:
-    """What a whole banner held, as parts that `fha site set hero.PART` can put back."""
-    if isinstance(old, str):
-        return [('image', old)]
-    if isinstance(old, dict):
-        return [(k, old[k]) for k in ('image', 'title', 'tagline', 'focus', 'portrait_size')
-                if old.get(k) is not None]
-    return []
+def _parts_held(group: Setting, old) -> list[tuple[str, object]]:
+    """What a whole group held (`hero`, `home`), as settings that `fha site set` can put back."""
+    if group.name == 'hero' and isinstance(old, str):
+        return [('hero.image', old)]
+    held = []
+    for s in SETTINGS:
+        if s.kind != 'group' and s.name.startswith(group.name + '.'):
+            value = _lookup(old, tuple(s.name[len(group.name) + 1:].split('.')))
+            if value is not None:
+                held.append((s.name, value))
+    return held
 
 
 def _undo_line(lead: str, name: str, old) -> str:
     """The command that puts `old` back. An album name with a comma in it cannot
     be typed to `set albums` (commas separate names there), so for that the line
-    to write by hand is shown instead of a command that would write two albums."""
+    to write by hand is shown instead of a command that would write two albums.
+    A `home.sections` that `set` would refuse (an empty list, a misspelt name)
+    goes back with `fha undo`."""
+    if name == 'home.sections':
+        words = home_section_words(old)
+        if not words or any(word not in HOME_SECTIONS for word in words):
+            return to_undo(f'`fha undo`, or write it by hand in fha.yaml as sections: {render(old)}', lead)
     if isinstance(old, list) and any(',' in str(v) for v in old):
         return to_undo(f'`fha undo`, or write it by hand in fha.yaml as {name}: {render(old)} '
                        '(`fha site set` cannot write an album name that has a comma in it)', lead)
@@ -540,8 +614,8 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
                    f'It was: {show(old)}')
         out.append(f'Without it the site uses: {setting.default}.')
         if setting.kind == 'group':
-            for sub, sub_value in _hero_parts(old):
-                out.append(to_undo(_quoted_command('set', f'{shown}.{sub}', sub_value), 'To put it back'))
+            for sub, sub_value in _parts_held(setting, old):
+                out.append(_undo_line('To put it back', sub, sub_value))
         else:
             out.append(_undo_line('To put it back', shown, old))
     elif old is None:
@@ -553,6 +627,9 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
                    f'{show(old)} to {show(value)}.')
         out.append(_undo_line('To undo', shown, old))
     out.extend(cautions)
+    if setting.kind == 'sections' and 'this-week' in (value or ()) and not _on(site_cfg.get('calendar')):
+        out.append('Note: this-week shows on the family site only with the calendar on: '
+                   '`fha site set calendar true`.')
     if dry_run:
         out.append('(dry run: fha.yaml was not changed.)')
         return out
@@ -560,6 +637,10 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
     # fha.yaml counts as a record, so the shareable site waits for the index.
     out.append('Run `fha index`, then `fha site`, to rebuild the pages this changes.')
     return out
+
+
+def _on(value) -> bool:
+    return value is True or str(value).strip().lower() in _TRUE
 
 
 def list_settings(archive_root: Path) -> list[str]:

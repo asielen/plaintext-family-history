@@ -916,9 +916,8 @@ class HomeDeltaTests(_Home):
         self.assertFalse(home_md.lstrip().startswith('#'))
 
 
-class HomeBandsTests(_Home):
-    """The top (the welcome, this week, one story) and the bands under it, in
-    the order a relative meets them, with any optional part missing."""
+class _Bands(_Home):
+    """A family with something for every band."""
 
     CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
     BANDS = ['Explore a family line', 'Explore the family trees', 'Explore the places', 'Recently added']
@@ -952,6 +951,11 @@ class HomeBandsTests(_Home):
 
     def _top(self, home: str) -> str:
         return re.search(r'<div class="(home-top[^"]*)"', home).group(1)
+
+
+class HomeBandsTests(_Bands):
+    """The top (the welcome, this week, one story) and the bands under it, in
+    the order a relative meets them, with any optional part missing."""
 
     def test_the_bands_come_in_order_each_with_its_link(self):
         home = self._built()
@@ -1027,6 +1031,102 @@ class HomeBandsTests(_Home):
             tag = re.search(r'<section id="' + name + r'"[^>]*>', home).group(0)
             self.assertIn('section-other-ways', tag)
             self.assertIn('home-section', tag)
+
+
+class HomeSectionsSettingTests(_Bands):
+    """`site: home:`: the owner orders, leaves out and renames what comes
+    under the welcome."""
+
+    def _ids(self, home: str) -> list:
+        return re.findall(r'<section id="([a-z-]+)"', home)
+
+    def _messages(self, site_yaml: str) -> str:
+        self._config(site_yaml)
+        return '\n'.join(self._run()['messages'])
+
+    def test_the_sections_in_his_order_and_no_others(self):
+        self._story()
+        home = self._built('  calendar: true\n  home:\n    sections: [places, this-week, home-stories, family-lines]\n')
+        self.assertEqual(self._ids(home), ['places', 'this-month', 'home-stories', 'family-lines'])
+        self.assertEqual(self._top(home), 'home-top is-alone portrait-medium')
+        self.assertLess(home.index('class="home-welcome"'), home.index('id="places"'))
+        # Lower on the page each has the space and the heading of a band.
+        self.assertRegex(home, r'id="this-month" class="[^"]*\bhome-section\b')
+        self.assertRegex(home, r'id="home-stories" class="[^"]*\bis-band\b')
+        self.assertIn('A story</h2> <a href="stories.html">All stories &amp; events</a>', home)
+        self.assertIn('vendor/fha-home.js', home)
+
+    def test_the_usual_order_written_out_is_the_usual_page(self):
+        self._story()
+        for more in ('', f'  featured_person: {CALEB}\n'):
+            plain = self._built('  calendar: true\n' + more)
+            names = ', '.join(site.HOME_SECTIONS)
+            self.assertEqual(self._built(f'  calendar: true\n{more}  home:\n    sections: [{names}]\n'), plain)
+
+    def test_first_in_the_list_the_week_and_story_stand_with_the_welcome(self):
+        self._story()
+        home = self._built('  calendar: true\n  home:\n    sections: home-stories, this-week, places\n')
+        self.assertEqual(self._ids(home), ['home-stories', 'this-month', 'places'])
+        self.assertEqual(self._top(home), 'home-top is-alone portrait-medium has-week has-story')
+        home = self._built(f'  calendar: true\n  featured_person: {CALEB}\n  home:\n    sections: [places, this-week]\n')
+        self.assertNotIn('home-second', home)
+        self.assertEqual(self._ids(home), ['places', 'this-month'])
+
+    def test_a_week_left_out_leaves_the_calendar_whole(self):
+        home = self._built('  calendar: true\n  home:\n    sections: [places]\n')
+        self.assertEqual(self._ids(home), ['places'])
+        self.assertNotIn('has-', self._top(home))
+        self.assertNotIn('fha-home.js', home)
+        self.assertTrue((self.out_dir / 'calendar.html').is_file())
+        self.assertTrue((self.out_dir / 'data' / 'calendar-data.js').is_file())
+
+    def test_his_words_for_a_heading(self):
+        self._story()
+        home = self._built('  calendar: true\n  home:\n    headings:\n      places: Where <they> lived\n'
+                           '      this-week: These days\n      home-stories: To read\n')
+        self.assertEqual(self._bands(home), [*self.BANDS[:2], 'Where &lt;they&gt; lived', self.BANDS[3]])
+        self.assertRegex(home, r'<h2 class="section-heading"[^>]*>These days</h2>')
+        self.assertRegex(home, r'<h2 class="section-heading page-kind"[^>]*>To read</h2>')
+        self.assertNotIn('This week in the family', home)
+
+    def test_a_link_in_his_words_to_a_section_left_out_is_plain_words(self):
+        notes = self.archive_root / 'notes' / 'home.md'
+        notes.parent.mkdir(parents=True, exist_ok=True)
+        words = 'See [our places](#places) or [the names](#family-lines).\n'
+        notes.write_text(words, encoding='utf-8')
+        self.assertIn('href="#places"', self._built())
+        said = self._messages('  home:\n    sections: [family-lines]\n')
+        self.assertIn('#places', said)
+        self.assertNotIn('#family-lines', said)
+        home = self.home()
+        self.assertIn('See our places or <a', home)
+        self.assertNotIn('#places', home)
+        self.assertIn('href="#family-lines"', home)
+        self.assertEqual(notes.read_text(encoding='utf-8'), words)
+
+    def test_names_and_shapes_it_cannot_read_are_said_and_never_stop_the_build(self):
+        plain = self._bands(self._built())
+        for block, words in (
+                ('  home: [places]\n', 'site.home should have'),
+                ('  home:\n    sections: {places: 1}\n', 'not a list'),
+                ('  home:\n    sections: [plases]\n', '"plases"'),
+                ('  home:\n    headings: places\n', 'a line for each heading'),
+                ('  home:\n    headings: {plases: x, places: [a]}\n', '"plases"')):
+            with self.subTest(block=block):
+                self.assertIn(words, self._messages(block))
+                self.assertEqual(self._bands(self.home()), plain)
+        self.assertIn('"plases"', self._messages('  home:\n    sections: [plases, places]\n'))
+        self.assertEqual(self._ids(self.home()), ['places'])
+        self.assertEqual(self._messages('  home:\n    sections:\n    headings:\n').count('site.home'), 0)
+        self.assertEqual(self._bands(self.home()), plain)
+        self._messages('  home:\n    sections: []\n')
+        self.assertEqual(self._ids(self.home()), [])
+
+    def test_every_section_has_a_published_name_and_its_band_looks_right(self):
+        import site_sections
+        for name in site.HOME_SECTIONS:
+            self.assertIn(name, site_sections.SECTIONS['home'])
+        self.assertRegex(self.CSS, r'\.section-home-stories\.is-band \{ margin-top: var\(--space-6\); border-top: 0;')
 
 
 class HomeFamilyFirstTests(_Home):
