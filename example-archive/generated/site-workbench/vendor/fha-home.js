@@ -19,7 +19,8 @@
  * may have known. Nothing is ranked by how near anyone is to the root person.
  * `news` is how many newspaper articles were printed on each day of the year
  * ({"12-20": 2}, any year); the week's total is one line under the dates. The
- * links go to today's day on this month's page (calendar/06.html#d-15).
+ * links go to today's day on its month's page (calendar/06.html#d-15), or the
+ * nearest day of the week that page lists (`dayHref`).
  * Without the script the page shows only the link to the whole year.
  *
  * Plain script, no network beyond the site's own files. Text is set with
@@ -178,9 +179,25 @@
     return n + (n === 1 ? ' newspaper article was' : ' newspaper articles were') + ' printed in this week';
   }
 
-  /* Today's day on the calendar page of the month `today` is in. */
-  function dayHref(today) {
-    return 'calendar/' + pad(today.getMonth() + 1) + '.html#d-' + today.getDate();
+  /* Where a calendar link goes: today's day on its month's page, or the
+   * nearest day in the window (a day ahead before a day behind) when nothing
+   * is on file for today, since a month page lists only the days that have an
+   * event or an article. `articles`: only days with an article. With no such
+   * day, the top of this month's page. The page has 29 February only when the
+   * site was built in a leap year, which the data does not say, so that day's
+   * link goes to the 28th when the 28th is listed, else to the top of February. */
+  function dayHref(data, today, articles) {
+    var offsets = weekOffsets(today), news = data.news || {}, listed = {}, best = '';
+    Object.keys(news).forEach(function (md) { listed[md] = news[md] > 0; });
+    if (!articles) (data.events || []).forEach(function (e) { listed[e[0]] = true; });
+    Object.keys(offsets).sort().forEach(function (md) {
+      if (!listed[md]) return;
+      var nearer = best ? Math.abs(offsets[best]) - Math.abs(offsets[md]) : 1;
+      if (nearer > 0 || (nearer === 0 && offsets[md] > offsets[best])) best = md;
+    });
+    if (best === '02-29') best = listed['02-28'] ? '02-28' : '02';
+    var at = (best || pad(today.getMonth() + 1)).split('-');
+    return 'calendar/' + at[0] + '.html' + (at[1] ? '#d-' + Number(at[1]) : '');
   }
 
   function calendar() {
@@ -188,13 +205,14 @@
     var box = document.getElementById('cal-week');
     if (!parsed || !box) return;
     var now = new Date();
-    Array.prototype.forEach.call(document.querySelectorAll('.family-calendar [data-cal-link]'), function (a) {
-      a.setAttribute('href', dayHref(now));
-    });
+    var link = document.querySelector('.family-calendar [data-cal-link]');
+    if (link) link.setAttribute('href', dayHref(parsed, now));
     var printed = document.getElementById('cal-printed');
     var line = printedLine(parsed, now);
     if (printed && line) {
-      printed.querySelector('a').textContent = line;
+      var articles = printed.querySelector('a');
+      articles.textContent = line;
+      articles.setAttribute('href', dayHref(parsed, now, true));
       printed.hidden = false;
     }
     var shown = calendarWeek(parsed, now);

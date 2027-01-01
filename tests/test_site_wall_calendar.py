@@ -1281,6 +1281,75 @@ class NewsInTheBrowserTests(_Busy):
         self.assertTrue(cdp.value("document.querySelector('#d-20 .wall-news').open"))     # as the reader left it
 
 
+class HomeLinksTests(_Base):
+    """The home page's two links into the calendar open a day its month page
+    has. They went to today's date whatever was on file, and on a quiet day
+    the reader was left at the top of the month."""
+
+    article = DayNewsTests.article
+
+    def setUp(self):
+        super().setUp()
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Register')
+        for n, date in enumerate(('1850-08-17', '1852-08-23', '1848-02-29', '1901-12-30')):
+            self.claim(f'c-{n}111111111', 's-1111111111', 'birth', date, [ME])
+        self.article('s-aaaaaaaaaa', 'Hunters return', '1883-08-26')
+        self.article('s-bbbbbbbbbb', 'Leap year ball', '1884-02-29')
+        self.config(ON)
+
+    def assert_opens(self, href):
+        path, _, day = href.partition('#')
+        page = self.page(path)
+        if day:
+            self.assertIn(f'id="{day}"', page, href)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_every_day_of_the_year_opens_a_day_that_is_there(self):
+        script = ("const H = require(process.argv[1]); globalThis.window = {}; require(process.argv[2]);"
+                  "const out = []; for (const y of [2027, 2028]) for (let n = 1; n <= 366; n++) {"
+                  " const t = new Date(y, 0, n); for (const a of [false, true])"
+                  " out.push([t.getMonth() + 1, t.getDate(), a, y, H.dayHref(window.FHA_CALENDAR, t, a)]); }"
+                  "console.log(JSON.stringify(out));")
+        for built in ('2027-01-05', '2028-01-05'):      # without and with a 29 February
+            self.build(today=built)
+            r = subprocess.run(['node', '-e', script, str(CALENDAR_JS.with_name('fha-home.js')),
+                                str(self.out / 'data' / 'calendar-data.js')],
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = json.loads(r.stdout)
+            for *_when, href in got:
+                self.assert_opens(href)
+            at = {tuple(when): href for *when, href in got}
+            self.assertEqual(at[8, 20, False, 2027], 'calendar/08.html#d-23')     # three days each way: ahead
+            self.assertEqual(at[8, 20, True, 2027], 'calendar/08.html#d-26')
+            self.assertEqual(at[5, 1, False, 2027], 'calendar/05.html')
+            # Only the 29th has anything, and the data cannot say whether the page does.
+            self.assertEqual(at[2, 29, False, 2028], 'calendar/02.html')
+
+    @unittest.skipUnless(CHROME, 'Chrome is not installed')
+    def test_the_links_on_the_page_on_a_quiet_day(self):
+        from _cdp import Cdp
+        self.build(today='2027-08-20')
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.send('Page.enable')
+        cdp.send('Page.addScriptToEvaluateOnNewDocument', source=(
+            '(function () { var Real = Date; function Fixed() { return arguments.length'
+            ' ? new (Function.prototype.bind.apply(Real, [null].concat([].slice.call(arguments))))()'
+            ' : new Real(2027, 7, 20, 12); } Fixed.prototype = Real.prototype; Fixed.now = Real.now;'
+            ' window.Date = Fixed; })();'))
+        cdp.open((self.out / 'index.html').as_uri())
+        cdp.wait_for("!document.getElementById('cal-printed').hidden", 20, 'the week')
+        links = cdp.value("[].map.call(document.querySelectorAll('.family-calendar > p:not([hidden]) a'),"
+                          " function (a) { return [a.textContent, a.getAttribute('href')]; })")
+        self.assertEqual(links, [
+            ['Explore the family calendar', 'calendar/08.html#d-23'],
+            ['1 newspaper article was printed in this week', 'calendar/08.html#d-26']])
+        for _words, href in links:
+            self.assert_opens(href)
+
+
 class CalendarOnPaperTests(unittest.TestCase):
     def test_paper_has_the_grid_and_no_controls(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')

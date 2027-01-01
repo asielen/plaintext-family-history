@@ -36374,8 +36374,8 @@ class _SiteBuilder:
         return self._paper_names[sid]
 
     def _paper_or_holder(self, sid: str) -> str:
-        """What the home card and the Stories list print beside a newspaper
-        article: its `newspaper:` (`_paper_name`), else its `repository:`
+        """What the calendar's month pages, the Stories list and the workbench's
+        week print beside a newspaper article: its `newspaper:` (`_paper_name`), else its `repository:`
         as plain words. Captures made before `newspaper:` existed carry the
         paper's name in `repository:`, so an archive full of them keeps
         showing it (SPEC §14). The source page shows the two apart."""

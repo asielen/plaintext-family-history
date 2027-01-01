@@ -1159,7 +1159,7 @@ class HomeFamilyFirstTests(_Home):
         self.assertNotIn('Hunters return', json.dumps(data))
         panel = re.search(r'<section id="this-month".*?</section>', self.home(), re.S).group(0)
         self.assertNotIn('cal-news', panel)
-        self.assertIn('id="cal-printed" hidden><a href="calendar.html" data-cal-link></a>', panel)
+        self.assertIn('id="cal-printed" hidden><a href="calendar.html"></a>', panel)
 
     def test_a_year_only_or_month_only_clipping_has_no_day_to_fall_on(self):
         self._article('s-1111111111', 'Year only', LONG_TEXT, date='1883')
@@ -1447,10 +1447,25 @@ class HomeScriptTests(unittest.TestCase):
         self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
-    def test_the_calendar_links_open_today_on_this_months_page(self):
-        out = self._run('console.log(JSON.stringify([H.dayHref(new Date(2026, 5, 15)),'
-                        ' H.dayHref(new Date(2026, 11, 31)), H.dayHref(new Date(2027, 0, 1))]));')
-        self.assertEqual(out, ['calendar/06.html#d-15', 'calendar/12.html#d-31', 'calendar/01.html#d-1'])
+    def _href(self, today, events=(), news=(), articles=False):
+        data = {'events': [[md, 'birth', 1850, [0]] for md in events], 'news': {md: 1 for md in news}}
+        return self._run(f'console.log(JSON.stringify(H.dayHref({json.dumps(data)},'
+                         f' new Date({today[0]}, {today[1] - 1}, {today[2]}), {json.dumps(articles)})));')
+
+    def test_the_calendar_links_open_the_nearest_day_with_something_on_it(self):
+        day = (2026, 6, 15)
+        self.assertEqual(self._href(day, ['06-15', '06-16'], ['06-14']), 'calendar/06.html#d-15')
+        # A quiet day is not on the month's page: the nearest day is, one ahead first.
+        self.assertEqual(self._href(day, ['06-13', '06-17']), 'calendar/06.html#d-17')
+        self.assertEqual(self._href(day, ['06-20'], ['06-14']), 'calendar/06.html#d-14')
+        # The line about articles goes to a day that has one.
+        self.assertEqual(self._href(day, ['06-15'], ['06-18'], articles=True), 'calendar/06.html#d-18')
+        # Across a month end and New Year, on the day's own month.
+        self.assertEqual(self._href((2026, 12, 31), ['01-02']), 'calendar/01.html#d-2')
+        self.assertEqual(self._href((2027, 1, 1), ['12-31']), 'calendar/12.html#d-31')
+        # Nothing in the week: the month, and no day.
+        self.assertEqual(self._href(day, ['08-01']), 'calendar/06.html')
+        self.assertEqual(self._href(day), 'calendar/06.html')
 
     # - the family calendar's week (TOOLING 12, "This week in the family") -
 
