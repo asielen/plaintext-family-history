@@ -1323,10 +1323,40 @@ test('parseBatchList: every site’s record address to its checked id, with foun
   const bad = entries.filter((e) => e.error).map((e) => e.line);
   assert.deepStrictEqual(bad, [11, 12, 13, 14, 15]);
   for (const e of entries.filter((x) => x.error)) assert.ok(e.error.length > 20, e.error);
-  assert.match(entries.find((e) => e.line === 11).error, /not an indexed record or a film image/);
+  assert.match(entries.find((e) => e.line === 11).error, /not an indexed record, a film image, a Memories item or a Collaborate page/);
   assert.match(entries.find((e) => e.line === 12).error, /ancestry\.com only/);
   assert.match(entries.find((e) => e.line === 13).error, /not a clipping/);
   assert.match(entries.find((e) => e.line === 15).error, /foundFor/);
+});
+
+test('parseBatchList: a Memories item and a Collaborate page, each rebuilt from its checked id', () => {
+  const W = 'https://www.familysearch.org/';
+  const { entries } = CB.parseBatchList([
+    W + 'memories/memory/5550001?cid=mem_copy', W + 'en/memories/memory/5550002', W + 'en/tree/person/collaborate/kwcb-x7m',
+    W + 'memories/memory/0', W + 'memories/memory/5550001x', W + 'en/tree/person/memories/KWCB-X7M',
+    'https://familysearch.org.evil.example/memories/memory/5550003',
+  ].join('\n'), 'links.txt');
+  assert.deepStrictEqual(entries.map((e) => (e.error ? 'x' : e.key)), ['fsmem:5550001', 'fsmem:5550002', 'fscollab:KWCB-X7M', 'x', 'x', 'x', 'x']);
+  const site = CB.SITES.familysearch;
+  for (const [i, url] of [[0, W + 'memories/memory/5550001'], [2, W + 'en/tree/person/collaborate/KWCB-X7M']]) {
+    const r = entries[i].record;
+    assert.deepStrictEqual([site.urlOf(r), site.seenIt(r), site.captureKey(r)], [url, entries[i].key, entries[i].key]);
+  }
+  assert.match(entries[5].error, /whole Memories list; open it and press/);
+});
+
+test('a page that had nothing to save is done, and is queued again only when it is known to hold something', () => {
+  const L = CB.newLedger();
+  const add = (count) => CB.addRecords('familysearch', L, [{ collabPid: 'KWCB-X7M', count }], 'page');
+  assert.strictEqual(add(), 1);
+  CB.markNothing(L, 'fscollab:KWCB-X7M', 'none counted');
+  assert.strictEqual(add(), 0);
+  assert.strictEqual(L.items['fscollab:KWCB-X7M'].state, 'done');
+  assert.strictEqual(add(3), 1);
+  const it = L.items['fscollab:KWCB-X7M'];
+  assert.deepStrictEqual([it.state, it.nothing, it.bundle, it.note], ['queued', undefined, undefined, undefined]);
+  CB.markDone(L, it.key, 'bundle-1');
+  assert.strictEqual(add(4), 0, 'a saved page is never saved twice');
 });
 
 test('parseBatchList: a film image address is a film image; one opened from an indexed record is that record', () => {
