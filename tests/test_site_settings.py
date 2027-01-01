@@ -555,7 +555,7 @@ class ListTests(_Base):
     def test_the_list_names_a_setting_the_site_does_not_read(self) -> None:
         self.write(CONFIG.replace('  albums: [Old Fairview]\n', '  fan_dgrees: 270\n'))
         _code, out, _err = run(self.root, 'set', '--list')
-        self.assertIn('fan_dgrees (did you mean fan_degrees', out)
+        self.assertIn('fan_dgrees (Did you mean `fan_degrees`', out)
 
 
 class LintTests(_Base):
@@ -588,6 +588,23 @@ class LintTests(_Base):
         for name, near in (('home.sections: plases', 'places'), ('home.headings.plases', 'home.headings.places'),
                            ('home.section', 'home.sections')):
             self.assertTrue(any(f'"{name}"' in m and f'`{near}`' in m for m in found), (name, found))
+
+    def test_a_name_written_with_its_dots_is_named_with_how_to_write_it(self) -> None:
+        # The build reads `hero:` with `focus:` under it, never a key `hero.focus:`.
+        for block, name, above, key in (
+                ('  hero.focus: center top\n', 'hero.focus', 'hero:', 'focus:'),
+                ('  home.sections: [places]\n', 'home.sections', 'home:', 'sections:'),
+                ('  home.headings.places: Our places\n', 'home.headings.places', 'home: headings:', 'places:'),
+                ('  home:\n    headings.places: Our places\n', 'home.headings.places', 'home: headings:', 'places:')):
+            with self.subTest(block=block):
+                self.write(CONFIG.replace('  albums: [Old Fairview]\n', block))
+                found = self.w206()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f'"{name}"', found[0])
+                self.assertIn(f'Write `{key}` on a line of its own under `{above}`', found[0])
+                self.assertNotIn('Did you mean', found[0])
+                _code, out, _err = run(self.root, 'set', '--list')
+                self.assertIn(f'Write `{key}` on a line of its own under `{above}`', out)
 
     def test_home_settings_of_the_wrong_kind_are_an_e010_and_never_a_crash(self) -> None:
         for block, name in (('  home: [places]\n', 'site: home'),

@@ -27,7 +27,7 @@ import yaml
 from _lib import (
     HOME_SECTIONS, home_section_suggest, home_section_words,
     SITE_SETTING_BY_NAME as BY_NAME, SITE_SETTINGS as SETTINGS, SiteSetting as Setting, site_setting_clean_name as clean_name,
-    site_setting_suggest as suggest, site_setting_unknown_keys as unknown_keys,
+    site_setting_suggest as suggest, site_setting_unknown_keys as unknown_keys, site_setting_hint,
     EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, fha_launcher, find_person_record_path,
     find_source_record_path, flag_true, normalize_id, read_record, read_text_exact,
     reapply_newline, resolve_root_arg, shell_quote, to_undo, write_text_exact_atomic, yaml_inline,
@@ -666,7 +666,8 @@ def list_settings(archive_root: Path) -> list[str]:
         lines.append('')
         lines.append('Names in fha.yaml the site does not read:')
         for name, near in stray:
-            lines.append(f'  {name}' + (f' (did you mean {" or ".join(near)}?)' if near else ''))
+            hint = site_setting_hint(name, near)
+            lines.append(f'  {name}' + (f' ({hint})' if hint else ''))
     return lines
 
 

@@ -36886,12 +36886,11 @@ class _SiteBuilder:
                 sections.insert(sections.index('recently-added'), 'this-week')
         # This week and the story stand beside the welcome when they come
         # first; from the first other section on, each is a band of its own.
-        # The workbench's week is a longer list and always a band.
-        beside = list(itertools.takewhile(lambda s: s in ('this-week', 'home-stories'), sections))
+        # The workbench's week is a longer list and always a band, and what is
+        # listed after it stays after it.
+        at_top = ('home-stories',) if self.workbench else ('this-week', 'home-stories')
+        beside = list(itertools.takewhile(lambda s: s in at_top, sections))
         bands = sections[len(beside):]
-        if self.workbench and 'this-week' in beside:
-            beside.remove('this-week')
-            bands.insert(0, 'this-week')
         # The raw text `home.edit` would overwrite - workbench-only, so the
         # "Edit the homepage intro" replacement editor can prefill with what
         # is actually there instead of starting blank (a whole-section

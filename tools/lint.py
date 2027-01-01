@@ -210,7 +210,7 @@ from _lib import (
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
     HOME_SECTIONS,                  # E010: the parts of `site: home: headings:`
-    site_setting_unknown_keys,
+    site_setting_hint, site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
@@ -7080,7 +7080,8 @@ def _check_site_settings(registry, findings: list) -> None:
     same names when it writes."""
     site_cfg = registry.fha_config.get('site')
     for name, near in site_setting_unknown_keys(site_cfg):
-        hint = (' Did you mean ' + ' or '.join(f'`{n}`' for n in near) + '?') if near else ''
+        hint = site_setting_hint(name, near)
+        hint = f' {hint}' if hint else ''
         findings.append(Finding('W', 'W206', registry.archive_root / 'fha.yaml',
             f'fha.yaml `site:` has "{name}", which the site does not read, so it changes '
             f'nothing.{hint} `fha site set --list` shows the settings it does read.'))

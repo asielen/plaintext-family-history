@@ -16039,7 +16039,9 @@ def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
     """Names under `site:` (and under a setting with parts, `hero:` or
     `home:`) the build never reads, each with the names it may have meant; a
     section `home: sections:` lists that the home page does not have is given
-    as `home.sections: NAME`. Used by `fha lint` (W206)."""
+    as `home.sections: NAME`. A real name written with its dots as one key
+    (`hero.focus:`) is given with itself as the name meant. Used by
+    `fha lint` (W206)."""
     known = {s.name: s.kind for s in SITE_SETTINGS}
     found: list[tuple[str, list[str]]] = []
 
@@ -16050,6 +16052,10 @@ def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
             name = f'{above}{key}'
             if name not in known:
                 found.append((name, site_setting_suggest(name)))
+            elif '.' in str(key):
+                # `hero.focus:` written as one word: a real name, which the
+                # build reads only as `focus:` under `hero:`.
+                found.append((name, [name]))
             elif known[name] == 'group':
                 look(value, name + '.')
             elif known[name] == 'sections':
@@ -16058,6 +16064,15 @@ def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
 
     look(site_cfg, '')
     return found
+
+
+def site_setting_hint(name: str, near: list[str]) -> str:
+    """What to do about one name `site_setting_unknown_keys` gave, as a
+    sentence; '' when there is nothing to suggest."""
+    if near == [name]:
+        *above, key = name.split('.')
+        return f'Write `{key}:` on a line of its own under `{" ".join(part + ":" for part in above)}`.'
+    return f'Did you mean {" or ".join(f"`{n}`" for n in near)}?' if near else ''
 
 
 def place_kind_heading(kind: str) -> str:
