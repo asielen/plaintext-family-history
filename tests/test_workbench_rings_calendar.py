@@ -383,6 +383,37 @@ class WorkbenchWeekTests(_Base):
             self.assertIn('id="this-month"', html)
             self.assertEqual(html.count('This week in the family'), 1)
 
+    def test_the_workbench_follows_the_owners_order_and_headings(self):
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Birth register')
+        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-17', [ME])
+        sections = lambda: re.findall(r'<section id="([a-z-]+)"', self.page('index.html'))  # noqa: E731
+        self.config('site:\n  home:\n    sections: [this-week, family-lines]\n'
+                    '    headings:\n      this-week: These days\n')
+        self.build(today='2026-06-15')
+        self.assertEqual(sections(), ['this-week', 'family-lines', 'people'])
+        self.assertIn('These days</h2>', self.page('index.html'))
+        self.config('site:\n  home:\n    sections: [family-lines]\n')
+        self.build(today='2026-06-15')
+        # His own tools stay: everyone A to Z, and the way to his words.
+        self.assertEqual(sections(), ['family-lines', 'people'])
+        self.assertIn('data-wb-open-file="notes/home.md"', self.page('index.html'))
+
+    def test_the_week_listed_before_the_story_stands_before_it(self):
+        # The workbench's week is a band, so what is listed after it follows it down.
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Birth register')
+        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-17', [ME])
+        story = self.root / 'notes' / 'narratives' / 'to-fairview.md'
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text('---\ntitle: To Fairview\nshare: true\n---\n\nThey came by rail.\n', encoding='utf-8')
+        for order in (['this-week', 'home-stories', 'family-lines'], ['home-stories', 'this-week', 'family-lines'],
+                      ['family-lines', 'home-stories', 'this-week']):
+            with self.subTest(order=order):
+                self.config(f'site:\n  home:\n    sections: [{", ".join(order)}]\n')
+                self.build(today='2026-06-15')
+                self.assertEqual(re.findall(r'<section id="([a-z-]+)"', self.page('index.html')), order + ['people'])
+
     def test_the_week_matches_fha_report(self):
         # The report's on-this-day section and the page read one helper.
         import report
