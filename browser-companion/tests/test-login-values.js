@@ -134,6 +134,7 @@ const PAGES = {
   'a record': ['https://www.familysearch.org/ark:/61903/1:1:HRT1-CEN1', 'familysearch.html'],
   'a film image': ['https://www.familysearch.org/ark:/61903/3:1:HRT1-IMG1', 'familysearch-film-image.html'],
   'a person\'s Collaborate page': ['https://www.familysearch.org/en/tree/person/collaborate/KWCB-X7M', 'familysearch-collaborate.html'],
+  'a person\'s Memories list': ['https://www.familysearch.org/en/tree/person/memories/KWCB-X7M', 'familysearch-memory-open.html'],
   'any other page': ['https://luna.example.org/detail/1', 'open-archive-luna.html'],
 };
 
@@ -193,7 +194,7 @@ for (const [what, [url, file]] of Object.entries(PAGES)) {
       assert.ok(r.html.includes('0_0.jpg?ctx=A&amp;amp;page=2&quot;') && r.html.includes('/i?page=3&quot;'), 'so do those of a page inside it');
     }
     const p = await openPanel({ url, respond: (msg) => ask(msg) });
-    if (what === 'any other page' || what === 'a tree person') p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
+    if (/any other|tree person|Memories/.test(what)) p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
     await p.capture();
     assert.strictEqual(p.written.length, 1, p.result());
     const files = await filesOf(p.written[0]);
