@@ -487,6 +487,7 @@ from _lib import (
     completeness_context,
     completeness_public_phrase,
     completeness_ring_svg,
+    calendar_rows,
     calendar_years_ago_phrase,
     family_calendar_events,
     family_calendar_week,
@@ -37058,8 +37059,9 @@ class _SiteBuilder:
             return pages.index(entry)
 
         events = []
+        read = calendar_rows(self.conn)
         for month in range(1, 13):
-            for ev in family_calendar_events(self.conn, month=month):
+            for ev in family_calendar_events(self.conn, month=month, read=read):
                 if ev['day'] is None or not self._calendar_event_is_shown(ev):
                     continue
                 record = [f"{month:02d}-{ev['day']:02d}", ev['type'], ev['year'],

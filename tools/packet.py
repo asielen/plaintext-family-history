@@ -1491,6 +1491,7 @@ class _WithheldLinkNames:
         self.include_restricted = include_restricted
         self.include_dna = include_dna
         self._cache: dict[str, frozenset[str] | None] = {}
+        self._carried: dict[str, str] | None = None     # read on first use, for this one packet
 
     def get(self, pid: str) -> frozenset[str] | None:
         if self.conn is None:
@@ -1506,7 +1507,9 @@ class _WithheldLinkNames:
         if row is None or not row[0]:
             return None
         names = self._names(str(row[0]), row[1])
-        if person_is_living(self.conn, pid):
+        if self._carried is None:
+            self._carried = living_carried_to_survivors(self.conn)
+        if person_is_living(self.conn, pid, carried=self._carried):
             return names
         if not row[1] or self.archive_root is None:
             return names                # no record to read the marker from
@@ -1878,12 +1881,13 @@ def _living_caution_people(conn: sqlite3.Connection, rows, pid: str) -> list[dic
     the old record is named as it stands. A number with no record counts as
     living (SPEC §21) and is listed by its number."""
     out: list[dict] = []
+    carried = living_carried_to_survivors(conn)
     for r in rows:
         chain = person_merge_chain(conn, r['id'])
         if not chain:
             out.append({'id': r['id'], 'name': 'Someone with no record in the archive'})
             continue
-        if not person_is_living(conn, r['id']):
+        if not person_is_living(conn, r['id'], carried=carried):
             continue
         shown = merge_survivor(chain) or (chain[0] if chain else r)
         if shown['id'] == pid:
@@ -2875,6 +2879,7 @@ def _packet_event_rules(
     claim_src = {normalize_id(str(cid)): normalize_id(str(sid)) if sid else None
                  for cid, sid in conn.execute('SELECT id, source_id FROM claims')}
     survivors = index_merge_survivors(conn)
+    carried = living_carried_to_survivors(conn)
     markers: dict[str, str | None] = {}
 
     def restriction(pid: str) -> str | None:
@@ -2899,7 +2904,7 @@ def _packet_event_rules(
 
     return event_privacy_rules(
         conn,
-        person_living=lambda pid: person_is_living(conn, pid),
+        person_living=lambda pid: person_is_living(conn, pid, carried=carried),
         person_restriction=restriction,
         claim_public=claim_ok,
         source_public=lambda sid: normalize_id(str(sid)) in shipped,
