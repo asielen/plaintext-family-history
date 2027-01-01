@@ -745,6 +745,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    public_prose, public_prose_sections - prose (an event story, a place page's
 #                                 sections) as a copy may print it; None on a damaged marker
 #    prose_person_anonymizer   - linked living/restricted people read as [Living Person] etc.
+#    strip_todo_marks          - text without his "(TODO …)" marks (SPEC §14)
 #    export_line_words         - a record's title or citation as plain words a GEDCOM
 #                                 file or WikiTree page may print
 #    place_page_path           - a place's page file, when it has one (SPEC §15)
@@ -28765,6 +28766,36 @@ def prose_person_anonymizer(rules: EventPrivacyRules, *,
     return lambda text: _event_anonymize_links(text, rules, shown_as)
 
 
+# His "(TODO: import source)" mark, or any "(TODO …)" parenthetical (SPEC
+# §14), with TODO in capitals: a lowercase "todo" in brackets is a word
+# (Spanish or Portuguese "all") and stays. One level of brackets may sit
+# inside the mark ("(TODO: check the (1880) census)"). The family site
+# leaves it out with the spaces before it; a mark in a code span is the
+# scaffold's own wording and stays, as lint reads it (`_TODO_SOURCE_RE`).
+_BARE_LIST_MARK_RE = re.compile(r'\s*(?:[-*+]|\d{1,3}[.)])?\s*')
+_TODO_MARK_RE = re.compile(
+    r'[ \t]*(?<!`)\(\s*TODO\b(?:[^()\n]|\([^()\n]*\))*\)(?!`)')
+
+
+def strip_todo_marks(text: str) -> str:
+    """`text` without its "(TODO …)" marks, for the family site (SPEC §14).
+    A line left holding only spaces is emptied, so a paragraph that was only
+    a mark leaves no empty paragraph; a mark at the start of a line takes the
+    space after it too."""
+    if not text or 'TODO' not in text:
+        return text
+    out = []
+    for line in text.split('\n'):
+        cut = _TODO_MARK_RE.sub('', line)
+        if cut != line and _BARE_LIST_MARK_RE.fullmatch(cut):
+            cut = ''   # a list item that was only a mark
+        if cut != line:
+            lead = line[:len(line) - len(line.lstrip())]
+            cut = lead + cut[len(lead):].lstrip() if cut.strip() else ''
+        out.append(cut)
+    return '\n'.join(out)
+
+
 def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
                       privacy: ExportPrivacy, *,
                       include_living: bool = False) -> Callable[[str | None], str]:
@@ -28778,8 +28809,9 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
     `include_living` is `fha gedcom --include-living`. A restricted other
     name gives way to the person's name (SPEC §18), a restricted place to
     its public parent (SPEC §15), and a link to a record the export leaves
-    out to nothing. Names typed as plain words stay as written. Text with no
-    link and no ID comes back as it is, and nothing is read for it."""
+    out to nothing. His "(TODO …)" marks stay home, as on the family site.
+    Names typed as plain words stay as written. Text with no link, ID or
+    mark comes back as it is, and nothing is read for it."""
     root = Path(archive_root)
     anonymize: Callable[[str], str] | None = None
     private: dict[str, str] | None = None     # a restricted name -> whose it is
@@ -28853,6 +28885,8 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
     def read(text: str | None) -> str:
         nonlocal anonymize
         text = str(text or '')
+        if _TODO_MARK_RE.search(text):
+            text = strip_todo_marks(text).strip()
         if '[[' not in text and not ID_RE.search(text):
             return text
         if anonymize is None:

@@ -111,6 +111,17 @@ class TitleLinkTests(base._Base):
         page = self.files(out)[f'sources/{LETTER}.html']
         self.assertIn('Letter to Tom Hartley from Walter Livesey (TODO ask Rose)', page)
 
+    def test_an_event_titled_only_with_a_note_to_himself_still_has_a_name(self):
+        self.seed()
+        event = self.root / 'events' / f'fair_{FAIR}.md'
+        text = event.read_text(encoding='utf-8')
+        event.write_text('\n'.join('title: "(TODO name this)"' if ln.startswith('title:') else ln
+                                   for ln in text.split('\n')), encoding='utf-8')
+        self.build()
+        page = self.files()[f'events/{FAIR}.html']
+        self.assertRegex(page, rf'<h1[^>]*>(?:<img[^>]*>)?{FAIR}</h1>')
+        self.assertEqual([e['title'] for e in self.data()['events']], [FAIR])
+
     def test_two_titles_that_link_each_other_still_build(self):
         self.seed()
         for a, b in ((LETTER, COPY), (COPY, LETTER)):

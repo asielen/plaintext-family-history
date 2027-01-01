@@ -1234,6 +1234,7 @@ def _render_templates(
     carried = living_carried_to_survivors(conn)
     verdicts = {r['id']: _claim_verdict(conn, privacy, r['id'], r['type'], carried) for r in rows}
     rows = [r for r in rows if verdicts[r['id']] != CLAIM_WITHHELD]
+    words = export_line_words(conn, archive_root, privacy)
     out: list[str] = []
     for c in rows:
         spec = templates.get(c['type'])
@@ -1251,6 +1252,8 @@ def _render_templates(
                 if places is None:
                     places = export_place_names(conn)
                 val = _claim_attr(conn, c, str(claim_attr), places)
+                if str(claim_attr) == 'value':
+                    val = words(val)     # it may link someone the claim does not list
                 if val:
                     parts.append(f'{wt_field}={val}')
         rendered = '{{' + '|'.join(parts) + '}}'
@@ -1353,7 +1356,10 @@ def _research_notes_lines(
     items: list[str] = []
     words = export_line_words(conn, archive_root, privacy)
     for r in rows:
-        line = f"* Unconfirmed: {r['value']}"
+        value = words(r['value'])
+        if not value:
+            continue      # only a note to himself: nothing to ask
+        line = f"* Unconfirmed: {value}"
         if r['date_edtf']:
             line += f" ({r['date_edtf']})"
         if title := words(r['source_title']):

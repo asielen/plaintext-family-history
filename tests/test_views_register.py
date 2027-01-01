@@ -185,7 +185,7 @@ class RegisterPrivacyTests(_RegBase):
 
 class RegisterTitleLinkTests(_RegBase):
     def sources(self):
-        return [(sid, title, f'Copied for [[{GL}|Kit]] from [[{T}|Thomas]].', *rest)
+        return [(sid, title, f'Copied for [[{GL}|Kit]] from [[{T}|Thomas]] (TODO ask Rose).', *rest)
                 if title == 'Grandchildren register' else (sid, title, cite, *rest)
                 for sid, title, cite, *rest in super().sources()]
 

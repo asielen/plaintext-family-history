@@ -182,14 +182,15 @@ class WikitreeRenderTests(unittest.TestCase):
         _add_person(conn, 'p-0000000009', 'Liz Doe', living='unknown', surname='Doe')
         marr = self.root / 'sources' / 'marr.md'
         marr.write_text(marr.read_text(encoding='utf-8').replace(
-            'John & Mary', '[[p-0000000001|John]] & Mary, kept by [[p-0000000009|Liz Doe]]'), encoding='utf-8')
+            'John & Mary', '[[p-0000000001|John]] & Mary, kept by [[p-0000000009|Liz Doe]] (TODO ask Rose)'), encoding='utf-8')
         birth = self.root / 'sources' / 'birth.md'
         birth.write_text('\n'.join(ln for ln in birth.read_text(encoding='utf-8').splitlines()
                                    if not ln.startswith('citation:')) + '\n', encoding='utf-8')
         conn.execute('UPDATE sources SET title = ? WHERE id = ?',
-                     ('Birth cert from [[p-0000000009|Liz Doe]]', 's-0000000001'))
+                     ('Birth cert from [[p-0000000009|Liz Doe]] (TODO ask Rose)', 's-0000000001'))
         _add_claim(conn, 'c-0000000008', 'residence', ['p-0000000001'], status='suggested',
-                   reviewed='2026-01-02', value='Lived in Boston')
+                   reviewed='2026-01-02',
+                   value='Lived with [[p-0000000009|Liz Doe]] and [[p-0000000001|John]] (TODO ask Rose)')
         conn.commit()
         conn.close()
         _freshen_index(self.root)
@@ -198,8 +199,20 @@ class WikitreeRenderTests(unittest.TestCase):
         self.assertIn('Marriage record, John & Mary, kept by [Living Person], 1900.', r['text'])
         self.assertIn('>Birth cert from [Living Person]', r['text'])
         self.assertIn('noted in "Birth cert from [Living Person]"', r['text'])
-        for word in ('Liz', 'p-0000000009', 'P-0000000009'):
+        self.assertIn('* Unconfirmed: Lived with [Living Person] and John - noted in', r['text'])
+        for word in ('Liz', 'p-0000000009', 'P-0000000009', 'TODO', 'ask Rose'):
             self.assertNotIn(word, r['text'])
+
+    def test_an_infobox_field_taken_from_a_claims_words_names_nobody_living(self):
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        _add_person(conn, 'p-0000000009', 'Liz Doe', living='unknown', surname='Doe')
+        _add_claim(conn, 'c-0000000008', 'military', ['p-0000000001'],
+                   value='Company A, says [[p-0000000009|Liz Doe]] (TODO ask Rose)')
+        out = wikitree._render_templates(
+            conn, self.root, 'p-0000000001', {'military': {'template': 'Army', 'fields': {'unit': 'value'}}})
+        conn.close()
+        self.assertEqual(out, ['{{Army|unit=Company A, says [Living Person]}}'])
 
     def test_event_links_leave_only_the_typed_words(self):
         # WikiTree carries no events (SPEC 21a invariant 4): a biography's

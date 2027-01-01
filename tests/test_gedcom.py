@@ -350,7 +350,7 @@ class GedcomExportTests(unittest.TestCase):
         conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
         conn.execute('UPDATE sources SET title = ? WHERE id = ?', (
             'Birth cert of [[p-0000000001|Jack Smith]], kept by [[p-0000000004|Liz Doe]] '
-            'and [[p-0000000003|Sally Smith]], not [[Sally Smith]]', 's-0000000001'))
+            'and [[p-0000000003|Sally Smith]], not [[Sally Smith]] (TODO ask Rose)', 's-0000000001'))
         conn.commit()
         conn.close()
         future = time.time() + 5
@@ -359,7 +359,7 @@ class GedcomExportTests(unittest.TestCase):
         text = gedcom.run_gedcom(self.root, None, all_persons=True)['text']
         self.assertIn('1 TITL Birth cert of Jack Smith, kept by [Living Person] '
                       'and Sam Smith, not Sam Smith\r\n', text)
-        for word in ('Liz', 'Sally', '[[', 'p-0000000004'):
+        for word in ('Liz', 'Sally', '[[', 'p-0000000004', 'TODO'):
             self.assertNotIn(word, text)
         text = gedcom.run_gedcom(self.root, None, all_persons=True, include_living=True)['text']
         self.assertIn('kept by Liz Doe and Sam Smith', text)
