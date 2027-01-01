@@ -14581,6 +14581,11 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
         for sid in members:
             if sid not in unsure:
                 join(sid, first.setdefault(editions[sid][0] if several else None, sid))
+    # The items each volume so far names, by site.
+    held: dict[str, dict[str, set[str]]] = {}
+    for sid, found in ids.items():
+        for site, named in found.items():
+            held.setdefault(find(sid), {}).setdefault(site, set()).update(named)
     by_title: dict[tuple, list[str]] = {}
     for sid in ids:
         volume, year = editions[sid]
@@ -14589,7 +14594,10 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
             by_title.setdefault((title, volume, year), []).append(sid)
     for members in by_title.values():
         named = {find(sid) for sid in members if ids[sid]}
-        if len(named) > 1:
+        # One site each (archive.org and HathiTrust) can be one volume saved
+        # twice; two items of one site are two.
+        if any(sum(site in held[root] for root in named) > 1
+               for site in {site for root in named for site in held[root]}):
             members = [sid for sid in members if not ids[sid]]
         for sid in members[1:]:
             join(sid, members[0])

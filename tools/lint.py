@@ -7984,7 +7984,9 @@ def _check_split_volumes(registry: Registry, findings: list[Finding]) -> None:
         meta = registry.source_meta[group[0]]
         shown = [fmt_id_display(sid) for sid in group]
         listed = ', '.join(shown[:6]) + (f' and {len(shown) - 6} more' if len(shown) > 6 else '')
-        path = registry.source_paths.get(group[0], registry.archive_root / str(group[0]))
+        paths = [registry.source_paths.get(sid, registry.archive_root / str(sid)) for sid in group]
+        # `--changed` keeps a finding by its file: the one just filed, if any.
+        path = next((p for p in paths if registry.reports_on(p)), paths[0])
         findings.append(Finding('W', 'W223', path, (
             f'{len(group)} sources look like one book volume, "{without_page(str(meta.get("title") or ""))}": '
             f'{listed}. One volume is one source, or its author counts more than once. If they are '

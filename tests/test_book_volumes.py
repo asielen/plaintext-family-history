@@ -6,6 +6,7 @@ Run: python -m pytest tests/test_book_volumes.py -q   (from the repo root)
 
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -71,6 +72,12 @@ class SameVolumeTests(unittest.TestCase):
             _book('History of Fairview, p. 5: the Hartley family'),
             _book('History of Fairview, p. 9: Caleb Hartley')))
 
+    def test_one_volume_saved_from_two_websites(self) -> None:
+        sources = {'s-1': _book(url=IA), 's-2': _book(url=HATHI)}
+        self.assertEqual(split_book_volumes(sources), [['s-1', 's-2']])
+        sources['s-3'] = _book(url=IA + 'v2')
+        self.assertEqual(split_book_volumes(sources), [])
+
     def test_only_books(self) -> None:
         self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA, kind='website')))
 
@@ -121,6 +128,31 @@ class ArchiveTests(unittest.TestCase):
                 title='History of Fairview, p. 236', source_date='1881', **kwargs)
         self.assertEqual(rc, 0, out.getvalue())
         return out.getvalue()
+
+    def test_a_scan_kept_in_the_photo_library_is_told_too(self) -> None:
+        path = self.root / 'photos' / 'page236.jpg'
+        path.write_bytes(b'\xff\xd8 page')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = process.process_photo(
+                self.root, load_fha_yaml(self.root), path, slug=None, source_type='book',
+                title='History of Fairview, p. 236', source_date='1881', dry_run=True)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn(f'already filed as {SID}', out.getvalue())
+
+    def test_changed_only_lint_keeps_the_warning_on_the_new_record(self) -> None:
+        self._file('page236.txt', dry_run=False)
+        new = next(p for p in (self.root / 'sources' / 'book').glob('*.md') if SID not in p.name)
+        for name in ('first', 'second'):
+            if subprocess.run(['git', '-C', str(self.root), *{
+                    'first': ('init', '-q'), 'second': ('add', '-A')}[name]]).returncode:
+                self.skipTest('git is not available')
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.email=a@example.org',
+                        '-c', 'user.name=a', 'commit', '-qm', 'filed'], check=True)
+        new.write_text(new.read_text(encoding='utf-8') + '\nA note.\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = lint.run_lint(self.root, load_fha_yaml(self.root), changed_ref='HEAD')
+        self.assertIn('W223', str(result))
 
     def test_filing_a_second_page_says_which_source_holds_the_volume(self) -> None:
         said = self._file('page236.txt', dry_run=True)

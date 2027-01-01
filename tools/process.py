@@ -3849,6 +3849,7 @@ def process_photo(
             print(f'[dry-run] people: {", ".join(new_people)}')
         if sidecar is not None:
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
+        _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=True)
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup, written)
@@ -3896,6 +3897,7 @@ def process_photo(
         print(note)
     if sidecar is not None:
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
+    _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=False)
     return EXIT_CLEAN
 
 
@@ -4103,6 +4105,7 @@ def process_photo_group(
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         for notes in empty_notes or ():
             print(f'[dry-run] Would delete stub {notes.name} ({_SAYS_NOTHING})')
+        _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=True)
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup, written)
@@ -4167,6 +4170,7 @@ def process_photo_group(
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
     for notes in empty_notes or ():
         print(f'Deleted stub {notes.name} ({_SAYS_NOTHING})')
+    _say_held_volume(archive_root, fha_config, text, sid, report, dry_run=False)
     return EXIT_CLEAN
 
 

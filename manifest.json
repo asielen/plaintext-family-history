@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.109",
-  "generated": "2026-12-31",
+  "generated": "2027-01-01",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1760,7 +1760,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "ae0ef9edd313fd5de2e8c5aed8e56a96a8ed69617a0070325abe670f77e85e07",
+      "sha256": "4e167fb40697ea3cd817e47cf5ff468020be5bc27064f752770756105edfb918",
       "spec_version": "2.109",
       "src": "tools/_lib.py"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "d8fd278d17602e1ea910c7ccf677991c7b42532e9d1204e353f9675862e229d0",
+      "sha256": "62e4a1106ed0857a747e93fc46ab5ae0378fc81c05e9e0e6edbf06cb577e928b",
       "spec_version": "2.109",
       "src": "tools/index_code.json"
     },
@@ -2061,7 +2061,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "676f7379f79bed55ef1d36fa97c92eae6a2f2f9b1c5ee3b3b93194b5548f3774",
+      "sha256": "6396d554166e1313b0e39b1e8002cceb880b2fdabdadf23f30996652fdb572d3",
       "spec_version": "2.109",
       "src": "tools/lint.py"
     },
@@ -2124,7 +2124,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "e85dd6a363743ca04640ab3bcfca7e10cce4e281c786c05776a48ba6bd5bdbf2",
+      "sha256": "53bedd2cdbed9097d65a20778b561712c092fe2b477a1af29fa375f99c59cca3",
       "spec_version": "2.109",
       "src": "tools/process.py"
     },
