@@ -102,6 +102,15 @@ test('two stories with the same title: the first one\'s number never shows for t
   assert.strictEqual(t.open(32000), '2');
 });
 
+test('the page may ask, change something else, and only then draw the item', () => {
+  const t = M.createTracker();
+  t.look(LIST, null, 1000);
+  ask(t, 1, 2000);
+  t.look(LIST, null, 2100);
+  t.look(LIST, at('A'), 2200);
+  assert.strictEqual(t.open(3400), '1');
+});
+
 test('paging quickly, or closing and opening another, never brings the last number along', () => {
   const t = M.createTracker();
   t.look(LIST, null, 1000);

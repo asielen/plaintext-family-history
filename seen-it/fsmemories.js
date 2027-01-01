@@ -135,8 +135,8 @@
         }
         if (!drawn) {
           if (!page) {
+            if (item) before = now; // when the last item went, not every look since
             item = null;
-            before = now;
           }
           return;
         }
