@@ -28,7 +28,7 @@ import json
 import re
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -36,7 +36,7 @@ from urllib.parse import unquote, urlsplit
 import site_changes
 import site_journal
 import site_touched
-from _lib import (VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
+from _lib import (HOME_SECTIONS, VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
                   load_fha_yaml, normalize_id, resolve_path, sqlite_readonly_uri)
 import site_own_pages
 from site_sections import SECTIONS
@@ -388,6 +388,15 @@ TRACE: dict[str, dict[str, Trace]] = {
         'month': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added or reviewed that month')),
     },
 }
+
+# What the owner can say about every section of the home page but the
+# workbench's list of everyone (`site: home:`).
+for _part, _how in list(TRACE['home'].items()):
+    _name = 'this-week' if _part == 'this-month' else _part
+    if _name in HOME_SECTIONS:
+        TRACE['home'][_part] = replace(_how, edit=(
+            f'{_how.edit} Its heading: `fha site set home.headings.{_name} "..."`. Its place on '
+            'the page, or to leave it out: `fha site set home.sections "..."`.'))
 
 # Parts of a page with no section name, found by their class (`*` on any page).
 PARTS: dict[str, dict[str, tuple[str, Trace]]] = {

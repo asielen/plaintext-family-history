@@ -163,6 +163,8 @@ CODE MAP
                                  the Questions and Records differ pages' "Tell me
                                  what you know" links
     _featured_min_words        - fha.yaml `site: featured_article_min_words` (unused now)
+    _home_settings, _home_drop_links - fha.yaml `site: home:`: the home page's sections,
+                                 their order and headings; links to one left out
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
@@ -456,6 +458,7 @@ from urllib.parse import quote as _urlquote, unquote as _urlunquote, urlsplit as
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    HOME_SECTIONS, home_section_words,   # fha.yaml `site: home:`
     unfinished_set_aside_text,
     unfinished_set_asides,
     RESEARCH_STATUS_TAGS,      # noqa: F401 - the words `fha person tag` refuses; tests read it here
@@ -4574,6 +4577,74 @@ def _calendar_box_years(site_cfg: dict) -> tuple[int, str | None]:
             f'WARNING: fha.yaml site.calendar_box_years {raw!r} is not a whole number of years '
             f'(0 for no limit); using the default of {WALL_BOX_YEARS}.')
     return value, None
+
+
+def _home_settings(site_cfg: dict) -> tuple[list[str] | None, dict[str, str], list[str]]:
+    """fha.yaml `site: home:`: which sections the home page has, in what
+    order (`sections:`), and the owner's words for their headings
+    (`headings:`). Something that cannot be read warns and is passed over,
+    never stopping a build: a name that is no section is left out of the
+    list, and a list with no section in it gives the usual page. An empty
+    list is a page with the welcome alone.
+
+    Returns (names in order, or None when not set; every section's heading;
+    warnings)."""
+    headings = dict(HOME_SECTIONS)
+    warnings: list[str] = []
+    every = ', '.join(HOME_SECTIONS)
+    home_cfg = site_cfg.get('home')
+    if home_cfg is None:
+        return None, headings, warnings
+    if not isinstance(home_cfg, dict):
+        return None, headings, [
+            'WARNING: fha.yaml site.home should have settings of its own on lines under it '
+            '(`sections:` and `headings:`); the home page keeps its usual sections.']
+    chosen = None
+    raw = home_cfg.get('sections')
+    if raw is not None:
+        words = home_section_words(raw)
+        if words is None:
+            warnings.append(f'WARNING: fha.yaml site.home.sections is not a list of section names; '
+                            f'the home page keeps its usual sections. It can have: {every}.')
+        else:
+            unknown = [word for word in words if word not in HOME_SECTIONS]
+            chosen = [word for word in words if word in HOME_SECTIONS]
+            if unknown:
+                warnings.append(
+                    'WARNING: fha.yaml site.home.sections names '
+                    + ', '.join(f'"{word}"' for word in unknown)
+                    + f'. The home page has no such section, so nothing is shown for it. It can have: {every}.')
+                chosen = chosen or None
+    words_for = home_cfg.get('headings')
+    if words_for is not None and not isinstance(words_for, dict):
+        warnings.append('WARNING: fha.yaml site.home.headings should have a line for each heading '
+                        'under it, such as `places: Where they lived`; the usual headings are used.')
+        words_for = None
+    for name, words in (words_for or {}).items():
+        if name not in HOME_SECTIONS:
+            warnings.append(f'WARNING: fha.yaml site.home.headings has "{name}", which is not a '
+                            f'section of the home page, so it changes nothing. It can have: {every}.')
+        elif isinstance(words, (str, int, float)) and not isinstance(words, bool):
+            headings[name] = ' '.join(str(words).split()) or headings[name]
+        elif words is not None:
+            warnings.append(f'WARNING: fha.yaml site.home.headings.{name} is not plain words; '
+                            'the usual heading is used.')
+    return chosen, headings, warnings
+
+
+def _home_drop_links(text: str, gone: set[str]) -> tuple[str, list[str]]:
+    """The home page's words with each link to a section the owner left out
+    (`[our places](#places)`) as plain words, since it would go nowhere, and
+    the links taken, each once. His file keeps what he wrote."""
+    taken: list[str] = []
+
+    def plain(m: re.Match) -> str:
+        if m.group(1) not in gone:
+            return m.group(0)
+        if m.group(1) not in taken:
+            taken.append(m.group(1))
+        return m.group(2)
+    return re.sub(r'<a\b[^>]*\bhref="#([a-z-]+)"[^>]*>(.*?)</a>', plain, text, flags=re.S), taken
 
 
 def _ancestry_tree_setting(site_cfg: dict) -> tuple[str | None, str | None]:
@@ -36807,7 +36878,8 @@ class _SiteBuilder:
         lines (`_family_lines`), the family trees, the places (the Places
         page's own map, `_places_map`), the owner's own pages and what was
         added lately. Nothing here is chosen or
-        ranked by who the root person is; graves, "Are you family?" and
+        ranked by who the root person is, and the owner may order, leave out
+        and rename everything under the welcome (`_home_settings`); graves, "Are you family?" and
         the discoveries have their own pages and are not on this one. The workbench keeps its
         A to Z of everyone, with the "+" that makes a record for a name the
         claims use. No family chart: that is on charts.html."""
@@ -36862,6 +36934,26 @@ class _SiteBuilder:
         default_intro = ('A safe-to-share snapshot of this family archive.' if not self.linked
                          else 'Local developer preview (linked mode - not redacted, do not share).')
         intro = self._markup(f'<p>{_escape(default_intro)}</p>')
+        # The sections under the welcome, as the owner ordered them
+        # (`site: home:`). One he left out is not worked out at all, so no
+        # picture is made for it. With no setting the workbench's own week
+        # stands lower than the site's, over what was added lately.
+        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
+        sections, headings, home_warnings = _home_settings(site_cfg)
+        self.messages.extend(home_warnings)
+        gone = set() if sections is None else set(HOME_SECTIONS) - set(sections)
+        if sections is None:
+            sections = list(HOME_SECTIONS)
+            if self.workbench:
+                sections.remove('this-week')
+                sections.insert(sections.index('recently-added'), 'this-week')
+        # This week and the story stand beside the welcome when they come
+        # first; from the first other section on, each is a band of its own.
+        # The workbench's week is a longer list and always a band, and what is
+        # listed after it stays after it.
+        at_top = ('home-stories',) if self.workbench else ('this-week', 'home-stories')
+        beside = list(itertools.takewhile(lambda s: s in at_top, sections))
+        bands = sections[len(beside):]
         # The raw text `home.edit` would overwrite - workbench-only, so the
         # "Edit the homepage intro" replacement editor can prefill with what
         # is actually there instead of starting blank (a whole-section
@@ -36897,7 +36989,22 @@ class _SiteBuilder:
                             'WARNING: a draft marker in notes/home.md is damaged '
                             f'({problem}) - the homepage intro is withheld until it is fixed.')
                     elif body.strip():
-                        intro = self._markup(_prose_to_html(body, render, embed, drop_private=self._drop_private(body), keep_event=self._event_public))
+                        words = _prose_to_html(body, render, embed, drop_private=self._drop_private(body), keep_event=self._event_public)
+                        if gone:
+                            words, dead = _home_drop_links(
+                                words, gone | ({'this-month'} if 'this-week' in gone else set()))
+                            if dead:
+                                self.messages.append(
+                                    'NOTE: notes/home.md links to '
+                                    + ', '.join(f'#{name}' for name in dead)
+                                    + ', which site.home.sections leaves off the home page, so '
+                                    'the site shows those words with no link.')
+                        # This week has one name in the setting and another
+                        # id on each kind of site, so a link by either works.
+                        here, other = (('this-week', 'this-month') if self.workbench
+                                       else ('this-month', 'this-week'))
+                        words = words.replace(f'href="#{other}"', f'href="#{here}"')
+                        intro = self._markup(words)
                         if self.workbench:
                             intro_raw = body_as_written
             except Exception as e:  # noqa: BLE001 - a bad home.md just falls back to the default
@@ -36920,7 +37027,6 @@ class _SiteBuilder:
         # family line over the site's name ("The Hartley and Bradford
         # families"), the tagline the one sentence under it. Missing or
         # unresolved image: the band is plain space.
-        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
         hero_cfg = site_cfg.get('hero')
         if isinstance(hero_cfg, dict):
             hero_ref = str(hero_cfg.get('image') or '').strip()
@@ -36978,14 +37084,15 @@ class _SiteBuilder:
         # page's order as a small wide card. It stands over the family lines,
         # so it takes its picture before they do.
         story_slugs = [s for s, _v in self._sorted_stories()][:1]
-        home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
+        home_story = (None if 'home-stories' in gone
+                      else (self._story_cards(story_slugs, page_dir) or [None])[0])
         if home_story and home_story.get('picture'):
             origin = self._picture_origin(home_story['picture'].get('src'), page_dir)
             if home_story['picture'].get('drawn') or origin in used_pictures:
                 origin = story_standin(story_slugs[0], used_pictures)
                 home_story['picture'] = {'src': self._drawn_picture_href(origin, page_dir), 'drawn': True}
             used_pictures.add(origin)
-        family_lines = self._family_lines(page_dir, used_pictures)
+        family_lines = [] if 'family-lines' in gone else self._family_lines(page_dir, used_pictures)
         home_places = self._home_places_ranked()[:_HOME_PLACES]
         # "Recently added" (T8): the newest records, people and events from
         # What's new's own months, behind its gates, so nothing here is
@@ -37021,8 +37128,14 @@ class _SiteBuilder:
         counts = [{'n': n, 'word': one if n == 1 else many, 'href': href}
                   for n, one, many, href in counts if n]
 
+        # The calendar's own page reads the file this writes, so it is
+        # written with the week left off the home page too.
+        week = (self._family_calendar(page_dir)
+                if self.show_calendar and not self.workbench else None)
+
         self._write_page(self.out_dir / 'index.html', 'index.html', {
             'surnames': surnames,
+            'beside': beside, 'bands': bands, 'headings': headings,
             'intro': intro, 'intro_raw': intro_raw, 'intro_long': intro_long, 'hero': hero, 'root_prefix': '.',
             'featured_person': featured_person,
             # One visible title (owner, 9 Dec): the family line heads the
@@ -37042,10 +37155,9 @@ class _SiteBuilder:
             'statistics': self.show_statistics,
             # The workbench shows this week instead of the shared site's month
             # panel: it is the owner's daily view, as `fha report`'s is.
-            'calendar': (self._family_calendar(page_dir)
-                         if self.show_calendar and not self.workbench else None),
+            'calendar': None if 'this-week' in gone else week,
             'wall_calendar': self._wall_calendar_on(),
-            'own_cards': self._own_cards('home'),
+            'own_cards': [] if 'own-pages' in gone else self._own_cards('home'),
             'week_calendar': self._workbench_week(page_dir) if self.workbench else None,
         })
 
@@ -44952,6 +45064,8 @@ Build a browsable family website you can open in any browser.
   fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
                           fha site set hero.focus "center 30%"; --dry-run shows it first
   fha site unset NAME     Take a setting out of fha.yaml; the site goes back to its own choice
+                          fha site set home.sections "this-week, places" orders the home
+                          page's sections (one left out is not shown)
   fha site set --list     Every setting, its value now and what it does
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger

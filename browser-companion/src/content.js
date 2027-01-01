@@ -3158,6 +3158,9 @@
       fileName: a ? words(a.originalFilename) : words(drawn.fileName),
       mimeType: a ? words(a.mimeType) : null,
       category: a ? words(a.contentCategory) || words(a.category) : null,
+      // FamilySearch's storage name, in every address of its picture: Seen It
+      // knows a thumbnail by it, where the page gives no number.
+      storageName: a ? words(a.apid) : drawn.stored,
     };
     return {
       ok: true, memory, tagged, missing,

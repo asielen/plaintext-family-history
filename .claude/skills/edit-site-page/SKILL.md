@@ -47,12 +47,12 @@ If he only wanted to know where something comes from, stop here. That is the who
 |---|---|---|
 | A date, place, relationship or the same-person question changed | A fact | 3a |
 | Wording changed: a biography, stories, research notes, open questions, a caption, the home page words, a story's text, a name | His words | 3b |
-| The site's title, the banner, the featured ancestor, a page or panel turned on or off | A site setting | 3c |
+| The site's title, the banner, the featured ancestor, a page or panel turned on or off, the order, the headings or the sections of the home page | A site setting | 3c |
 | A part of one person's, source's or place's page left off | A part left off | 3d |
 | Someone living or passed away, kept off the site, a photo set to publish | A privacy lever | 3e |
 | Colours, text size, typefaces, spacing, portrait or picture size | The look | 3f |
 | A record's title or a line under it reads like paperwork, or he wants one title and sentence written for a relative on one record or a batch of them | A title for relatives | 3h |
-| The tools' own wording or the order of the parts or the menu | The tools' own | 3g |
+| The tools' own wording, the order of the parts of any page but the home page, or the menu | The tools' own | 3g |
 | An optional part put on (`page_sections:`, the map, roles) | No verb: say so and offer a tool change | 3g |
 
 When one request is two kinds ("make that date right and hide the timeline"), split it and take them in turn.
@@ -111,6 +111,16 @@ fha site unset hero.focus                    # the site goes back to its own cho
 
 The name is checked against the list, so a misspelt one is refused with the nearest real name. The verb writes only the one line and keeps his comments. It builds nothing. Cosmetic switches (a calendar, statistics, a What's new page, search, a Questions page) need a plain "go ahead". The settings `photos` and `albums` decide which pictures reach the shared site, and `contact_email` puts an address on the shared pages: treat all three as privacy levers (3e), each with its own yes, and read him the privacy line or caution the verb prints.
 
+**The home page's sections.** "Put the places first", "take Recently added off the home page" and "call it Where they lived" are settings too:
+
+```
+fha site set home.sections "this-week, family-lines, places" --dry-run   # the order; one left out is not shown
+fha site set home.headings.places "Where they lived" --dry-run
+fha site unset home.sections                 # all of them, in the usual order
+```
+
+The names are `this-week`, `home-stories`, `family-lines`, `family-trees`, `places`, `own-pages` and `recently-added`. `home.sections` is the whole list, so read the value now with `fha site set --list` and write back every section he did not ask to take off; the dry run names the ones left off, so read him that line. The welcome always comes first. Leaving a section out hides nothing private: the same places and people keep their own pages.
+
 Say what it costs, plainly: a change to `fha.yaml` shows on the home page and other shared pages with the next `fha site`. The folder then carries a note saying NOT READY TO SHARE until `fha site --full` has run, which builds every page. That note is the tools being careful, and it clears itself on the full build.
 
 ### 3d. A part left off one page
@@ -165,7 +175,7 @@ How long it takes: a look change builds nothing and the next `fha site` copies t
 
 ### 3g. The tools' own wording or layout
 
-Words such as "Print this page", a heading's name, the order of the parts, the menu and its order, and the order of photos in a strip belong to the tools. They have no setting. Say so in one plain sentence, and log it first in `TOOL_ISSUES.md` at the archive root (AGENTS.md, "When a tool is wrong"). Filing it upstream is a separate step: propose it, file only on his explicit yes, search the project's open and closed issues for a duplicate first, and replace every real name and path with example ones (Thomas Hartley, `people/…`). What goes in the issue is what he saw, what he would prefer, and the kind of page, never the page itself. Do not patch the HTML, and do not hide a part to work around wording.
+Words such as "Print this page", a heading's name and the order of the parts (on every page but the home page, 3c), the menu and its order, and the order of photos in a strip belong to the tools. They have no setting. Say so in one plain sentence, and log it first in `TOOL_ISSUES.md` at the archive root (AGENTS.md, "When a tool is wrong"). Filing it upstream is a separate step: propose it, file only on his explicit yes, search the project's open and closed issues for a duplicate first, and replace every real name and path with example ones (Thomas Hartley, `people/…`). What goes in the issue is what he saw, what he would prefer, and the kind of page, never the page itself. Do not patch the HTML, and do not hide a part to work around wording.
 
 ### 3h. A title and a sentence for relatives
 

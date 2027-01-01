@@ -481,6 +481,9 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
   .home-top.has-week.has-story { grid-template-rows: auto 1fr; }
   .home-top.has-week.has-story > .section-this-month { grid-area: 1 / 2 / span 2; }
   .home-top.has-week > .section-home-stories { grid-area: 2 / 1; }
+  /* The owner listed the story first (site.home.sections): the two change places. */
+  .home-top.has-week.has-story.is-story-first > .section-this-month { grid-area: 2 / 1; }
+  .home-top.has-week.has-story.is-story-first > .section-home-stories { grid-area: 1 / 2 / span 2; }
 }
 /* This week in the family: a panel on the soft ground. The dates run in two
    columns when the panel has the whole width. */
@@ -517,6 +520,8 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 @media (min-width: 52rem) {   /* beside the welcome with no week over it: no rule above */
   .home .home-top:not(.has-week) > .section-home-stories { border-top: 0; padding-top: 0; }
 }
+/* Set lower on the page by the owner (site.home.sections): a band like the others. */
+.home .section-home-stories.is-band { margin-top: var(--space-6); border-top: 0; padding-top: 0; }
 /* A band's heading: a heavy rule, the words, and the link to all of it at the
    right (under the words where they do not both fit). */
 .home-head { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-4); }
@@ -1936,6 +1941,9 @@ article.source .source-reads h2 { margin-top: 0; }
   .home .pcard-pic { background: none; }
   .home .pcard-pic > img { height: auto; max-height: 12rem; object-fit: contain; }
   .home .pcard-pic.is-drawn > img { max-height: 6rem; }
+  /* The story's picture keeps to its box, as on the screen: an upright
+     portrait would run over the heading under it. */
+  .home .home-story .pcard-pic:not(.is-drawn) > img { width: 100% !important; height: 100%; max-height: none !important; object-fit: cover; }
   .fbar, .pager, .list-more, .list-stuck, .list-empty .ctl { display: none !important; }
   /* A gallery wall on paper: four newspaper columns, each photo whole in
      its own shape with its caption and date under it in ink (paper prints

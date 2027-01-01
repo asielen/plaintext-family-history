@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1187,6 +1188,64 @@ class RecordsFiledByTheArchiveTools(_TempHome):
         items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
         self.assertEqual(items['fsmem:5550001']['state'], 'captured')
         self.assertNotIn('fsmem:5550002', items)
+
+    def test_a_held_memory_names_its_picture(self):
+        archive = self.make_archive()
+        memory = {'memoryId': '5550001', 'imageSaved': True, 'storageName': 'TH-1-2-3-4'}
+        folder = archive / 'documents' / 'photos'
+        _json(folder / ('the-barn-record-data-site-data_%s.json' % SID_A), {'memory': memory})
+        for name, number, saved, stored in (('a', '5550002', True, None), ('b', '5550003', True, '../x y'),
+                                            ('c', '5550004', False, 'TH-4')):
+            _json(archive / 'inbox' / name / 'record-data.json',
+                  {'memory': {'memoryId': number, 'imageSaved': saved, 'storageName': stored}})
+            _json(archive / 'inbox' / name / 'capture.json', {})
+        items, _ = host.scan_known(host.scan_folders({'archive': str(archive)}))
+        self.assertEqual(items['fsmem:5550001'], {'state': 'filed', 'where': 'photos', 'sid': SID_A, 'picture': 'TH-1-2-3-4'})
+        self.assertEqual(items['fsmem:5550002'], {'state': 'captured', 'where': 'a'})
+        self.assertEqual(items['fsmem:5550003'], {'state': 'captured', 'where': 'b'})
+        self.assertNotIn('fsmem:5550004', items)
+
+    def test_a_collaborate_page_gives_its_newest_day_and_numbers(self):
+        archive = self.make_archive()
+
+        def page(day, notes, discussions, missing=()):
+            return {'collaborate': {'pid': 'KWCB-X7M', 'accessed': day}, 'notes': [{}] * notes,
+                    'discussions': [{}] * discussions, 'missing': list(missing)}
+        docs = archive / 'documents' / 'websites'
+        _json(docs / ('notes-record-data-site-data_%s.json' % SID_A), page('2026-12-31', 20, 9, ['2 of the 22 notes']))
+        cache = self.tmp / 'known-files.json'
+
+        def scan():
+            return host.scan_known(host.scan_folders({'archive': str(archive)}), host._KnownFiles(cache))[0]['fscollab:KWCB-X7M']
+        first = {'state': 'filed', 'where': 'websites', 'sid': SID_A, 'saved': '2026-12-31', 'entries': 29, 'counted': 31}
+        self.assertEqual(scan(), first)
+        old = time.time() - 60
+        for p in docs.iterdir():
+            os.utime(p, (old, old))
+        self.assertEqual(scan(), first)
+        self.assertEqual(scan(), first)   # remembered
+        # saved again, an older and a newer copy: the newest one's source and numbers
+        _json(docs / ('a-record-data-site-data_%s.json' % SID_B), page('2027-02-01', 25, 9))
+        newest = {'state': 'filed', 'where': 'websites', 'sid': SID_B, 'saved': '2027-02-01', 'entries': 34, 'counted': 34}
+        self.assertEqual(scan(), newest)
+        # a newer copy still in the inbox: filed all the same, with the newer numbers
+        _json(archive / 'inbox' / 'n' / 'record-data.json', page('2027-03-01', 26, 10))
+        _json(archive / 'inbox' / 'n' / 'capture.json', {})
+        unfiled = dict(newest, saved='2027-03-01', entries=36, counted=36, newestNotFiled=True)
+        self.assertEqual(scan(), unfiled)
+        # filed that same day, with one more entry: that copy is the newest, and it is filed
+        sid = 's-ccccccccc1'
+        _json(docs / ('b-record-data-site-data_%s.json' % sid), page('2027-03-01', 27, 10))
+        filed = {'state': 'filed', 'where': 'websites', 'sid': sid, 'saved': '2027-03-01', 'entries': 37, 'counted': 37}
+        self.assertEqual(scan(), filed)
+
+    def test_two_collaborate_pages_saved_the_same_day_give_the_larger_numbers(self):
+        archive = self.make_archive()
+        for name, sid, notes in (('a', SID_A, 20), ('b', SID_B, 23), ('c', 's-ccccccccc1', 21)):
+            _json(archive / 'documents' / 'websites' / ('%s-record-data-site-data_%s.json' % (name, sid)),
+                  {'collaborate': {'pid': 'KWCB-X7M', 'accessed': '2026-12-31'}, 'notes': [{}] * notes, 'discussions': [], 'missing': []})
+        got = host.scan_known(host.scan_folders({'archive': str(archive)}))[0]['fscollab:KWCB-X7M']
+        self.assertEqual((got['sid'], got['entries'], got['counted']), (SID_B, 23, 23))
 
     def test_inbox_stubs_from_capture_ingest_count_as_captured(self):
         archive = self.make_archive()

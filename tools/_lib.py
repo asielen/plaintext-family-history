@@ -15895,9 +15895,9 @@ def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
 @dataclasses.dataclass(frozen=True)
 class SiteSetting:
     """One `site:` setting the build reads."""
-    name: str                 # 'calendar', or 'hero.focus' for a part of the banner
+    name: str                 # 'calendar', or with dots for a part: 'hero.focus'
     kind: str                 # bool | text | whole | choice | person | email | digits | focus
-                              # | picture | albums | workers | group
+                              # | picture | albums | sections | workers | group
     default: str              # what the site does when the setting is left out
     help: str                 # one plain line
     low: int = 1              # kind 'whole': the smallest value allowed
@@ -15906,6 +15906,41 @@ class SiteSetting:
 
 
 _SITE_PORTRAIT_SIZES = ('small', 'medium', 'large')
+
+# The home page's sections an owner may order, leave out and rename
+# (`site: home:`), in the order the page has them with no setting, each with
+# the heading it has then. They are the names the page's own parts have
+# (`site_sections.SECTIONS`), but for `this-week`: that is the part
+# `this-month` on the site and `this-week` in the workbench. The welcome
+# (with the featured ancestor) is no section: it always stands first.
+HOME_SECTIONS: dict[str, str] = {
+    'this-week': 'This week in the family',
+    'home-stories': 'A story',
+    'family-lines': 'Explore a family line',
+    'family-trees': 'Explore the family trees',
+    'places': 'Explore the places',
+    'own-pages': 'More pages',
+    'recently-added': 'Recently added',
+}
+
+
+def home_section_words(raw) -> list[str] | None:
+    """The names `site: home: sections:` lists, as written but for capitals
+    and a space or underscore typed for a dash; None when it is not a list of
+    names. One line with commas reads as a list, as he would type it to
+    `fha site set`. A name comes once. Names that are no section are kept,
+    so that each reader can say so."""
+    if isinstance(raw, str):
+        raw = [word for word in raw.split(',') if word.strip()]
+    if not isinstance(raw, list):
+        return None
+    return list(dict.fromkeys(
+        re.sub(r'[\s_]+', '-', str(word).strip().lower()) for word in raw))
+
+
+def home_section_suggest(name: str) -> list[str]:
+    """The home page sections closest to a misspelt name."""
+    return difflib.get_close_matches(name, list(HOME_SECTIONS), n=2, cutoff=0.6)
 
 SITE_SETTINGS: tuple[SiteSetting, ...] = (
     SiteSetting('archive_name', 'text', 'Family History Archive',
@@ -15924,6 +15959,17 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
     SiteSetting('hero.portrait_size', 'choice', 'medium',
             'How wide the featured ancestor\'s picture stands: small, medium or large.',
             choices=_SITE_PORTRAIT_SIZES),
+    SiteSetting('home', 'group', 'every section, in the usual order',
+            'The sections of the home page under the welcome. Set home.sections, or '
+            'home.headings. and a section\'s name.'),
+    SiteSetting('home.sections', 'sections', ', '.join(HOME_SECTIONS),
+            'Which sections the home page has and their order, separated by commas. One left out '
+            'is not shown. The names: ' + ', '.join(HOME_SECTIONS) + '.'),
+    SiteSetting('home.headings', 'group', 'the usual headings',
+            'Your own words for a section\'s heading: home.headings. and the section\'s name.'),
+    *(SiteSetting(f'home.headings.{name}', 'text', heading,
+                  f'The heading of the home page section {name}.')
+      for name, heading in HOME_SECTIONS.items()),
     SiteSetting('home_person', 'person', 'the root person',
             'Whose family the Charts page opens on (a p- number).'),
     SiteSetting('home_pedigree_generations', 'whole', '5',
@@ -15972,44 +16018,63 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
             'The ALBUM: names the shared site shows as photo albums, separated by commas (a name with a comma in it has to be written in fha.yaml by hand).'),
 )
 
-SITE_SETTING_BY_NAME: dict[str, SiteSetting] = {s.name: s for s in SITE_SETTINGS}
-SITE_HERO_PARTS: tuple[str, ...] = tuple(s.name.split('.', 1)[1] for s in SITE_SETTINGS
-                                    if s.name.startswith('hero.'))
-SITE_TOP_KEYS: frozenset[str] = frozenset(s.name for s in SITE_SETTINGS if '.' not in s.name)
-
 
 def site_setting_clean_name(raw: str) -> str:
     return str(raw).strip().lower().replace('-', '_').replace(' ', '_')
 
 
+# By the cleaned name, so dashes and underscores count the same when typed.
+SITE_SETTING_BY_NAME: dict[str, SiteSetting] = {site_setting_clean_name(s.name): s for s in SITE_SETTINGS}
+
+
 def site_setting_suggest(raw: str) -> list[str]:
     """The known names closest to a misspelt one (a bare `focus` finds `hero.focus`)."""
     word = site_setting_clean_name(raw)
-    names = [s.name for s in SITE_SETTINGS]
-    found = difflib.get_close_matches(word, names, n=3, cutoff=0.6)
-    for name in names:
-        if '.' in name and name.split('.', 1)[1] == word and name not in found:
+    found = difflib.get_close_matches(word, list(SITE_SETTING_BY_NAME), n=3, cutoff=0.6)
+    for name in SITE_SETTING_BY_NAME:
+        if '.' in name and name.rsplit('.', 1)[1] == word and name not in found:
             found.append(name)
-    return found
+    return [SITE_SETTING_BY_NAME[name].name for name in found]
 
 
 def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
-    """Names under `site:` (and under `hero:`) the build never reads, each with
-    the names it may have meant. Used by `fha lint` (W206)."""
+    """Names under `site:` (and under a setting with parts, `hero:` or
+    `home:`) the build never reads, each with the names it may have meant; a
+    section `home: sections:` lists that the home page does not have is given
+    as `home.sections: NAME`. A real name written with its dots as one key
+    (`hero.focus:`) is given with itself as the name meant. Used by
+    `fha lint` (W206)."""
+    known = {s.name: s.kind for s in SITE_SETTINGS}
     found: list[tuple[str, list[str]]] = []
-    if not isinstance(site_cfg, dict):
-        return found
-    for key in site_cfg:
-        name = str(key)
-        if name not in SITE_TOP_KEYS:
-            found.append((name, site_setting_suggest(name)))
-    hero = site_cfg.get('hero')
-    if isinstance(hero, dict):
-        for key in hero:
-            if str(key) not in SITE_HERO_PARTS:
-                name = f'hero.{key}'
+
+    def look(block, above: str) -> None:
+        if not isinstance(block, dict):
+            return
+        for key, value in block.items():
+            name = f'{above}{key}'
+            if name not in known:
                 found.append((name, site_setting_suggest(name)))
+            elif '.' in str(key):
+                # `hero.focus:` written as one word: a real name, which the
+                # build reads only as `focus:` under `hero:`.
+                found.append((name, [name]))
+            elif known[name] == 'group':
+                look(value, name + '.')
+            elif known[name] == 'sections':
+                found.extend((f'{name}: {word}', home_section_suggest(word))
+                             for word in home_section_words(value) or [] if word not in HOME_SECTIONS)
+
+    look(site_cfg, '')
     return found
+
+
+def site_setting_hint(name: str, near: list[str]) -> str:
+    """What to do about one name `site_setting_unknown_keys` gave, as a
+    sentence; '' when there is nothing to suggest."""
+    if near == [name]:
+        *above, key = name.split('.')
+        return f'Write `{key}:` on a line of its own under `{" ".join(part + ":" for part in above)}`.'
+    return f'Did you mean {" or ".join(f"`{n}`" for n in near)}?' if near else ''
 
 
 def place_kind_heading(kind: str) -> str:
