@@ -78,6 +78,14 @@ class SameVolumeTests(unittest.TestCase):
         sources['s-3'] = _book(url=IA + 'v2')
         self.assertEqual(split_book_volumes(sources), [])
 
+    def test_a_group_joined_by_title_keeps_its_scanned_item(self) -> None:
+        other = 'Annals of Fairview'
+        sources = {'s-1': _book(), 's-2': _book(url=IA), 's-3': _book(other, url=IA),
+                   's-4': _book(other, url=HATHI)}
+        self.assertEqual(split_book_volumes(sources), [['s-1', 's-2', 's-3', 's-4']])
+        sources['s-4'] = _book(other, url=IA + 'v2')
+        self.assertEqual(split_book_volumes(sources), [['s-1', 's-2', 's-3']])
+
     def test_only_books(self) -> None:
         self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA, kind='website')))
 

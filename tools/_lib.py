@@ -14548,6 +14548,9 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
             editions[sid] = (min(volumes, default=None), year)
     parent = {sid: sid for sid in books}
     volume_of = {sid: editions[sid][0] for sid in books}     # read at a group's root
+    ids = {sid: book_volume_ids(books[sid]) for sid in sorted(books)}
+    # The scanned items each group names, by site; read at its root.
+    held = {sid: {site: set(named) for site, named in found.items()} for sid, found in ids.items()}
 
     def find(sid: str) -> str:
         while parent[sid] != sid:
@@ -14560,10 +14563,11 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
         if a == b or None not in (volume_of[a], volume_of[b]) and volume_of[a] != volume_of[b]:
             return
         parent[a] = b
+        for site, named in held.get(a, {}).items():
+            held.setdefault(b, {}).setdefault(site, set()).update(named)
         if volume_of[b] is None:
             volume_of[b] = volume_of[a]
 
-    ids = {sid: book_volume_ids(books[sid]) for sid in sorted(books)}
     items: dict[tuple[str, str], list[str]] = {}
     for sid, found in ids.items():
         for site, named in found.items():
@@ -14581,11 +14585,6 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
         for sid in members:
             if sid not in unsure:
                 join(sid, first.setdefault(editions[sid][0] if several else None, sid))
-    # The items each volume so far names, by site.
-    held: dict[str, dict[str, set[str]]] = {}
-    for sid, found in ids.items():
-        for site, named in found.items():
-            held.setdefault(find(sid), {}).setdefault(site, set()).update(named)
     by_title: dict[tuple, list[str]] = {}
     for sid in ids:
         volume, year = editions[sid]
