@@ -10,7 +10,7 @@ index pages, so the home page stays short on an archive of thousands.
 What must never reach the shared copy: a living, unknown, restricted or
 by-request person on the featured card, in a family line, in a half
 century's list or count, or an article that rests on a private record or names one
-of them, in the page or in the week's clippings the browser picks from.
+of them, in the page or in the count of the week's newspaper articles.
 
 Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
 """
@@ -1032,8 +1032,9 @@ class HomeBandsTests(_Home):
 class HomeFamilyFirstTests(_Home):
     """#851: the home page is the same whoever the root person is, carries no
     search hints, no Graves / "Are you family?" / Discoveries, and no
-    newspaper section of its own; the week's clippings ride in "This week in
-    the family" (data/calendar-data.js, `news`)."""
+    newspaper section of its own; "This week in the family" says how many
+    articles were printed on its days (data/calendar-data.js, `news`), and the
+    workbench's week shows the clippings as cards."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -1123,13 +1124,21 @@ class HomeFamilyFirstTests(_Home):
     # - the week's clippings -
 
     def _news(self) -> list:
-        return self._data().get('news', [])
+        """The records the workbench's week picks its clipping cards from."""
+        import unittest.mock
+        real, seen = site._SiteBuilder._week_news, []
 
-    def test_a_clipping_dated_to_the_day_rides_in_the_calendar_data_as_a_card(self):
+        def keep(builder, page_dir):
+            seen.append(real(builder, page_dir))
+            return seen[-1]
+        with unittest.mock.patch.object(site._SiteBuilder, '_week_news', keep):
+            self._run(linked=True, workbench=True)
+        return seen[-1]
+
+    def test_a_clipping_dated_to_the_day_is_a_record_for_a_workbench_card(self):
         self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,),
                       date='1883-12-20')
-        self._config('  calendar: true\n')
-        self._run()
+        self._config()
         news = self._news()
         self.assertEqual(len(news), 1)
         md, year, title, paper, when, excerpt, href = news[0]
@@ -1138,9 +1147,19 @@ class HomeFamilyFirstTests(_Home):
         self.assertIn('The hunting party came home', excerpt)
         self.assertLess(len(excerpt), len(LONG_TEXT))
         self.assertEqual(href, 'sources/s-1111111111.html')
+
+    def test_the_home_page_has_a_count_by_day_and_no_clipping(self):
+        for n, date in enumerate(('1883-12-20', '1901-12-20', '1883-03-01'), 1):
+            self._article(f's-{n}111111111', f'Hunters return {n}', LONG_TEXT, people=(THOMAS,), date=date)
+        self._config('  calendar: true\n  calendar_box_years: 90\n')
+        self._run()
+        data = self._data()
+        self.assertEqual(data['news'], {'03-01': 1, '12-20': 2})
+        self.assertEqual(data['years'], 90)
+        self.assertNotIn('Hunters return', json.dumps(data))
         panel = re.search(r'<section id="this-month".*?</section>', self.home(), re.S).group(0)
-        self.assertIn('id="cal-news"', panel)
-        self.assertIn('hidden', panel[panel.index('id="cal-news"'):][:120])
+        self.assertNotIn('cal-news', panel)
+        self.assertIn('id="cal-printed" hidden><a href="calendar.html"></a>', panel)
 
     def test_a_year_only_or_month_only_clipping_has_no_day_to_fall_on(self):
         self._article('s-1111111111', 'Year only', LONG_TEXT, date='1883')
@@ -1386,7 +1405,7 @@ class HomeFamilyFirstTests(_Home):
         self._run()
         self.assertEqual([n[2] for n in self._news()], ['Real clipping'])
 
-    def test_living_restricted_and_private_clippings_are_never_cards(self):
+    def test_living_restricted_and_private_clippings_are_never_counted(self):
         self._seed_person(SECRET, 'Sealed Sam', surname='Sam', frontmatter_extra='restricted: by-request')
         self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
         self._article('s-1111111111', 'Open article', LONG_TEXT, people=(THOMAS,))
@@ -1396,12 +1415,12 @@ class HomeFamilyFirstTests(_Home):
         self._config('  calendar: true\n')
         self._run()
         text = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
-        self.assertEqual([n[2] for n in self._news()], ['Open article'])
+        self.assertEqual(self._data()['news'], {'12-20': 1})   # the open one alone
         for gone in ('Names the living', 'Restricted article', 'Names the sealed'):
             self.assertNotIn(gone, text)
 
     def test_a_clipping_alone_is_enough_for_the_week_panel(self):
-        # No family dates at all, one clipping: the data file still carries it.
+        # No family dates at all, one clipping: the data file still counts it.
         self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,))
         self._config('  calendar: true\n')
         self._run()
@@ -1411,7 +1430,7 @@ class HomeFamilyFirstTests(_Home):
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class HomeScriptTests(unittest.TestCase):
-    """vendor/fha-home.js: a random pick, and "Show another" never repeats."""
+    """vendor/fha-home.js: the two name boxes, and the week around today."""
 
     def _run(self, script: str):
         r = subprocess.run(['node', '-e', 'const H = require(process.argv[1]);' + script,
@@ -1428,10 +1447,25 @@ class HomeScriptTests(unittest.TestCase):
         self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
-    def test_the_calendar_link_opens_this_months_page(self):
-        out = self._run('console.log(JSON.stringify([H.monthHref(new Date(2026, 5, 15)),'
-                        ' H.monthHref(new Date(2026, 11, 31)), H.monthHref(new Date(2027, 0, 1))]));')
-        self.assertEqual(out, ['calendar/06.html', 'calendar/12.html', 'calendar/01.html'])
+    def _href(self, today, events=(), news=(), articles=False):
+        data = {'events': [[md, 'birth', 1850, [0]] for md in events], 'news': {md: 1 for md in news}}
+        return self._run(f'console.log(JSON.stringify(H.dayHref({json.dumps(data)},'
+                         f' new Date({today[0]}, {today[1] - 1}, {today[2]}), {json.dumps(articles)})));')
+
+    def test_the_calendar_links_open_the_nearest_day_with_something_on_it(self):
+        day = (2026, 6, 15)
+        self.assertEqual(self._href(day, ['06-15', '06-16'], ['06-14']), 'calendar/06.html#d-15')
+        # A quiet day is not on the month's page: the nearest day is, one ahead first.
+        self.assertEqual(self._href(day, ['06-13', '06-17']), 'calendar/06.html#d-17')
+        self.assertEqual(self._href(day, ['06-20'], ['06-14']), 'calendar/06.html#d-14')
+        # The line about articles goes to a day that has one.
+        self.assertEqual(self._href(day, ['06-15'], ['06-18'], articles=True), 'calendar/06.html#d-18')
+        # Across a month end and New Year, on the day's own month.
+        self.assertEqual(self._href((2026, 12, 31), ['01-02']), 'calendar/01.html#d-2')
+        self.assertEqual(self._href((2027, 1, 1), ['12-31']), 'calendar/12.html#d-31')
+        # Nothing in the week: the month, and no day.
+        self.assertEqual(self._href(day, ['08-01']), 'calendar/06.html')
+        self.assertEqual(self._href(day), 'calendar/06.html')
 
     # - the family calendar's week (TOOLING 12, "This week in the family") -
 
@@ -1440,13 +1474,13 @@ class HomeScriptTests(unittest.TestCase):
         """A test event: one person of its own."""
         return [md, kind, year, who]
 
-    def _week(self, today, recs):
+    def _week(self, today, recs, years=0):
         """The ordered `md` and `who` of what the panel would show on `today`."""
         people = [[r[3], f'persons/{n}.html'] for n, r in enumerate(recs)]
         events = [[r[0], r[1], r[2], [n]] for n, r in enumerate(recs)]
         return self._run(
             f'const t = new Date({today[0]}, {today[1] - 1}, {today[2]});'
-            f'const r = H.calendarWeek({json.dumps({"people": people, "events": events})}, t);'
+            f'const r = H.calendarWeek({json.dumps({"people": people, "events": events, "years": years})}, t);'
             f'const people = {json.dumps(people)};'
             'console.log(JSON.stringify(r.map(x => x.event[0] + " " + people[x.event[3][0]][0]'
             ' + (x.today ? " (today)" : ""))));')
@@ -1454,26 +1488,16 @@ class HomeScriptTests(unittest.TestCase):
     def test_the_week_runs_from_three_days_before_to_seven_days_after_today(self):
         recs = [self._rec(f'06-{d:02d}', who=f'd{d}') for d in range(8, 26)]
         got = self._week((2026, 6, 15), recs)
-        # 12 to 22 June is the window; the cap of 8 keeps the nearest to today
-        # (15th), shown in calendar order.
-        self.assertEqual(got, [f'06-{d:02d} d{d}' + (' (today)' if d == 15 else '')
-                               for d in range(12, 20)])
-        self.assertEqual(self._week((2026, 6, 15), [self._rec('06-11'), self._rec('06-23')]), [])
+        # Five of the window's days, 12 to 22 June: the nearest to the 15th.
+        self.assertEqual(got, ['06-15 d15 (today)', '06-16 d16', '06-14 d14', '06-17 d17', '06-13 d13'])
+        edges = [self._rec(md, who=md) for md in ('06-11', '06-12', '06-22', '06-23')]
+        self.assertEqual(self._week((2026, 6, 15), edges), ['06-12 06-12', '06-22 06-22'])
 
-    def test_a_week_that_crosses_a_month_end_reads_in_calendar_order(self):
-        recs = [self._rec('07-02', who='b'), self._rec('06-29', who='a'),
-                self._rec('06-27', who='early'), self._rec('07-07', who='late'),
-                self._rec('07-08', who='after')]
-        self.assertEqual(self._week((2026, 6, 30), recs),
-                         ['06-27 early', '06-29 a', '07-02 b', '07-07 late'])
-
-    def test_a_week_that_crosses_the_new_year_reads_december_before_january(self):
+    def test_a_week_that_crosses_the_new_year_takes_days_on_both_sides(self):
         recs = [self._rec('01-03', who='jan'), self._rec('12-30', who='dec'),
                 self._rec('12-28', who='before'), self._rec('01-08', who='later')]
-        self.assertEqual(self._week((2026, 12, 31), recs),
-                         ['12-28 before', '12-30 dec', '01-03 jan'])
-        # Early January looks back into December.
-        self.assertEqual(self._week((2027, 1, 2), recs), ['12-30 dec', '01-03 jan', '01-08 later'])
+        self.assertEqual(self._week((2026, 12, 31), recs), ['12-30 dec', '01-03 jan', '12-28 before'])
+        self.assertEqual(self._week((2027, 1, 2), recs), ['01-03 jan', '12-30 dec', '01-08 later'])
 
     def test_29_february_counts_as_the_28th_in_a_year_without_one(self):
         recs = [self._rec('02-29', who='leapday')]
@@ -1482,72 +1506,50 @@ class HomeScriptTests(unittest.TestCase):
         self.assertEqual(self._week((2028, 2, 27), recs), ['02-29 leapday'])
         self.assertEqual(self._week((2028, 3, 4), recs), [])
 
-    def test_the_rows_are_shown_in_calendar_order_then_year_then_name(self):
-        recs = [self._rec('06-14', who='plain-early'),
-                self._rec('06-20', who='late'),
-                self._rec('06-16', year=1900, who='b'),
-                self._rec('06-16', year=1850, who='z'),
-                self._rec('06-16', year=1850, who='a')]
-        self.assertEqual(self._week((2026, 6, 15), recs),
-                         ['06-14 plain-early', '06-16 a', '06-16 z', '06-16 b', '06-20 late'])
+    def test_within_a_day_the_most_recent_year_comes_first(self):
+        # A large tree has dozens of dates on any day; a relative used to see
+        # the five oldest, from the 1500s, and no one she had heard of.
+        recs = [self._rec('06-15', year=y, who=str(y)) for y in (1584, 1612, 1639, 1880, 1902, 1931, 1955)]
+        recs.append(self._rec('06-16', year=1990, who='tomorrow'))
+        self.assertEqual(self._week((2026, 6, 15), recs, years=150),
+                         [f'06-15 {y} (today)' for y in (1955, 1931, 1902, 1880)] + ['06-16 tomorrow'])
 
-    def test_todays_events_come_first_then_the_nearest_with_no_one_ranked_by_kinship(self):
-        # Seven fit besides the two of today: the cap picks by that rule
-        # (today, nearness), and the page then shows them by date.
-        recs = [self._rec('06-15', who='today-a'), self._rec('06-15', who='today-b')]
-        recs += [self._rec(f'06-{d}', who=f'later{d}') for d in (17, 18, 19, 20, 21, 22)]
-        recs += [self._rec('06-16', who='near'), self._rec('06-12', who='far')]
-        got = self._week((2026, 6, 15), recs)
-        self.assertEqual(len(got), 8)
-        self.assertIn('06-15 today-a (today)', got)
-        self.assertIn('06-15 today-b (today)', got)
-        self.assertIn('06-16 near', got)
-        self.assertNotIn('06-22 later22', got)
+    def test_older_dates_fill_only_the_places_left(self):
+        recs = [self._rec('06-15', year=1612, who='old today'), self._rec('06-14', year=1601, who='older'),
+                self._rec('06-18', year=1903, who='recent')]
+        # Room for all three: today's is still first.
+        self.assertEqual(self._week((2026, 6, 15), recs, years=150),
+                         ['06-15 old today (today)', '06-14 older', '06-18 recent'])
+        # A week with only older dates still shows them.
+        self.assertEqual(self._week((2026, 6, 15), recs[:2], years=150),
+                         ['06-15 old today (today)', '06-14 older'])
+        # 150 years back from 2026 is 1876, that year with it.
+        edge = [self._rec('06-20', year=y, who=str(y)) for y in (1875, 1876, 1877, 1878, 1879, 1880)]
+        self.assertNotIn('06-20 1875', self._week((2026, 6, 15), edge, years=150))
+        # No limit: nearness alone.
+        near = [self._rec('06-15', year=1600, who='today')] + edge
+        self.assertEqual(self._week((2026, 6, 15), near)[0], '06-15 today (today)')
 
-    def test_more_than_eight_events_today_are_cut_to_eight(self):
-        recs = [self._rec('06-15', who=f't{n}') for n in range(10)]
-        recs.append(self._rec('06-22', who='later'))
-        got = self._week((2026, 6, 15), recs)
-        self.assertEqual(len(got), 8)
-        self.assertTrue(all(g.endswith('(today)') for g in got), got)
+    def test_a_year_still_to_come_never_takes_a_place(self):
+        recs = [self._rec('06-15', year=2105, who='slip')]
+        recs += [self._rec('06-16', year=1900 + n, who=f'n{n}') for n in range(5)]
+        self.assertNotIn('06-15 slip (today)', self._week((2026, 6, 15), recs, years=150))
 
     def test_nothing_in_the_window_is_an_empty_list(self):
         self.assertEqual(self._week((2026, 6, 15), [self._rec('01-01')]), [])
         self.assertEqual(self._week((2026, 6, 15), []), [])
 
-    # - the clippings of the week (#851) -
+    def _printed(self, today, news):
+        return self._run(f'console.log(JSON.stringify(H.printedLine({json.dumps({"news": news})},'
+                         f' new Date({today[0]}, {today[1] - 1}, {today[2]}))));')
 
-    def _news_week(self, today, md_titles, max_cards=None):
-        news = [[md, 1883, title, 'Fairview Champion', '1 January 1883', 'words', f's/{n}.html']
-                for n, (md, title) in enumerate(md_titles)]
-        arg = '' if max_cards is None else f', {max_cards}'
-        return self._run(
-            f'const t = new Date({today[0]}, {today[1] - 1}, {today[2]});'
-            f'const r = H.newsWeek({json.dumps({"news": news})}, t{arg});'
-            'console.log(JSON.stringify(r.map(x => x[2])));')
-
-    def test_the_week_shows_at_most_three_clippings_in_date_order(self):
-        got = self._news_week((2026, 6, 15), [
-            ('06-20', 'late'), ('06-14', 'before'), ('06-16', 'near'), ('06-22', 'last'),
-            ('06-12', 'first')])
-        self.assertEqual(len(got), 3)
-        self.assertEqual(got, ['first', 'before', 'near'])   # the nearest three, by date
-
-    def test_todays_clipping_is_kept_and_other_weeks_are_left_out(self):
-        got = self._news_week((2026, 6, 15), [
-            ('06-15', 'today'), ('06-16', 'a'), ('06-17', 'b'), ('06-18', 'c'),
-            ('07-30', 'far'), ('06-11', 'too early'), ('06-23', 'too late')])
-        self.assertIn('today', got)
-        self.assertNotIn('far', got)
-        self.assertNotIn('too early', got)
-        self.assertNotIn('too late', got)
-
-    def test_no_clipping_this_week_is_an_empty_list(self):
-        self.assertEqual(self._news_week((2026, 6, 15), [('01-01', 'new year')]), [])
-        self.assertEqual(self._news_week((2026, 6, 15), []), [])
-
-    def test_a_29_february_clipping_counts_as_the_28th_in_a_year_without_one(self):
-        self.assertEqual(self._news_week((2027, 2, 27), [('02-29', 'leap')]), ['leap'])
+    def test_the_line_counts_the_articles_of_the_week(self):
+        news = {'06-11': 50, '06-12': 2, '06-15': 3, '06-22': 1, '06-23': 50}
+        self.assertEqual(self._printed((2026, 6, 15), news), '6 newspaper articles were printed in this week')
+        self.assertEqual(self._printed((2026, 6, 15), {'06-16': 1}), '1 newspaper article was printed in this week')
+        self.assertEqual(self._printed((2026, 6, 15), {'01-01': 4}), '')
+        self.assertEqual(self._printed((2026, 6, 15), {}), '')
+        self.assertEqual(self._printed((2027, 2, 27), {'02-29': 1}), '1 newspaper article was printed in this week')
 
     def test_a_line_reads_date_year_kind_and_people(self):
         out = self._run('console.log(JSON.stringify(['

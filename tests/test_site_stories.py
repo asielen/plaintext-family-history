@@ -74,11 +74,9 @@ class _Stories(base._Base):
         return self._read(rel)
 
     def week_news(self) -> str:
-        """The week's clippings as the home page's script receives them (the
-        calendar data file's `news`), as text."""
-        text = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
-        data = json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
-        return json.dumps(data['news'], ensure_ascii=False)
+        """The calendar page of the month every clipping here was printed in,
+        which names each and its paper."""
+        return self.page('calendar/12.html')
 
     def exists(self, rel: str) -> bool:
         return (self.out_dir / rel).exists()
@@ -400,7 +398,7 @@ class NewspaperCardPrivacyTests(_Stories):
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-2222222222', rel, 'transcript'))
         self._run()
-        for page_rel, page in (('data/calendar-data.js', self.week_news()),
+        for page_rel, page in (('calendar/12.html', self.week_news()),
                                ('stories.html', self.page('stories.html'))):
             self.assertIn('Hunters home', page, page_rel)
             for hidden in (LIVE, SECRET, 'Larry', 'Larrimore', 'Samsonite', '[[p-', '[[l-', '[[s-'):
@@ -425,7 +423,7 @@ class NewspaperCardPrivacyTests(_Stories):
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-2222222222', rel, 'transcript'))
         self._run()
-        for page_rel, page in (('data/calendar-data.js', self.week_news()),
+        for page_rel, page in (('calendar/12.html', self.week_news()),
                                ('stories.html', self.page('stories.html'))):
             self.assertIn('Fire at Fairview', page, page_rel)
             self.assertNotIn('Hidden Lane', page, page_rel)
@@ -434,9 +432,9 @@ class NewspaperCardPrivacyTests(_Stories):
 
 class NewspaperNameTests(_Stories):
     """A newspaper record's `newspaper:` (SPEC §14) names the paper it was
-    printed in. The home page's card, the Stories page and the record's own
+    printed in. The calendar's day, the Stories page and the record's own
     page show it; `repository:` is where the clipping is kept, which the
-    card no longer shows."""
+    calendar does not show."""
 
     def _article(self, sid: str, paper_line: str) -> None:
         self._seed_source(sid, 'Hunters return', source_type='newspaper', people=(THOMAS,),

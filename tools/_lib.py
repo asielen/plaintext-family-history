@@ -15951,7 +15951,8 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
             'each month of the year.'),
     SiteSetting('calendar_box_years', 'whole', '150',
             'How many years back the day squares of the family calendar show birthdays and '
-            'wedding anniversaries (0 for no limit). The list under them has every event.', low=0),
+            'wedding anniversaries (0 for no limit). The list under them has every event. "This week in '
+            'the family" takes dates from the same years first.', low=0),
     SiteSetting('search', 'bool', 'on',
             'A search box on every page.'),
     SiteSetting('whats_new', 'bool', 'off',

@@ -315,11 +315,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
                                                  padding: var(--space-1) 0; break-inside: avoid; }
 .section-this-month .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
 .section-this-month .cal-today .cal-date { color: var(--ink); font-weight: 700; }
-.section-this-month .cal-news { grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
-.section-this-month .cal-news-card { background: var(--paper); }
-@media screen {
-  .section-this-month .cal-news-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-}
+.section-this-month .cal-printed { font-size: var(--text-sm); margin-top: var(--space-1); }
 .section-this-month[data-empty] { background: none; border-top: 0; padding: 0; margin-top: var(--space-4); }
 .section-this-month[data-empty] > h2 { display: none; }
 @media (scripting: none) {

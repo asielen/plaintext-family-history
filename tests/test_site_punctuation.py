@@ -236,7 +236,7 @@ class WholeSiteTests(unittest.TestCase):
     def test_no_list_file_holds_a_typewriters_mark(self):
         # The home page printed "Mary D’Arcy - St. John's": the names were
         # curled and the places, in a list of their own, were not.
-        read = typed = 0
+        read = 0
         for path in sorted((self.out / 'data').glob('*.js*')):
             text = path.read_text(encoding='utf-8')
             stack = [json.loads(text[text.index('{'):text.rindex('}') + 1])]
@@ -247,12 +247,9 @@ class WholeSiteTests(unittest.TestCase):
                 elif isinstance(value, list):
                     stack.extend(value)
                 elif isinstance(value, str) and re.search('[\'"]', value):
-                    # The one text copied from a record: a newspaper piece's first words.
-                    self.assertEqual((path.name, value), ('calendar-data.js', self.PRINTED))
-                    typed += 1
+                    self.fail(f'{path.name}: {value}')
             read += 1
         self.assertGreater(read, 5)
-        self.assertEqual(typed, 1)
 
     def test_a_quotation_and_words_in_backticks_stay_as_typed(self):
         page = self.page(f'persons/{boxes.MARY}.html')
