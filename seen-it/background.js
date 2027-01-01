@@ -27,6 +27,10 @@
 //             'known') from capture bundles' data files - never written here.
 //             Keys: clip:{id} and page:{id} (Newspapers.com), rec:{dbId}:{recordId},
 //             img:{dbId}:{imageId} (Ancestry). Refreshed every 30 min and on demand.
+//             fsmem:{number} (FamilySearch Memories) may also carry `picture`,
+//             FamilySearch's storage name for it, and fscollab:{person id} the
+//             newest capture's day (`saved`), its `entries`, and `counted`, the
+//             number the person's Collaborate tab showed then.
 //   anc:      { [rec:… | img:… | med:…]: { t: [lookStartMs], last, title, collection, name,
 //                                   dwellMs, mark, markAt, clip? } }
 //             Ancestry records, images and photos you opened, and your verdict on each.

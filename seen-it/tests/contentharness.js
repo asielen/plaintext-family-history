@@ -30,7 +30,7 @@ function fakeElement(tag) {
   return el;
 }
 
-function loadContentScript(file, { pathname, search = '', origin, querySelector, querySelectorAll, getElementById, storage, title = '', fetch: pageFetch }) {
+function loadContentScript(file, { pathname, search = '', origin, querySelector, querySelectorAll, getElementById, storage, title = '', fetch: pageFetch, clock }) {
   // The address, which a test may change (Ancestry's viewer moves to the next
   // photo without loading a new page), and the storage listeners, which a
   // test fires with fireChange (a setting switched in the toolbar window).
@@ -51,6 +51,8 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
     createTextNode: (t) => ({ textContent: t }),
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
   };
+  // The page's own requests, which a test hands over with fireRequests, and its clock.
+  const watching = [];
   const timers = [];
   const keep = (t) => { timers.push(t); return t; };
   const context = vm.createContext({
@@ -66,6 +68,8 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
     setInterval: (...a) => keep(setInterval(...a)),
     clearInterval,
     MutationObserver: class { observe() {} disconnect() {} },
+    PerformanceObserver: class { constructor(fn) { watching.push(fn); } observe() {} },
+    performance: { now: clock || (() => Date.now()) },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
     URL, URLSearchParams,
     fetch: pageFetch || (async () => ({ ok: false, status: 0, json: async () => ({}) })),
@@ -92,8 +96,9 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
     sent,
     location,
     fireChange: (changes) => changed.forEach((fn) => fn(changes, 'local')),
+    fireRequests: (entries) => watching.forEach((fn) => fn({ getEntries: () => entries })),
     stop: () => { for (const t of timers) { clearTimeout(t); clearInterval(t); } },
   };
 }
 
-module.exports = { loadContentScript };
+module.exports = { loadContentScript, fakeElement };

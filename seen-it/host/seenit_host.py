@@ -864,6 +864,9 @@ def _keys_from_site_data(data, image_saved=None, file_saved=None):
     if isinstance(memory, dict) and memory.get('memoryId') and memory.get('imageSaved') is True:
         keys.append('fsmem:%s' % memory['memoryId'])
 
+    # A person's Collaborate page, known by the person it is about.
+    keys.extend(k for k in _about_from_site_data(data) if k.startswith('fscollab:'))
+
     clip = data.get('clipping')
     if isinstance(clip, dict) and clip.get('id'):
         keys.append('clip:%s' % clip['id'])
@@ -916,6 +919,41 @@ def _keys_from_site_data(data, image_saved=None, file_saved=None):
             if rec.get('imageId') and image_ok(rec, ('record',), listed):
                 keys.append('img:%s:%s' % (rec['dbId'], rec['imageId']))
     return keys
+
+
+def _about_from_site_data(data):
+    """{key: details} for the two keys that carry more than a state.
+
+    fsmem:{number} - `picture`, FamilySearch's storage name for the item's
+    picture (`storageName`, kept by a capture since the companion's 0.9.39).
+    The Memories list shows its thumbnails by that name and gives no number.
+
+    fscollab:{person id} - `saved`, the day a person's Collaborate page was
+    read; `entries`, how many notes and discussions were saved; and `counted`,
+    how many its tab counted then. A capture is refused unless the page shows
+    as many as its tab counts, so that is the saved ones plus those it lists
+    under `missing` ("2 of the 22 notes") as shown but unreadable.
+    """
+    about = {}
+    if not isinstance(data, dict):
+        return about
+    memory = data.get('memory')
+    if isinstance(memory, dict) and memory.get('memoryId'):
+        name = memory.get('storageName')
+        if isinstance(name, str) and re.fullmatch(r'[\w.-]{1,100}', name):
+            about['fsmem:%s' % memory['memoryId']] = {'picture': name}
+    page = data.get('collaborate')
+    lists = [data.get('notes'), data.get('discussions')]
+    if isinstance(page, dict) and all(isinstance(x, list) for x in lists):
+        pid, day = str(page.get('pid') or ''), str(page.get('accessed') or '')
+        if re.fullmatch(r'[A-Z0-9]{4}-[A-Z0-9]{2,4}', pid) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day):
+            entries = sum(len(x) for x in lists)
+            missing = data.get('missing')
+            unread = [re.match(r'([0-9]+) of the [0-9]+ (?:notes|discussions)$', str(x))
+                      for x in (missing if isinstance(missing, list) else [])]
+            about['fscollab:%s' % pid] = {'saved': day, 'entries': entries,
+                                          'counted': entries + sum(int(m.group(1)) for m in unread if m)}
+    return about
 
 
 def _keys_from_url(url):
@@ -1211,7 +1249,8 @@ def _site_data_facts(p, folders):
         asked.append(['file', name, answer])
         return answer
 
-    return {'keys': _keys_from_site_data(data, image_saved, file_saved), 'asked': asked}, True
+    keys = _keys_from_site_data(data, image_saved, file_saved)
+    return {'keys': keys, 'asked': asked, 'about': _about_from_site_data(data)}, True
 
 
 def _site_data_still_true(p, facts, folders):
@@ -1222,8 +1261,9 @@ def _site_data_still_true(p, facts, folders):
     answers, so the same data (same size and mtime) and the same answers, in
     the same order, can only give the same keys.
     """
-    if not (isinstance(facts, dict) and set(facts) == {'keys', 'asked'} and _is_keys(facts['keys'])
-            and isinstance(facts['asked'], list)):
+    if not (isinstance(facts, dict) and set(facts) == {'keys', 'asked', 'about'} and _is_keys(facts['keys'])
+            and isinstance(facts['asked'], list) and isinstance(facts['about'], dict)
+            and all(isinstance(v, dict) for v in facts['about'].values())):
         return False
     for q in facts['asked']:
         if not (isinstance(q, list) and len(q) == 3 and isinstance(q[2], bool)):
@@ -1243,6 +1283,8 @@ def _site_data_still_true(p, facts, folders):
 def scan_known(folders, cache=None):
     """{key: {state, sid?, where}} for everything the folders hold.
 
+    Two kinds of key carry a few details more (_about_from_site_data).
+
     'filed' beats 'processed' beats 'captured': an item that is both waiting in
     the inbox and already filed shows as filed. `where` is only the name of the
     folder the file sits in, never a full path. Also returns the folders that
@@ -1257,19 +1299,29 @@ def scan_known(folders, cache=None):
     beside = _FolderFiles()
     facts = cache.facts if cache is not None else _no_cache
 
-    def put(key, state, where, sid=None):
+    def put(key, state, where, sid=None, about=None):
         old = out.get(key)
+        # A person's Collaborate page may be saved again as it grows: the day
+        # and the numbers are the newest capture's, filed or not.
+        details = {k: v for k, v in (old or {}).items() if k not in ('state', 'where', 'sid')}
+        newer = bool(about) and (not details or about.get('saved', '') > details.get('saved', ''))
+        if newer:
+            details = about
         if old and rank[old['state']] >= rank[state]:
+            old.update(details)
+            if newer and sid and rank[old['state']] == rank[state]:
+                old.update(where=where, sid=sid)   # the source that holds the newest
             return
         entry = {'state': state, 'where': where}
         if sid:
             entry['sid'] = sid
+        entry.update(details)
         out[key] = entry
 
     def site_data_keys(p, entry):
         found = facts(p, lambda p: _site_data_facts(p, beside),
                       lambda f: _site_data_still_true(p, f, beside), entry)
-        return found['keys'] if found is not None else []
+        return [(k, found['about'].get(k)) for k in found['keys']] if found is not None else []
 
     def unreachable(root):
         missing.append(str(root))
@@ -1284,8 +1336,8 @@ def scan_known(folders, cache=None):
         for entry in _walk(root, _SITE_DATA_NAME, beside.seed):
             p = Path(entry.path)
             m = SID_RE.search(p.name)
-            for k in site_data_keys(p, entry):
-                put(k, 'filed', p.parent.name, m.group(1) if m else None)
+            for k, about in site_data_keys(p, entry):
+                put(k, 'filed', p.parent.name, m.group(1) if m else None, about)
 
     # Source records. The page address a capture came from is kept in the
     # record's frontmatter (`external_links:`, written by `fha capture` and
@@ -1372,7 +1424,9 @@ def scan_known(folders, cache=None):
             elif name == 'capture.json':
                 keys = facts(p, _capture_json_facts, _is_keys, entry)
             else:
-                keys = site_data_keys(p, entry)
+                for k, about in site_data_keys(p, entry):
+                    put(k, state, p.parent.name, about=about)
+                continue
             for k in keys or []:
                 put(k, state, p.parent.name)
     if cache is not None:
