@@ -19,6 +19,13 @@
 // the entry's own data (its ExtRecordId field, one read of the entry), and
 // from then on the entry counts as saved when the archive holds the memorial.
 //
+// On a person's Memories tab and at an item's own address (fsmemories.js says
+// which item is which): whether the archive holds the item that is open, and a
+// mark on each held picture in the list. On every tab of a person's page: when
+// what other people wrote on their Collaborate tab was saved, how many entries,
+// and how many more the tab counts now. All three are about the archive, so
+// advanced mode only, and none of them asks FamilySearch anything.
+//
 // It never clicks, saves or changes anything on the site.
 
 (function () {
@@ -35,6 +42,7 @@
     data.ancPeople = o.ancPeople || {};
     data.settings = o.settings || {};
     treeIdx = null;
+    pictureIdx = null;
   }
 
   // ── advanced mode and "in your tree" ──────────────────────────────────────
@@ -91,7 +99,10 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.anc) data.anc = changes.anc.newValue || {};
-    if (changes.known) data.known = changes.known.newValue || {};
+    if (changes.known) {
+      data.known = changes.known.newValue || {};
+      pictureIdx = null;
+    }
     if (changes.ancPeople) {
       data.ancPeople = changes.ancPeople.newValue || {};
       treeIdx = null;
@@ -99,6 +110,18 @@
     if (changes.settings) data.settings = changes.settings.newValue || {};
     if (changes.anc || changes.known || changes.ancPeople || changes.settings) scheduleRender();
   });
+
+  // The held FamilySearch Memories items by their picture's storage name: the
+  // key of each, fsmem:{number}.
+  let pictureIdx = null;
+  function heldByPicture(name) {
+    if (!name || !adv()) return null;
+    if (!pictureIdx) {
+      pictureIdx = new Map();
+      for (const [k, v] of Object.entries(data.known)) if (v.picture && k.startsWith('fsmem:')) pictureIdx.set(v.picture, k);
+    }
+    return pictureIdx.get(name) || null;
+  }
 
   // ── identities ────────────────────────────────────────────────────────────
   // Shared with the history import (sitekeys.js): one visit, one look.
@@ -165,7 +188,7 @@
     const a = data.anc[key] || {};
     const tree = treeOf(key);
     if (tree) wrap.appendChild(treePill(tree));
-    const what = memorialOf(key) ? 'Find a Grave memorial' : key.startsWith('fsimg:') ? 'image' : 'record';
+    const what = memorialOf(key) ? 'Find a Grave memorial' : key.startsWith('fsimg:') ? 'image' : key.startsWith('fsmem:') ? 'item' : 'record';
     const cited = memorialCited(key);
     if (cited) {
       wrap.appendChild(pill('nsi-archive', '📑 Memorial cited in archive' + (cited.sid ? ' · ' + cited.sid : ''),
@@ -181,7 +204,7 @@
     } else if (full && adv()) {
       const loaded = Object.keys(data.known).length > 0;
       wrap.appendChild(pill('nsi-notyet', loaded ? '○ Not in archive' : 'Archive list not loaded',
-        loaded ? 'This ' + what + ' has not been captured into the family archive.' : 'The helper has not reported what the archive holds yet.'));
+        loaded ? 'This ' + what + ' has not been captured into the family archive' + (what === 'item' ? ' with its own file.' : '.') : 'The helper has not reported what the archive holds yet.'));
     }
     if (a.mark === 'nothing') wrap.appendChild(pill('nsi-nothing', '✗ Not ours', 'You marked this ' + what + ': not our person' + (a.markAt ? ' (' + fmtDate(a.markAt) + ')' : '') + '.'));
     if (a.mark === 'later') wrap.appendChild(pill('nsi-later', '↻ Later', 'You marked this ' + what + ' to come back to' + (a.markAt ? ' (' + fmtDate(a.markAt) + ')' : '') + '.'));
@@ -239,7 +262,7 @@
     box.dataset.key = sig;
     box.textContent = '';
     box.appendChild(pillsFor(key, true, true));
-    box.appendChild(markButtons(key));
+    if (!key.startsWith('fsmem:')) box.appendChild(markButtons(key));
   }
 
   function renderLinks() {
@@ -262,6 +285,79 @@
       pills.dataset.key = sig;
       pills.dataset.nsiFor = key;
       a.insertAdjacentElement('afterend', pills);
+    }
+  }
+
+  // ── FamilySearch Memories: the open item, and the pictures in the list ────
+  const memories = SeenItFsMemories.createTracker();
+  const clock = () => (typeof performance === 'undefined' ? 0 : performance.now());
+  // The page's own requests, as the browser lists them. Nothing is asked here.
+  if (typeof PerformanceObserver !== 'undefined') {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) memories.request(e.name, e.startTime, clock());
+    }).observe({ type: 'resource', buffered: true });
+  }
+  const onMemories = () => !!SeenItFsMemories.memoryIdFromPath(location.pathname) || SeenItFsMemories.isMemoriesList(location.pathname);
+
+  // The key of the item open now, or null when none is, or which is not sure.
+  function openMemoryKey() {
+    const drawn = SeenItFsMemories.drawnItem(document);
+    memories.look(location.pathname, drawn, clock());
+    const stored = drawn && drawn.stored;
+    const held = heldByPicture(stored);
+    if (held) return held;
+    const id = memories.open(clock());
+    if (!id) return null;
+    // That number's picture is another one: it is not the item drawn here.
+    const picture = (knownOf('fsmem:' + id) || {}).picture;
+    return picture && stored && picture !== stored ? null : 'fsmem:' + id;
+  }
+
+  // At every change of the page, not only at a render a moment later: what was
+  // drawn, and until when, is what tells one item's number from the next one's.
+  // Once more just after, so an item left again at once was still seen whole.
+  let lookTimer = null;
+  function followMemory() {
+    if (!adv() || !onMemories()) return;
+    renderBadge(openMemoryKey());
+    if (!lookTimer) {
+      lookTimer = setTimeout(() => {
+        lookTimer = null;
+        if (adv() && onMemories()) renderBadge(openMemoryKey());
+      }, 50);
+    }
+  }
+  // Only heard, never pressed by Seen It.
+  document.addEventListener('click', (e) => {
+    const b = onMemories() && e.target && e.target.closest ? e.target.closest('[role="dialog"] button[aria-label]') : null;
+    if (!b || !/^(?:next|previous)$/i.test(String(b.getAttribute('aria-label')).trim())) return;
+    memories.turn(clock());
+    followMemory();
+  }, true);
+
+  // Once a second on a Memories page, besides every render: the item drawn is
+  // followed as it changes, and a list fills in its pictures as it is scrolled.
+  function renderMemories() {
+    renderBadge(adv() ? openMemoryKey() : null);
+    if (SeenItFsMemories.isMemoriesList(location.pathname)) renderThumbs();
+  }
+
+  // Only a held picture is marked. An item without a mark may still be held: a
+  // story has no picture, and an older capture did not keep the picture's name.
+  function renderThumbs() {
+    for (const img of document.querySelectorAll('img[data-testid="media-image"]')) {
+      const box = img.parentElement;
+      if (!box) continue;
+      const existing = [...box.children].find((c) => c.classList.contains('nsi-thumb')) || null;
+      const key = heldByPicture(SeenItFsMemories.storageName(img.getAttribute('src'), 'file'));
+      const sig = key ? sigFor(key) : '';
+      if (existing && existing.dataset.key === sig) continue;
+      if (existing) existing.remove();
+      if (!key) continue;
+      const pills = pillsFor(key, false, false);
+      pills.className += ' nsi-thumb';
+      pills.dataset.key = sig;
+      box.appendChild(pills);
     }
   }
 
@@ -320,15 +416,41 @@
     return personRead[person.pid];
   }
 
+  // What other people wrote on the person's Collaborate tab, once saved: the day,
+  // how many entries, and how many more the tab counts now. Only the number is
+  // compared, so a note changed since is not noticed, and the pill says so.
+  function collaboratePills(person) {
+    const k = knownOf('fscollab:' + person.pid);
+    if (!k) return [];
+    const now = SeenItFsMemories.collaborateCount(document, person.pid);
+    const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(k.saved || '');
+    const entries = k.entries + (k.entries === 1 ? ' entry' : ' entries');
+    const inbox = k.state === 'captured';
+    const words = (inbox ? '📥 ' : '📚 ') + 'Collaborate saved' + (day ? ' ' + new Date(+day[1], day[2] - 1, +day[3], 12)
+      .toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + entries : '') + (inbox ? ', not filed' : k.newestNotFiled ? ', newest copy not filed' : '');
+    const archived = 'in the family archive' + (k.sid ? ' as ' + k.sid : '') + '.';
+    const out = [pill(inbox ? 'nsi-captured' : 'nsi-archive', words, (k.newestNotFiled ? 'The newest copy of the' : 'The') +
+      ' notes and discussions on this person\'s Collaborate tab ' + (k.newestNotFiled ? 'is captured into the inbox, waiting to be filed. ' +
+        'An earlier copy is ' + archived : inbox ? 'are captured into the inbox, waiting to be filed.' : 'are ' + archived))];
+    const more = day && now !== null ? now - k.counted : 0;
+    if (more > 0) {
+      out.push(pill('nsi-new', more + ' new since', 'The Collaborate tab counted ' + k.counted + ' when it was saved and counts ' + now +
+        ' now. Only the number is compared: a change to an entry that was already there does not show here.'));
+    }
+    return out;
+  }
+
   function renderPersonBadge(person) {
     let box = document.getElementById('nsi-anc-person');
     const read = person && personRead[person.pid];
-    if (!person || !read || !read.keys) {
+    const collab = person ? collaboratePills(person) : [];
+    const sources = !!(read && read.keys);
+    if (!sources && !collab.length) {
       if (box) box.remove();
       return;
     }
-    const c = coverage(read.keys);
-    const sig = JSON.stringify(c) + '|' + read.other;
+    const c = coverage(sources ? read.keys : []);
+    const sig = sources + '|' + JSON.stringify(c) + '|' + (sources && read.other) + '|' + collab.map((p) => p.textContent + p.title).join('|');
     if (box && box.dataset.key === sig) return;
     if (!box) {
       box = document.createElement('div');
@@ -339,13 +461,14 @@
     box.textContent = '';
     const wrap = document.createElement('span');
     wrap.className = 'nsi-pills';
-    wrap.appendChild(pill(c.missing ? (c.filed + c.captured ? 'nsi-captured' : 'nsi-notyet') : 'nsi-archive', coverageText(c), coverageTitle(c, read.other)));
+    if (sources) wrap.appendChild(pill(c.missing ? (c.filed + c.captured ? 'nsi-captured' : 'nsi-notyet') : 'nsi-archive', coverageText(c), coverageTitle(c, read.other)));
     if (c.total && c.missing) {
       if (c.filed) wrap.appendChild(pill('nsi-archive', '📚 ' + c.filed + ' in archive', 'Filed as sources in the family archive.'));
       if (c.captured) wrap.appendChild(pill('nsi-captured', '📥 ' + c.captured + ' captured', 'Captured into the inbox, waiting to be filed.'));
       wrap.appendChild(pill('nsi-notyet', '○ ' + c.missing + ' not saved', 'Not captured yet - queue them with the capture panel’s "Add this person’s sources" (FamilySearch batch).'));
     }
-    if (read.other) wrap.appendChild(pill('nsi-notyet', '🔗 ' + read.other + ' other', 'Sources that are not FamilySearch records (web pages, notes) are not tracked.'));
+    if (sources && read.other) wrap.appendChild(pill('nsi-notyet', '🔗 ' + read.other + ' other', 'Sources that are not FamilySearch records (web pages, notes) are not tracked.'));
+    for (const p of collab) wrap.appendChild(p);
     box.appendChild(wrap);
   }
 
@@ -424,7 +547,8 @@
   }
 
   function render() {
-    renderBadge(keyFromPath(location.pathname));
+    if (onMemories()) renderMemories();
+    else renderBadge(keyFromPath(location.pathname));
     renderLinks();
     const person = personFromPath(location.pathname);
     if (person) readPerson(person);
@@ -471,7 +595,15 @@
   (async function start() {
     await loadData();
     onLocation();
-    setInterval(onLocation, 1000);
-    new MutationObserver(scheduleRender).observe(document.body, { childList: true, subtree: true });
+    setInterval(() => {
+      onLocation();
+      if (onMemories()) renderMemories();
+      // The tabs' numbers are drawn after the page, as text alone.
+      if (adv()) renderPersonBadge(personFromPath(location.pathname));
+    }, 1000);
+    new MutationObserver(() => {
+      followMemory();
+      scheduleRender();
+    }).observe(document.body, { childList: true, subtree: true });
   })();
 })();
