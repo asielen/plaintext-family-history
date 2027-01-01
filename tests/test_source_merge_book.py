@@ -118,6 +118,32 @@ class BookMergeTests(MergeTestCase):
         self.assertEqual([e.get('role') for e in read_record(keeper)['meta']['files']],
                          ['page-114', 'page-317', 'page-318'])
 
+    def _filed_roles(self, record, roles: dict[int, str]) -> None:
+        """The roles filing gives an add-on capture's pictures today."""
+        text = record.read_text(encoding='utf-8')
+        for n, role in roles.items():
+            text = text.replace(f'role: page-{n}\n', f'role: {role}\n')
+        record.write_text(text, encoding='utf-8')
+
+    def _picture_roles(self, record) -> list[str]:
+        return [e.get('role') for e in read_record(record)['meta']['files']
+                if e['file'].endswith('.jpg')]
+
+    def test_a_typed_range_goes_to_two_pictures_of_unknown_pages(self) -> None:
+        keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'])
+        self._filed_roles(self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['', '']),
+                          {1: 'page', 2: 'page'})
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book', '--page', '236-237')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self._picture_roles(keeper), ['page-114', 'page-236', 'page-237'])
+
+    def test_a_typed_page_corrects_a_captured_number(self) -> None:
+        keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'])
+        self._filed_roles(self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['300']), {1: 'page-300'})
+        rc, out, err = self._run(KEEP, RETIRE, '--same-book', '--page', '302')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self._picture_roles(keeper), ['page-114', 'page-302'])
+
     def test_one_anchor_never_narrows_a_cited_range(self) -> None:
         keeper = self._capture(KEEP, THOMAS, 'c-1a2b3c4d5e', ['114'])
         self._capture(RETIRE, MARGARET, 'c-6f7g8h9jka', ['317', '318'], site_data=False)

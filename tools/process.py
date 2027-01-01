@@ -346,6 +346,7 @@ from _lib import (
     format_exiftool_error,
     held_from_other_site,
     one_record_two_sites,
+    book_page_of_role,
     book_title_key,
     book_volume_ids,
     same_book_volume,
@@ -775,7 +776,9 @@ def _bundle_file_slug(stem: str, role: str, source_slug: str) -> str:
     `hartley-wedding-clipping_s-….jpg`, not `…-clipping-clipping_…`."""
     own = _slugify(stem)
     role_slug = _slugify(role) if role and role != 'primary' else ''
+    # A book capture's `page-1.jpg` files under its printed page, `page-236`.
     generic = (own in _GENERIC_CAPTURE_STEMS
+               or (role_slug.startswith('page-') and re.fullmatch(r'page-\d+', own) is not None)
                or (role_slug and (own == role_slug or own.startswith(f'{role_slug}-'))))
     # A title that slugs to nothing (`_slugify`'s 'source' fallback, as for a
     # Cyrillic title) or to the role word itself names no better than the
@@ -4494,6 +4497,29 @@ def _site_data(path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _printed_page_roles(folder: Path, hints: dict[str, dict]) -> None:
+    """A book capture's pictures take the page printed on them as their role.
+
+    The add-on names them `page-1`, `page-2` in the order saved, and in a book
+    `role: page-N` is the printed page (SPEC §13): page 236 must not be filed,
+    and shown to relatives, as page 1. The site data says which is which
+    (`pages: [{file, printed}]`). A picture whose printed page is not known is
+    a plain `page`.
+    """
+    for name, hint in list(hints.items()):
+        if str(hint.get('role') or '').strip().lower() != 'site-data':
+            continue
+        pages = (_site_data(folder / name) or {}).get('pages')
+        for page in pages if isinstance(pages, list) else []:
+            if not isinstance(page, dict) or 'printed' not in page:
+                continue
+            picture = hints.get(str(page.get('file') or ''))
+            if picture is None or not re.fullmatch(r'page-\d+', str(picture.get('role') or '')):
+                continue
+            label = str(page.get('printed') or '').strip().lower()
+            picture['role'] = f'page-{label}' if book_page_of_role(f'page-{label}') else 'page'
+
+
 def _film_positions(data_files) -> list[tuple[str, int]]:
     """The (DGS, image number) pairs a set of site-data files say they show.
 
@@ -5370,6 +5396,8 @@ def process_bundle(
     if stated_type is None and asset_kinds \
             and all(kind == 'photo' for kind in asset_kinds.values()):
         source_type = _PHOTO_SOURCE_TYPE
+    if source_type == 'book':
+        _printed_page_roles(folder, file_hints)
 
     hinted_primary = [
         a for a in assets

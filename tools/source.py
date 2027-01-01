@@ -2339,17 +2339,24 @@ def _holds_page_image(name: str) -> bool:
 
 
 def _capture_order(entry: dict) -> int | None:
-    """N when a file's `role: page-N` is only its place in one capture: the
-    browser add-on saves a book's pictures as `page-1.jpg` with `role: page-1`,
-    `page-2`, whatever pages they are."""
-    m = re.fullmatch(r'page-(\d+)', files_entry_role(entry))
+    """N for the Nth picture of one capture: the browser add-on saves a book's
+    pictures as `page-1.jpg`, `page-2`, whatever pages they are."""
+    m = re.fullmatch(r'page-(\d+)', PurePosixPath(str(entry.get('original_filename') or '')).stem)
+    return int(m.group(1)) if m else None
+
+
+def _states_page(entry: dict) -> bool:
+    """True when a file's role says the page printed on it, not only its
+    place in a capture."""
+    role = files_entry_role(entry)
     stem = PurePosixPath(str(entry.get('original_filename') or '')).stem
-    return int(m.group(1)) if m and stem == files_entry_role(entry) else None
+    return bool(book_page_of_role(role)) and role != stem
 
 
 def _is_page_picture(entry: dict) -> bool:
     """A picture of a page whose page is not yet in its role."""
     return (_holds_page_image(str(entry.get('file') or ''))
+            and not _states_page(entry)
             and (files_entry_role(entry) in _BOOK_IMAGE_ROLES or _capture_order(entry) is not None))
 
 
@@ -2386,7 +2393,11 @@ def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
     several pages and no site data, is not one page: only part of a record may
     have claims yet, so one anchor never narrows a cited range."""
     entries = [_entry_as_dict(e) for e in _as_list(meta.get('files'))]
-    pictures = [e for e in entries if _is_page_picture(e)]
+    # A typed page also corrects a captured picture filed under a wrong one;
+    # a record already merged holds several captures, so there it does not.
+    pictures = [e for e in entries if _is_page_picture(e) or (
+        typed and not meta.get('merged_from') and _capture_order(e) is not None
+        and _holds_page_image(str(e.get('file') or '')))]
     captured = {} if typed or meta.get('merged_from') else _captured_pages(entries, fha_config,
                                                                           archive_root)
     own = {str(e['file']).replace('\\', '/'): page for e in pictures
