@@ -28814,14 +28814,17 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
     mark comes back as it is, and nothing is read for it."""
     root = Path(archive_root)
     anonymize: Callable[[str], str] | None = None
-    private: dict[str, str] | None = None     # a restricted name -> whose it is
+    private: dict[str, set[str]] | None = None     # a restricted name -> whose it is
     places: SharedPlaceNames | None = None
     aliases: dict[str, str] = {}
     survivors: dict[str, str] = {}
 
     def start() -> Callable[[str], str]:
+        # Merges followed both ways: a record merged into her that says
+        # `living: true` holds her back here as in the rest of the export.
+        carried = living_carried_to_survivors(conn)
         rules = event_privacy_rules(
-            conn, person_living=lambda _pid: False,     # the index's `living:` is the floor
+            conn, person_living=lambda pid: person_is_living(conn, pid, carried=carried),
             person_restriction=lambda pid: True if pid in privacy.restricted_persons else None,
             claim_public=lambda _cid: False, source_public=lambda _sid: False)
         aliases.update(rules.alias_map or {})
@@ -28829,7 +28832,7 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
         return prose_person_anonymizer(
             rules, audience=EVENT_AUDIENCE_PACKET if include_living else EVENT_AUDIENCE_SITE)
 
-    def private_names() -> dict[str, str]:
+    def private_names() -> dict[str, set[str]]:
         nonlocal private
         if private is None:
             private = {}
@@ -28839,11 +28842,14 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
                 if known is not None:
                     names = known.restricted_names
                 elif path:
-                    names = person_restricted_names(read_record(root / path)['meta'] or {})
+                    # A file that is not UTF-8 gives no names, and its person
+                    # is withheld already (`export_privacy`).
+                    names = person_restricted_names(
+                        read_record(root / path, on_decode_error=lambda _p: None)['meta'] or {})
                 else:
                     names = ()
                 for name in names:
-                    private[same_name_key(name)] = normalize_id(str(pid))
+                    private.setdefault(same_name_key(name), set()).add(normalize_id(str(pid)))
         return private
 
     def one(sql: str, rid: str) -> str:
@@ -28865,7 +28871,13 @@ def export_line_words(conn: sqlite3.Connection, archive_root: str | Path,
             whose = private_names()
             said = next((whose[k] for k in map(same_name_key, (display, target)) if k in whose), None)
             if said is not None:
-                rid, kind, display = (rid or said), 'P', ''
+                if not rid:
+                    # Nobody has judged whose name it is: the anonymizer
+                    # reads IDs and public names only.
+                    for pid in sorted(said):
+                        if (label := anonymize(f'[[{pid}]]')) != f'[[{pid}]]':
+                            return label
+                rid, kind, display = (rid or min(said)), 'P', ''
         if kind == 'P':
             rid = survivors.get(rid, rid)
             return display or one('SELECT name FROM persons WHERE id = ?', rid)

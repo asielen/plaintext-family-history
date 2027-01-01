@@ -122,6 +122,22 @@ class TitleLinkTests(base._Base):
         self.assertRegex(page, rf'<h1[^>]*>(?:<img[^>]*>)?{FAIR}</h1>')
         self.assertEqual([e['title'] for e in self.data()['events']], [FAIR])
 
+    def test_a_survivor_held_as_living_and_an_unreadable_file(self):
+        self.seed()
+        self.person('p-kkkkkkkkkk', 'Agnes Mott')
+        self.person('p-mmmmmmmmmm', 'Aggie Mott', living='true')
+        self.conn.execute("UPDATE persons SET status = 'merged', merged_into = 'p-kkkkkkkkkk' "
+                          "WHERE id = 'p-mmmmmmmmmm'")
+        self.person('p-nnnnnnnnnn', 'Zoe Quill')
+        next((self.root / 'people').glob('*p-nnnnnnnnnn.md')).write_bytes(
+            '---\nid: p-nnnnnnnnnn\nname: Zo\xeb Quill\nliving: false\n---\n'.encode('cp1252'))
+        self.conn.execute('UPDATE sources SET title = ? WHERE id = ?',
+                          ('Note of [[p-kkkkkkkkkk]] and [[p-nnnnnnnnnn|Zoe]]', LETTER))
+        self.build()
+        page = self.files()[f'sources/{LETTER}.html']
+        self.assertIn(f'Note of {LIVING_PERSON_LABEL} and {RESTRICTED_PERSON_LABEL}', page)
+        self.assertNotIn('Agnes', page)
+
     def test_two_titles_that_link_each_other_still_build(self):
         self.seed()
         for a, b in ((LETTER, COPY), (COPY, LETTER)):

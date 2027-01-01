@@ -203,6 +203,26 @@ class WikitreeRenderTests(unittest.TestCase):
         for word in ('Liz', 'p-0000000009', 'P-0000000009', 'TODO', 'ask Rose'):
             self.assertNotIn(word, r['text'])
 
+    def test_a_linked_survivor_held_as_living_and_an_unreadable_file(self):
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        _add_person(conn, 'p-0000000009', 'Liz Doe', surname='Doe')
+        _add_person(conn, 'p-0000000008', 'Lizzie D.')
+        conn.execute("UPDATE persons SET living = 'true', status = 'merged', merged_into = 'p-0000000009' "
+                     "WHERE id = 'p-0000000008'")
+        _add_person(conn, 'p-0000000007', 'Zoe Jones')
+        (self.root / 'people' / 'p-0000000007.md').write_bytes(
+            '---\nid: p-0000000007\nname: Zo\xeb Jones\nliving: false\n---\n'.encode('cp1252'))
+        marr = self.root / 'sources' / 'marr.md'
+        marr.write_text(marr.read_text(encoding='utf-8').replace(
+            'John & Mary', 'John, [[p-0000000009]] & [[p-0000000007|Zoe]]'), encoding='utf-8')
+        conn.commit()
+        conn.close()
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok', r['messages'])
+        self.assertIn('Marriage record, John, [Living Person] & [Restricted Person], 1900.', r['text'])
+
     def test_an_infobox_field_taken_from_a_claims_words_names_nobody_living(self):
         conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
         conn.row_factory = sqlite3.Row

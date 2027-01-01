@@ -364,6 +364,49 @@ class GedcomExportTests(unittest.TestCase):
         text = gedcom.run_gedcom(self.root, None, all_persons=True, include_living=True)['text']
         self.assertIn('kept by Liz Doe and Sam Smith', text)
 
+    def _titled(self, title: str, *people, sql: str = '') -> str:
+        """The export with the birth record titled `title`, after writing
+        `people` ((id, file bytes) pairs) and running `sql`."""
+        for pid, data in people:
+            path = self.root / 'people' / f'{pid}.md'
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        conn.execute('UPDATE sources SET title = ? WHERE id = ?', (title, 's-0000000001'))
+        conn.executescript(sql)
+        conn.commit()
+        conn.close()
+        future = time.time() + 5
+        os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
+        _lib.write_path_manifest(_lib.index_manifest_path(self.root), _lib.record_path_manifest(self.root))
+        result = gedcom.run_gedcom(self.root, None, all_persons=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return result['text']
+
+    def test_a_linked_person_whose_merged_record_says_living_is_not_named(self):
+        # An old copy of Mary's record said she is alive, so the whole file
+        # withholds her; a title that links her must too, by either id.
+        text = self._titled(
+            'Letter kept by [[p-0000000002]], once [[p-0000000006|Mary J.]]',
+            sql="INSERT INTO persons(id, name, living, tier, status, merged_into, path) VALUES "
+                "('p-0000000006', 'Mary J.', 'true', 'curated', 'merged', 'p-0000000002', 'people/p-0000000006.md')")
+        self.assertIn('1 TITL Letter kept by [Living Person], once [Living Person]\r\n', text)
+        self.assertNotIn('Mary', text)
+
+    def test_one_person_file_in_another_encoding_does_not_stop_the_export(self):
+        # Zoe's file was saved by an old Windows editor. She is withheld, and
+        # everyone else's file still goes out.
+        text = self._titled(
+            'Letter to [[p-0000000001|Jack]] from [[p-0000000002|Zo]]',
+            ('p-0000000002', '---\nid: p-0000000002\nname: Zo\xeb Jones\nliving: false\n---\n'.encode('cp1252')))
+        self.assertIn('1 TITL Letter to Jack from [Restricted Person]\r\n', text)
+
+    def test_a_private_name_of_someone_living_does_not_lead_to_her_name(self):
+        text = self._titled('Letter from [[Lizzie Old]]', (
+            'p-0000000004', b'---\nid: p-0000000004\nname: Liz Doe\nliving: unknown\n'
+                            b'name_variants:\n  - value: Lizzie Old\n    restricted: true\n---\n'))
+        self.assertIn('1 TITL Letter from [Living Person]\r\n', text)
+
     def test_descendants_selects_whole_tree(self):
         r = gedcom.run_gedcom(self.root, 'p-0000000001', mode='descendants')
         self.assertEqual(r['status'], 'ok')

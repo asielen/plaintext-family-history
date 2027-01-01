@@ -3671,6 +3671,15 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         self.assertIn('title: "1880 census with [Restricted Person]"', copy)
         self.assertIn('  by [Restricted Person].', copy)
 
+    def test_a_link_in_the_title_to_someone_whose_file_cannot_be_read(self) -> None:
+        person = next(self.root.rglob(f'*{self.WILBUR}.md'))
+        person.write_bytes(b'---\nid: ' + self.WILBUR.encode() + b'\nname: Wilb\xfcr Pellow\nliving: false\n---\n')
+        title = next(ln for ln in self.census.read_text(encoding='utf-8').splitlines() if ln.startswith('title:'))
+        self._write_census(title, f'title: "1880 census with [[{self.WILBUR}|Wilbur]]"')
+        everything, _copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('1880 census with [Restricted Person]', readme)
+
     def test_a_plain_restriction_opens_with_the_flag_and_by_request_never(self) -> None:
         self._write_census(
             '## Notes\n',
