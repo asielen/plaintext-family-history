@@ -584,7 +584,7 @@
             return words.every(function (w) { return folding().startsAny(p.read, w); });
           }) : [];
           hits.slice(0, NAMES).forEach(function (p) {
-            var b = el('button', 'ctl', people[p.id][0] + (people[p.id][1] ? ' (' + people[p.id][1] + ')' : ''));
+            var b = el('button', 'pill', people[p.id][0] + (people[p.id][1] ? ' (' + people[p.id][1] + ')' : ''));
             b.type = 'button';
             b.addEventListener('click', function () {
               who.value = people[p.id][0];
@@ -611,6 +611,13 @@
         var first = offered.querySelector('button');
         if (ev.key === 'Enter' && first) { ev.preventDefault(); first.click(); }
         if (ev.key === 'Escape') offered.hidden = true;
+      });
+      // The names float over the page, so they go when the keyboard leaves.
+      pick.addEventListener('focusout', function (ev) {
+        if (ev.relatedTarget && !pick.contains(ev.relatedTarget)) offered.hidden = true;
+      });
+      document.addEventListener('click', function (ev) {
+        if (!pick.contains(ev.target)) offered.hidden = true;
       });
       everyone.addEventListener('click', function () {
         who.value = '';

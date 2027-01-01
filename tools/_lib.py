@@ -43207,7 +43207,9 @@ def _wall_item_html(ev: dict, person=None, mark=None) -> str:
     """One line of the list on the family site: the same words as a line of a
     square, which the page's script copies it into. Its kind, year and
     people's record ids are there for that script to choose by."""
-    people = ' '.join(p['id'] for p in ev['people'] if p.get('id'))
+    # `key` is the record a merged one now stands for, which is what the
+    # family file is keyed by; a claim may still name the old id.
+    people = ' '.join(p.get('key') or p['id'] for p in ev['people'] if p.get('id'))
     return (f'<li data-kind="{html.escape(ev["type"])}" data-year="{ev["year"]}" data-p="{html.escape(people)}">'
             f'{_wall_box_line_html(ev, person, mark)}</li>')
 

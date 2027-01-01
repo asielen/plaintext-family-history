@@ -288,6 +288,19 @@ class WallCalendarTests(_Base):
         self.assertIn('Ada Example', self.page(JUNE))
         self.assertNotIn('Cleo', self.whole_calendar())
 
+    def test_a_line_names_the_record_a_merged_one_now_stands_for(self):
+        # "Ancestors of" matches lines against the family file, which knows
+        # only the surviving record.
+        self.seed_ada()
+        self.person(OTHER, 'Ada Example')
+        path = next(self.root.rglob(f'*{ME}*.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace('---\n', f'---\nmerged_into: {OTHER}\n', 1),
+                        encoding='utf-8')
+        self.conn.execute('UPDATE persons SET merged_into=? WHERE id=?', (OTHER, ME))
+        self.config(ON)
+        self.build()
+        self.assertEqual(re.findall(r'data-p="([^"]*)"', self.page(JUNE)), [OTHER])
+
     def test_feb_29_is_listed_as_the_29th_and_squared_on_the_28th_in_a_common_year(self):
         # The list is the same in every year; only the grid depends on which.
         self.seed_ada(date='1952-02-29')

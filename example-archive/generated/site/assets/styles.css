@@ -3567,14 +3567,21 @@ a.ctl:hover { border-color: var(--ink); }
 /* The year shown, and whose ancestors. */
 .wall-choose { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-6); margin: var(--space-3) 0; }
 .wall-when, .wall-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; max-width: none; }
-.wall-pick { flex: 1 1 20rem; }
 .wall-when[hidden], .wall-pick[hidden] { display: none; }
-.wall-when input { width: 5.5rem; }
 .wall-when a { margin-left: var(--space-2); }
-.wall-pick input { width: min(22rem, 100%); }
-.wall-pick ul { list-style: none; padding: 0; margin: 0; width: 100%; display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: none; }
-.wall-pick ul[hidden] { display: none; }
+.wall-arrow { justify-content: center; min-width: 2.25rem; padding: 0 var(--space-2); }
+.wall-arrow > .icon { color: inherit; }
+.wall-year-ctl input { width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
+/* The arrows beside the box step the year; the browser's own would be a second pair. */
+.wall-year-ctl input::-webkit-inner-spin-button, .wall-year-ctl input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.wall-pick-field { position: relative; }
+.wall-pick .ctl-picker { width: 19rem; }
+.wall-pick .pill-menu { list-style: none; margin: 0; width: max-content; min-width: 100%; max-width: min(28rem, 90vw); }
+.wall-pick .pill-menu[hidden] { display: none; }
 .wall-pick li { margin: 0; }
+/* Names are rows of a menu, not a stack of pills. */
+.wall-pick .pill-menu .pill { width: 100%; justify-content: flex-start; border-color: transparent; border-radius: var(--radius-md); }
+.wall-pick .pill-menu .pill:is(:hover, :focus-visible) { border-color: var(--ink); }
 .wall-of { font-weight: 700; margin: var(--space-2) 0; }
 /* A square with anything on its day goes to the day in the list when clicked
    (vendor/fha-calendar.js marks it), and the day gone to is marked. The room
@@ -3587,7 +3594,8 @@ a.ctl:hover { border-color: var(--ink); }
 }
 .wall-print { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); max-width: none; }
 .wall-print label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
-.wall-print input { width: 1.1rem; height: 1.1rem; margin: 0; }
+.wall-print input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--ink); }
+.wall-print label.ctl { cursor: pointer; }
 /* The year's page: today's month first and named, and the names found. */
 .wall-year .wall-now { display: block; font-size: var(--text-xs); font-style: normal; font-weight: 700; color: var(--ink); }
 .wall-year a[aria-current] { border: 2px solid var(--ink); }

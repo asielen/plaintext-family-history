@@ -23,24 +23,25 @@
     </nav>
     {{ parts.page_links(months, 'Months') }}
     <div class="wall-choose">
-    <p class="wall-when" data-scripted hidden>
-      <button type="button" class="ctl" data-year-step="-1" aria-label="Year before" title="Year before">&lsaquo;</button>
-      <label for="wall-year-box" class="visually-hidden">Year</label> <input type="number" id="wall-year-box" data-year-box min="1" max="9999" autocomplete="off">
-      <button type="button" class="ctl" data-year-step="1" aria-label="Year after" title="Year after">&rsaquo;</button>
+    <div class="wall-when" data-scripted hidden>
+      <button type="button" class="ctl wall-arrow" data-year-step="-1" aria-label="Year before" title="Year before">{{ icon('prev') }}</button>
+      <span class="ctl wall-year-ctl"><label for="wall-year-box" class="visually-hidden">Year</label><input type="number" id="wall-year-box" data-year-box min="1" max="9999" autocomplete="off"></span>
+      <button type="button" class="ctl wall-arrow" data-year-step="1" aria-label="Year after" title="Year after">{{ icon('next') }}</button>
       <a href="{{ '%02d'|format(month) }}.html" data-today>This month</a>
-    </p>
+    </div>
     {% if family %}<div class="wall-pick" data-scripted hidden>
-      <label for="wall-of-box">Ancestors of</label>
-      <input type="search" id="wall-of-box" placeholder="Everyone. Type a name" autocomplete="off">
-      <button type="button" class="ctl" data-everyone hidden>Show everyone</button>
-      <ul hidden></ul>
+      <div class="wall-pick-field">
+        <span class="ctl ctl-picker">{{ icon('person') }}<label for="wall-of-box" class="visually-hidden">Show only the ancestors of</label><input type="search" id="wall-of-box" placeholder="Everyone, or ancestors of…" autocomplete="off"></span>
+        <ul class="pill-menu" hidden></ul>
+      </div>
+      <button type="button" class="ctl" data-everyone hidden>{{ icon('close') }}Show everyone</button>
       <span class="note" data-pick-said aria-live="polite"></span>
     </div>{% endif %}
     </div>
   </div>
   <p class="wall-of" aria-live="polite" hidden></p>
   <p class="print-page wall-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this month</button>
-    {%- if count %} <label><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}> Also print the full list</label>{% endif %}</p>
+    {%- if count %} <label class="ctl"><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}>Also print the full list</label>{% endif %}</p>
   {{ squares }}
   {% if days %}<div class="wall-days">
     {% if dated %}<h2{% if only_news %} class="wall-only-news"{% endif %}>{{ name }}, day by day</h2>{% endif %}

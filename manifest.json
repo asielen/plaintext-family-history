@@ -1263,7 +1263,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "d206267a9cc36c35253e8fe59121e9b2db6a969c03e2d7b6d70e80e44ba41d2c",
+      "sha256": "a51f8280e87295e6c577e7ece2e44ece96a65a3c2f51e474704e0a7da0d74da7",
       "spec_version": "2.109",
       "src": "design/styles.css"
     },
@@ -1760,7 +1760,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "cef9c269cbbe6169e23d59d13c8bfae61b01668e2102e9cd233d47a0fadca22c",
+      "sha256": "8d7f12dd7627317c9c8b9e4cc002a5bfc44e27e3d543374ade49176486d6a404",
       "spec_version": "2.109",
       "src": "tools/_lib.py"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "897f19f0382bb2a0c9c728cc8e022a5a685d30da254dcc4885c92a918918edbf",
+      "sha256": "5d0eaefbb1538bd4d0811b0360b5aabc12116b505c69dc85b3bb9043e68aa2c2",
       "spec_version": "2.109",
       "src": "tools/index_code.json"
     },
@@ -2747,7 +2747,7 @@
     {
       "path": ".fha/tools/templates/calendar-month.html",
       "category": "operating",
-      "sha256": "a629def8c9fa75bdba9429448994c6798eb6504c08c208e76cac94bc00f34621",
+      "sha256": "1e24fbca2da1c8ea29fd7754231dc0045ef6232000c7a2ab31b2904d3c3994e7",
       "spec_version": "2.109",
       "src": "tools/templates/calendar-month.html"
     },
@@ -3027,7 +3027,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-calendar.js",
       "category": "operating",
-      "sha256": "e9ec12657ffe233bc15583e1ddb3568737915a851d4451a9f35eb0be046e25e6",
+      "sha256": "e53af639961651db108b4882c48ebfb12623f619038157b0fb1de87462203a6e",
       "spec_version": "2.109",
       "src": "tools/templates/vendor/fha-calendar.js"
     },
