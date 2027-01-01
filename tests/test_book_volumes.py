@@ -56,7 +56,7 @@ class SameVolumeTests(unittest.TestCase):
         self.assertFalse(same_book_volume(one, two))
         self.assertFalse(same_book_volume(one, both))
         self.assertTrue(same_book_volume(_book(citation='Vol. 2.'), _book(citation='Vol. II.')))
-        self.assertTrue(same_book_volume(_book('History, Vol. I, p. 3'), _book(citation='Vol. 1.')))
+        self.assertTrue(same_book_volume(_book('History, Vol. I, p. 3'), _book('History', citation='Vol. 1.')))
         sources = {'s-1': one, 's-2': two, 's-3': both, 's-4': _book(url=IA), 's-5': one,
                    's-6': two}
         self.assertEqual(split_book_volumes(sources), [['s-1', 's-5'], ['s-2', 's-6']])
