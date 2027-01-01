@@ -35,7 +35,8 @@ class PageOrderTests(unittest.TestCase):
 
 
 class BookPageTests(base._Base):
-    def seed(self, roles=('page-236', 'page-114')) -> None:
+    def seed(self, roles=('page-236', 'page-114'), *, primary=None, pdf_role='',
+             anchor='p. 236') -> None:
         from PIL import Image
         self.config(f'root_person: {base.THOMAS}\n')
         self.seed_couple()
@@ -46,32 +47,57 @@ class BookPageTests(base._Base):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             Image.new('RGB', (600, 900), (40 * n + 20, 100, 120)).save(path)
-            self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
-                              (BOOK, rel, role))
+            self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) '
+                              'VALUES (?,?,?,?)', (BOOK, rel, role, int(role == primary)))
         rel = f'documents/book/fairview_{BOOK}.pdf'
         (self.root / rel).write_bytes(b'%PDF-1.4 whole book')
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
-                          (BOOK, rel, ''))
+                          (BOOK, rel, pdf_role))
         self.claim('c-mmmmmmmmmm', BOOK, 'residence', '1880', [base.THOMAS])
-        self.conn.execute("UPDATE claims SET anchor = 'p. 236' WHERE id = 'c-mmmmmmmmmm'")
+        self.conn.execute("UPDATE claims SET anchor = ? WHERE id = 'c-mmmmmmmmmm'", (anchor,))
 
     def test_the_family_page(self) -> None:
         self.seed()
         self.build()
         page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
-        self.assertIn('href="#page-2">See page 236</a>', page)
+        self.assertIn('href="#page-2" data-scan-goto="1">See page 236</a>', page)
         self.assertLess(page.index('Page 114'), page.index('Page 236'))
         self.assertIn('The whole book is kept in the archive', page)
         self.assertIn('https://archive.org/details/histfairview', page)
         self.assertNotIn('First page of', page)
         self.assertNotIn('.pdf', page)
 
+    def page(self, **kwargs) -> str:
+        self.seed(**kwargs)
+        self.build()
+        return (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
+
+    def test_the_main_picture_does_not_break_page_order(self) -> None:
+        page = self.page(roles=('page-236', 'page-114', 'page-9'), primary='page-236')
+        self.assertLess(page.index('Page 9'), page.index('Page 114'))
+        self.assertLess(page.index('Page 114'), page.index('Page 236'))
+
+    def test_a_title_page_does_not_turn_page_numbers_off(self) -> None:
+        page = self.page(roles=('page-236', 'title-page', 'page-114'))
+        self.assertIn('>See page 236</a>', page)
+        self.assertIn('The whole book is kept in the archive', page)
+        self.assertNotIn('Page 3', page)
+        self.assertNotIn('First page of', page)
+
+    def test_a_cited_range_links_its_first_saved_page(self) -> None:
+        page = self.page(anchor='pp. 235-236')
+        self.assertIn('href="#page-2" data-scan-goto="1">See page 236</a>', page)
+
+    def test_a_pdf_of_one_page_is_not_called_the_whole_book(self) -> None:
+        page = self.page(pdf_role='page-237')
+        self.assertNotIn('The whole book is kept', page)
+
     def test_one_saved_page_is_named_by_its_number(self) -> None:
         self.seed(roles=('page-236',))
         self.build()
         page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
         self.assertIn('Page 236', page)
-        self.assertIn('href="#page-1">See page 236</a>', page)
+        self.assertIn('href="#page-1" data-scan-goto="0">See page 236</a>', page)
 
 
 if __name__ == '__main__':

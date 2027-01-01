@@ -291,6 +291,20 @@
     return api ? { root: root, show: api.show, at: api.at } : null;
   }
 
+  /* A book fact's "See page 236": turn the scan to it and bring the scan
+   * into view, which on a phone is well above the facts. Without script the
+   * address alone says which page. */
+  function factPages(scan) {
+    if (!scan) return;
+    document.querySelectorAll('a.claim-page[data-scan-goto]').forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        scan.show(Number(a.getAttribute('data-scan-goto')) + 1);
+        if (scan.root.scrollIntoView) scan.root.scrollIntoView(true);
+      });
+    });
+  }
+
   /* "Print this page". Each picture of the record gets a sheet
    * (styles.css, "A record's pictures on paper"), and the pages she has not
    * turned to are not here yet, so the button fetches them and prints when
@@ -388,6 +402,7 @@
 
   function start() {
     var scan = scanViewer();
+    factPages(scan);
     printing();
     document.querySelectorAll('[data-source-text]').forEach(function (s) { reads(s, scan); });
     document.querySelectorAll('[data-follow]').forEach(follow);

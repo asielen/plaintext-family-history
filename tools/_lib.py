@@ -14612,6 +14612,14 @@ def book_page_of_role(role) -> str:
     return m.group(1).lower() if m else ''
 
 
+def page_span(label: str) -> list[str]:
+    """`317-319` as its pages; any other label as itself."""
+    m = re.fullmatch(r'(\d+)-(\d+)', label)
+    if not m or not 0 < int(m.group(2)) - int(m.group(1)) < 50:
+        return [label]
+    return [str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)]
+
+
 def page_position(role) -> tuple[int, int] | None:
     """Where a `role: page-N` picture stands among a record's pages: front
     pages numbered in roman before the rest, and a picture of several pages

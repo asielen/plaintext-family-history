@@ -280,6 +280,7 @@ from _lib import (
     book_page_of_role,
     book_pages_in,
     BOOK_PAGES_RE,
+    page_span,
     without_page,
     claim_item_key_indent,
     _claim_spans,
@@ -2372,14 +2373,6 @@ def _captured_pages(entries: list[dict], fha_config: dict, archive_root: Path) -
     return out
 
 
-def _span(label: str) -> list[str]:
-    """`317-319` as its pages; any other label as itself."""
-    m = re.fullmatch(r'(\d+)-(\d+)', label)
-    if not m or not 0 < int(m.group(2)) - int(m.group(1)) < 50:
-        return [label]
-    return [str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)]
-
-
 def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
                 archive_root: Path) -> tuple[str | None, str | None, dict[str, str]]:
     """What one book record says about its page: (the record's page, the page
@@ -2413,13 +2406,13 @@ def _book_pages(meta: dict, claims: list, typed: str | None, fha_config: dict,
             named = cited or anchored
             if len(named) == 1:
                 one = named.pop()
-                if all(set(_span(a)) <= set(_span(one)) for a in anchored):
+                if all(set(page_span(a)) <= set(page_span(one)) for a in anchored):
                     label = one
-                    anchor_page = one if len(_span(one)) == 1 else None
+                    anchor_page = one if len(page_span(one)) == 1 else None
     if label:
         # Pictures numbered by capture take the range's pages in turn.
         ordered = sorted((e for e in pictures if _capture_order(e)), key=_capture_order)
-        turns = _span(label)
+        turns = page_span(label)
         by_turn = dict(zip((str(e['file']) for e in ordered), turns)) if len(ordered) == len(turns) else {}
         for e in pictures:
             alias = str(e['file']).replace('\\', '/')
