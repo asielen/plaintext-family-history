@@ -3400,7 +3400,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "55db7d69cab4970e3a718a46a2e3cea92fc12ad67ae123c28c18ac70fe64f72c",
+      "sha256": "8e84cd3eee4c4bc1470f2cd2dd5844be38d25f7ea3be43605268591e670cd2f2",
       "spec_version": "2.108"
     },
     {
@@ -3527,7 +3527,7 @@
     {
       "path": "notes/home.md",
       "category": "skeleton",
-      "sha256": "802e9a0ea4aaf5ebba65e6d81a98cfc196d54db71d32655038478fd14e1fa55a",
+      "sha256": "d42c83ff4f3ffa5fba6771c942d8e517e78557a840ae459aeecbd469d7df64d5",
       "spec_version": "2.108",
       "src": "archive-template/notes/home.md"
     },
