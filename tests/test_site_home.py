@@ -1067,7 +1067,9 @@ class HomeSectionsSettingTests(_Bands):
         self._story()
         home = self._built('  calendar: true\n  home:\n    sections: home-stories, this-week, places\n')
         self.assertEqual(self._ids(home), ['home-stories', 'this-month', 'places'])
-        self.assertEqual(self._top(home), 'home-top is-alone portrait-medium has-week has-story')
+        # The two change places on a wide screen: the first listed is at the right.
+        self.assertEqual(self._top(home), 'home-top is-alone portrait-medium has-week has-story is-story-first')
+        self.assertIn('.is-story-first > .section-home-stories { grid-area: 1 / 2 / span 2; }', self.CSS)
         home = self._built(f'  calendar: true\n  featured_person: {CALEB}\n  home:\n    sections: [places, this-week]\n')
         self.assertNotIn('home-second', home)
         self.assertEqual(self._ids(home), ['places', 'this-month'])
@@ -1103,6 +1105,23 @@ class HomeSectionsSettingTests(_Bands):
         self.assertNotIn('#places', home)
         self.assertIn('href="#family-lines"', home)
         self.assertEqual(notes.read_text(encoding='utf-8'), words)
+
+    def test_a_link_to_this_week_by_either_name_finds_it(self):
+        notes = self.archive_root / 'notes' / 'home.md'
+        notes.parent.mkdir(parents=True, exist_ok=True)
+        notes.write_text('See [the dates](#this-week) and [again](#this-month).\n', encoding='utf-8')
+        home = self._built('  calendar: true\n')
+        self.assertEqual(home.count('href="#this-month"'), 2)
+        self.assertNotIn('#this-week', home)
+        self._run(linked=True, workbench=True)
+        self.assertEqual(self.home().count('href="#this-week"'), 2)
+        self.assertNotIn('href="#this-month"', self.home())   # the edit box keeps his own words
+
+    def test_on_paper_the_storys_picture_keeps_to_its_box(self):
+        paper = self.CSS[self.CSS.index('/* The home page on paper'):]
+        rule = re.search(r'\.home \.home-story \.pcard-pic:not\(\.is-drawn\) > img \{([^}]*)\}', paper).group(1)
+        self.assertIn('height: 100%', rule)
+        self.assertIn('object-fit: cover', rule)
 
     def test_names_and_shapes_it_cannot_read_are_said_and_never_stop_the_build(self):
         plain = self._bands(self._built())

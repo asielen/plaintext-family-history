@@ -36937,6 +36937,11 @@ class _SiteBuilder:
                                     + ', '.join(f'#{name}' for name in dead)
                                     + ', which site.home.sections leaves off the home page, so '
                                     'the site shows those words with no link.')
+                        # This week has one name in the setting and another
+                        # id on each kind of site, so a link by either works.
+                        here, other = (('this-week', 'this-month') if self.workbench
+                                       else ('this-month', 'this-week'))
+                        words = words.replace(f'href="#{other}"', f'href="#{here}"')
                         intro = self._markup(words)
                         if self.workbench:
                             intro_raw = body_as_written

@@ -190,9 +190,10 @@
   {#- `is-short`: his words are short or missing, so the featured
       picture is held lower and the welcome beside it leaves no hole. -#}
   {#- With no featured ancestor, this week stands beside the welcome and the
-      story under it (`has-week`, `has-story`); with one, the two stand
+      story under it (`has-week`, `has-story`; `is-story-first` when the owner
+      lists the story first, and the two change places); with one, the two stand
       under him, each the full width. On a phone this week comes before the story. -#}
-  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}{% if not featured_person %}{% if week_panel %} has-week{% endif %}{% if story_beside %} has-story{% endif %}{% endif %}"{% if featured_person and not intro_long and featured_person.shape %} style="--portrait-ratio: {{ featured_person.shape.ratio }}"{% endif %}>
+  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}{% if not featured_person %}{% if week_panel %} has-week{% endif %}{% if story_beside %} has-story{% if week_panel and beside[0] == 'home-stories' %} is-story-first{% endif %}{% endif %}{% endif %}"{% if featured_person and not intro_long and featured_person.shape %} style="--portrait-ratio: {{ featured_person.shape.ratio }}"{% endif %}>
     <div class="home-welcome">
       {#- One visible title: the family line when there is one (the masthead
           keeps the archive's name), else the archive's name (the masthead
