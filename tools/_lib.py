@@ -14398,6 +14398,32 @@ def files_entry_role(entry) -> str:
     return str(entry.get('role') or '').strip()
 
 
+# A book's page as a record, a citation or a claim's anchor writes it:
+# `p. 236`, `pp. 317-318`, `page 12`, `p. xiv`.
+_BOOK_PAGE_RE = re.compile(
+    r'(?<![A-Za-z])(?:pp?\.|pages?\b|pg\.)\s*'
+    r'(\d+(?:\s*[-\u2013]\s*\d+)?|[ivxl]+(?![A-Za-z]))', re.I)
+
+
+def book_pages_in(text) -> list[str]:
+    """The page numbers a citation or a claim's `anchor:` names, as labels
+    (`236`, `317-318`, `xiv`), each once and in the order written.
+
+    A citation that says a page number is not known names none that can be
+    trusted, so it gives nothing."""
+    said = str(text or '')
+    if 'printed page not known' in said.lower():
+        return []
+    labels = [re.sub(r'\s*[-\u2013]\s*', '-', m).lower() for m in _BOOK_PAGE_RE.findall(said)]
+    return list(dict.fromkeys(labels))
+
+
+def book_page_of_role(role) -> str:
+    """The page a file's `role:` names (`page-236` is '236'), or ''."""
+    m = re.match(r'^page-(\d+(?:-\d+)?|[ivxl]+)$', str(role or '').strip(), re.I)
+    return m.group(1).lower() if m else ''
+
+
 # A role's tail that says "another scan of this one, not another page":
 # `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
 _SCAN_VARIANT_RE = re.compile(

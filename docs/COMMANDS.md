@@ -2764,7 +2764,15 @@ entry lists what moved. `fha undo` takes back a merge made lately; for an
 older one that entry says what to put back by hand.
 
 Refused, with nothing written, when the two records' accepted claims are
-about different people. Preview first with --dry-run.
+about different people, unless they are two pages of one book:
+
+  fha source merge s-2b3c4d5e6f s-7q2x9c4m1k --same-book --dry-run
+
+With --same-book both records must be books. Each page picture is listed as
+role: page-N, its transcript and saved web page take page-N as their copy
+label, and a claim anchor with no page gets "p. N:". A page that the claims
+and citation do not give is set with --keeper-page (the first id) or --page
+(the second). Preview first with --dry-run.
 ```
 
 | Argument | What it does |
@@ -2773,6 +2781,9 @@ about different people. Preview first with --dry-run.
 | `retiree` | The source folded into it and then removed (e.g. s-7q2x9c4m1k). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the merge without writing. |
+| `--same-book` | The two are pages of one volume of one edition of a book. |
+| `--page` `N` | With --same-book: the printed page of the second record (236, 317-318, xiv). |
+| `--keeper-page` `N` | With --same-book: the printed page of the record to keep. |
 
 ## `fha event`
 
