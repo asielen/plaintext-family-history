@@ -717,7 +717,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "aa910610e2eb77e5c50bde1b4a0f54b714798aac10c68c2362d44af7ad0e5fc6",
+      "sha256": "3f278ba3db362f0f041344009f1fec48276b65cff603c5ac03170c4b32100fa3",
       "spec_version": "2.108",
       "src": "browser-companion/manifest.json"
     },
@@ -752,7 +752,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "5f3efbe1fdd37ccaadae79d47805e02d9539fe269e43e69bd38817a19cff82e6",
+      "sha256": "313db8a3541da38e465b89e9a1b2fa4b67ba8054c49d485a7ad3ce2dd7567666",
       "spec_version": "2.108",
       "src": "browser-companion/src/content.js"
     },
@@ -829,7 +829,7 @@
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
-      "sha256": "d9fde8124534d08e0a08c5f3fe6e445e2dfbe34b5ae4d0192965db1d6269c655",
+      "sha256": "3c812106e23b980031116b3dbf289f8e54732955a976db67cb6d5ac6a5b8ec91",
       "spec_version": "2.108",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },
@@ -927,21 +927,21 @@
     {
       "path": ".fha/browser-companion/src/panel.css",
       "category": "operating",
-      "sha256": "36059b2981af577f2aeb83cb255d65eadfb735620c3039b0c35da8ffd6a8fc0a",
+      "sha256": "41bf9e45d5e7c6bc13834f1066fafae2d1c13d8c9db3ae843cc0c75768c0926e",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.css"
     },
     {
       "path": ".fha/browser-companion/src/panel.html",
       "category": "operating",
-      "sha256": "191ec20bab17320b417f3e82c2142939e30f94ef93fbc4a422977229e62487ac",
+      "sha256": "966f6fc1552913f4f2cd629b6c32b0cc30a8efeb414ceb5ec600141e4c2c7003",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.html"
     },
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "b7bbb6bb5b0d0aab6a80c9ef10a2a5c7c14312554f40906ac571aff3547a1d31",
+      "sha256": "a28166a753f921b44d12ae5fc6a085de0910528fd45e10d236dc1b6ed388ab8a",
       "spec_version": "2.108",
       "src": "browser-companion/src/panel.js"
     },
@@ -1760,7 +1760,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2f426fb856c1d92970a4c5104bfc18a2e98e3db62b548d3fcd24474177287558",
+      "sha256": "130d29ba9cf46f990937b5deec0c5e370f7ede2719149ce567f04c1adef44615",
       "spec_version": "2.108",
       "src": "tools/_lib.py"
     },
@@ -1823,7 +1823,7 @@
     {
       "path": ".fha/tools/capture_recipes/familysearch.py",
       "category": "operating",
-      "sha256": "f85095ee8d21e1584e2855816d79cfd7b5b327ef180bc452d8c5b8e293bda127",
+      "sha256": "f72f8f2c2e7fc0a1f6b0bafded7d355f778c522ef65c2561585581d3c1ccaf8e",
       "spec_version": "2.108",
       "src": "tools/capture_recipes/familysearch.py"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "eadebe3285350fcdc13df7b4f5d5cc60891189777fbd151f9a8544d6a2f128d6",
+      "sha256": "341fcf811877b3e8e82f1ccd43ca44a87c3eba284a504e9eabfa7b9f471ff1ae",
       "spec_version": "2.108",
       "src": "tools/index_code.json"
     },
@@ -2089,7 +2089,7 @@
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
-      "sha256": "0b971941ef0ceb5ff2d798fa7fde65bdaebe1a16ba1f97d83cddd5af0837462b",
+      "sha256": "2e1b999820097f2ef7865d537c2fc4a56ff8ac3930783304c37dfbc1083fe14b",
       "spec_version": "2.108",
       "src": "tools/packet.py"
     },
@@ -2376,7 +2376,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "b52d4bb1ca1f7d8172db6fa81ec921464d3fb66497fcd4d5f5fda2ec334f0855",
+      "sha256": "e5102a9e88cd9156c8788bf9f67d2059c5ccd5043dffbc78426e06cf99dad863",
       "spec_version": "2.108",
       "src": "tools/set_aside.py"
     },
@@ -2390,7 +2390,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "f709b6141df5d2c3b2fab421350a893e4b6eec2ea5e1543d1a03f4c829498333",
+      "sha256": "f4f79cd4b3184ac89c73bbecb07a1eb22112eca8d2f4d54f91d724993a2c5e9d",
       "spec_version": "2.108",
       "src": "tools/site.py"
     },
@@ -3307,14 +3307,14 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "0237587ac276ef696f9b023609a0d8e92dcadce484eb53e7cc83ce895bf4f513",
+      "sha256": "672adaff1511a3d2756a1eaaba7038a1e4f40c38275918af930430202d673138",
       "spec_version": "2.108",
       "src": "tools/views.py"
     },
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "f80bc2daa514258df1e286a3a0cf4df3626968eb57fe1396ea45ea4ae4abc6a9",
+      "sha256": "11a9c0a4926c6792eafe44f4008d08cf43322ce88535e40fc7396bba4ccaa057",
       "spec_version": "2.108",
       "src": "tools/wikitree.py"
     },

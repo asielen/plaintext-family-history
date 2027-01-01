@@ -1099,6 +1099,21 @@ class CaptureTestCase(unittest.TestCase):
             meta['citation'])
         self.assertIn('Fairview church register, 1866, p. 12', rec['body'])
 
+    def test_familysearch_memory_takes_nothing_from_the_list_behind_it(self) -> None:
+        # The page is often a whole list of other items: its names may be living
+        # people's and its years are not the item's.
+        rc = self._capture(_sample('familysearch-memory-open'),
+                           url='https://www.familysearch.org/en/memories/memory/5550001?cid=mem_copy')
+        self.assertEqual(rc, EXIT_CLEAN)
+        rec = read_record(self._only_stub())
+        self.assertEqual(rec['parse_errors'], [])
+        meta = rec['meta']
+        self.assertEqual(meta['title'], 'FamilySearch memory 5550001')
+        self.assertFalse(meta.get('people'))
+        self.assertNotIn('source_date', meta)
+        self.assertIn('(https://www.familysearch.org/memories/memory/5550001 : accessed ', meta['citation'])
+        self.assertNotIn('Hartley', rec['body'])
+
     def test_wikitree_profile_keeps_its_id_last_edit_family_and_sources_to_find(self) -> None:
         # #423: a WikiTree profile filed from a saved page keeps its WikiTree ID
         # (so the person can be matched later), the day it was last edited, its

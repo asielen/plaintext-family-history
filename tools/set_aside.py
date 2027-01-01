@@ -2141,10 +2141,11 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
             others[pid, c['type'], c['negated']].append(c)
 
     facts = []
+    carried = living_carried_to_survivors(conn)
     for c in facts_going:
         for pid in c['subjects']:
             # The shared site has no page of a living person's to lose it from.
-            his = dict(c, private=c['private'] or person_is_living(conn, pid))
+            his = dict(c, private=c['private'] or person_is_living(conn, pid, carried=carried))
             beside = [(o, _left_out(places, pid, his, o)) for o in others[pid, c['type'], c['negated']]]
             facts.append({'person': pid, 'type': c['type'], 'date': c['date_edtf'] or '',
                           'place': c['shown'], 'value': c['value'], 'claim': c['id'],
