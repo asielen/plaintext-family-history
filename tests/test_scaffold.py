@@ -1952,6 +1952,27 @@ class UpdateToolsTest(unittest.TestCase):
         # never even backed up
         self.assertFalse((self.archive / '.plaintext-backup').exists())
 
+    def test_a_newer_starter_welcome_leaves_his_home_page_words_alone(self):
+        # `notes/home.md` is what his readers see first. A newer starter text
+        # upstream must not replace it, not even when his file is still the old
+        # starter, word for word.
+        home = self.archive / 'notes' / 'home.md'
+        for words in ('This archive holds the family\'s people.\n\nStart below.\n',
+                      'We are the Hartleys of Fairview.\n'):
+            _write(home, words)
+            _write(self.repo / 'archive-template' / 'notes' / 'home.md', 'A new starter.\n')
+            scaffold._write_manifest(self.repo)
+            scaffold.run_update_tools(self.archive, self.repo)
+            self.assertEqual(home.read_text(encoding='utf-8'), words)
+
+    def test_the_starter_welcome_is_one_paragraph_with_no_heading(self):
+        # The home page already has its title; a heading here makes two.
+        words = (Path(__file__).resolve().parents[1] / 'archive-template' / 'notes'
+                 / 'home.md').read_text(encoding='utf-8').strip()
+        self.assertTrue(words)
+        self.assertNotIn('\n', words)
+        self.assertFalse(words.startswith('#'))
+
     def test_dry_run_does_not_say_a_folder_getting_new_files_will_be_removed(self):
         # The preview told him the fonts folder would be removed as "now
         # empty" when the update was retiring the old fonts AND adding the new
