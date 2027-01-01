@@ -347,6 +347,7 @@ from _lib import (
     held_from_other_site,
     one_record_two_sites,
     book_title_key,
+    book_volume_ids,
     same_book_volume,
     _open_index_for_lookup,
     RECORD_SITE_NAMES,
@@ -4827,10 +4828,11 @@ def _held_volume(
     For him: he saved page 114 in the spring and page 236 today, or now has
     the whole book. One volume is one source (SPEC §14), so the run says which
     source it is and how to join them. It is filed all the same, since only he
-    can say the two are one volume. The index narrows it to books of the same
-    title; `_lib.same_book_volume` decides. A book of this batch counts too.
-    A `restricted:` record is passed over, as `fha source merge` refuses two
-    records with different marks.
+    can say the two are one volume. `_lib.same_book_volume` decides. Only a
+    held book with the same title, or whose record names this one's scanned
+    item, is read to ask it. A book of this batch counts too. A `restricted:`
+    record is passed over, as `fha source merge` refuses two records with
+    different marks.
     """
     meta = parse_frontmatter_strict(filed_text) or {}
     key = book_title_key(meta.get('title'))
@@ -4838,6 +4840,8 @@ def _held_volume(
             or _restricted_type_of(meta.get('restricted')) is not None):
         return None
     held: list[tuple[str, str]] = []
+    items = [one for found in book_volume_ids(meta).values() for one in found]
+    texts = _RUN.book_texts if _RUN is not None else {}
     conn = _open_index_for_lookup(archive_root, ('sources',))
     if conn is not None:
         try:
@@ -4846,16 +4850,26 @@ def _held_volume(
         finally:
             conn.close()
         for other, path, title in rows:
-            if normalize_id(other) == normalize_id(sid) or book_title_key(title) != key:
+            if normalize_id(other) == normalize_id(sid):
+                continue
+            titled = book_title_key(title) == key
+            if not titled and not items:
                 continue
             with contextlib.suppress(Exception):
-                theirs = read_record(Path(archive_root) / path.replace('\\', '/'))['meta']
+                record = Path(archive_root) / path.replace('\\', '/')
+                if not titled:
+                    if path not in texts:
+                        texts[path] = record.read_text(encoding='utf-8', errors='replace').lower()
+                    if not any(item in texts[path] for item in items):
+                        continue
+                theirs = read_record(record)['meta']
                 if same_book_volume(meta, theirs):
                     held.append((fmt_id_display(other), str(theirs.get('title') or '')))
     if not held and _RUN is not None:
         for one in [*_RUN.planned.values()] if dry_run else _RUN.filed:
             theirs = one.get('book')
             if (theirs and normalize_id(one['source_id']) != normalize_id(sid)
+                    and _restricted_type_of(theirs.get('restricted')) is None
                     and same_book_volume(meta, theirs)):
                 # A preview has no id for it that he could type yet.
                 held.append(('' if dry_run else fmt_id_display(one['source_id']),
@@ -4866,7 +4880,7 @@ def _held_volume(
     its_id, its_title = held[0]
     mine = '<the id of this one>' if dry_run else sid
     command = _fha(f'source merge {its_id or "<its id>"} {mine} --same-book --dry-run')
-    already = (f'as {its_id}' if its_id else 'in this batch')
+    already = (f'filed as {its_id}' if its_id else 'in this batch')
     said = (f'This book volume is already {already}: "{its_title}". One volume is one source. '
             + (f'Once this is filed, `{command}` shows what joining them would do.' if dry_run
                else f'To see what joining them would do, run `{command}`.'))
@@ -8755,6 +8769,7 @@ class _BatchRun:
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
         self.planned: dict[str, dict] = {}          # a folder in the preview -> what it becomes (`report`)
         self.filed: list[dict] = []                 # the folders filed so far, the same way
+        self.book_texts: dict[str, str] = {}        # held book records read, for `_held_volume`
         self.site_subjects: dict = {}               # whose entries the held sources have (`held_from_other_site`)
 
     def read_names(self) -> None:

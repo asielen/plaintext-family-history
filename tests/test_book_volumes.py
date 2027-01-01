@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
@@ -47,6 +49,28 @@ class SameVolumeTests(unittest.TestCase):
                                           _book(citation='History, vol. 2.')))
         self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA + 'v2')))
 
+    def test_two_volume_numbers_never_pair(self) -> None:
+        one = _book(url=IA, citation='History, vol. 1.')
+        two = _book(url=IA, citation='History, Volume II.')
+        both = _book(url=IA, citation='History, vols. 1-2.')
+        self.assertFalse(same_book_volume(one, two))
+        self.assertFalse(same_book_volume(one, both))
+        self.assertTrue(same_book_volume(_book(citation='Vol. 2.'), _book(citation='Vol. II.')))
+        self.assertTrue(same_book_volume(_book('History, Vol. I, p. 3'), _book(citation='Vol. 1.')))
+        sources = {'s-1': one, 's-2': two, 's-3': both, 's-4': _book(url=IA), 's-5': one,
+                   's-6': two}
+        self.assertEqual(split_book_volumes(sources), [['s-1', 's-5'], ['s-2', 's-6']])
+
+    def test_an_unnumbered_record_never_joins_two_volumes_by_title(self) -> None:
+        sources = {'s-1': _book(citation='Vol. 1.', url=IA), 's-2': _book(citation='Vol. 2.', url=IA),
+                   's-3': _book(), 's-4': _book()}
+        self.assertEqual(split_book_volumes(sources), [['s-3', 's-4']])
+
+    def test_a_title_ending_in_who_the_page_is_about(self) -> None:
+        self.assertTrue(same_book_volume(
+            _book('History of Fairview, p. 5: the Hartley family'),
+            _book('History of Fairview, p. 9: Caleb Hartley')))
+
     def test_only_books(self) -> None:
         self.assertFalse(same_book_volume(_book(url=IA), _book(url=IA, kind='website')))
 
@@ -77,6 +101,16 @@ class ArchiveTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             index.build_index(self.root, load_fha_yaml(self.root))
 
+    def test_the_same_scan_under_another_title_is_found(self) -> None:
+        record = self.root / 'sources' / 'book' / f'held_{SID}.md'
+        record.write_text(record.read_text(encoding='utf-8').replace(
+            'citation: History.', f'citation: "History. {IA}"'), encoding='utf-8')
+        meta = _book('County Annals', url=IA + '/page/9')
+        text = '---\n' + yaml.safe_dump(meta) + '---\n'
+        found = process._held_volume(self.root, load_fha_yaml(self.root), text,
+                                     's-3c4d5e6f7g', dry_run=False)
+        self.assertEqual(found['held'].lower(), SID)
+
     def _file(self, name: str, **kwargs) -> str:
         path = self.root / 'documents' / name
         path.write_text('page text', encoding='utf-8')
@@ -90,7 +124,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_filing_a_second_page_says_which_source_holds_the_volume(self) -> None:
         said = self._file('page236.txt', dry_run=True)
-        self.assertIn(f'already as {SID}', said)
+        self.assertIn(f'already filed as {SID}', said)
         self.assertIn(f'source merge {SID} <the id of this one> --same-book --dry-run', said)
         said = self._file('page236.txt', dry_run=False)
         self.assertIn(f'source merge {SID} s-', said)

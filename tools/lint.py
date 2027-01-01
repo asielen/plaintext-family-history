@@ -75,7 +75,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     one_record_two_sites,             # W162's rule, shared with fha compare and fha process
-    book_title_key,
+    without_page,
     split_book_volumes,                # W223
     RECORD_SITE_NAMES,
     PERSON_FRONTMATTER_KEY_ORDER,
@@ -7986,7 +7986,7 @@ def _check_split_volumes(registry: Registry, findings: list[Finding]) -> None:
         listed = ', '.join(shown[:6]) + (f' and {len(shown) - 6} more' if len(shown) > 6 else '')
         path = registry.source_paths.get(group[0], registry.archive_root / str(group[0]))
         findings.append(Finding('W', 'W223', path, (
-            f'{len(group)} sources look like one book volume, "{book_title_key(meta.get("title"))}": '
+            f'{len(group)} sources look like one book volume, "{without_page(str(meta.get("title") or ""))}": '
             f'{listed}. One volume is one source, or its author counts more than once. If they are '
             f'one volume, fold them together one at a time: `{fha_launcher()} source merge '
             f'{shown[0]} {shown[1]} --same-book --dry-run`, then run it again without --dry-run.')))

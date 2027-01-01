@@ -14468,29 +14468,56 @@ def book_volume_ids(meta: dict) -> dict[str, set[str]]:
     return {site: ids for site, ids in found.items() if ids}
 
 
+# `vol. 2`, `Volume II`; and `vols. 1-2`, which names two.
+_BOOK_VOLUME_RE = re.compile(
+    r'\bvol(?:ume)?(?P<s>s)?\b\.?\s*(?P<a>\d+|[ivxl]+\b)'
+    r'(?(s)(?:\s*(?:-|\u2013|&|,|\band\b|\bto\b)\s*(?P<b>\d{1,3}\b|[ivxl]+\b))?)', re.I)
+
+
 def book_title_key(title) -> str:
-    """A book's title as two records of one volume both give it: the page a
-    capture added taken off, without case or punctuation. '' for none."""
-    bare = re.sub(r',?\s*\bscan n\d+\s*$', '', without_page(str(title or '').strip()), flags=re.I)
+    """A book's title as two records of one volume both give it: cut where a
+    capture added its page (and whatever it wrote after), volume number and
+    scan number taken off, without case or punctuation. '' for none."""
+    bare = str(title or '').strip()
+    for m in BOOK_PAGES_RE.finditer(bare):
+        before = bare[:m.start()].rstrip()
+        if before.endswith((',', ';', ':', '(')):
+            bare = before
+            break
+    bare = _BOOK_VOLUME_RE.sub(' ', re.sub(r',?\s*\bscan n\d+\s*$', '', bare, flags=re.I))
     return ' '.join(re.findall(r'\w+', bare.casefold()))
 
 
-def _book_edition(meta: dict) -> tuple[str, str]:
-    """(volume number, year) a record gives its book, '' for what it does not."""
-    said = f'{meta.get("title") or ""} {meta.get("citation") or ""}'
-    volume = re.search(r'\bvol(?:ume|\.)?\s*(\d+|[ivxl]+)\b', said, re.I)
+def _volume_number(said: str) -> int:
+    """`2` and `ii` are both 2."""
+    if said.isdigit():
+        return int(said)
+    values = [{'i': 1, 'v': 5, 'x': 10, 'l': 50}[c] for c in said.lower()]
+    return sum(-v if v < max(values[at + 1:], default=0) else v for at, v in enumerate(values))
+
+
+def _book_edition(meta: dict) -> tuple[frozenset[int], str]:
+    """(the volume numbers, the year) a record gives its book; empty for what
+    it does not."""
+    said = f'{meta.get("title") or ""} ; {meta.get("citation") or ""}'
+    volumes = frozenset(_volume_number(one) for m in _BOOK_VOLUME_RE.finditer(said)
+                        for one in m.group('a', 'b') if one)
     year = re.match(r'\d{4}', str(meta.get('source_date') or '').strip())
-    return (volume.group(1).lower() if volume else ''), (year.group(0) if year else '')
+    return volumes, (year.group(0) if year else '')
 
 
 def same_book_volume(a: dict, b: dict) -> bool:
     """True when two `source_type: book` records look like one volume: the
     same scanned item, or the same title, volume and year.
 
-    Two different items of one site are two volumes (or two scans only the
-    owner can call one), whatever their titles say, so a set's volumes under
-    one title are never paired."""
+    Two volume numbers are never paired, even in one scan, and a record
+    naming two volumes pairs with none. Two different items of one site are
+    two volumes (or two scans only the owner can call one), whatever their
+    titles say, so a set's volumes under one title are never paired."""
     if any(str(m.get('source_type') or '').strip().lower() != 'book' for m in (a, b)):
+        return False
+    (volume_a, year_a), (volume_b, year_b) = _book_edition(a), _book_edition(b)
+    if len(volume_a) > 1 or len(volume_b) > 1 or (volume_a and volume_b and volume_a != volume_b):
         return False
     ids_a, ids_b = book_volume_ids(a), book_volume_ids(b)
     if any(ids_a[site] & ids_b[site] for site in ids_a.keys() & ids_b.keys()):
@@ -14498,21 +14525,29 @@ def same_book_volume(a: dict, b: dict) -> bool:
     if ids_a.keys() & ids_b.keys():
         return False
     title = book_title_key(a.get('title'))
-    volume, year = _book_edition(a)
-    return bool(title and year) and (title, (volume, year)) == (book_title_key(b.get('title')),
-                                                               _book_edition(b))
+    return bool(title and year_a) and (title, year_a, volume_a) == (
+        book_title_key(b.get('title')), year_b, volume_b)
 
 
 def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
     """The ids (`sources` is {id: frontmatter}) of each book volume filed as
     more than one source, each group and the groups in id order.
 
-    Records naming one scanned item are one volume. Records then sharing a
-    title, volume and year join them, unless those already name two items:
-    then which volume an unnamed record belongs to cannot be told."""
-    books = {sid: meta for sid, meta in sources.items()
-             if str(meta.get('source_type') or '').strip().lower() == 'book'}
+    Records naming one scanned item are one volume, unless their volume
+    numbers differ: then each number is its own, and a record giving none is
+    left out. Records then sharing a title, volume and year join them, unless
+    those already name two items: then which volume an unnamed record belongs
+    to cannot be told. No group ever holds two volume numbers."""
+    books, editions = {}, {}
+    for sid, meta in sources.items():
+        if str(meta.get('source_type') or '').strip().lower() != 'book':
+            continue
+        volumes, year = _book_edition(meta)
+        if len(volumes) <= 1:
+            books[sid] = meta
+            editions[sid] = (min(volumes, default=None), year)
     parent = {sid: sid for sid in books}
+    volume_of = {sid: editions[sid][0] for sid in books}     # read at a group's root
 
     def find(sid: str) -> str:
         while parent[sid] != sid:
@@ -14520,24 +14555,44 @@ def split_book_volumes(sources: dict[str, dict]) -> list[list[str]]:
             sid = parent[sid]
         return sid
 
-    by_id: dict[tuple[str, str], str] = {}
+    def join(one: str, other: str) -> None:
+        a, b = find(one), find(other)
+        if a == b or None not in (volume_of[a], volume_of[b]) and volume_of[a] != volume_of[b]:
+            return
+        parent[a] = b
+        if volume_of[b] is None:
+            volume_of[b] = volume_of[a]
+
+    ids = {sid: book_volume_ids(books[sid]) for sid in sorted(books)}
+    items: dict[tuple[str, str], list[str]] = {}
+    for sid, found in ids.items():
+        for site, named in found.items():
+            for one in named:
+                items.setdefault((site, one), []).append(sid)
+    numbers = {item: {editions[sid][0] for sid in members} - {None}
+               for item, members in items.items()}
+    # A record with no volume number, on a scan (or two) holding more than one:
+    # which it belongs to cannot be told.
+    unsure = {sid for sid, found in ids.items() if editions[sid][0] is None and len(set().union(
+        *(numbers[(site, one)] for site, named in found.items() for one in named))) > 1}
+    for members in items.values():
+        first: dict[int | None, str] = {}
+        several = len({editions[sid][0] for sid in members} - {None}) > 1
+        for sid in members:
+            if sid not in unsure:
+                join(sid, first.setdefault(editions[sid][0] if several else None, sid))
     by_title: dict[tuple, list[str]] = {}
-    ids = {}
-    for sid in sorted(books):
-        ids[sid] = book_volume_ids(books[sid])
-        for site, found in ids[sid].items():
-            for one in found:
-                parent[find(sid)] = find(by_id.setdefault((site, one), sid))
-        volume, year = _book_edition(books[sid])
+    for sid in ids:
+        volume, year = editions[sid]
         title = book_title_key(books[sid].get('title'))
-        if title and year:
+        if title and year and sid not in unsure:
             by_title.setdefault((title, volume, year), []).append(sid)
     for members in by_title.values():
         named = {find(sid) for sid in members if ids[sid]}
         if len(named) > 1:
             members = [sid for sid in members if not ids[sid]]
         for sid in members[1:]:
-            parent[find(sid)] = find(members[0])
+            join(sid, members[0])
     groups: dict[str, list[str]] = {}
     for sid in sorted(books):
         groups.setdefault(find(sid), []).append(sid)
