@@ -8033,14 +8033,15 @@ def _written_by_transcription(path: str, role: str) -> bool:
 
 def _book_page_link(pages: list[str] | None, scans: list[dict]) -> dict | None:
     """The link under a fact of a book to the picture of its page: {'at':
-    the picture's place in the viewer (`#page-2`), 'label'}, or None when no
-    picture is of that page. Of a range the fact cites, the first page that
+    the picture's place in the viewer, 'label', 'href': the picture itself,
+    where the link goes without script}, or None when no picture is of that
+    page. Of a range the fact cites, the first page that
     has a picture."""
     for one in [n for page in pages or [] for n in page_span(page)]:
         for k, scan in enumerate(scans, 1):
             shown = str(scan.get('page_no') or '')
             if shown and one in page_span(shown):
-                return {'at': k, 'label': shown}
+                return {'at': k, 'label': shown, 'href': scan.get('link_href')}
     return None
 
 

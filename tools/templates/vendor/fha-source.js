@@ -293,7 +293,7 @@
 
   /* A book fact's "See page 236": turn the scan to it and bring the scan
    * into view, which on a phone is well above the facts. Without script the
-   * address alone says which page. */
+   * link opens the page's picture. */
   function factPages(scan) {
     if (!scan) return;
     document.querySelectorAll('a.claim-page[data-scan-goto]').forEach(function (a) {

@@ -28,8 +28,8 @@ class PageOrderTests(unittest.TestCase):
 
     def test_a_fact_finds_its_page(self) -> None:
         scans = [{'page_no': 114}, {'page_no': '317-318'}]
-        self.assertEqual(site._book_page_link(['317-318'], scans), {'at': 2, 'label': '317-318'})
-        self.assertEqual(site._book_page_link(['114'], scans), {'at': 1, 'label': '114'})
+        self.assertEqual(site._book_page_link(['317-318'], scans), {'at': 2, 'label': '317-318', 'href': None})
+        self.assertEqual(site._book_page_link(['114'], scans), {'at': 1, 'label': '114', 'href': None})
         self.assertIsNone(site._book_page_link(['200'], scans))
         self.assertIsNone(site._book_page_link([], scans))
 
@@ -60,7 +60,7 @@ class BookPageTests(base._Base):
         self.seed()
         self.build()
         page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
-        self.assertIn('href="#page-2" data-scan-goto="1">See page 236</a>', page)
+        self.assertRegex(page, r'href="[^"#]+\.(png|jpg)" target="_blank" rel="noopener" data-scan-goto="1">See page 236</a>')
         self.assertLess(page.index('Page 114'), page.index('Page 236'))
         self.assertIn('The whole book is kept in the archive', page)
         self.assertIn('https://archive.org/details/histfairview', page)
@@ -108,7 +108,7 @@ class BookPageTests(base._Base):
 
     def test_a_cited_range_links_its_first_saved_page(self) -> None:
         page = self.page(anchor='pp. 235-236')
-        self.assertIn('href="#page-2" data-scan-goto="1">See page 236</a>', page)
+        self.assertRegex(page, r'href="[^"#]+\.(png|jpg)" target="_blank" rel="noopener" data-scan-goto="1">See page 236</a>')
 
     def test_a_pdf_of_one_page_is_not_called_the_whole_book(self) -> None:
         page = self.page(pdf_role='page-237')
@@ -119,7 +119,7 @@ class BookPageTests(base._Base):
         self.build()
         page = (self.out / 'sources' / f'{BOOK}.html').read_text(encoding='utf-8')
         self.assertIn('Page 236', page)
-        self.assertIn('href="#page-1" data-scan-goto="0">See page 236</a>', page)
+        self.assertRegex(page, r'href="[^"#]+\.(png|jpg)" target="_blank" rel="noopener" data-scan-goto="0">See page 236</a>')
 
 
 if __name__ == '__main__':
