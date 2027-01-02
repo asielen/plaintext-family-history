@@ -10,6 +10,8 @@ For a hundred years genealogy lived in a filing cabinet, and anyone could open t
 
 Plaintext is that filing cabinet, built to last for generations. Your records are ordinary files in formats that will still open decades from now: Markdown text, CSV and YAML, JPEG and TIFF images with their captions written inside them. Every fact traces back to the source that states it, and nothing the AI suggests counts until you accept it. Search, family trees, a website and the assistant all sit on top of those files and are rebuilt from them. Delete every one of those layers and the archive still reads.
 
+[![How the archive works. Sources and conclusions are plain files in the archive. An index is computed from them, and the tools use it to build a website and charts. An AI assistant works with the archive, the index and the tools.](images/how-it-works.svg)](images/how-it-works.svg)
+
 ## Start your archive
 
 You need three things on your computer:
