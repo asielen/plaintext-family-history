@@ -14411,9 +14411,13 @@ class _SiteBuilder:
         words: dict[str, str] = {}
         shown: dict[str, object] = {}
         if self.linked:
-            for pid, infos in self.questions_on_pages().items():
-                words[pid] = h([info['heading'] for info in infos])
-                if self.workbench:
+            for pid, cids in identity.items():
+                # Fact by fact: two questions can trade a fact between them.
+                mine = self.person_questions.get(pid, ())
+                words[pid] = h([(cid, next((info['heading'] for info in self._identity_open[cid][pid]
+                                            if info in mine), '')) for cid in cids])
+            if self.workbench:
+                for pid, infos in self.person_questions.items():
                     shown[pid] = h([(info['heading'], info['file'], info['block'].strip()) for info in infos])
         elif self.show_questions:
             for q in self._shared_questions():

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_site_changed import CALVIN, JAMES, _ArchiveCase
+from test_site_changed import JAMES, _ArchiveCase, site_changes
 
 QUESTIONS = 'notes/questions.md'
 SUSAN, CALVIN_ID = 'p-s5a8g87at3', 'p-fa7541e871'
@@ -104,6 +105,40 @@ class TestThePreview(_Questions):
         self.changed_build()
         self.assertEqual(self.showing(self.DOUBT), [])
         self.assertIn('may belong to a different person', self.page(CALVIN_ID))
+        self.assert_matches_full()
+
+    def test_a_fact_moved_from_one_question_to_another(self) -> None:
+        """Both questions stay beside James's facts, but his birth is now in
+        the second: his page must say so."""
+        self.add(question('First doubt?', JAMES_ID, 'c-fc0000004d', 'c-fd0000001a'))
+        self.add(question('Second doubt?', JAMES_ID, 'c-fe0000001a'))
+        self.full_build()
+        before = self.page(JAMES_ID)
+        self.edit(QUESTIONS, ', c-fd0000001a]', ']')
+        self.edit(QUESTIONS, ', c-fe0000001a]', ', c-fe0000001a, c-fd0000001a]')
+        result = self.changed_build()
+        self.assertEqual(record_pages(result), [f'p:{JAMES_ID}'])
+        self.assertNotEqual(self.page(JAMES_ID), before)
+        self.assert_matches_full()
+
+    def test_the_first_build_after_an_update(self) -> None:
+        """The record of a build by the tools before this one holds only whom
+        each file's questions name: those people's pages are all built."""
+        real = site_changes.plan_changed_build
+
+        def from_an_old_record(builder, manifest, *args, **kwargs):
+            for name in ('row:identity', 'row:identity_words', 'row:question'):
+                manifest['decisions'].pop(name)
+            manifest['reach']['questions'] = {QUESTIONS: [CALVIN_ID]}
+            return real(builder, manifest, *args, **kwargs)
+        words = question(self.DOUBT, CALVIN_ID, MARRIAGE)
+        self.add(words)
+        self.full_build()
+        self.edit(QUESTIONS, words.strip('\n'), '')
+        with mock.patch.object(site_changes, 'plan_changed_build', from_an_old_record):
+            result = self.changed_build()
+        self.assertIn(f'p:{CALVIN_ID}', result['rebuilt'])
+        self.assertEqual(self.showing(self.DOUBT), [])
         self.assert_matches_full()
 
     def test_somebody_who_now_asks_to_be_left_out(self) -> None:

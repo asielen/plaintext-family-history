@@ -2390,7 +2390,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "bf3c1a678b80925a0812ab23778741dc6d76d715dd3a96e22c579bed3934d9e9",
+      "sha256": "68fc8bf5c65df6801c29cb3a9074430136fc62d18e38671f96635339ca2d64d4",
       "spec_version": "2.109",
       "src": "tools/site.py"
     },
@@ -2418,7 +2418,7 @@
     {
       "path": ".fha/tools/site_code.json",
       "category": "operating",
-      "sha256": "addf1d520be548fb0b7c22be83457e4d7013ab2643d2b8a03ba0c5c2d94e4e19",
+      "sha256": "ce57bd9a14262577677717aeb4c38624b721b09db4e03a1f3e18ff4625721774",
       "spec_version": "2.109",
       "src": "tools/site_code.json"
     },
@@ -2614,7 +2614,7 @@
     {
       "path": ".fha/tools/site_updates.json",
       "category": "operating",
-      "sha256": "27e837531be62092b54e0838b542fafb83e1cd3fa4fee72567c560178df415c0",
+      "sha256": "0bf0ac7ddceb73d2609a85a97c64a916937701ce307b181e3c6488a8b66a8460",
       "spec_version": "2.109",
       "src": "tools/site_updates.json"
     },
