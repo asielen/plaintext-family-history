@@ -2418,7 +2418,7 @@
     {
       "path": ".fha/tools/site_code.json",
       "category": "operating",
-      "sha256": "c6ee86fa49e41de892eda2953467238d257e0745f10b0bcc3bdf31d62f50a5cf",
+      "sha256": "0b3aa4bb934d928e3d6544c3ed222678940e4635df4f719a88d19fbb4ebf07cd",
       "spec_version": "2.109",
       "src": "tools/site_code.json"
     },
@@ -2481,7 +2481,7 @@
     {
       "path": ".fha/tools/site_milestones.py",
       "category": "operating",
-      "sha256": "be86710c69f27a8215d0d1b8f24c3a826e2d0e55778dc5559c5c9c22524410b4",
+      "sha256": "d4a25944a0bf48d862e00302d59deaa6a5b8e396af001c1a14bef5fdc63d322f",
       "spec_version": "2.109",
       "src": "tools/site_milestones.py"
     },
@@ -2600,7 +2600,7 @@
     {
       "path": ".fha/tools/site_towns.py",
       "category": "operating",
-      "sha256": "97918be5ea4cb918d22d78ad588383b4ca54bd7c335a988404bbd333582d24c5",
+      "sha256": "2b823c19268c1ec43a47677dd41c619484925c253b0d0a5531de8a8b8448bb4b",
       "spec_version": "2.109",
       "src": "tools/site_towns.py"
     },
@@ -2614,7 +2614,7 @@
     {
       "path": ".fha/tools/site_updates.json",
       "category": "operating",
-      "sha256": "92fa976246964782f4997167e652e63f617ca3c28a3b50c41ed67de5ed794294",
+      "sha256": "94b4209aacc0c29a7c1e498d21cbd42078fc03bcff83d99736021e5083039ce5",
       "spec_version": "2.109",
       "src": "tools/site_updates.json"
     },
@@ -3483,7 +3483,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "56f0832578fad2240d7b184d031759525b3add5c13561f3a075cfab678be4483",
+      "sha256": "7c302b2d2f853a17fe2a7810778430125358c682c4f24e78c4c8af5f8e4c5f1d",
       "spec_version": "2.109",
       "src": "TOOLING.md"
     },
