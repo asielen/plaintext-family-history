@@ -1241,6 +1241,8 @@ def run_person_places(archive_root: Path, person_id: str, *, include_suggested: 
         groups = _person_place_groups(conn, pids, status_filter)
         pairs = _alike_pairs(conn, groups)
         _also_elsewhere(conn, pairs, set(pids), status_filter)
+        for g in [*groups, *(pair['other'] for pair in pairs)]:
+            g.pop('levels', None)
     except sqlite3.OperationalError:
         return failed('.cache/index.sqlite is unreadable or has an incompatible schema. '
                       'Run `fha index` to rebuild.')
@@ -1336,10 +1338,6 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
                 beside.setdefault(x['key'], set()).add(y['place_id'])
     pairs = [p for p in pairs if p['one']['place_id'] or p['other']['place_id']
              or not beside.get(p['one']['key'], set()) & beside.get(p['other']['key'], set())]
-    for g in groups:
-        g.pop('levels', None)
-    for pair in pairs:
-        pair['other'].pop('levels', None)
     return pairs
 
 
@@ -1391,7 +1389,9 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
                               for pid, name in people.get(c, ()) if pid not in pids})
         also: dict[str, dict] = {}
         for g in to_settle:
-            mine = _written_levels(g['hierarchy'] or g['name'])
+            # Its whole path: a house placed only by `within:` a town is in
+            # that town's state, and not the house of that name in another.
+            mine = g['levels']
             rows = [] if g['place_id'] or overlap else [
                 row for words in sorted(g['words']) for row in by_key.get(words, ())
                 if _written_levels(row['place_text']) == mine]

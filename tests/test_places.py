@@ -214,6 +214,20 @@ class PlacesOnePersonTests(unittest.TestCase):
         self.assertEqual(pair['shared'], ['Name of p-0000000004'])
         self.assertEqual([o['claim_id'] for o in pair['also']], [kin, unlinked])
 
+    def test_a_house_within_a_town_is_not_the_house_of_that_name_in_another_state(self) -> None:
+        """The list of places gives the house only its name and the town it is
+        in; a relative's house of the same name in Ohio is not his."""
+        _add_place(self.conn, 'l-0000000001', 'Granton', hierarchy='Granton, Kansas, USA')
+        _add_place(self.conn, 'l-0000000003', 'Lakeside', hierarchy='Lakeside, Kansas, USA')
+        _add_place(self.conn, 'l-0000000002', '12 Mill Street', within='l-0000000001')
+        self._fact(place_id='l-0000000003', date='1900')
+        self._fact(place_id='l-0000000002', date='1905', source='s-00000000aa')
+        self._fact(place_id='l-0000000003', date='1910')
+        same = self._fact('12 Mill Street, Granton, Kansas', who=[self.KIN], source='s-00000000aa')
+        self._fact('12 Mill Street, Granton, Ohio', who=[self.KIN], source='s-00000000aa')
+        (pair,) = self._data()['pairs']
+        self.assertEqual([o['claim_id'] for o in pair['also']], [same])
+
     def test_a_home_he_only_witnessed_is_not_his(self) -> None:
         self._fact('Lakeside, Kansas', date='1900')
         self._fact('Granton, Kansas', date='1905', who=[self.OTHER, self.ME], roles=('subject', 'witness'))
