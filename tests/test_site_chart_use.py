@@ -78,7 +78,7 @@ class AwkwardFamilyTests(unittest.TestCase):
         kid = lambda n: {'kind': 'shown', 'name': n, 'url': 'x.html', 'years': '', 'sex': 'm'}  # noqa: E731
         me = dict(kid('Thomas Hartley'), me=True)
         wed = lambda n: {'type': 'union', 'kind': 'marriage', 'short': 'm. 1900', 'label': '',  # noqa: E731
-                         'children': [], 'order': n, 'numbered': True}
+                         'children': [], 'order': n, 'nth': n, 'numbered': True}
         model = {'name': 'Thomas Hartley', 'parents': [kid('Caleb'), kid('Chastina')],
                  'line': [{'type': 'box', 'box': me}, dict(wed(1), children=[kid('Only')]),
                           {'type': 'box', 'box': kid('Margaret')}],

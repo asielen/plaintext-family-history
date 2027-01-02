@@ -4833,9 +4833,10 @@ def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str
     `key` as a parent, and name exactly one other parent by the same kind
     of tie (the birth mother beside the birth father, the adoptive mother
     beside the adoptive father; a step-parent never). Read by the family
-    group pages (`_family_pages`) and the person page's Descendants view
-    (`_chart_slice_here`), so the chart and the sheets name the same
-    couples. `children` are the keys whose ties name `key` as a parent."""
+    group pages (`_family_pages`), the person page's Descendants view
+    (`_chart_slice_here`) and its hourglass (`_unwed_partners`), so the
+    charts and the sheets name the same couples. `children` are the keys
+    whose ties name `key` as a parent."""
     person = people.get(key) or {}
     if person.get('pv'):
         return {}
@@ -6375,8 +6376,8 @@ def _hg_marriage_width(cell: dict) -> float:
     """How wide `hourglassSvg` draws a marriage's double line at least:
     `HG.mw`, or room for its words over it (`hgWords`: "2. m. about 1909")."""
     words = cell.get('short') or ''
-    if words and cell.get('numbered') and cell.get('order'):
-        words = f"{cell['order']}. {words}"
+    if words and cell.get('numbered') and cell.get('nth'):
+        words = f"{cell['nth']}. {words}"
     return max(_HG_MARRIAGE_W, len(words) * 5.8 + 14)
 
 
@@ -6390,6 +6391,8 @@ def _hourglass_min_width(model: dict, width: int) -> int:
     unions = [c for c in line if c['type'] == 'union']
     marriages = [c for c in unions if c.get('kind') == 'marriage' and c.get('children')]
     own = sum(len(c.get('children') or []) for c in unions if c.get('kind') != 'marriage')
+    own += sum(len(c.get('children') or []) for c in model.get('extra') or []
+               if c['type'] == 'union' and c.get('kind') == 'other')
     groups = len(marriages) + (1 if own else 0)
     boxes = sum(1 for c in line if c['type'] == 'box')
     row = boxes * _HG_BOX_W + sum(_hg_marriage_width(c) for c in unions if c.get('kind') == 'marriage')
@@ -12502,6 +12505,9 @@ class _SiteBuilder:
         # each person in it is a parent of (`_chart_children`).
         self._chart_cache: dict | None = None
         self._chart_kids: dict[str, list[str]] | None = None
+        # Whose each key of that data is: a Private card's key says nothing,
+        # and this is never written into a page.
+        self._chart_ids: dict[str, str] = {}
         # The relationship page's own data (`_relate_data`), once per build.
         self._relate_cache: dict | None = None
         # Who the records and ties join, for that page (`_connect_data`).
@@ -26456,11 +26462,13 @@ class _SiteBuilder:
           With three marriages or more, one sits beside the person and the
           others are stacked on the other side, each joined to the person
           alone, a "Show" link swapping one with children into the line
-          (`_tree_hourglass_stacked`).
+          (`_tree_hourglass_stacked`). A partner no record says the person
+          married, with children of the two on record, is drawn as a
+          husband or wife is, with no year (`_unwed_partners`).
           Worked out here (`_tree_hourglass`), and drawn by the renderer.
         - Descendants: the Charts page's descendants chart, stopped at the
           grandchildren; offered only when it shows more than the
-          hourglass (a grandchild, or a child's husband or wife).
+          hourglass (`_chart_slice_has_descendants`).
 
         Ancestors and Descendants draw from the person's part of the Charts
         page's own data (`_person_chart_slice`), the hourglass from boxes
@@ -26531,7 +26539,7 @@ class _SiteBuilder:
                 # before it arrives) the section shows the family as a plain
                 # list in the room the drawing will take, its key already
                 # written, so nothing on the page moves when it is drawn.
-                'plain': self._tree_plain(parents, unions, sheets, node, page_dir),
+                'plain': self._tree_plain(parents, unions, sheets),
                 'heights': [(band, max(_PTREE_SHORTEST, math.ceil(
                                 _hourglass_height(model, _ptree_room(width)) * _PTREE_SCALE)) if model else 0)
                             for band, width in _PTREE_WIDTHS],
@@ -26541,14 +26549,17 @@ class _SiteBuilder:
                 'wide': bool(model) and _hourglass_min_width(
                     model, _ptree_room(_PTREE_WIDTHS[-1][1])) > _ptree_room(_PTREE_PAIRED_WIDTH)}
 
-    def _tree_plain(self, parents: list, unions: list, sheets: dict, node,
-                    page_dir: Path) -> list[dict]:
+    @staticmethod
+    def _tree_plain(parents: list, unions: list, sheets: dict) -> list[dict]:
         """The family as plain lines, for the Family section before (or
         without) its drawing: the parents, each marriage with its children
-        and its family group sheet, and children with no marriage recorded.
+        and its family group sheet, each partner never recorded married to
+        the person with theirs, in the drawing's order, and the children
+        whose other parent is not shown.
         Only the person's own family; boxes as the tree has them, so a
         Private box reads "Private" and a person left out is not there.
-        [{'label', 'people': [box], 'children': [box], 'sheet'}]."""
+        [{'label', 'with': box (such a partner), 'people': [box],
+        'children': [box], 'sheet'}]."""
         out = []
         shown = [b for b in parents if b['kind'] != 'empty']
         if shown:
@@ -26556,41 +26567,29 @@ class _SiteBuilder:
                         'people': shown, 'children': [], 'sheet': None})
         for u in unions:
             kids = [c['box'] for c in u['children'] if c['box']['kind'] != 'empty']
-            if u['kind'] == 'marriage':
+            if u.get('unwed'):
+                # In the family group sheet's own words: "Child with George
+                # Arthur Bradford: James Robert Bradford", and the sheet.
+                out.append({'label': 'Child with' if len(kids) == 1 else 'Children with',
+                            'with': u['spouse'], 'people': kids, 'children': [],
+                            'sheet': sheets.get(u['spouse_id'])})
+            elif u['kind'] == 'marriage':
                 spouse = u.get('spouse')
                 label = (u.get('label') or 'married')
                 out.append({'label': label[:1].upper() + label[1:],
                             'people': [spouse] if spouse and spouse['kind'] != 'empty' else [],
                             'children': kids, 'sheet': sheets.get(u.get('spouse_id'))})
             elif u['kind'] == 'other' and kids:
-                # Children with a parent never recorded married to the
-                # person, when the two have a family group sheet, in the
-                # sheet's own words: "Child with George Arthur Bradford:
-                # James Robert Bradford", and the sheet.
-                withs: dict = {}
-                rest = []
-                for c in u['children']:
-                    if c['box']['kind'] == 'empty':
-                        continue
-                    if c.get('with') and sheets.get(c['with']):
-                        withs.setdefault(c['with'], []).append(c['box'])
-                    else:
-                        rest.append(c['box'])
-                for o, boxes in withs.items():
-                    box = node(dict(self._tree_card_entry(o, page_dir), id=o))
-                    out.append({'label': 'Child with' if len(boxes) == 1 else 'Children with',
-                                'with': box if box and box['kind'] != 'empty' else None,
-                                'people': boxes, 'children': [], 'sheet': sheets[o]})
-                if rest:
-                    out.append({'label': 'Children' if len(rest) > 1 else 'Child',
-                                'people': rest, 'children': [], 'sheet': None})
+                out.append({'label': 'Children' if len(kids) > 1 else 'Child',
+                            'people': kids, 'children': [], 'sheet': None})
         return out
 
     def _tree_sheets(self, pid: str, page_dir: Path) -> dict[str, dict]:
         """{husband's or wife's id: {'href', 'title'}} for each of the
-        person's marriages that has a family group sheet: the small sheet
-        symbol on the marriage line opens it ("Family group sheet: Thomas
-        and Margaret")."""
+        person's marriages, and partners never recorded married to them,
+        that has a family group sheet: the small sheet symbol on the
+        couple's line opens it ("Family group sheet: Thomas and
+        Margaret")."""
         out = {}
         mine = _invite_name(self._shown_row(self.person_meta[pid])['name'] or '')
         for _key, (a, b, _married) in self._family_pages_of(pid):
@@ -26611,6 +26610,43 @@ class _SiteBuilder:
                     kids.setdefault(tie[0], []).append(key)
             self._chart_kids = kids
         return self._chart_kids
+
+    def _unwed_partners(self, pid: str) -> dict[str, dict]:
+        """The partners the person's hourglass draws with no marriage
+        recorded, each with the children of the two: {partner's id:
+        {'children': [ids], 'first', 'guess'}}, in the order the
+        descendants chart draws such couples (by the birth year of their
+        first child, `first`, None when it is not shown; then by id).
+        `guess` marks a partner tied to that child only by a workbench
+        guess. In `fha site --both` checked against the preview's
+        (`_twin_checked`), so a page reads only its own person's."""
+        return self._twin_checked('_unwed_partners_here', pid)
+
+    def _unwed_partners_here(self, pid: str) -> dict[str, dict]:
+        """`_unwed_partners` by this build's own rules, read from the
+        Charts page's data, which is already through the site's privacy
+        rules: a restricted partner or a tie on a sealed record is not in
+        it. A Private partner is left out here, so their child hangs from
+        the person with no word about another parent."""
+        data = self._chart_people()
+        if data is None:
+            return {}
+        people = data['people']
+        found = []
+        for other, kids in _chart_unwed_unions(
+                people, pid, self._chart_children().get(pid, [])).items():
+            if people[other].get('pv'):
+                continue
+            # The first child as `childrenIndex` in vendor/fha-charts.js
+            # orders them: the earliest birth, a Private card last.
+            first = min(kids, key=lambda k: (bool(people[k].get('pv')), people[k].get('o') or '\uffff',
+                                             people[k].get('n') or '', k))
+            tie = next(t for t in people[first]['p'] if t[0] == other)
+            found.append((people[first].get('b'), other, {
+                'children': [self._chart_ids[k] for k in kids],
+                'first': people[first].get('b'), 'guess': tie[2] == 'h'}))
+        found.sort(key=lambda f: (f[0] is None, f[0] or 0, f[1]))
+        return {other: couple for _born, other, couple in found}
 
     def _person_chart_slice(self, pid: str) -> dict | None:
         """The part of the Charts page's data (`_chart_people`, already
@@ -26671,13 +26707,13 @@ class _SiteBuilder:
     def _chart_slice_has_descendants(chart: dict) -> bool:
         """Does the person's Descendants show more than the hourglass: a
         child (by birth or adoption, not a stepchild) who has a husband or
-        wife, or a child of their own, or a child's other parent never
-        recorded married to the person (the hourglass hangs that child from
-        the person alone; Descendants draws the two parents together)?"""
+        wife, or a child of their own, or whose other parent is a Private
+        card never recorded married to the person (the hourglass hangs that
+        child from the person alone; Descendants draws the card)?"""
         people, start = chart['people'], chart['start']
         children = {k for k, p in people.items()
                     if any(t[0] == start and t[1] != 'step' for t in p.get('p') or [])}
-        if _chart_unwed_unions(people, start, sorted(children)):
+        if any(people[o].get('pv') for o in _chart_unwed_unions(people, start, sorted(children))):
             return True
         for child in children:
             if people[child].get('pv'):
@@ -26739,6 +26775,8 @@ class _SiteBuilder:
         of cells left to right. The first marriage sits left of the person
         and every later one right, in date order, so the person is in the
         middle: [first spouse][marriage][person][marriage][second spouse].
+        A partner never recorded married to the person has a marriage's
+        cell with no label, so nothing says the two married.
         Each marriage cell carries its children, its short label ("m.
         1871", over the double line) and its label in full ("married 1871,
         first marriage"), and for one of the person's own marriages with a
@@ -26755,7 +26793,7 @@ class _SiteBuilder:
         whose other parent is not shown ('other') the renderer hangs from
         the person.
 
-        With three marriages or more the line would set husbands or wives
+        With three or more the line would set husbands, wives or partners
         side by side: `_tree_hourglass_stacked` lays those out instead.
 
         Returns {'parents', 'line', 'extra'}: the boxes and cells the
@@ -26863,11 +26901,11 @@ class _SiteBuilder:
     @staticmethod
     def _tree_hourglass_stacked(me: dict, parents: list, marriages: list, union_cell,
                                 spouse_cell, step_cells, under_line, groups: list) -> dict:
-        """The Hourglass view for a person married three times or more
-        (#773, the owner's layout A). In one line the later husbands or
-        wives sat side by side, so one seemed married to the next and their
-        children belonged to no one clearly. Here every husband or wife
-        joins the person and nobody else: one marriage sits right of the
+        """The Hourglass view for a person with three or more husbands, wives
+        or partners (#773, the owner's layout A). In one line the later
+        husbands or wives sat side by side, so one seemed married to the
+        next and their children belonged to no one clearly. Here every
+        husband or wife joins the person and nobody else: one marriage sits right of the
         person as a single marriage does, its children under it and the
         husband's or wife's other family off the far side, and the others
         are stacked on the person's left in marriage order (`stack`), each
@@ -26876,27 +26914,36 @@ class _SiteBuilder:
 
         The marriage beside the person is the earliest with children of the
         person's own, else the first. When two or more have children,
-        `swap` holds the hourglass drawn each way, by the marriage's number
-        ("3"), and each stacked marriage with children names its way in
-        `show`; swapping reads nothing the page does not already carry.
+        `swap` holds the hourglass drawn each way, by the marriage's place
+        in the order (`order`, "3"), and each stacked marriage with
+        children names its way in `show`; swapping reads nothing the page
+        does not already carry. A partner never recorded married to the
+        person takes a place and no number, so `nth`, the number shown,
+        counts the marriages alone.
         Returns {'parents', 'line', 'extra', 'stack'} and maybe 'swap'."""
         # A number goes on a marriage only when the family sentences' rule
         # numbers them all ("first marriage" in the full words).
-        numbered = all(u['label'].endswith(' marriage') for u in marriages)
+        wed = [u for u in marriages if not u.get('unwed')]
+        numbered = bool(wed) and all(u['label'].endswith(' marriage') for u in wed)
         own = [i for i, u in enumerate(marriages) if u['children']]
         shows = len(own) >= 2
+
+        def cell(i: int) -> dict:
+            u = marriages[i]
+            unwed = bool(u.get('unwed'))
+            return dict(union_cell(u), order=i + 1, numbered=numbered and not unwed,
+                        nth=None if unwed else 1 + sum(not m.get('unwed') for m in marriages[:i]))
 
         def drawn(k: int) -> dict:
             main = marriages[k]
             line = [{'type': 'box', 'box': me, 'stepfam': False},
-                    dict(union_cell(main), order=k + 1, numbered=numbered),
+                    cell(k),
                     spouse_cell(main)] + step_cells(main['stepfam'], leftward=False)
             stack, extra = [], []
             for i, u in enumerate(marriages):
                 if i == k:
                     continue
-                stack.append(dict(union_cell(u), order=i + 1, numbered=numbered,
-                                  spouse=u['spouse'],
+                stack.append(dict(cell(i), spouse=u['spouse'],
                                   show=str(i + 1) if shows and u['children'] else None))
                 extra += under_line(u)
             return {'line': line, 'extra': extra + groups, 'stack': stack}
@@ -26943,7 +26990,14 @@ class _SiteBuilder:
         for children whose other parent is not shown ('other') and one for
         stepchildren the records call step whose own parent is not among
         the marriages ('step'). Each child entry comes from
-        `_tree_child_entry`; `stepfam` from `_tree_step_families`."""
+        `_tree_child_entry`; `stepfam` from `_tree_step_families`.
+
+        A partner no record says the person married, when the two have
+        children together on record (`_unwed_partners`), is one of the
+        marriages to the layout, marked 'unwed' and with no label. They
+        stand where Descendants puts them: before the first marriage dated
+        after the birth of their first child. Their other children are no
+        stepchildren of the person, so they bring no step-family."""
         wings = self._build_family_wings(pid, page_dir, private_cards=True)
         spouses = self._spouses_by_year(pid, wings['spouses'])
         spouse_ids = [s['id'] for s in spouses]
@@ -26969,8 +27023,9 @@ class _SiteBuilder:
         groups: dict = {s: [] for s in spouse_ids}
         other: list = []
         step: list = []
-        unwed_sheets = {b if a == pid else a for _key, (a, b, wed) in self._family_pages_of(pid)
-                        if not wed}
+        partners = self._unwed_partners(pid)
+        partner_of = {kid: o for o, couple in partners.items() for kid in couple['children']}
+        groups.update({o: [] for o in partners})
         for ch in self._by_life_entries(wings['children']):
             if self._child_is_step(pid, ch['id']):
                 if ch['id'] in in_stepfam:
@@ -26996,12 +27051,9 @@ class _SiteBuilder:
             # Descendants; a Private box says nothing.
             if mine_is and e['box']['kind'] in ('shown', 'stub'):
                 e['box']['tie'] = 'adopted' if mine_is == 'adoptive' else mine_is
-            if not home:
-                # The other parent, never recorded married to the person,
-                # when the two have a family group sheet: the plain list
-                # names them with it (`_tree_plain`).
-                e['with'] = next((c for c in ch.get('co_parents', [])
-                                  if c in unwed_sheets), None)
+            if home is None:
+                meta = self.person_meta.get(ch['id'])
+                home = partner_of.get(self._shown_row(meta)['id'] if meta is not None else ch['id'])
             (groups[home] if home else other).append(e)
         out = []
         for s in spouses:
@@ -27013,6 +27065,19 @@ class _SiteBuilder:
             out.append({'spouse': box, 'spouse_id': s['id'], 'label': notes.get(s['id'], ''),
                         'children': groups[s['id']], 'kind': 'marriage',
                         'stepfam': stepfams[s['id']]})
+        # The year each stands by, as `descendantRows` in
+        # vendor/fha-charts.js reads it: 0 for a marriage that shows none,
+        # and a couple whose first child has no birth year goes last.
+        when = [int(m.group()) if (m := re.search(r'\d{4}', u['label'])) else 0 for u in out]
+        for o, couple in partners.items():
+            if not groups[o]:
+                continue
+            first = couple['first'] or 99999
+            at = next((i for i, year in enumerate(when) if year > first), len(out))
+            box = node(dict(self._tree_card_entry(o, page_dir), id=o, hypothesis=couple['guess']))
+            out.insert(at, {'spouse': box, 'spouse_id': o, 'label': '', 'children': groups[o],
+                            'kind': 'marriage', 'unwed': True, 'stepfam': []})
+            when.insert(at, first)
         if other:
             out.append({'spouse': None, 'label': '', 'children': other,
                         'kind': 'other', 'stepfam': []})
@@ -34833,6 +34898,7 @@ class _SiteBuilder:
                 keys[pid] = f'x{n_private}'
             else:
                 keys[pid] = pid
+        self._chart_ids = {key: pid for pid, key in keys.items()}
         people: dict[str, dict] = {}
         for pid in sorted(included):
             if kind(pid) == 'private':

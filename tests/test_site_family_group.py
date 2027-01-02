@@ -461,9 +461,8 @@ class CoParentSheetTests(_Base):
                                         r'p-aaaaaaaaaa_p-bbbbbbbbbb\.html"')
                 self.assertNotIn('Other parent', plain)
                 self.assertNotIn('arried', plain.split('Child with', 1)[1].split('</li>', 1)[0])
-                # The Descendants view, which draws the two of them
-                # together, is offered and carries the sheet for their union.
-                self.assertIn('data-ptree-view="descendants"', page)
+                # The hourglass draws the two of them together and carries
+                # the sheet for their union.
                 data = page.split('class="ptree-data"', 1)[1]
                 self.assertIn('families/p-aaaaaaaaaa_p-bbbbbbbbbb.html', data)
         thomas = self._read('persons/p-aaaaaaaaaa.html')
