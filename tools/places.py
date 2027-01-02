@@ -230,6 +230,7 @@ from _lib import (
     _place_levels_of,
     _PlaceLevels,
     claim_place_parts,
+    claim_subjects,
     sqlite_readonly_uri,
     _names_a_county,
     add_places_to_claims,
@@ -1149,9 +1150,17 @@ def _stays_inside(homes: list[tuple[int, int]], other: list[tuple[int, int]]) ->
 
 
 def _person_place_groups(conn: sqlite3.Connection, pids: list[str], status_filter: str) -> list[dict]:
-    """The places on these facts, one entry for each registered place and for
-    each unlinked name (its wordings together), in date order."""
+    """The places on the facts that name these people, one entry for each
+    registered place and for each unlinked name (its wordings together), in
+    date order. A child's birth counts, since his page tells it too, but only
+    a residence of his own is a home of his: a witness did not live there."""
     marks = ','.join('?' * len(pids))
+    parties: dict[str, list[tuple[str, str]]] = {}
+    for row in conn.execute(
+            'SELECT claim_id, person_id, role FROM claim_persons WHERE claim_id IN '
+            f'(SELECT claim_id FROM claim_persons WHERE person_id IN ({marks})) '
+            'ORDER BY claim_id, position', pids):
+        parties.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
     groups: dict[str, dict] = {}
     for row in conn.execute(
             'SELECT DISTINCT c.id, c.type, c.source_id, c.date_edtf, c.place_id, c.place_text, '
@@ -1161,13 +1170,17 @@ def _person_place_groups(conn: sqlite3.Connection, pids: list[str], status_filte
             "AND (COALESCE(c.place_id, '') != '' OR COALESCE(c.place_text, '') != '') "
             'ORDER BY c.date_min, c.id', pids):
         linked = row['place_id'] or None
-        key = linked or _candidate_key(row['place_text'])
-        if not key:
+        words = '' if linked else _candidate_key(row['place_text'])
+        if not (linked or words):
             continue
+        # By levels: Kansas City, Missouri and Missouri City, Kansas are the
+        # same words and two places.
+        key = linked or _written_levels(row['place_text'])
         g = groups.setdefault(key, {
             'place_id': linked, 'key': key, 'name': row['name'] or row['place_text'] or linked,
             'hierarchy': row['hierarchy'], 'wordings': {}, 'claims': [], 'sources': set(),
-            'bounds': [], 'homes': []})
+            'bounds': [], 'homes': [], 'words': set()})
+        g['words'].add(words)
         if row['place_text']:
             g['wordings'][row['place_text']] = g['wordings'].get(row['place_text'], 0) + 1
         g['claims'].append(row['id'])
@@ -1176,7 +1189,8 @@ def _person_place_groups(conn: sqlite3.Connection, pids: list[str], status_filte
             bounds = edtf_bounds(row['date_edtf'])
             g['bounds'].append(bounds)
             first, last = _year(bounds[0]), _year(bounds[1])
-            if row['type'] in _HOME_TYPES and first and last:
+            if (row['type'] in _HOME_TYPES and first and last and set(pids) & set(
+                    claim_subjects(row['type'], claim_role_pairs(parties.get(row['id'], ()))))):
                 g['homes'].append((first, last))
     for g in groups.values():
         g['date_min'], g['date_max'] = _known_date_spread(g.pop('bounds'))
@@ -1375,9 +1389,12 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
         also: dict[str, dict] = {}
         for g in to_settle:
             mine = None if g['place_id'] else _written_levels(g['name'])
-            rows = [] if mine is None or overlap else list(by_key.get(g['key'], ()))
+            rows = [] if mine is None or overlap else [
+                row for words in sorted(g['words']) for row in by_key.get(words, ())
+                if _written_levels(row['place_text']) == mine]
             rows += [row for source in sorted(g['sources']) for row in by_source.get(source, ())
-                     if row['key'] == g['key'] or (mine and row['levels'] and _why_alike(mine, row['levels']))]
+                     if row['key'] == g['place_id'] or (mine and row['levels'] and (
+                         row['levels'] == mine or _why_alike(mine, row['levels'])))]
             for row in rows:
                 also.setdefault(row['id'], {
                     'claim_id': row['id'], 'place_id': row['place_id'] or None,
@@ -1391,7 +1408,7 @@ def _print_person_places(data: dict) -> None:
     pid, name = data['person']
     who = f'{name} [{fmt_id_display(pid)}]'
     if not data['places']:
-        print(f'No fact of {who} names a place.')
+        print(f'No fact that names {who} gives a place.')
         return
 
     def label(g: dict) -> str:
@@ -1399,7 +1416,7 @@ def _print_person_places(data: dict) -> None:
             return f"{g['hierarchy'] or g['name']} [{fmt_id_display(g['place_id'])}]"
         return f'"{g["name"]}" (not linked)'
 
-    print(f'Places on the facts of {who}, in date order:')
+    print(f'Places on the facts that name {who}, in date order:')
     for g in data['places']:
         print(f"  {format_date_spread(g['date_min'], g['date_max'])}  {label(g)} "
               f"({_plural(len(g['claims']), 'fact')})")

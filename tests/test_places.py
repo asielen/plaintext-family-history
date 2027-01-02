@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import io
+import itertools
 import json
 import random
 import sqlite3
@@ -93,10 +94,11 @@ class PlacesOnePersonTests(unittest.TestCase):
         self.n = 0
 
     def _fact(self, words=None, *, who=None, place_id=None, date='1910', ctype='residence',
-              source=None, **kw) -> str:
+              source=None, roles=(), **kw) -> str:
         self.n += 1
         cid = f'c-00000000{self.n:02d}'
-        _add_vital(self.conn, cid, ctype, [(p, None) for p in (who or [self.ME])], words,
+        _add_vital(self.conn, cid, ctype, 
+                   list(itertools.zip_longest(who or [self.ME], roles)), words,
                    place_id=place_id, date_edtf=date, **kw)
         self.conn.execute('UPDATE claims SET source_id = ? WHERE id = ?',
                           (source or f's-00000000{self.n:02d}', cid))
@@ -196,6 +198,23 @@ class PlacesOnePersonTests(unittest.TestCase):
         self._fact('Lakeside, Kansas', date='1910')
         ((_one, _other, why),) = self._pairs()
         self.assertIn('Granton, Kansas in 1905 falls between', why)
+
+    def test_a_home_he_only_witnessed_is_not_his(self) -> None:
+        self._fact('Lakeside, Kansas', date='1900')
+        self._fact('Granton, Kansas', date='1905', who=[self.OTHER, self.ME], roles=('subject', 'witness'))
+        self._fact('Lakeside, Kansas', date='1910')
+        self.assertEqual(self._pairs(), [])
+
+    def test_the_same_words_in_another_order_are_another_place(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Kansas City', hierarchy='Kansas City, Missouri, USA')
+        self._fact('Kansas City, Missouri')
+        other = self._fact('Missouri City, Kansas')
+        self._fact('Missouri City, Kansas', who=[self.OTHER])
+        data = self._data()
+        self.assertEqual(len(data['places']), 2)
+        (pair,) = data['pairs']
+        self.assertNotIn(other, pair['one']['claims'])
+        self.assertEqual(pair['also'], [])
 
     def test_a_home_within_the_other_or_a_move_is_no_pair(self) -> None:
         for words, date in (('Lakeside, Kansas', '1900'), ('Mill Farm, Lakeside, Kansas', '1905'),
