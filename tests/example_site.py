@@ -32,6 +32,7 @@ import atexit
 import contextlib
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -57,6 +58,23 @@ def _archive() -> Path:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(root, {})
     return Path(_tmp.name) / 'archive'
+
+
+def children_lists(page: str) -> list[tuple]:
+    """The boxes of Family in brief as [(lead, [(other parent, [child and
+    years])])]: what a reader sees, without the HTML."""
+    def text(part: str) -> str:
+        return ' '.join(re.sub(r'<[^>]+>', ' ', part).split()).replace(' ,', ',')
+    out = []
+    for part in page.split('<div class="kids"')[1:]:
+        part = part[part.index('>') + 1:part.index('</div>')]
+        groups = []
+        for who, boxes in re.findall(
+                r'(?:<p class="kids-with">((?:(?!</p>).)*)</p>\s*)?<ul[^>]*>(.*?)</ul>', part, re.S):
+            who = re.sub(r'<span class="kids-count">.*', '', who, flags=re.S)
+            groups.append((text(who), [text(li) for li in re.findall(r'<li[^>]*>(.*?)</li>', boxes, re.S)]))
+        out.append((text(re.search(r'<p class="kids-head">(.*?)</p>', part, re.S).group(1)), groups))
+    return out
 
 
 def example_site(site, copy: int = 1, linked: bool = False,

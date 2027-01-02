@@ -60,6 +60,27 @@ class JobWordTests(unittest.TestCase):
     def test_the_job_is_the_words_before_the_comma(self):
         self.assertEqual(sm.job_phrase('bookkeeper, Plains Junction Railroad'), 'bookkeeper')
         self.assertEqual(sm.job_phrase('Hartley, miller', names=['Hartley']), 'miller')
+        # A record's own spelling of the surname is not a trade.
+        names = ['Thomas Edward Hartley', 'Hartley', 'Thomas']
+        for value, job in (('Thomas Hartly, 16, was logging in Millbrook', None),
+                           ('Thomas Hartly, farmer', 'farmer'),
+                           ('Thomas E. Hartly, 40, farmer', 'farmer'),
+                           ('Thomas E. Hartly was a farmer', 'farmer'),
+                           ('Thomas Denton, 16, was logging', None),
+                           ('Thomas Hartly, born at Millbrook, was a clerk', None),
+                           ('Thomas Miller, 16, Millbrook', 'miller'),
+                           ('Thomas Sailor, Millbrook', 'sailor'),
+                           ('Thomas Hartly; farmer', 'farmer'),
+                           ('Thomas Hartly Jr., farmer', 'farmer'),
+                           ('Thomas Hartly (16), logging', None),
+                           # After the surname, a word is a trade, age or not.
+                           ('Hartley Logger, 45, Millbrook', 'logger'),
+                           ('Thomas Edward Hartley Sailor, 24', 'sailor')):
+            with self.subTest(value=value):
+                self.assertEqual(sm.job_phrase(value, names=names), job)
+        # Two surnames a letter apart can be a surname and a trade.
+        self.assertEqual(sm.job_phrase('Thomas Potter, Millbrook',
+                                       names=['Thomas Porter', 'Thomas']), 'potter')
         self.assertEqual(sm.job_phrase('Clerk of the district court in Millbrook'),
                          'clerk of the district court')
         self.assertEqual(sm.job_phrase('hardware dealer'), 'hardware dealer')

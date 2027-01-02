@@ -93,7 +93,8 @@
   {%- endmacro %}
   {#- Key facts beside the family sentences and the roles panel on a wide
       screen, one over the other on a phone. -#}
-  {% if person.summary or person.family_sentences or person.roles %}<div class="person-facts">{% endif %}
+  {% set family_brief = person.family_sentences or person.children_lists or person.sibling_lists %}
+  {% if person.summary or family_brief or person.roles %}<div class="person-facts">{% endif %}
   {% if person.summary %}
   {{ section_open('key-facts', 'person-facts-main') }}
   <h2 class="section-heading facts-head">Key facts</h2>
@@ -121,12 +122,39 @@
   {{ elsewhere_and_burial() }}
   </section>
   {% endif %}
-  {% if person.family_sentences or person.roles %}<div class="person-facts-side">{% endif %}
-  {% if person.family_sentences %}
+  {% if family_brief or person.roles %}<div class="person-facts-side">{% endif %}
+  {% if family_brief %}
   {{ section_open('family-in-brief', 'family-sentences') }}
   <h2 class="section-heading facts-head">Family in brief</h2>
   {% for s in person.family_sentences %}<p>{{ s }}</p>
-  {% endfor %}</section>
+  {% endfor %}
+  {%- for list in person.children_lists + person.sibling_lists %}
+  {#- The children, then the brothers and sisters, in boxes: HTML and
+      styles only, so they wrap, print, can be searched and need no script. #}
+  <div class="kids"{% if loop.first and person.children_lists %} id="children-list"{% endif %}>
+    <p class="kids-head">{{ list.lead }}</p>
+    {%- for group in list.groups %}
+    {%- if group.with or group.of or group.count %}
+    <p class="kids-with">{% if group.with %}<span class="kids-tie{% if group.wed %} kids-wed{% endif %}" aria-hidden="true"></span><span>with {{ group.with }}{% if group.married %}, <span class="kids-years">{{ group.married }}</span>{% endif %}</span>{% elif group.of %}<span>children of {{ group.of }}</span>{% else %}<span>{{ 'others' if 'of' in group else 'other children' }}</span>{% endif %}{% if group.count %} <span class="kids-count">{{ group.count }}<span class="visually-hidden">{{ ' in all' if 'of' in group else ' child' if group.count == 1 else ' children' }}</span></span>{% endif %}</p>
+    {%- endif %}
+    <ul{% if group.children | length > 6 %} class="kids-two"{% endif %}>
+      {%- for kid in group.children %}
+      <li{% if kid.sex %} class="kids-{{ kid.sex }}"{% endif %}><span class="kids-box">{{ kid.link }}{% if kid.years %} <span class="kids-years">{{ kid.years }}</span>{% endif %}</span></li>
+      {%- endfor %}
+      {#- Under "with Ann" the box would say whose child it is, which the
+          page may not know or may not say: it then has a list of its own. #}
+      {%- set among = list.groups | length == 1 and not group.with %}
+      {%- if list.unseen and among %}
+      <li><span class="kids-box">{{ list.unseen }}</span></li>
+      {%- endif %}
+    </ul>
+    {%- endfor %}
+    {%- if list.unseen and (list.groups | length != 1 or list.groups[0].with) %}
+    <ul><li><span class="kids-box">{{ list.unseen }}</span></li></ul>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  </section>
   {% endif %}
   {% if person.roles %}
   {#- The roles panel (#606), turned on with `page_sections: roles`: what
@@ -139,8 +167,8 @@
   </ul>
   </section>
   {% endif %}
-  {% if person.family_sentences or person.roles %}</div>{% endif %}
-  {% if person.summary or person.family_sentences or person.roles %}</div>{% endif %}
+  {% if family_brief or person.roles %}</div>{% endif %}
+  {% if person.summary or family_brief or person.roles %}</div>{% endif %}
   {%- if not person.summary %}{{ elsewhere_and_burial() }}{% endif %}
   {% if person.completeness %}
   {#- The workbench's completeness ring (TOOLING §12): one ring segment per

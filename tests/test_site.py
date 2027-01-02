@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import _lib
 import chart_cases
+from example_site import children_lists
 import site_pictures
 from index import _DDL as INDEX_DDL
 from photoindex import _DDL as PHOTOS_DDL
@@ -1733,7 +1734,7 @@ class FamilyStripTests(_Base):
 
 class FamilySentenceTests(_Base):
     """The family at the head of a person page, written as sentences
-    (`_person_family_sentences`, #606): "Son of ...", "Half-brother of ...",
+    (`_person_family_sentences`, #606): "Son of ...",
     "Wife of A (first marriage; he died) and B (second marriage).", "Mother
     of N with A, and of D with B.", "Stepmother of W." On the shared site a
     living, unknown or restricted relative is in no sentence, and nothing
@@ -1756,7 +1757,7 @@ class FamilySentenceTests(_Base):
 
     def _family(self, page):
         start = page.index('class="section section-family-in-brief family-sentences"')
-        return page[start:page.index('</div>', start)]
+        return page[start:page.index('</section>', start)]
 
     def _two_marriages(self):
         """Louisa married Edwin (1895; he died 1901), then Calvin (1903).
@@ -1791,14 +1792,18 @@ class FamilySentenceTests(_Base):
         self.assertIn('Wife of <a href="p-2222222222.html">Edwin Pryor</a> (first marriage; '
                       'he died) and <a href="p-3333333333.html">Calvin Hartley</a> '
                       '(second marriage).', fam)
-        self.assertIn('Mother of <a href="p-4444444444.html">Nora Pryor</a> with '
-                      '<a href="p-2222222222.html">Edwin Pryor</a>, and of '
-                      '<a href="p-5555555555.html">Ada Hartley</a> with '
-                      '<a href="p-3333333333.html">Calvin Hartley</a>.', fam)
-        self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a>.', fam)
-        # The stepson is not also one of her own children.
-        mother = fam[fam.index('Mother of'):]
-        self.assertNotIn('Warren', mother[:mother.index('.</p>')])
+        # The stepson is in a list of his own, not among her children.
+        self.assertEqual(children_lists(fam), [
+            ('Mother of 2', [('with Edwin Pryor, married 1895', ['Nora Pryor']),
+                             ('with Calvin Hartley, married 1903', ['Ada Hartley'])]),
+            ('Stepmother of', [('', ['Warren Hartley'])])])
+        # Each name is in the boxes alone; Key facts says how many.
+        page = self._read('persons/p-1111111111.html')
+        facts = page[page.index('id="fact-children"'):]
+        facts = ' '.join(re.sub(r'<[^>]+>', '', facts[:facts.index('</dd>')]).split())
+        self.assertTrue(facts.endswith('2: 1 with Edwin Pryor and 1 with Calvin Hartley'), facts)
+        self.assertIn('href="#children-list"', page)
+        self.assertEqual(page.count('id="children-list"'), 1)
 
     def test_half_siblings_by_one_shared_parent(self):
         """Ada and Warren share only Calvin, and each has another parent
@@ -1807,10 +1812,14 @@ class FamilySentenceTests(_Base):
         self._two_marriages()
         self._run(linked=False)
         ada = self._family(self._read('persons/p-5555555555.html'))
-        self.assertIn('Half-sister of <a href="p-4444444444.html">Nora Pryor</a> and '
-                      '<a href="p-6666666666.html">Warren Hartley</a>.', ada)
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Edwin Pryor', ['Nora Pryor']),
+                                  ('children of Harriet Webb', ['Warren Hartley'])])])
+        self.assertNotIn('id="children-list"', ada)
         warren = self._family(self._read('persons/p-6666666666.html'))
-        self.assertIn('Half-brother of <a href="p-5555555555.html">Ada Hartley</a>.', warren)
+        self.assertEqual(children_lists(warren),
+                         [('Half-brother of', [('children of Louisa Denton', ['Ada Hartley'])]),
+                          ('Stepbrother of', [('', ['Nora Pryor'])])])
         self.assertIn('Son of <a href="p-3333333333.html">Calvin Hartley</a> and '
                       '<a href="p-7777777777.html">Harriet Webb</a>.', warren)
         self.assertIn('Stepson of <a href="p-1111111111.html">Louisa Denton</a>.', warren)
@@ -1827,8 +1836,32 @@ class FamilySentenceTests(_Base):
         self._parent('p-bbbbbbbbbb', 'p-cccccccccc')
         self._run(linked=False)
         fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Brother of <a href="p-bbbbbbbbbb.html">Sam Lane</a>.', fam)
+        self.assertEqual(children_lists(fam), [('Brother of', [('', ['Sam Lane'])])])
         self.assertNotIn('Half', fam)
+
+    def test_a_half_brothers_living_mother_is_not_named(self):
+        """His box is there, and nothing says he is somebody's child whom
+        the shared site keeps off."""
+        self._two_marriages()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-7777777777'")
+        self._run(linked=False)
+        ada = self._family(self._read('persons/p-5555555555.html'))
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Edwin Pryor', ['Nora Pryor']),
+                                  ('others', ['Warren Hartley'])])])
+        self.assertNotIn('Harriet', ada)
+        self.assertNotIn('p-7777777777', ada)
+
+    def test_others_come_after_the_named_families(self):
+        """Nora is the eldest and her father is living: "others" first would
+        have nobody to be other than."""
+        self._two_marriages()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-2222222222'")
+        self._run(linked=False)
+        ada = self._family(self._read('persons/p-5555555555.html'))
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Harriet Webb', ['Warren Hartley']),
+                                  ('others', ['Nora Pryor'])])])
 
     def test_living_relatives_are_in_no_sentence_and_no_count(self):
         """A living wife and a living son: not named, not "a living child",
@@ -1851,7 +1884,7 @@ class FamilySentenceTests(_Base):
         self.assertIn('Husband of <a href="p-bbbbbbbbbb.html">Ann Bell</a>.', fam)
         self.assertNotIn('marriage', fam)
         # One child shown, so no "with" grouping that would hint at a second.
-        self.assertIn('Father of <a href="p-eeeeeeeeee.html">Dora Bell</a>.', fam)
+        self.assertEqual(children_lists(fam), [('Father of', [('', ['Dora Bell'])])])
         for leak in ('Living Wife', 'Living Son', 'p-cccccccccc', 'p-dddddddddd',
                      'living', 'Living Person'):
             self.assertNotIn(leak, fam)
@@ -1894,8 +1927,7 @@ class FamilySentenceTests(_Base):
                           "WHERE id = 'c-b000000001'")
         self._run(linked=False)
         fam = self._family(self._read('persons/p-1111111111.html'))
-        self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a> '
-                      '(born 1900).', fam)
+        self.assertEqual(children_lists(fam), [('Stepmother of', [('', ['Warren Hartley born 1900'])])])
 
         self.conn.execute("UPDATE relationships SET date_start = NULL WHERE rel = 'spouse'")
         self._run(linked=False)
@@ -1910,8 +1942,8 @@ class FamilySentenceTests(_Base):
         self._seed_person('p-bbbbbbbbbb', 'Ethel Hartley', surname='Hartley', sex='F')
         self._parent('p-bbbbbbbbbb', 'p-aaaaaaaaaa', claim_id='c-0000000000')
         self._run(linked=False)
-        self.assertIn('Father of <a href="p-bbbbbbbbbb.html">Ethel Hartley</a>.',
-                      self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertEqual(children_lists(self._read('persons/p-aaaaaaaaaa.html')),
+                         [('Father of', [('', ['Ethel Hartley'])])])
 
         self._seed_source('s-9999999999', 'Sealed letter', source_type='letter', restricted=1)
         self._seed_claim('c-9999999999', 's-9999999999', 'note', 'Thomas and Ethel',
@@ -1953,10 +1985,28 @@ class FamilySentenceTests(_Base):
         self._two_marriages()
         self._run(linked=False)
         fam = self._family(self._read('persons/p-3333333333.html'))
-        self.assertIn('Father of <a href="p-6666666666.html">Warren Hartley</a> with '
-                      '<a href="p-7777777777.html">Harriet Webb</a>, and of '
-                      '<a href="p-5555555555.html">Ada Hartley</a> with '
-                      '<a href="p-1111111111.html">Louisa Denton</a>.', fam)
+        self.assertEqual(children_lists(fam)[0],
+                         ('Father of 2', [('with Harriet Webb, married 1898', ['Warren Hartley']),
+                                          ('with Louisa Denton, married 1903', ['Ada Hartley'])]))
+
+    def test_a_partner_with_no_marriage_on_record_is_named_with_her_children(self):
+        """Two lines lead to a wife and one to a partner, who comes at the
+        place of her eldest child."""
+        self._seed_person('p-3333333333', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-7777777777', 'Harriet Webb', surname='Webb', sex='F')
+        self._seed_person('p-1111111111', 'Louisa Denton', surname='Denton', sex='F')
+        self._seed_person('p-6666666666', 'Warren Hartley', surname='Hartley')
+        self._seed_person('p-5555555555', 'Ada Hartley', surname='Hartley', sex='F')
+        self._spouses('p-3333333333', 'p-7777777777', '1898-04-22')
+        for kid, mother in (('p-6666666666', 'p-7777777777'), ('p-5555555555', 'p-1111111111')):
+            self._parent(kid, 'p-3333333333')
+            self._parent(kid, mother)
+        self._run(linked=False)
+        page = self._read('persons/p-3333333333.html')
+        self.assertEqual([who for who, _kids in children_lists(page)[0][1]],
+                         ['with Louisa Denton', 'with Harriet Webb, married 1898'])
+        self.assertEqual(page.count('class="kids-tie kids-wed"'), 1)
+        self.assertEqual(page.count('class="kids-tie"'), 1)
 
     def _bell(self):
         self._seed_person('p-aaaaaaaaaa', 'Arthur Bell', surname='Bell')
@@ -1986,11 +2036,47 @@ class FamilySentenceTests(_Base):
             self._parent(kid, mom)
         self._run(linked=False)
         fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Father of <a href="p-eeeeeeeeee.html">Dora Bell</a> with '
-                      '<a href="p-bbbbbbbbbb.html">Ann Bell</a>, and of '
-                      '<a href="p-ffffffffff.html">Ed Bell</a>.', fam)
+        self.assertEqual(children_lists(fam), [
+            ('Father of 2', [('with Ann Bell, married 1950', ['Dora Bell']),
+                             ('other children', ['Ed Bell'])])])
         self.assertNotIn('Living', fam)
         self.assertNotIn('p-dddddddddd', fam)
+
+    def test_a_child_not_shown_is_under_no_wife(self):
+        """Dora is Ann's and Ed, who is living, is Beth's: a box for him
+        under "with Ann Bell" would give him the wrong mother."""
+        self._bell()
+        self._seed_person('p-eeeeeeeeee', 'Dora Bell', surname='Bell', sex='F')
+        self._seed_person('p-ffffffffff', 'Ed Bell', surname='Bell', living='true')
+        self._seed_source('s-ffffffffff', 'Birth', source_type='vital-record')
+        self._seed_claim('c-ffffffffff', 's-ffffffffff', 'birth', 'Born', date_edtf='1961',
+                         persons=('p-ffffffffff',), roles={'p-ffffffffff': 'child'})
+        for kid, mom in (('p-eeeeeeeeee', 'p-bbbbbbbbbb'), ('p-ffffffffff', 'p-cccccccccc')):
+            self._parent(kid, 'p-aaaaaaaaaa')
+            self._parent(kid, mom)
+        self._run(linked=False)
+        self.assertEqual(children_lists(self._read('persons/p-aaaaaaaaaa.html')), [
+            ('Father of 2', [('with Ann Bell, married 1950', ['Dora Bell']),
+                             ('', ['one not shown'])])])
+
+    def test_key_facts_names_the_wives_in_the_order_of_the_marriages(self):
+        """Also when the first wife's child is adopted and the second's born
+        to them."""
+        self._bell()
+        self._seed_person('p-eeeeeeeeee', 'Dora Bell', surname='Bell', sex='F')
+        self._seed_person('p-ffffffffff', 'Ed Bell', surname='Bell')
+        for n, parent in enumerate(('p-aaaaaaaaaa', 'p-bbbbbbbbbb')):
+            self._seed_source(f's-ad0000000{n}', 'Adoption', source_type='court')
+            self._seed_claim(f'c-ad0000000{n}', f's-ad0000000{n}', 'relationship', 'Adopted',
+                             persons=(parent, 'p-eeeeeeeeee'), subtype='adoptive',
+                             roles={parent: 'parent', 'p-eeeeeeeeee': 'child'})
+            self._parent('p-eeeeeeeeee', parent, claim_id=f'c-ad0000000{n}')
+        self._parent('p-ffffffffff', 'p-aaaaaaaaaa')
+        self._parent('p-ffffffffff', 'p-cccccccccc')
+        self._run(linked=False)
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        facts = re.sub(r'<[^>]+>', '', page[page.index('fact-children'):][:900])
+        self.assertRegex(facts, r'2: 1 with Ann Bell and 1 with Beth Bell')
 
     def test_a_sealed_mother_tie_is_never_the_with(self):
         self._bell()
@@ -2007,8 +2093,7 @@ class FamilySentenceTests(_Base):
         self._parent('p-ffffffffff', 'p-cccccccccc', claim_id='c-5e00000001')
         self._run(linked=False)
         fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn(', and of <a href="p-ffffffffff.html">Ed Bell</a>.', fam)
-        self.assertNotIn('Ed Bell</a> with', fam)
+        self.assertIn(('other children', ['Ed Bell']), children_lists(fam)[0][1])
 
     def test_a_proven_stepchild_must_be_shown_and_tied_publicly(self):
         """Louisa married Calvin in 1903; his sons were born before. A
@@ -2037,8 +2122,7 @@ class FamilySentenceTests(_Base):
                               "date_max = '1900-05-01' WHERE id = ?", (cid,))
         self._run(linked=False)
         fam = self._family(self._read('persons/p-1111111111.html'))
-        self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a> '
-                      '(born 1900).', fam)
+        self.assertEqual(children_lists(fam), [('Stepmother of', [('', ['Warren Hartley born 1900'])])])
         self.assertNotIn('Living Son', fam)
         self.assertNotIn('Sealed Son', fam)
 
@@ -2052,8 +2136,7 @@ class FamilySentenceTests(_Base):
         self._died('p-bbbbbbbbbb', '1949', 'c-d000000002')
         self._run(linked=False)
         fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Father of <a href="p-bbbbbbbbbb.html">Ethel Hartley</a> '
-                      '(1872 to 1949).', fam)
+        self.assertEqual(children_lists(fam), [('Father of', [('', ['Ethel Hartley 1872 to 1949'])])])
 
 
 class UnreadableRecordPrivacyTests(_Base):
@@ -8341,7 +8424,7 @@ class SealedParentTieTests(_Base):
                 return str((b._person_family_strip(pid, page_dir) or {}).get(group))
 
             sealed_shown = [
-                self.SAM in ' '.join(map(str, b._person_family_sentences(self.GUS, page_dir))),
+                self.SAM in str(b._person_children_lists(self.GUS, page_dir)),
                 self.SAM in strip(self.GUS, 'children'),
                 self.SAM in strip(self.PAT, 'siblings'),
                 self.GUS in strip(self.SAM, 'parents'),

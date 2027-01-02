@@ -393,6 +393,50 @@ class AuditFindings(unittest.TestCase):
         town = self.towns.town_of(None, 'County Hospital, Lockwood, Kansas')
         self.assertEqual((town.name, town.county), ('Lockwood', None))
 
+    def test_a_fact_linked_to_a_county_is_in_no_town_of_its_name(self):
+        """Also when the list of places gives the county no kind. A town that
+        shares the county's name and says so stays a town."""
+        towns = site_towns.TownReader(dict([
+            _place('l-00000000b1', 'Breton County', 'Breton County, Kansas, USA')]))
+        for words in ('Breton, Kansas', 'Breton, Kansas, USA', 'Breton Co., Kansas'):
+            with self.subTest(words=words):
+                town = towns.town_of('l-00000000b1', words)
+                self.assertEqual((town.level, town.name), ('state', 'Kansas'))
+        for words in ('Breton, Breton County, Kansas', 'Lockwood, Breton, Kansas'):
+            with self.subTest(words=words):
+                self.assertEqual(towns.town_of('l-00000000b1', words).name, words.split(',')[0])
+        self.assertEqual(towns.town_of(None, 'Breton, Kansas').name, 'Breton')
+        # A registered town of the county's name still wins.
+        towns = site_towns.TownReader(dict([
+            _place('l-00000000b1', 'Breton County', 'Breton County, Kansas, USA'),
+            _place('l-00000000b2', 'Breton', 'Breton, Breton County, Kansas, USA', kind='town',
+                   within='l-00000000b1')]))
+        for words in ('Breton, Kansas', 'Breton'):
+            with self.subTest(words=words):
+                self.assertEqual(towns.town_of('l-00000000b1', words).place_id, 'l-00000000b2')
+
+    def test_a_county_is_known_however_its_name_is_written(self):
+        for name, words, where in (
+                ('County Cork', 'Cork, Ireland', 'Ireland'),
+                ('Co. Cork', 'Cork, Ireland', 'Ireland'),
+                ('Breton (County)', 'Breton, Kansas', 'Kansas'),
+                ('County of Breton', 'Breton, Kansas', 'Kansas'),
+                ('City and County of Breton', 'Breton, Kansas', 'Kansas'),
+                ('Breton County, Kansas', 'Breton, Kansas', 'Kansas'),
+                ('Hartley Lumber Co.', 'Hartley Lumber Co., Lockwood, Kansas', 'Lockwood')):
+            with self.subTest(name=name):
+                towns = site_towns.TownReader(dict([
+                    _place('l-00000000b4', name, name if ',' in name else f'{name}, {words.split(", ")[-1]}')]))
+                self.assertEqual(towns.town_of('l-00000000b4', words).name, where)
+
+    def test_a_county_hospital_is_no_county(self):
+        for kind in ('hospital', None):
+            with self.subTest(kind=kind):
+                towns = site_towns.TownReader(dict([
+                    _place('l-00000000b3', 'County Hospital', 'County Hospital, Kansas, USA', kind=kind)]))
+                self.assertEqual(
+                    towns.town_of('l-00000000b3', 'County Hospital, Lockwood, Kansas').name, 'Lockwood')
+
     def test_a_registered_county_written_without_county_is_no_town(self):
         towns = site_towns.TownReader(dict([
             _place('l-00000000b1', 'Breton County', 'Breton County, Kansas, USA', kind='county')]))

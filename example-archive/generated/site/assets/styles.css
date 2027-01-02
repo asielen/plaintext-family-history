@@ -1729,6 +1729,32 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
+.kids { container-type: inline-size; margin: var(--space-4) 0 0; max-width: var(--measure); }
+.family-sentences p.kids-with { display: flex; align-items: baseline; gap: 0 0.4em;
+                               margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.kids-tie { flex: none; width: 1.25rem; height: 4px; align-self: center;
+            border: solid var(--rule-strong); border-width: 1px 0 0; }
+.kids-wed { border-width: 1px 0; }
+.kids-years { color: var(--ink-soft); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.kids-count { margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
+.kids ul { list-style: none; margin: 0 0 0 0.6rem; padding: 0; }
+.kids li { position: relative; margin: 0; padding: 3px 0 3px 0.8rem; break-inside: avoid; }
+.kids li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--rule-strong); }
+.kids li:last-child::before { bottom: 50%; }
+.kids li::after { content: ""; position: absolute; left: 0; top: 50%; width: 0.8rem; border-top: 1px solid var(--rule-strong); }
+.kids-box { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+            gap: 0 0.4em; padding: 2px 7px; border: 1px solid var(--rule-strong); border-radius: 4px;
+            font-size: var(--text-sm); line-height: 1.35; }
+.kids-box a { color: var(--ink); text-decoration: none; min-width: 0; overflow-wrap: anywhere; }
+.kids-box a::after { content: ""; position: absolute; inset: 0; }
+.kids-box a:focus-visible { outline: none; }
+.kids-box a:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.kids-box:hover a { text-decoration: underline; }
+.kids-m .kids-box { background: var(--tree-blue); }
+.kids-f .kids-box { background: var(--tree-lilac); }
+@container (min-width: 29rem) { .kids-two { columns: 2; column-gap: 0.75rem; } }
+@media (pointer: coarse) and (max-width: 60rem) { .kids-box { padding-block: 9px; } .kids li { padding-block: 4px; } }
+@media print { .kids-box { background: none !important; } .kids-head, .kids-with { break-after: avoid; } }
 .roles-panel .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .roles-list { list-style: none; padding: 0; margin: 0; }
 .roles-list li { margin: var(--space-2) 0; }

@@ -61,7 +61,7 @@ SECTIONS: dict[str, dict[str, str]] = {
     },
     'person': {
         'key-facts': 'Born, married, died and the like, with where',
-        'family-in-brief': 'Parents, spouse and children in sentences',
+        'family-in-brief': 'Parents, spouse, children, brothers and sisters, in brief',
         'roles': 'What the person did, by kind',
         'timeline': 'Life at a glance, with where they lived',
         'life-map': 'The map of the places in the life',
