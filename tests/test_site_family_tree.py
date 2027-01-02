@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from example_site import children_lists  # noqa: E402
 from test_site import ROOT, _Base  # noqa: E402
 
 CHARTS_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-charts.js'
@@ -655,15 +656,21 @@ class TwoMarriagesTests(_TreeBase):
         self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
         self._retie(self.JOAN, self.HAROLD, ('c-j2aaaaaaaa', 'adoptive', 0))
         self._run(linked=False)
-        fact = self._children_fact(self.IDA)
-        self.assertNotIn('Ann Vale', fact)
-        self.assertRegex(fact, r'with Harold Lindqvist: [^;]*Joan')
+        self.assertNotIn('Ann Vale', self._children_fact(self.IDA))
+        self.assertJoanIsWithHarold()
 
     def test_key_facts_puts_a_husbands_child_she_adopted_with_him(self):
         self._family()
         self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
         self._run(linked=False)
-        self.assertRegex(self._children_fact(self.IDA), r'with Harold Lindqvist: [^;]*Joan')
+        self.assertJoanIsWithHarold()
+
+    def assertJoanIsWithHarold(self):  # noqa: N802 - reads as an assertion
+        self.assertIn('with Harold Lindqvist', self._children_fact(self.IDA))
+        lists = dict(children_lists(self._page(self.IDA)))
+        ((who, kids),) = lists['Adoptive mother of']
+        self.assertTrue(who.startswith('with Harold Lindqvist'), who)
+        self.assertTrue(kids[0].startswith('Joan'), kids)
 
     def test_one_stepchild_is_a_child_not_children(self):
         # Ida's first husband Arthur had one son before her: three marriages
@@ -1761,7 +1768,7 @@ class UndatedMarriageRecordsTests(unittest.TestCase):
 
 class PrivateChildCountTests(_TreeBase):
     """#867: Key facts and Family in brief count a child the tree draws as a
-    Private box ("2 · Jane Hartley and one not shown"), so the page never
+    Private box ("2, one not shown"), so the page never
     says one child over a tree of two. A child the tree leaves out is in no
     count."""
 
@@ -1785,16 +1792,15 @@ class PrivateChildCountTests(_TreeBase):
     def _text(self, pid, marker):
         page = self._page(pid)
         i = page.index(marker)
-        return ' '.join(re.sub(r'<[^>]+>', ' ', page[i:i + 1500]).split())
+        return ' '.join(re.sub(r'<[^>]+>', ' ', page[i:i + 1500]).split()).replace(' ,', ',')
 
     def test_a_private_box_is_counted_in_key_facts_and_the_brief(self):
         self._family()
         self._run(linked=False)
         facts = self._text(self.TOM, 'fact-children')
-        self.assertIn('2 · Jane Hartley and one not shown', facts)
-        brief = self._text(self.TOM, 'family-sentences')
-        self.assertIn('Father of Jane Hartley', brief)
-        self.assertIn('and one not shown.', brief)
+        self.assertIn('2, one not shown', facts)
+        self.assertEqual(children_lists(self._page(self.TOM)),
+                         [('Father of 2', [('', ['Jane Hartley 1910 to 1980', 'one not shown'])])])
         self.assertNotIn('Gus', self._page(self.TOM))
         self.assertEqual(self._hour(self.TOM).count(' private'), 1)
 
@@ -1802,8 +1808,9 @@ class PrivateChildCountTests(_TreeBase):
         self._family()
         self._run(linked=True)
         facts = self._text(self.TOM, 'fact-children')
-        self.assertIn('2 · Jane Hartley and Gus Hartley', facts)
         self.assertNotIn('not shown', facts)
+        ((lead, ((_who, kids),)),) = children_lists(self._page(self.TOM))
+        self.assertEqual((lead, len(kids)), ('Father of 2', 2))
         self.assertNotIn('not shown', self._text(self.TOM, 'family-sentences'))
 
     def test_a_child_the_tree_leaves_out_is_not_counted(self):
@@ -1811,7 +1818,7 @@ class PrivateChildCountTests(_TreeBase):
         self._family(gus_born='2019')
         self._run(linked=False)
         facts = self._text(self.TOM, 'fact-children')
-        self.assertIn('1 · Jane Hartley', facts)
+        self.assertRegex(facts, r'Children 1\b')
         self.assertNotIn('not shown', facts)
         self.assertNotIn('not shown', self._text(self.TOM, 'family-sentences'))
 
@@ -1834,8 +1841,8 @@ class PrivateChildCountTests(_TreeBase):
         self.conn.execute("UPDATE persons SET living = 'true' WHERE id = ?", (self.JANE,))
         self._run(linked=False)
         facts = self._text(self.TOM, 'fact-children')
-        self.assertIn('2 · not shown', facts)
-        self.assertIn('Father of two children not shown.', self._text(self.TOM, 'family-sentences'))
+        self.assertIn('2, not shown', facts)
+        self.assertEqual(children_lists(self._page(self.TOM)), [('Father of 2', [('', ['two not shown'])])])
 
 
 class WhileTheTreeLoadsTests(_TreeBase):

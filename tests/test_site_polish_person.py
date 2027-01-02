@@ -104,8 +104,8 @@ class PlainYearsOnThePageTests(_Base):
         cite = re.search(r'<p class="cite-page">(.*?)</p>', page, re.S).group(1)
         self.assertIn('Thomas Hartley (born about 1840)', cite)
         fam = page[page.index('class="section section-family-in-brief family-sentences"'):]
-        fam = fam[:fam.index('</div>')]
-        self.assertIn('(1879 to about 1969)', fam)
+        fam = fam[:fam.index('</section>')]
+        self.assertIn('1879 to about 1969', fam)
         # The chart data keeps the short forms the fan draws; fha-charts.js
         # spells them out in a box (`wordYears`).
         words = re.sub(r'<script\b.*?</script>', '', page, flags=re.S)

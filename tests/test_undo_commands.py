@@ -842,7 +842,7 @@ ONLY_READ = {
     'photoindex gallery': '--person --keyword --edtf --under --not-under --out',
     'photoindex reconcile': '--with-exif',
     'photoindex triage': '--top --under --not-under',
-    'places candidates': '--threshold --unsettled --all --include-suggested',
+    'places candidates': '--threshold --unsettled --person --all --include-suggested',
     'places lint': '--all',
     'relate': '--all --cm --connections --suggested --max-named',
     'reorganize': '--yes --batch-size --group-threshold --limit',
