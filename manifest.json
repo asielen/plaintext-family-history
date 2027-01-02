@@ -2117,7 +2117,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "2f95918b948b608d0f10822b9b7aa7e168147773810b1f92d10ab7370a42420e",
+      "sha256": "78d3aa3ef95c247df9dadf71b7834f3dbbee831efa650eba92798b701a38a3f7",
       "spec_version": "2.109",
       "src": "tools/places.py"
     },

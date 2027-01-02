@@ -5182,7 +5182,7 @@ def _cmd_places_candidates(args: argparse.Namespace) -> int:
         if (unsettled or threshold is not None
                 or any(getattr(args, flag, False) for flag in ('register', 'dry_run', 'show_all'))):
             print("ERROR: --person lists one person's places and goes only with "
-                  '--include-suggested. Run `fha places candidates --person '
+                  f'--include-suggested. Run `{fha_launcher()} places candidates --person '
                   f'{shell_quote(person)}` on its own.', file=sys.stderr)
             return EXIT_FAILURE
         result = run_person_places(archive_root, person,
