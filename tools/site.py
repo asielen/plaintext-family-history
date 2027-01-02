@@ -1751,7 +1751,7 @@ _VITAL_ORDER = ['birth', 'baptism', 'marriage', 'death', 'burial']
 
 # Friends & Family grouping, in display order (TOOLING §12): the people tied to
 # the person outside the family, from the social subtypes the index derives
-# (TOOLING §2). Parents, spouses and children are in the family sentences and
+# (TOOLING §2). Parents, spouses and children are in Family in brief and
 # the family tree, so they are not listed again here.
 _FAMILY_GROUPS = [
     ('friend', 'Friends'),
@@ -18890,6 +18890,7 @@ class _SiteBuilder:
             'family_strip': (self._person_family_strip(pid, page_dir)
                              if self.workbench else None),
             'family_sentences': self._person_family_sentences(pid, page_dir),
+            'children_lists': self._person_children_lists(pid, page_dir),
             'ancestor_number': self._person_ancestor_number(pid),
             'family_tree': family_tree,
             # Under the tree: everyone who shares records with the person.
@@ -20490,63 +20491,42 @@ class _SiteBuilder:
         return {e['claim_id'] for e in self._undated_entries(pid, page_dir) if e.get('claim_id')}
 
     def _family_fact_rows(self, pid: str, lived: list[dict], page_dir: Path) -> list[dict]:
-        """The Children and Lived in key facts (plan H): how many children
-        and who, oldest first, each linked; and the places the records put
-        the person, in order, each linked to its page. Children are the
-        family sentences' own (`_close_family` under this build's privacy
-        rules). A child the page may not name is not named, but one the
-        tree draws as a Private box is counted ("2 · Jane Hartley and one
-        not shown", `_private_children`); one the tree leaves out is
-        neither. A stepchild is in the family sentences, not here."""
+        """The Children and Lived in key facts (plan H): how many children,
+        and how many by each husband, wife or partner ("5: 2 with Harriet
+        Webb, 2 with Louisa Denton and 1 with Ann Bell"); and the
+        places the records put the person, in order, each linked to its
+        page. The children's names are in the boxes of Family in brief
+        beside it (`_person_children_lists`), which the number leads to, so
+        no name is printed twice. A child the page may not name is counted
+        when the tree draws a Private box for it ("2, one not shown",
+        `_private_children`); one the tree leaves out is not. A stepchild is
+        among the boxes, not here."""
         rows = []
-        family = self._close_family(pid)
-        kids = [o for o, t in family.items() if t['kind'] == 'child' and t['nature'] != 'step']
+        families: dict[tuple, int] = {}
+        for nature, groups in self._child_families(pid):
+            if nature != 'step':
+                for co, kids in groups:
+                    families[co] = families.get(co, 0) + len(kids)
         hidden = sum(self._private_children(pid, page_dir).values())
-        if kids or hidden:
-            # By marriage when the children have more than one other
-            # parent the page names: "4 · with Arthur Penrose: Paul, Mary
-            # Ann and James; with Harold Lindqvist: Joan".
-            spouses = {normalize_id(str(o)) for o, t in family.items() if t['kind'] == 'spouse'}
-            groups: dict[str, list[str]] = {}
-            for k in self._by_life(kids):
-                # The child's other parent, as the family tree seats him: a
-                # husband or wife who is his parent by birth, else whoever is
-                # tied to him the way the person is. So a stepmother is not
-                # whom he was born to, and the woman who bore an adopted
-                # child is not named as if she had him with his adopter.
-                natures = {normalize_id(str(p)): n for p, n in self._shown_parent_natures(k).items()}
-                mine = natures.pop(pid, None)
-                others = ([o for o, n in natures.items() if n is None and o in spouses]
-                          or [o for o, n in natures.items() if n == mine])
-                others = [o for o in others if o in self.person_meta and (
-                    not self._withholds(lambda: self._person_is_redacted(self.person_meta[o])))]
-                groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)
-            if len(groups) > 1:
-                # In the order of the Married rows; a group with no
-                # marriage on record keeps its eldest child's place (dict
-                # order), so children of an unnamed first wife lead.
-                rank: dict[str, int] = {}
-                for n, group in enumerate(self._marriage_groups(pid)):
-                    for sid in self._spouse_key(pid, group[0]['id']):
-                        rank.setdefault(normalize_id(str(sid)), n)
-                order = list(groups)
-                married = sorted((o for o in order if o in rank), key=rank.get)
-                slots = iter(married)
-                ordered = [next(slots) if o in rank else o for o in order]
-                parts = [(f'with {self._person_link(o, page_dir)}: ' if o else '')
-                         + _and_list([self._person_link(k, page_dir) for k in groups[o]])
-                         for o in ordered]
-                words = '; '.join(parts)
-            else:
-                words = _and_list([self._person_link(k, page_dir) for k in self._by_life(kids)])
-            if hidden:
-                # The tree's Private boxes, counted and not named; a child
-                # the tree leaves out is in neither.
-                unseen = f'{_count_word(hidden)} not shown'
-                words = (f'{words}; {unseen}' if len(groups) > 1
-                         else f'{words} and {unseen}' if kids else 'not shown')
-            rows.append({'label': 'Children', 'fact': 'children',
-                         'value': self._markup(f'{len(kids) + hidden} · {words}'),
+        total = sum(families.values()) + hidden
+        if total:
+            value = f'<a href="#children-list">{total}</a>'
+            if len(families) > 1:
+                # Children by birth and adopted ones are read apart above:
+                # their mothers still come in the order of the marriages.
+                spouses = self._marriage_order(pid, [
+                    o for o, t in sorted(self._close_family(pid).items()) if t['kind'] == 'spouse'])
+                families = {co: families[co] for co in self._in_marriage_order(spouses, families)}
+                named = [f'{n} with {_and_list([self._person_link(o, page_dir) for o in co])}'
+                         for co, n in families.items() if co]
+                if () in families:
+                    named.append(f'{families[()]} other{"" if families[()] == 1 else "s"}')
+                if hidden:
+                    named.append(f'{hidden} not shown')
+                value += f': {_and_list(named)}'
+            elif hidden:
+                value += f', {_count_word(hidden) + " " if families else ""}not shown'
+            rows.append({'label': 'Children', 'fact': 'children', 'value': self._markup(value),
                          'place': '', 'source_html': '', 'missing': False, 'provisional': False})
         # Lived in names the towns of the place boxes beside the timeline
         # (`_person_town_boxes`), in their order, so Key facts and the
@@ -24581,10 +24561,10 @@ class _SiteBuilder:
     def _private_children(self, pid: str, page_dir: Path) -> dict:
         """{nature: how many} of the children the shared site's tree draws
         for this person as a blank "Private" card (a living or unknown
-        adult; `_tree_card_kind`), step ties left out. The family sentences
+        adult; `_tree_card_kind`), step ties left out. Family in brief
         and Key facts leave such a child unnamed (`_close_family`), but the
         tree and the Family section beside them already show the box, so
-        they count it ("2 · Jane Hartley and one not shown"): a headline
+        they count it ("2, one not shown"): a headline
         number of 1 over a tree of two would tell a reader the other child
         died young. A child the tree leaves out altogether (a living
         minor, a restricted person) is in no count. {} in the preview,
@@ -25730,9 +25710,8 @@ class _SiteBuilder:
         """The family at the head of a person page, written as sentences:
         "Son of Caleb Hartley and Chastina Reed.", "Half-sister of Warren
         Hartley.", "Wife of Edwin Pryor (first marriage; he died) and Calvin
-        Hartley (second marriage).", "Mother of Nora Pryor (1896 to 1971)
-        with Edwin Pryor, and of Ada Jane Hartley with Calvin Hartley.",
-        "Stepmother of Warren Hartley." (TOOLING §12, Person page).
+        Hartley (second marriage)." (TOOLING §12, Person page). The children
+        follow in boxes (`_person_children_lists`).
 
         The family comes from `_lib.close_family` under this build's family
         filters (`_family_filters`), the same reading the timeline's family
@@ -25740,10 +25719,7 @@ class _SiteBuilder:
         "half-brother" further down. On the shared site a living, unknown,
         restricted or by-request relative is left out of every sentence, not
         named and not "a living child" (SPEC §21: a living person is added
-        to no list of the family); the one exception is a living adult child
-        the family tree already draws as a Private box, counted as "one not
-        shown" so the page does not say fewer children than its tree shows
-        (`_private_children`). "Half" follows `fha relate`: a
+        to no list of the family). "Half" follows `fha relate`: a
         source that says so, or a different other parent recorded on each
         side.
 
@@ -25753,19 +25729,9 @@ class _SiteBuilder:
         an undated one cannot be put in order. "He died" is said only when
         the records date that spouse's death before the next marriage.
 
-        Children are grouped by their other parent ("with Edwin Pryor")
-        only when they have more than one; a child whose other parent is
-        unrecorded, or not shown, is listed with no "with". A stepchild is
-        a tie the records call step, or a husband's or wife's child the
-        dates prove was alive during the marriage (`_lib.kin_relationship`,
-        the rule `fha relate` uses).
-
         Returns one Markup per sentence, in a fixed order (parents,
-        brothers and sisters, marriages, children, stepchildren), or an
-        empty list."""
+        brothers and sisters, marriages), or an empty list."""
         family = self._close_family(pid)
-        person_ok, _claim_ok, edge_ok = self._family_filters()
-        kin = self._family_kin
         row = self.person_meta.get(pid)
         sex = ((row['sex'] if row is not None else '') or '').strip().upper()
 
@@ -25774,16 +25740,6 @@ class _SiteBuilder:
 
         def link(other: str) -> str:
             return self._person_link(other, page_dir)
-
-        def shown(other: str) -> bool:
-            return person_ok is None or person_ok(other)
-
-        def tie_ok(a: str, rel: str, b: str) -> bool:
-            if edge_ok is None:
-                return True
-            return any(edge_ok(a, rel, b, r['claim_id']) for r in self.conn.execute(
-                'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? '
-                'AND other_id = ?', (a, rel, b)))
 
         out: list[str] = []
 
@@ -25834,72 +25790,131 @@ class _SiteBuilder:
                 parts.append(text)
             out.append(f'{_cap(word("spouse"))} of {_and_list(parts)}.')
 
-        # Children, grouped by their other parent when there is more than one.
-        # Stepchildren come after, in a sentence of their own.
-        children = by_nature('child')
-        # A child the tree draws as a Private box is counted, not named
-        # ("Father of Jane and one not shown"), as Key facts counts them.
-        # Every such child folds into the plain count, whatever the tie: the
-        # Private box says nothing of an adoption or a fostering, so neither
-        # may the sentence.
-        total_unseen = sum(self._private_children(pid, page_dir).values())
-        unseen_kids = {None: total_unseen} if total_unseen else {}
-        if total_unseen:
-            children.setdefault(None, [])
-        rank = {s: i for i, s in enumerate(spouses)}
-        for nature in nature_order(children):
-            if nature == 'step':
-                continue
-            kids = self._by_life(children[nature])
-            n_unseen = unseen_kids.get(nature, 0)
-            unseen = (f'{_count_word(n_unseen)} not shown' if kids else
-                      f'{_count_word(n_unseen)} child{"" if n_unseen == 1 else "ren"} not shown'
-                      ) if n_unseen else ''
-            lead = _cap(word('parent', nature))
-            groups: dict[tuple, list[str]] = {}
-            for kid in kids:
-                # Only a parent tied to the child the same way the person is
-                # ("by birth" with "by birth"): a stepmother is not named as
-                # the mother of her husband's son.
-                co = tuple(sorted(
-                    other for other, kind in self._shown_parent_natures(kid).items()
-                    if other != pid and kind == nature and shown(other)
-                    and tie_ok(kid, 'parent', other)))
-                groups.setdefault(co, []).append(kid)
-            if len(groups) < 2:
-                names = [self._child_text(k, page_dir) for k in kids] + ([unseen] if unseen else [])
-                out.append(f'{lead} of {_and_list(names)}.')
-                continue
-            order = sorted(groups, key=lambda co: (
-                not co, min((rank.get(c, len(rank)) for c in co), default=len(rank)), co))
-            clauses = []
-            for co in order:
-                names = _and_list([self._child_text(k, page_dir) for k in groups[co]])
-                clauses.append(f'{names} with {_and_list([link(c) for c in co])}' if co else names)
-            if unseen:
-                clauses.append(unseen)
-            out.append(f'{lead} of {", and of ".join(clauses)}.')
+        return [self._markup(s) for s in out]
 
-        # Stepchildren: a tie the records call step, and a husband's or
-        # wife's child the dates prove was alive during the marriage.
-        step = list(children.get('step', []))
+    def _child_families(self, pid: str) -> list[tuple]:
+        """The person's children this build may name, as [(nature, [((other
+        parents), [child, ...]), ...]), ...]: by birth first, then adopted,
+        fostered and so on, stepchildren last. Key facts counts from it and
+        Family in brief lists from it, so the two never disagree.
+
+        A child's other parent is read as the family tree seats him: a
+        husband or wife who is his parent by birth, else whoever is tied to
+        him the way the person is. So a stepmother is not whom he was born
+        to, and the woman who bore an adopted child is not named as if she
+        had him with his adopter. The other parents are () when the records
+        name none, or none this build may name: then no "with" is said.
+
+        Marriages come in the order the records date them, and partners the
+        person never married at the place of their eldest child, so the
+        children of an unnamed first wife lead. A stepchild is a tie the
+        records call step, or a husband's or wife's child the dates prove
+        was alive during the marriage (`_lib.kin_relationship`, the rule
+        `fha relate` uses)."""
+        family = self._close_family(pid)
+        person_ok, _claim_ok, edge_ok = self._family_filters()
+
+        def may_name(other: str) -> bool:
+            return other in self.person_meta and (person_ok is None or person_ok(other)) and (
+                not self._withholds(lambda: self._person_is_redacted(self.person_meta[other])))
+
+        def tie_ok(a: str, rel: str, b: str) -> bool:
+            if edge_ok is None:
+                return True
+            return any(edge_ok(a, rel, b, r['claim_id']) for r in self.conn.execute(
+                'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? '
+                'AND other_id = ?', (a, rel, b)))
+
+        spouses = self._marriage_order(pid, [o for o, t in sorted(family.items())
+                                             if t['kind'] == 'spouse'])
+        rank = set(spouses)
+        by_nature: dict = {}
+        for other in sorted(family):
+            if family[other]['kind'] == 'child':
+                by_nature.setdefault(family[other]['nature'], []).append(other)
+        step = by_nature.pop('step', [])
+        out = []
+        for nature in sorted(by_nature, key=lambda n: (n is not None, n or '')):
+            groups: dict[tuple, list[str]] = {}
+            for kid in self._by_life(by_nature[nature]):
+                ties = {o: n for o, n in self._shown_parent_natures(kid).items()
+                        if o != pid and may_name(o) and tie_ok(kid, 'parent', o)}
+                co = ([o for o, n in ties.items() if n is None and o in rank]
+                      or [o for o, n in ties.items() if n == nature])
+                groups.setdefault(tuple(self._by_name(co)), []).append(kid)
+            out.append((nature, [(co, groups[co]) for co in self._in_marriage_order(spouses, groups)]))
         for s in spouses:
             for r in self.conn.execute(
                     "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? "
                     "AND rel = 'child' ORDER BY other_id", (s,)):
                 kid = r['other_id']
-                if kid == pid or kid in family or kid in step or not shown(kid):
+                if kid == pid or kid in family or kid in step or not (
+                        person_ok is None or person_ok(kid)):
                     continue
                 # The spouse's own tie to the child is judged by the family
                 # graph, built under the same edge test: a sealed tie gives
                 # no step relationship to find.
-                rel = kin_relationship(kin, kid, pid, life=self._family_life)
+                rel = kin_relationship(self._family_kin, kid, pid, life=self._family_life)
                 if rel['kind'] == 'step' and not rel['note']:
                     step.append(kid)
         if step:
-            names = [self._child_text(k, page_dir) for k in self._by_life(step)]
-            out.append(f'{_cap(word("parent", "step"))} of {_and_list(names)}.')
-        return [self._markup(s) for s in out]
+            out.append(('step', [((), self._by_life(step))]))
+        return out
+
+    def _in_marriage_order(self, spouses: list[str], groups) -> list[tuple]:
+        """`groups` (each the other parents of some children) with those of a
+        marriage put in the order of `spouses`; the rest keep their place."""
+        rank = {s: i for i, s in enumerate(spouses)}
+        married = {co: min(rank[o] for o in co if o in rank)
+                   for co in groups if any(o in rank for o in co)}
+        slots = iter(sorted(married, key=married.get))
+        return [next(slots) if co in married else co for co in groups]
+
+    def _person_children_lists(self, pid: str, page_dir: Path) -> list[dict]:
+        """The children for Family in brief, as small boxes under "Father of
+        18": one list for each kind of tie (father, adoptive father,
+        stepfather), and in it one group for each other parent, with the
+        year they married and how many children they had (two lines lead to
+        a husband or wife, one to a partner no record says the person
+        married). A name that is one box in a column is found at a glance,
+        where eighteen in a sentence are not. Each box has the years the charts show and the charts'
+        colour for a man or a woman, and opens the child's page.
+
+        The line naming the other parent is left out when there is only one
+        and the sentence above has just said it ("Husband of Ann Bell.").
+        On the shared site a child drawn as a Private box in the tree
+        (`_private_children`) adds to the number as "one not shown", in the
+        plain list whatever the tie: the Private box says nothing of an
+        adoption, so neither does this."""
+        meta = self.person_meta.get(pid)
+        sex = ((meta['sex'] if meta is not None else '') or '').strip().upper()
+        spouses = {o for o, t in self._close_family(pid).items() if t['kind'] == 'spouse'}
+        families = self._child_families(pid)
+        hidden = sum(self._private_children(pid, page_dir).values())
+        if hidden and not any(nature is None for nature, _groups in families):
+            families.insert(0, (None, []))
+        out = []
+        for nature, groups in families:
+            unseen = hidden if nature is None else 0
+            total = sum(len(kids) for _co, kids in groups) + unseen
+            shown = []
+            for co, kids in groups:
+                told = len(groups) == 1 and set(co) == spouses
+                year = (self._marriage_year(pid, co[0]) if len(co) == 1 and co[0] in spouses else '')
+                shown.append({
+                    'with': (self._markup(_and_list([self._person_link(o, page_dir) for o in co]))
+                             if co and not told else ''),
+                    'married': f'married {year}' if year else '',
+                    'wed': any(o in spouses for o in co),
+                    'count': len(kids) if len(groups) > 1 else 0,
+                    'children': [{'link': self._markup(self._person_link(k, page_dir)),
+                                  'years': _plain_lifespan(self._vitals_cached(k)),
+                                  'sex': self._tree_sex(k)} for k in kids]})
+            out.append({'lead': f'{_cap(_family_word_for("parent", sex, nature))} of'
+                                + (f' {total}' if total > 1 else ''),
+                        'groups': shown,
+                        'unseen': f'{_count_word(unseen)} not shown' if unseen else ''})
+        return out
 
     def _parent_natures(self, kid: str) -> dict:
         """{parent: nature} for one child's recorded parents: None for a
@@ -25941,12 +25956,6 @@ class _SiteBuilder:
         and the charts' own child order (`o` in the chart data) sort on."""
         born = self._vitals_cached(pid).get('birth')
         return (edtf_bounds(born)[0] or None) if born else None
-
-    def _child_text(self, kid: str, page_dir: Path) -> str:
-        """A child's link, with the years the charts show ("(1872 to 1949)")
-        when the records give any."""
-        years = _plain_lifespan(self._vitals_cached(kid))
-        return self._person_link(kid, page_dir) + (f' {_escape(_bracketed_years(years))}' if years else '')
 
     def _dated_marriage_ties(self, pid: str, spouse: str) -> list:
         """The spouse ties of `pid` and `spouse` that carry a date, from the

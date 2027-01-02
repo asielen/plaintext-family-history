@@ -241,8 +241,10 @@ class PersonPageWordsTests(_Base):
         self.assertIn('Margaret Cole', married[:married.index('</dd>')])
         children = facts[facts.index('Children'):]
         children = children[:children.index('</dd>')]
-        self.assertIn('1 · ', children)
-        self.assertIn('Ethel Hartley', children)
+        self.assertIn('>1</a>', children)
+        # The name is in the boxes beside them, not twice on one screen.
+        self.assertNotIn('Ethel Hartley', children)
+        self.assertIn('Ethel Hartley', page[page.index('id="children-list"'):])
 
     def test_lived_in_leaves_out_where_he_died_and_lies(self):
         # A cemetery is where he rests, not where he lived; the place strip
