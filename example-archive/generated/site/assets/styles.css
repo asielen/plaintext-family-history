@@ -1723,7 +1723,11 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
+<<<<<<< HEAD
+.kids { container-type: inline-size; margin: var(--space-4) 0 0; max-width: var(--measure); }
+=======
 .kids { container-type: inline-size; margin: var(--space-4) 0 0; }
+>>>>>>> plaintext-family-history/master
 .family-sentences p.kids-with { display: flex; align-items: baseline; gap: 0 0.4em;
                                margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 .kids-tie { flex: none; width: 1.25rem; height: 4px; align-self: center;
@@ -1748,7 +1752,11 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .kids-f .kids-box { background: var(--tree-lilac); }
 @container (min-width: 29rem) { .kids-two { columns: 2; column-gap: 0.75rem; } }
 @media (pointer: coarse) and (max-width: 60rem) { .kids-box { padding-block: 9px; } .kids li { padding-block: 4px; } }
+<<<<<<< HEAD
+@media print { .kids-box { background: none !important; } .kids-head, .kids-with { break-after: avoid; } }
+=======
 @media print { .kids-box { background: none !important; } .kids-with { break-after: avoid; } }
+>>>>>>> plaintext-family-history/master
 .roles-panel .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .roles-list { list-style: none; padding: 0; margin: 0; }
 .roles-list li { margin: var(--space-2) 0; }

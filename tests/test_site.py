@@ -1734,7 +1734,7 @@ class FamilyStripTests(_Base):
 
 class FamilySentenceTests(_Base):
     """The family at the head of a person page, written as sentences
-    (`_person_family_sentences`, #606): "Son of ...", "Half-brother of ...",
+    (`_person_family_sentences`, #606): "Son of ...",
     "Wife of A (first marriage; he died) and B (second marriage).", "Mother
     of N with A, and of D with B.", "Stepmother of W." On the shared site a
     living, unknown or restricted relative is in no sentence, and nothing
@@ -1812,10 +1812,14 @@ class FamilySentenceTests(_Base):
         self._two_marriages()
         self._run(linked=False)
         ada = self._family(self._read('persons/p-5555555555.html'))
-        self.assertIn('Half-sister of <a href="p-4444444444.html">Nora Pryor</a> and '
-                      '<a href="p-6666666666.html">Warren Hartley</a>.', ada)
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Edwin Pryor', ['Nora Pryor']),
+                                  ('children of Harriet Webb', ['Warren Hartley'])])])
+        self.assertNotIn('id="children-list"', ada)
         warren = self._family(self._read('persons/p-6666666666.html'))
-        self.assertIn('Half-brother of <a href="p-5555555555.html">Ada Hartley</a>.', warren)
+        self.assertEqual(children_lists(warren),
+                         [('Half-brother of', [('children of Louisa Denton', ['Ada Hartley'])]),
+                          ('Stepbrother of', [('', ['Nora Pryor'])])])
         self.assertIn('Son of <a href="p-3333333333.html">Calvin Hartley</a> and '
                       '<a href="p-7777777777.html">Harriet Webb</a>.', warren)
         self.assertIn('Stepson of <a href="p-1111111111.html">Louisa Denton</a>.', warren)
@@ -1832,8 +1836,32 @@ class FamilySentenceTests(_Base):
         self._parent('p-bbbbbbbbbb', 'p-cccccccccc')
         self._run(linked=False)
         fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Brother of <a href="p-bbbbbbbbbb.html">Sam Lane</a>.', fam)
+        self.assertEqual(children_lists(fam), [('Brother of', [('', ['Sam Lane'])])])
         self.assertNotIn('Half', fam)
+
+    def test_a_half_brothers_living_mother_is_not_named(self):
+        """His box is there, and nothing says he is somebody's child whom
+        the shared site keeps off."""
+        self._two_marriages()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-7777777777'")
+        self._run(linked=False)
+        ada = self._family(self._read('persons/p-5555555555.html'))
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Edwin Pryor', ['Nora Pryor']),
+                                  ('others', ['Warren Hartley'])])])
+        self.assertNotIn('Harriet', ada)
+        self.assertNotIn('p-7777777777', ada)
+
+    def test_others_come_after_the_named_families(self):
+        """Nora is the eldest and her father is living: "others" first would
+        have nobody to be other than."""
+        self._two_marriages()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-2222222222'")
+        self._run(linked=False)
+        ada = self._family(self._read('persons/p-5555555555.html'))
+        self.assertEqual(children_lists(ada), [
+            ('Half-sister of 2', [('children of Harriet Webb', ['Warren Hartley']),
+                                  ('others', ['Nora Pryor'])])])
 
     def test_living_relatives_are_in_no_sentence_and_no_count(self):
         """A living wife and a living son: not named, not "a living child",
