@@ -225,6 +225,8 @@ class OneChangeTests(_QuickCase):
             f'\n\n## Q: Where did he farm?\n- origin: human\n- status: open\n- refs: [{THOMAS}]\n'
             f'- context: ask [[{CAESAR}]]\n'))
         self.changed('asked')
+        # His question log shows it; no relative's page and no record's does.
+        self.assertEqual([i for i in self.drawn if i[:2] != 'e-'], [THOMAS])
         _quiet(person_mod.run_rename, self.root, CAESAR, 'Dwight')
         self.changed('renamed')
         self.assertIn(THOMAS, self.drawn)

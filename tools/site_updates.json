@@ -10,12 +10,26 @@
       "every_page": "dcc83073b0b58137"
     },
     {
+      "what": "A person's children are in boxes, by husband, wife or partner, and Key facts says how many.",
+      "pages": [
+        "people"
+      ],
+      "code": "d5852a2c462df119",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
+      "what": "Saving the questions file no longer rebuilds the pages of everybody a question names.",
+      "pages": [],
+      "code": "364173f11c4aebb8",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
       "what": "A surname a record spells its own way is no longer read as a trade, and a fact linked to a county is no longer put in a town of that name.",
       "pages": [
         "people",
         "places"
       ],
-      "code": "2bad158b3d2994e9",
+      "code": "1420754889b1c4ca",
       "every_page": "dcc83073b0b58137"
     }
   ]

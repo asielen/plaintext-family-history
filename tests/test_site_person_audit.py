@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_site import _Base, site  # noqa: E402
-from example_site import example_site  # noqa: E402
+from example_site import children_lists, example_site  # noqa: E402
 
 THOMAS, JAMES, ETHEL, FRANCES = 'p-de957bcda1', 'p-2b3c4d5e6f', 'p-c4b26bb4bc', 'p-83e768cacb'
 TERRY, HAROLD, JOAN, MARYANN = 'p-3676j3k7rk', 'p-rmmj9y23wm', 'p-0gzzc64207', 'p-8p7fdc9h7j'
@@ -246,10 +246,11 @@ class ExamplePagesTests(unittest.TestCase):
 
     def test_children_by_marriage(self):
         children = dict(_facts(self.page(IDA)))['Children']
-        self.assertRegex(children, r'with Arthur Penrose: Paul Penrose, Mary Ann Penrose '
-                                   r'and James Penrose')
-        self.assertRegex(children, r'with Harold Lindqvist: Joan Lindqvist')
-        self.assertLess(children.index('Arthur'), children.index('Harold'))
+        self.assertEqual(children, '4: 3 with Arthur Penrose and 1 with Harold Lindqvist')
+        ((_lead, groups), *_step) = children_lists(self.page(IDA))
+        self.assertEqual([(who.split(',')[0], [re.sub(r' \d.*', '', k) for k in kids]) for who, kids in groups],
+                         [('with Arthur Penrose', ['Paul Penrose', 'Mary Ann Penrose', 'James Penrose']),
+                          ('with Harold Lindqvist', ['Joan Lindqvist'])])
 
     def test_children_follow_the_married_rows(self):
         # Neither child has a birth date; the 1898 marriage comes first.
