@@ -206,10 +206,13 @@ class PlacesOnePersonTests(unittest.TestCase):
         self._fact(place_id='l-0000000002', date='1905', who=[self.ME, 'p-0000000004'], source='s-00000000aa')
         self._fact(place_id='l-0000000001', date='1910')
         kin = self._fact(place_id='l-0000000002', date='1905', who=[self.KIN], source='s-00000000aa')
+        unlinked = self._fact('Granton, Kansas', date='1905', who=[self.KIN], source='s-00000000aa')
+        self._fact('Lakeside, Kansas', date='1905', who=[self.KIN], source='s-00000000aa')
         self._fact(place_id='l-0000000002', who=[self.OTHER])
+        self._fact('Granton, Kansas', who=[self.OTHER])
         (pair,) = self._data()['pairs']
         self.assertEqual(pair['shared'], ['Name of p-0000000004'])
-        self.assertEqual([o['claim_id'] for o in pair['also']], [kin])
+        self.assertEqual([o['claim_id'] for o in pair['also']], [kin, unlinked])
 
     def test_a_home_he_only_witnessed_is_not_his(self) -> None:
         self._fact('Lakeside, Kansas', date='1900')

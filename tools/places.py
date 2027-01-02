@@ -1391,12 +1391,12 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
                               for pid, name in people.get(c, ()) if pid not in pids})
         also: dict[str, dict] = {}
         for g in to_settle:
-            mine = None if g['place_id'] else _written_levels(g['name'])
-            rows = [] if mine is None or overlap else [
+            mine = _written_levels(g['hierarchy'] or g['name'])
+            rows = [] if g['place_id'] or overlap else [
                 row for words in sorted(g['words']) for row in by_key.get(words, ())
                 if _written_levels(row['place_text']) == mine]
             rows += [row for source in sorted(g['sources']) for row in by_source.get(source, ())
-                     if row['key'] == g['place_id'] or (mine and row['levels'] and (
+                     if row['key'] == g['place_id'] or (row['levels'] and (
                          row['levels'] == mine or _why_alike(mine, row['levels'])))]
             for row in rows:
                 also.setdefault(row['id'], {
