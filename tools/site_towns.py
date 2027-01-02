@@ -204,9 +204,9 @@ _WEAK_SITE_RE = re.compile(
 # "City and County of ...": a county, though its first and last words say no
 # division (`_lib._names_a_county` reads those two).
 _COUNTY_OF_RE = re.compile(r"\bcounty of\b", re.IGNORECASE)
-# A registered place named as a county. A parish is left out: in most
-# countries its name is also its village's.
-_COUNTY_WORD_RE = re.compile(r'\b(?:county|co)\b', re.IGNORECASE)
+# A registered place named as a county ("County Hospital" is not one). A
+# parish is left out: in most countries its name is also its village's.
+_COUNTY_NAME_RE = re.compile(r"\bcounty of\b|\b(?:county|co\.?)$", re.IGNORECASE)
 _TOWNSHIP_RE = re.compile(r"\b(?:township|twp|district)\b\.?", re.IGNORECASE)
 # A number that is part of the name ("District 12", "Route 66"), kept when a
 # postal zone or ZIP code is cut from the end of a part.
@@ -543,7 +543,8 @@ class TownReader:
             if town.level == 'none':
                 return own if own.level != 'none' else town
             first, _comma, rest = text.partition(',')
-            if (not own.place_id and _COUNTY_WORD_RE.search(name)
+            if (not own.place_id and _kind(self._places[lid]) in ('', 'county')
+                    and _COUNTY_NAME_RE.search(name.strip())
                     and place_part_key(first) == place_part_key(name)
                     and place_part_key(rest.split(',')[0]) != place_part_key(name)):
                 # "Breton, Kansas" on a fact linked to Breton County is that

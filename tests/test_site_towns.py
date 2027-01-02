@@ -415,6 +415,14 @@ class AuditFindings(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertEqual(towns.town_of('l-00000000b1', words).place_id, 'l-00000000b2')
 
+    def test_a_county_hospital_is_no_county(self):
+        for kind in ('hospital', None):
+            with self.subTest(kind=kind):
+                towns = site_towns.TownReader(dict([
+                    _place('l-00000000b3', 'County Hospital', 'County Hospital, Kansas, USA', kind=kind)]))
+                self.assertEqual(
+                    towns.town_of('l-00000000b3', 'County Hospital, Lockwood, Kansas').name, 'Lockwood')
+
     def test_a_registered_county_written_without_county_is_no_town(self):
         towns = site_towns.TownReader(dict([
             _place('l-00000000b1', 'Breton County', 'Breton County, Kansas, USA', kind='county')]))
