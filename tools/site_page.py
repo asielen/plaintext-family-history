@@ -84,6 +84,10 @@ def narrow(builder, choice, asked: Asked, out_dir) -> str | None:
     if plan is None:
         return (f'One page cannot be updated on its own: {choice.why}. Run `{site}` to build the '
                 'site, then try again.')
+    if plan.update is not None:
+        # One page of the new kind among pages and scripts of the old.
+        return (f'One page cannot be updated on its own: the tools have changed since the last '
+                f'build. Run `{site}` to bring the site up to date, then try again.')
     named = set()
     for rid in map(normalize_id, asked.ids):
         key = f'{_KINDS[id_type_of(rid)]}:{rid}'

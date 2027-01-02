@@ -1493,12 +1493,20 @@ def _write_manifest(repo_root: Path) -> Path:
     `tools/index_code.json` is written first, because it is on that list: which
     code decides the search index (`index_code.py`). It is a file of its own
     because an installed archive has the tools and no manifest.json.
+    `tools/site_code.json` is the same for the pages of the site
+    (`site_code.py`), and the entry of `tools/site_updates.json` being worked
+    on gets its hash. What is wrong with that list is printed: a change to the
+    site with no entry costs every owner a full build.
     """
     repo_root = Path(repo_root).resolve()
     if (repo_root / 'tools' / 'index.py').is_file():
         import index_code   # only here: no run in an archive needs it
         try:
             index_code.write_index_code(repo_root / 'tools')
+            if (repo_root / 'tools' / 'site_updates.json').is_file():
+                import site_code
+                for problem in site_code.write_site_code(repo_root / 'tools', repo_root / 'design'):
+                    print(f'WARNING: {problem}', file=sys.stderr)
         except SyntaxError as exc:
             raise ScaffoldError(
                 f'The packing list was NOT written: {exc.filename} line {exc.lineno} is not '
@@ -3551,6 +3559,27 @@ def _report_new_pages(archive_root: Path, helper: Path, new_files: list[str], *,
         print(done.stdout.rstrip())
 
 
+def _say_next_site_build(archive_root: Path, helper: Path, *, dry_run: bool) -> None:
+    """Say what the next `fha site` will be after this update: the pages it
+    will write again, or a full build. `helper` is the new version's
+    `site_updates.py`, run as `_report_new_pages` runs its own; a missing or
+    failing helper says nothing and never fails the update."""
+    import subprocess
+    if not helper.is_file():
+        return
+    command = [sys.executable, '-B', str(helper), '--root', str(archive_root)]
+    try:
+        done = subprocess.run([*command, *(['--dry-run'] if dry_run else [])],
+                              capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=120,
+                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    except (OSError, subprocess.SubprocessError):
+        return
+    if done.returncode == 0 and done.stdout.strip():
+        print()
+        print(done.stdout.rstrip())
+
+
 def _cmd_update_tools(args: argparse.Namespace) -> int:
     """argparse bridge for `fha update-tools`."""
     repo_arg = getattr(args, 'repo', None)
@@ -3607,6 +3636,7 @@ def _cmd_update_tools(args: argparse.Namespace) -> int:
                           result.data.get('new_files', []), dry_run=dry)
         if not dry:
             _warn_unmatched_style_rules(archive_root)
+        _say_next_site_build(archive_root, helper / 'site_updates.py', dry_run=dry)
         return result.exit_code
     except ScaffoldError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)

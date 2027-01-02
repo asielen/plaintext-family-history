@@ -38,7 +38,8 @@ build goes on from both (`site_touched`). A full build that stops carries on
 from its journal (`site_journal`).
 
 ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
-for this folder, a record from other tools or another mode (shared, linked
+for this folder, a record from tools whose changes since are not listed page
+by page (`site_updates`), or from another mode (shared, linked
 preview, workbench), a site folder that is not as the record left it (a
 file added, removed or edited by hand), a linked preview on a stale index,
 and, found after the pages are written, a shared page that went (a family or
@@ -49,6 +50,8 @@ drops no page: with no privacy change waiting, the quick build keeps the
 last build's photo section (`site._SiteBuilder._hold_photo_section`).
 
 REBUILT AT ONCE (`plan_changed_build`, `_expand`):
+  - the pages an update of the tools changed, as its list names them
+    (`site_updates.pages_changed_since`);
   - the seeds: changed source records (or files attached to them inside
     the archive), changed person files, records whose row in the index
     changed (a rename, dates, kind, file name, alternate names, link
@@ -213,6 +216,7 @@ from _lib import (
 import site_css
 import site_journal
 import site_touched
+import site_updates
 import site_own_pages
 
 MANIFEST_VERSION = 3
@@ -383,30 +387,11 @@ def forget_build(archive_root: Path, out_dir: Path) -> None:
 
 
 def site_tools_fingerprint() -> str:
-    """A hash of every file of the running tools (the page templates, the
-    tree library and the design system included). A build record from other
-    tools forces a full build. The owner's own style sheets, `custom.css` and
-    the `css/` folder of the design package, are left out: changing a colour
-    must not cost a full build, and every build copies them afresh
-    (`site_css`)."""
-    here = Path(__file__).resolve().parent
-    digest = hashlib.sha256()
-    for folder in (here, site_css.DESIGN_DIR):
-        if not folder.is_dir():
-            continue
-        for dirpath, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d != '__pycache__')
-            for name in sorted(files):
-                path = Path(dirpath) / name
-                rel = os.path.relpath(path, folder).replace('\\', '/')
-                if folder != here and not site_css.in_fingerprint(rel):
-                    continue
-                digest.update(rel.encode('utf-8'))
-                try:
-                    digest.update(path.read_bytes())
-                except OSError:
-                    digest.update(b'?')
-    return digest.hexdigest()[:20]
+    """What a build's record keeps of the tools: a hash of the code and
+    templates the pages are made from, and one of the files the site holds a
+    copy of (`site_updates.fingerprint`). A tool no page is made from
+    (`lint.py`), and the owner's own style sheets, change neither."""
+    return site_updates.fingerprint()
 
 
 def _walk_sigs(root: Path, rel_dir: str, out: dict[str, list[int]]) -> None:
@@ -1192,6 +1177,9 @@ class Plan:
     # Every page out of date before `fha site page` cut `rebuild` down; None
     # when `rebuild` is all of them.
     waiting: frozenset[str] | None = None
+    # What an update of the tools changed since the last build; None when the
+    # last build was made by these tools.
+    update: site_updates.Changed | None = None
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -1215,8 +1203,13 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         return 'the last build was made by an older version of the tools'
     if manifest.get('mode') != mode:
         return f"the last build of this folder was a {manifest.get('mode')} build"
+    update = site_updates.Changed(())
     if manifest.get('tools') != tools:
-        return 'the tools have changed since the last build'
+        # An update names the pages it changes; without that, every page.
+        found = None if resume else site_updates.pages_changed_since(manifest.get('tools'), tools)
+        if found is None:
+            return 'the tools have changed since the last build'
+        update = found
     if not resume:
         touched = site_touched.read(archive_root, out_dir)
         if touched is None or _changed_by_others(manifest.get('outputs') or {}, out_dir, touched):
@@ -1568,7 +1561,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # not shown here (`_shown_web_links`): built again when that changes.
     profiles = changed_in('row:private_profile')
     rebuild |= {key for key, rec in units.items() if profiles.intersection(rec.get('profiles') or ())}
-    rebuild |= extra | privacy_extra
+    rebuild |= extra | privacy_extra | update.record_pages(builder)
     # A place's page lists the places inside it with their years and people,
     # so it is built again with any of them, and when what is inside it, or
     # which places its trail links, is not what it was.
@@ -1607,11 +1600,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # A privacy decision the preview rebuilt at once counts too: what a photo
     # page or gallery reads includes every privacy decision.
     privacy_changed = mode != 'standalone' and private_seen
-    all_shared = privacy_changed or any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
+    all_shared = privacy_changed or update.photos or any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
                                         for entry, reason in deferred)
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
                 changed_files=changed, deferred=deferred, all_shared=all_shared,
                 shared=manifest.get('shared') or {},
+                update=update if manifest.get('tools') != tools else None,
                 menu=(manifest.get('decisions') or {}).get('after:menu'),
                 outside_changed=outside_changed, kept=manifest.get('kept') or {},
                 photo_decisions={cat: dict(old.get(cat) or {})
