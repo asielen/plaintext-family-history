@@ -7,6 +7,7 @@ human-directed registry edits (TOOLING §10, SPEC §15).
   fha places candidates [--root PATH] [--threshold N] [--include-suggested]
                         [--register [--dry-run]]
   fha places candidates --unsettled [--threshold N] [--include-suggested]
+  fha places candidates --person P-id [--include-suggested]
   fha places link [--apply] [--root PATH]
   fha places geocode [--place L-id] [--all] [--offline] [--root PATH]
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -51,6 +52,11 @@ each with every wording it covers, its claims, the person and the other
 record. The records are held together by the rule `fha compare` and the site
 use (`_lib.fact_rules_out`), on the place alone, so a difference in dates
 never puts a name on the list. It reads only.
+
+`fha places candidates --person P-id` lists the places on one person's facts in
+date order, the pairs that may be one place (names alike, or a home inside the
+years of another), and other people's unlinked facts with the same words or in
+the same records, so settling one page settles theirs with it. It reads only.
 
 `fha places link` applies the write-time rule (SPEC §15) to claims written
 before their place was registered: a claim whose `place_text` fits exactly
@@ -107,6 +113,10 @@ CODE MAP
     _place_pairs                           - records of one fact whose places disagree or
                                              could not be compared
     run_unsettled, _print_unsettled        - --unsettled: names in the order readers meet them
+    _why_alike, _stays_inside              : what makes two places a pair to look at
+    _person_place_groups, _alike_pairs     : one person's places, and those pairs
+    _also_elsewhere                        : other people's facts with the same words
+    run_person_places, _print_person_places : --person, the places on one person's facts
 
   Geocode
     _fold, _geo_key, _hierarchy_parts      : name comparison forms; hierarchy split
@@ -217,6 +227,10 @@ from _lib import (
     place_is_at_sea,
     place_trail_reaches_country,
     _written_country,
+    _place_levels_of,
+    _PlaceLevels,
+    claim_place_parts,
+    claim_subjects,
     sqlite_readonly_uri,
     _names_a_county,
     add_places_to_claims,
@@ -1036,6 +1050,414 @@ def _print_unsettled(groups: list[dict], show_all: bool = False) -> None:
             print(f'  … and {len(section) - len(shown)} more. To see them all: '
                   f'{fha_launcher()} places candidates --unsettled --all')
         print()
+    print('Listed only; nothing was written.')
+
+
+# ── Candidates: the places on one person's facts (--person) ──────────────────
+
+# Words that say what kind of place a name is, past the division words
+# ("County") every comparison drops: "Dry Fork District" and "Dry Fork" can be
+# the same place or a place and the area round it, and only a record can say.
+_KIND_OF_PLACE_WORDS = PLACE_DIVISION_WORDS | {
+    'district', 'township', 'twp', 'town', 'city', 'village', 'borough', 'precinct', 'area',
+    'magisterial', 'hamlet', 'community'}
+# Words too common in place names for two of them in common to mean anything.
+_COMMON_NAME_WORDS = _KIND_OF_PLACE_WORDS | {
+    'new', 'north', 'south', 'east', 'west', 'old', 'upper', 'lower', 'saint', 'of', 'the',
+    'cemetery', 'church', 'school', 'hospital', 'memorial', 'high', 'street', 'avenue', 'road',
+    'park', 'fort', 'mount', 'san', 'santa', 'los', 'las', 'la', 'el', 'de'}
+_HOME_TYPES = ('residence', 'census')
+_POSTCODE_RE = re.compile(r'\s+\d{5}(-\d{4})?(?=\s*(,|$))')
+# A street address, and what its words are shortened to. "St." is spelled out
+# as "saint" before it gets here.
+_HOUSE_NUMBER_RE = re.compile(r'\d+[a-z]?$')
+_STREET_WORDS = {'saint': 'street', 'ave': 'avenue', 'av': 'avenue', 'rd': 'road', 'dr': 'drive',
+                 'ln': 'lane', 'blvd': 'boulevard', 'ct': 'court', 'pl': 'place', 'hwy': 'highway',
+                 'n': 'north', 's': 'south', 'e': 'east', 'w': 'west'}
+_IN_TWO_TOWNS = ', in two towns'
+# Other people's facts printed under one pair before "and N more".
+_ALSO_SHOWN = 10
+# How near two spellings must be: "Fairvue" and "Fairview".
+_SPELLING_RATIO = 0.8
+
+
+def _written_levels(text: str) -> _PlaceLevels:
+    """A place as a record writes it, in levels, without a postcode."""
+    return _place_levels_of(claim_place_parts(_POSTCODE_RE.sub('', str(text or '').strip())))
+
+
+def _names_several(text: str, levels: _PlaceLevels) -> bool:
+    """Does the wording name more than one place ("Fairview and Lakeside,
+    Kansas"), so that it cannot be another name for either? An "and" counts
+    only in the first part, and not in a county or country: Trinidad and
+    Tobago is one place, and so is King and Queen County."""
+    if ';' in text or '/' in text:
+        return True
+    first = levels.below[0] if levels.below else ''
+    return 'and' in first.split() and first != levels.county
+
+
+def _why_alike(a: _PlaceLevels, b: _PlaceLevels) -> str | None:
+    """Why two places may be one, in plain words, or None. A lead for somebody
+    to check, so it asks for little: nothing that rules them out (another
+    country, state or county) and names that share most of their words."""
+    if not a.below or not b.below or a.below[0] in b.below[1:] or b.below[0] in a.below[1:]:
+        return None     # no name to hold against the other, or one is inside the other
+    # Kansas Territory and Kansas are one place at two dates.
+    if any(x and y and x != y for x, y in (
+            (a.country, b.country), (a.county, b.county),
+            (a.state.removesuffix(' territory'), b.state.removesuffix(' territory')))):
+        return None
+    towns = [{part for part in x.below[1:] if part != x.county} for x in (a, b)]
+    apart = _IN_TWO_TOWNS if all(towns) and not towns[0] & towns[1] else ''
+    ours, theirs = a.below[0].split(), b.below[0].split()
+    houses = [len(words) > 1 and bool(_HOUSE_NUMBER_RE.match(words[0])) for words in (ours, theirs)]
+    if any(houses):
+        same = all(houses) and len({' '.join(_STREET_WORDS.get(w, w) for w in words)
+                                    for words in (ours, theirs)}) == 1
+        return 'the same street address' + apart if same else None
+    mine, other = ([w for w in words if w not in _KIND_OF_PLACE_WORDS] or words
+                   for words in (ours, theirs))
+    if mine == other:
+        extra = [w for w in dict.fromkeys(ours + theirs) if (w in ours) != (w in theirs)]
+        return (f'the same name apart from "{" ".join(extra).title()}"' if extra
+                else 'the same name') + apart
+    if a.alone or b.alone or not (a.state or a.country or b.state or b.country or set(a.below[1:]) & set(b.below[1:])):
+        return None     # nothing says they are in one part of the world
+    shared = [w for w in mine if w in other and w not in _COMMON_NAME_WORDS]
+    if len(shared) >= 2:
+        return f'both names have "{" ".join(shared).title()}" in them'
+    x, y = ' '.join(mine), ' '.join(other)
+    if not apart and x[0] == y[0] and min(len(x), len(y)) > 4 and (
+            difflib.SequenceMatcher(None, x, y).ratio() >= _SPELLING_RATIO):
+        return 'the spelling is close'
+    return None
+
+
+def _year(bound) -> int | None:
+    return int(bound[:4]) if bound and bound not in (_OPEN_LOW, _OPEN_HIGH) else None
+
+
+def _stays_inside(homes: list[tuple[int, int]], other: list[tuple[int, int]]) -> tuple | None:
+    """The first of the `other` stays that falls between two of `homes`:
+    (the home before, that stay, the home after), each (first year, last)."""
+    for stay in other:
+        before = [h for h in homes if h[0] < stay[0]]
+        after = [h for h in homes if h[1] > stay[1]]
+        if before and after:
+            return max(before), stay, min(after, key=lambda h: h[1])
+    return None
+
+
+def _person_place_groups(conn: sqlite3.Connection, pids: list[str], status_filter: str) -> list[dict]:
+    """The places on the facts that name these people, one entry for each
+    registered place and for each unlinked name (its wordings together), in
+    date order. A child's birth counts, since his page tells it too, but only
+    a residence of his own is a home of his: a witness did not live there."""
+    marks = ','.join('?' * len(pids))
+    parties: dict[str, list[tuple[str, str]]] = {}
+    for row in conn.execute(
+            'SELECT claim_id, person_id, role FROM claim_persons WHERE claim_id IN '
+            f'(SELECT claim_id FROM claim_persons WHERE person_id IN ({marks})) '
+            'ORDER BY claim_id, position', pids):
+        parties.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
+    groups: dict[str, dict] = {}
+    for row in conn.execute(
+            'SELECT DISTINCT c.id, c.type, c.source_id, c.date_edtf, c.place_id, c.place_text, '
+            'p.name, p.hierarchy FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id '
+            'LEFT JOIN places p ON p.id = c.place_id '
+            f'WHERE cp.person_id IN ({marks}) AND {status_filter} AND COALESCE(c.negated, 0) = 0 '
+            "AND (COALESCE(c.place_id, '') != '' OR COALESCE(c.place_text, '') != '') "
+            'ORDER BY c.date_min, c.id', pids):
+        linked = row['place_id'] or None
+        words = '' if linked else _candidate_key(row['place_text'])
+        if not (linked or words):
+            continue
+        # By levels: Kansas City, Missouri and Missouri City, Kansas are the
+        # same words and two places.
+        key = linked or _written_levels(row['place_text'])
+        g = groups.setdefault(key, {
+            'place_id': linked, 'key': key, 'name': row['name'] or row['place_text'] or linked,
+            'hierarchy': row['hierarchy'], 'wordings': {}, 'claims': [], 'sources': set(),
+            'bounds': [], 'homes': [], 'words': set()})
+        g['words'].add(words)
+        if row['place_text']:
+            g['wordings'][row['place_text']] = g['wordings'].get(row['place_text'], 0) + 1
+        g['claims'].append(row['id'])
+        g['sources'].add(row['source_id'])
+        if row['date_edtf']:
+            bounds = edtf_bounds(row['date_edtf'])
+            g['bounds'].append(bounds)
+            first, last = _year(bounds[0]), _year(bounds[1])
+            if (row['type'] in _HOME_TYPES and first and last and set(pids) & set(
+                    claim_subjects(row['type'], claim_role_pairs(parties.get(row['id'], ()))))):
+                g['homes'].append((first, last))
+    for g in groups.values():
+        g['date_min'], g['date_max'] = _known_date_spread(g.pop('bounds'))
+        g['homes'].sort()
+    return sorted(groups.values(), key=lambda g: (g['date_min'] or g['date_max'] or '9999', g['name']))
+
+
+def run_person_places(archive_root: Path, person_id: str, *, include_suggested: bool = False) -> Result:
+    """The places on one person's facts, the ones that may be one place, and
+    who else's facts use the same words.
+
+    Two names for one home read on a page as two homes. Across the whole
+    archive a name used once is far down any list; on the one page it is
+    plain to see. Settling it there helps others too: a fact naming several
+    people is settled for all of them, and the same words on other people's
+    facts are listed so they can be looked at with it.
+
+    `data`: {'status', 'person': (id, name), 'places': the groups of
+    `_person_place_groups`, 'pairs': [{'one', 'other': groups, 'why', 'kind':
+    'alike' | 'overlap' | 'registered', 'between': the group inside the other's
+    years or None, 'shared': [names], 'also': [other
+    people's facts]}]}.
+    It reads only and decides nothing."""
+    def failed(text: str | None = None) -> Result:
+        if text:
+            print(f'ERROR: {text}', file=sys.stderr)
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'status': 'failed', 'places': [], 'pairs': []})
+    if id_type_of(person_id) != 'P' or not is_valid_id(person_id):
+        return failed(f'"{person_id}" is not the ID of a person. It looks like p-de957bcda1.')
+    conn = open_index_db(archive_root, _UNSETTLED_REQUIRED_TABLES)
+    if conn is None:
+        return failed()
+    try:
+        merged = {normalize_id(r['id']): normalize_id(r['merged_into']) for r in conn.execute(
+            "SELECT id, merged_into FROM persons WHERE COALESCE(merged_into, '') != ''")}
+        pid = normalize_id(person_id)
+        for _step in merged:
+            pid = merged.get(pid, pid)
+        found = conn.execute('SELECT name FROM persons WHERE id = ?', (pid,)).fetchone()
+        if found is None:
+            return failed(f'{fmt_id_display(pid)} is not in the index. Check the ID, or run '
+                          '`fha index` if the record is new.')
+        pids = [pid]
+        for one in pids:        # grows: a record merged into one merged into this one
+            pids += [old for old, into in merged.items() if into == one and old not in pids]
+        status_filter = ("c.status IN ('accepted', 'suggested')" if include_suggested
+                         else f"(c.status = 'accepted' OR {PARKED_CLAIM_SQL})")
+        groups = _person_place_groups(conn, pids, status_filter)
+        pairs = _alike_pairs(conn, groups)
+        _also_elsewhere(conn, pairs, set(pids), status_filter)
+        for g in [*groups, *(pair['other'] for pair in pairs)]:
+            g.pop('levels', None)
+    except sqlite3.OperationalError:
+        return failed('.cache/index.sqlite is unreadable or has an incompatible schema. '
+                      'Run `fha index` to rebuild.')
+    finally:
+        conn.close()
+    return Result(exit_code=EXIT_CLEAN, data={
+        'status': 'ok', 'person': (pid, found['name']), 'places': groups, 'pairs': pairs})
+
+
+def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
+    """The pairs of these places to look at: names alike, a home inside the
+    years of another, and an unlinked name like a registered place that none of
+    the person's facts is linked to."""
+    reader = PlaceReader(conn)
+
+    def levels(g: dict) -> _PlaceLevels:
+        if g['place_id']:
+            path = next(iter(reader.paths(g['place_id'])), ())
+            # "Dry Creek District, Breton County" as the name of a place whose
+            # path starts "Dry Creek District, Breton County, ...": once is enough.
+            if any(path[0] == ' '.join(path[1:n]) for n in range(3, len(path) + 1)):
+                path = path[1:]
+            return _place_levels_of(path)
+        return _written_levels(g['name'])
+
+    def as_record(g: dict) -> dict:
+        return {'place_id': g['place_id'], 'place_text': None if g['place_id'] else g['name']}
+
+    # The other and older names the list of places has for each place.
+    known: dict[str, list[str]] = {}
+    for row in conn.execute('SELECT place_id, alt_name AS name FROM place_names '
+                            'UNION SELECT place_id, hierarchy FROM place_history'):
+        below = _written_levels(row['name']).below
+        if below:
+            known.setdefault(below[0], []).append(row['place_id'])
+
+    def listed_name(a: dict, b: dict) -> str | None:
+        for g, place in ((a, b), (b, a)):
+            if (place['place_id'] and not g['place_id'] and g['levels'].below
+                    and place['place_id'] in known.get(g['levels'].below[0], ())
+                    and reader.compare(as_record(g), as_record(place)) == PLACES_AGREE):
+                return 'the list of places has it as another or older name of that place'
+        return None
+
+    for g in groups:
+        g['levels'] = levels(g)
+        g['several'] = not g['place_id'] and _names_several(g['name'], g['levels'])
+    pairs: list[dict] = []
+    for i, a in enumerate(groups):
+        for b in groups[i + 1:]:
+            if a['several'] or b['several']:
+                continue
+            between = None      # the home that falls inside the other's years
+            why, kind = listed_name(a, b) or _why_alike(a['levels'], b['levels']), 'alike'
+            agree = reader.compare(as_record(a), as_record(b)) == PLACES_AGREE
+            if agree and (not why or (a['place_id'] and b['place_id'])):
+                continue        # one is inside the other
+            if not why and not any(x['levels'].below and x['levels'].below[0] in y['levels'].below[1:]
+                                   for x, y in ((a, b), (b, a))):
+                for home, other in ((a, b), (b, a)):
+                    inside = _stays_inside(home['homes'], other['homes'])
+                    if inside:
+                        before, stay, after = inside
+                        why = f'a home at {other["name"]} in {_years(stay)} falls '
+                        if before == after:
+                            why += f'inside {home["name"]} in {_years(before)}'
+                        else:
+                            why += f'between {home["name"]} in {_years(before)} and in {_years(after)}'
+                        kind, between = 'overlap', other
+                        break
+            if why:
+                pairs.append({'one': a, 'other': b, 'why': why, 'kind': kind, 'between': between})
+    here = {g['place_id'] for g in groups if g['place_id']}
+    unlinked = [g for g in groups if not g['place_id'] and not g['several']]
+    if unlinked:
+        for row in conn.execute('SELECT id, name, hierarchy FROM places ORDER BY name, id').fetchall():
+            if row['id'] in here:
+                continue
+            place = {'place_id': row['id'], 'name': row['name'], 'hierarchy': row['hierarchy'],
+                     'wordings': {}, 'claims': [], 'sources': set(), 'homes': []}
+            place['levels'] = levels(place)
+            for g in unlinked:
+                why = listed_name(g, place) or _why_alike(g['levels'], place['levels'])
+                # Off his page there are many "City Cemetery"s: ask for the town too.
+                if why and not why.startswith('both names') and not why.endswith(_IN_TWO_TOWNS):
+                    pairs.append({'one': g, 'other': place, 'why': why, 'kind': 'registered', 'between': None})
+    # Two unlinked names that both look like one registered place are settled
+    # by looking at each beside it, so the pair of them adds nothing.
+    beside: dict[str, set[str]] = {}
+    for pair in pairs:
+        for x, y in ((pair['one'], pair['other']), (pair['other'], pair['one'])):
+            if y['place_id'] and not x['place_id'] and pair['kind'] != 'overlap':
+                beside.setdefault(x['key'], set()).add(y['place_id'])
+    pairs = [p for p in pairs if p['one']['place_id'] or p['other']['place_id']
+             or not beside.get(p['one']['key'], set()) & beside.get(p['other']['key'], set())]
+    return pairs
+
+
+def _years(span: tuple[int, int]) -> str:
+    return str(span[0]) if span[0] == span[1] else f'{span[0]} to {span[1]}'
+
+
+def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
+                    status_filter: str) -> None:
+    """Give each pair `shared`, the other people named on its own facts to
+    settle (a link there is theirs too), and `also`, the facts of other people
+    to look at with it: unlinked ones with the same words, and ones in the same
+    records at the same place. When both places are registered only the records
+    count, since many people may rightly be linked to either; two homes
+    that only overlap in time reach other people through a shared record alone."""
+    if not pairs:
+        return
+    people: dict[str, list[tuple[str, str]]] = {}
+    for row in conn.execute('SELECT cp.claim_id, cp.person_id, p.name FROM claim_persons cp '
+                            'LEFT JOIN persons p ON p.id = cp.person_id '
+                            'ORDER BY cp.claim_id, cp.position'):
+        people.setdefault(row['claim_id'], []).append(
+            (row['person_id'], row['name'] or fmt_id_display(row['person_id'])))
+    # The other facts, found by their words and by their record: a big archive
+    # has hundreds of thousands, and a pair asks about a handful.
+    by_key: dict[str, list[dict]] = {}
+    by_source: dict[str, list[dict]] = {}
+    sources = {source for p in pairs for g in (p['one'], p['other']) for source in g['sources']}
+    for found in conn.execute(
+            'SELECT c.id, c.source_id, c.place_id, c.place_text, c.date_edtf FROM claims c '
+            "WHERE (COALESCE(c.place_id, '') != '' OR COALESCE(c.place_text, '') != '') "
+            f'AND {status_filter} AND COALESCE(c.negated, 0) = 0 ORDER BY c.id'):
+        if found['place_id'] and found['source_id'] not in sources:
+            continue
+        if pids & {pid for pid, _name in people.get(found['id'], ())}:
+            continue
+        row = dict(found)
+        row['key'] = row['place_id'] or _candidate_key(row['place_text'])
+        by_key.setdefault(row['key'], []).append(row)
+        if row['source_id'] in sources:
+            row['levels'] = None if row['place_id'] else _written_levels(row['place_text'])
+            by_source.setdefault(row['source_id'], []).append(row)
+    for p in pairs:
+        sides = (p['one'], p['other'])
+        overlap = p['kind'] == 'overlap'
+        # Of two registered homes, the one inside the other's years is in question.
+        to_settle = [g for g in sides if not g['place_id']] or ([p['between']] if overlap else sides)
+        p['shared'] = sorted({name for g in to_settle for c in g['claims']
+                              for pid, name in people.get(c, ()) if pid not in pids})
+        also: dict[str, dict] = {}
+        for g in to_settle:
+            # Its whole path: a house placed only by `within:` a town is in
+            # that town's state, and not the house of that name in another.
+            mine = g['levels']
+            rows = [] if g['place_id'] or overlap else [
+                row for words in sorted(g['words']) for row in by_key.get(words, ())
+                if _written_levels(row['place_text']) == mine]
+            rows += [row for source in sorted(g['sources']) for row in by_source.get(source, ())
+                     if row['key'] == g['place_id'] or (row['levels'] and (
+                         row['levels'] == mine or _why_alike(mine, row['levels'])))]
+            for row in rows:
+                also.setdefault(row['id'], {
+                    'claim_id': row['id'], 'place_id': row['place_id'] or None,
+                    'place_text': row['place_text'], 'date': row['date_edtf'],
+                    'people': people.get(row['id'], []), 'same_record': row['source_id'] in g['sources']})
+        # The same record first: the likeliest to be the same home.
+        p['also'] = sorted(also.values(), key=lambda o: (not o['same_record'], o['claim_id']))
+
+
+def _print_person_places(data: dict) -> None:
+    pid, name = data['person']
+    who = f'{name} [{fmt_id_display(pid)}]'
+    if not data['places']:
+        print(f'No fact that names {who} gives a place.')
+        return
+
+    def label(g: dict) -> str:
+        if g['place_id']:
+            return f"{g['hierarchy'] or g['name']} [{fmt_id_display(g['place_id'])}]"
+        return f'"{g["name"]}" (not linked)'
+
+    print(f'Places on the facts that name {who}, in date order:')
+    for g in data['places']:
+        print(f"  {format_date_spread(g['date_min'], g['date_max'])}  {label(g)} "
+              f"({_plural(len(g['claims']), 'fact')})")
+        words = [f'"{text}"' + (f' x{n}' if n > 1 else '')
+                 for text, n in sorted(g['wordings'].items(), key=lambda kv: (-kv[1], kv[0]))
+                 if g['place_id'] or text != g['name'] or n > 1]
+        if words:
+            print(f"    written {'; '.join(words)}")
+        if not g['place_id']:
+            print(f"    facts: {', '.join(fmt_id_display(c) for c in g['claims'])}")
+        if g['several']:
+            print('    names more than one place, so it is not compared with the others')
+    print()
+    if not data['pairs']:
+        print('No two of them look like one place.')
+    else:
+        print(f"{_plural(len(data['pairs']), 'pair')} to look at. Each can be one place with two names, "
+              'one home a record describes loosely, or two places:')
+        for p in data['pairs']:
+            print(f"  {label(p['one'])}\n  {label(p['other'])}")
+            print(f"    why: {p['why']}")
+            if p['shared']:
+                print(f"    these facts also name {', '.join(p['shared'])}: a link here is theirs too")
+            if p['also']:
+                print("    other people's facts to look at with it:")
+                for other in p['also'][:_ALSO_SHOWN]:
+                    names = ', '.join(name for _pid, name in other['people']) or 'nobody named'
+                    print(f"      {fmt_id_display(other['claim_id'])} {other['date'] or 'no date'} {names}: "
+                          + (f'"{other["place_text"]}"' if other['place_text']
+                             else fmt_id_display(other['place_id']))
+                          + (' (in the same record)' if other['same_record'] else ''))
+                if len(p['also']) > _ALSO_SHOWN:
+                    print(f"      and {len(p['also']) - _ALSO_SHOWN} more")
+            ids = {g['place_id'] for g in (p['one'], p['other']) if g['place_id']}
+            facts = [c for g in (p['one'], p['other']) if not g['place_id'] for c in g['claims']]
+            if len(ids) == 1 and facts:
+                print('    if it is that place: '
+                      + _confirm_place_commands(facts, sorted(ids))[0] + ' --dry-run')
     print('Listed only; nothing was written.')
 
 
@@ -4755,6 +5177,19 @@ def _cmd_places_candidates(args: argparse.Namespace) -> int:
 
     unsettled = bool(getattr(args, 'unsettled', False))
     threshold = getattr(args, 'threshold', None)
+    person = getattr(args, 'person', None)
+    if person:
+        if (unsettled or threshold is not None
+                or any(getattr(args, flag, False) for flag in ('register', 'dry_run', 'show_all'))):
+            print("ERROR: --person lists one person's places and goes only with "
+                  f'--include-suggested. Run `{fha_launcher()} places candidates --person '
+                  f'{shell_quote(person)}` on its own.', file=sys.stderr)
+            return EXIT_FAILURE
+        result = run_person_places(archive_root, person,
+                                   include_suggested=bool(getattr(args, 'include_suggested', False)))
+        if result['status'] == 'ok':
+            _print_person_places(result.data)
+        return result.exit_code
     if threshold is None:
         threshold = 1 if unsettled else 3
     if threshold < 1:
@@ -4947,6 +5382,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places candidates              Place text that recurs often enough for a registry entry
   fha places candidates --register   Register all of them at once (one list, one yes)
   fha places candidates --unsettled  Every unlinked name, the ones records disagree over first
+  fha places candidates --person p-id  One person's places, and which may be one place
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -4989,6 +5425,10 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                                     'that make two records of one birth, death or marriage '
                                     'disagree, then those that could not be compared, then the '
                                     'rest. Lists only.')
+    candidates_p.add_argument('--person', metavar='P-id',
+                               help="List the places on one person's facts in date order, the ones "
+                                    "that may be one place, and other people's facts with the same "
+                                    'words. Lists only.')
     candidates_p.add_argument('--all', action='store_true', dest='show_all',
                                help='With --unsettled: print every name of the last section, '
                                     f'not only the first {_REST_SHOWN}.')
@@ -5135,6 +5575,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     candidates_p.add_argument('--root', metavar='PATH')
     candidates_p.add_argument('--threshold', type=int, default=None)
     candidates_p.add_argument('--unsettled', action='store_true')
+    candidates_p.add_argument('--person', metavar='P-id')
     candidates_p.add_argument('--all', action='store_true', dest='show_all')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested')
     candidates_p.add_argument('--register', action='store_true')
