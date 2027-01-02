@@ -1391,6 +1391,27 @@ class UnmarriedPartnerTests(_TreeBase):
         self.assertEqual(self.names(model['line']), ['Anna Cole', 'union:Amos Cole', 'Ruth Denton'])
         self.assertEqual(model['line'][1]['children'][0]['tie'], 'adopted')
 
+    def test_two_guardians_of_a_child_are_no_couple(self):
+        # A court named a brother and a sister. Descendants still shows both.
+        for nature in ('guardian', 'foster'):
+            with self.subTest(nature):
+                self.tearDown()
+                self.setUp()
+                self._seed_person(self.WIFE, 'Anna Cole', surname='Cole', sex='F')
+                self._seed_person(self.RUTH, 'Edwin Cole', surname='Cole', sex='M')
+                self._seed_person(self.AMOS, 'Amos Webb', surname='Webb')
+                self._seed_source('s-2222222222', 'Order', source_type='court')
+                self._seed_claim('c-2222222222', 's-2222222222', 'relationship', 'Ward', subtype=nature,
+                                 persons=(self.AMOS, self.WIFE, self.RUTH),
+                                 roles={self.AMOS: 'child', self.WIFE: 'parent', self.RUTH: 'parent'})
+                for par in (self.WIFE, self.RUTH):
+                    self._parent(self.AMOS, par, claim_id='c-2222222222')
+                self._run(linked=False)
+                self.assertNotIn('Edwin Cole', self._hour(self.WIFE))
+                self.assertIn('Amos Webb', self._hour(self.WIFE))
+                self.assertNotIn('Edwin Cole', self._plain(self.WIFE))
+                self.assertIn('descendants', self._views(self.WIFE))
+
     def test_descendants_is_not_offered_for_the_couple_alone(self):
         # The hourglass draws the two together now, so Descendants shows
         # nothing more until a child has a family.

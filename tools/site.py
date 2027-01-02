@@ -4876,6 +4876,16 @@ def _unwed_sheet_child(people: dict, child: str, a: str, b: str) -> bool:
         (t[1] or '') in ('', 'adoptive') and t[2] != 'h' for t in ties.values())
 
 
+def _hourglass_couple(people: dict, children: list[str], a: str, b: str) -> bool:
+    """Does the hourglass join `a` and `b`, a couple never recorded married
+    with these children (`_chart_unwed_unions`)? Only when a child of the
+    two is theirs by birth or adoption: the joint guardians a court names
+    are often two uncles, or a brother and a sister."""
+    return any(len(own) == 2 for own in (
+        {t[0] for t in people[c].get('p') or [] if t[0] in (a, b) and (t[1] or '') in ('', 'adoptive')}
+        for c in children))
+
+
 def _word_count(text: str) -> int:
     """How many words a transcription holds: runs of letters or digits, so
     a line of dashes or a lone punctuation mark is not a word."""
@@ -26627,7 +26637,9 @@ class _SiteBuilder:
         Charts page's data, which is already through the site's privacy
         rules: a restricted partner or a tie on a sealed record is not in
         it. A Private partner is left out here, so their child hangs from
-        the person with no word about another parent."""
+        the person with no word about another parent; and so is someone
+        who was only foster parent or guardian with them
+        (`_hourglass_couple`)."""
         data = self._chart_people()
         if data is None:
             return {}
@@ -26635,7 +26647,7 @@ class _SiteBuilder:
         found = []
         for other, kids in _chart_unwed_unions(
                 people, pid, self._chart_children().get(pid, [])).items():
-            if people[other].get('pv'):
+            if people[other].get('pv') or not _hourglass_couple(people, kids, pid, other):
                 continue
             # The first child as `childrenIndex` in vendor/fha-charts.js
             # orders them: the earliest birth, a Private card last.
@@ -26707,13 +26719,15 @@ class _SiteBuilder:
     def _chart_slice_has_descendants(chart: dict) -> bool:
         """Does the person's Descendants show more than the hourglass: a
         child (by birth or adoption, not a stepchild) who has a husband or
-        wife, or a child of their own, or whose other parent is a Private
-        card never recorded married to the person (the hourglass hangs that
-        child from the person alone; Descendants draws the card)?"""
+        wife, or a child of their own, or whose other parent, never
+        recorded married to the person, is a Private card or only their
+        fellow foster parent or guardian (the hourglass hangs that child
+        from the person alone; Descendants draws the other parent)?"""
         people, start = chart['people'], chart['start']
         children = {k for k, p in people.items()
                     if any(t[0] == start and t[1] != 'step' for t in p.get('p') or [])}
-        if any(people[o].get('pv') for o in _chart_unwed_unions(people, start, sorted(children))):
+        if any(people[o].get('pv') or not _hourglass_couple(people, kids, start, o)
+               for o, kids in _chart_unwed_unions(people, start, sorted(children)).items()):
             return True
         for child in children:
             if people[child].get('pv'):
