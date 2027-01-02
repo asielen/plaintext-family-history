@@ -1210,7 +1210,8 @@ def run_person_places(archive_root: Path, person_id: str, *, include_suggested: 
 
     `data`: {'status', 'person': (id, name), 'places': the groups of
     `_person_place_groups`, 'pairs': [{'one', 'other': groups, 'why', 'kind':
-    'alike' | 'overlap' | 'registered', 'shared': [names], 'also': [other
+    'alike' | 'overlap' | 'registered', 'between': the group inside the other's
+    years or None, 'shared': [names], 'also': [other
     people's facts]}]}.
     It reads only and decides nothing."""
     def failed(text: str | None = None) -> Result:
@@ -1292,6 +1293,7 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
         for b in groups[i + 1:]:
             if a['several'] or b['several']:
                 continue
+            between = None      # the home that falls inside the other's years
             why, kind = listed_name(a, b) or _why_alike(a['levels'], b['levels']), 'alike'
             agree = reader.compare(as_record(a), as_record(b)) == PLACES_AGREE
             if agree and (not why or (a['place_id'] and b['place_id'])):
@@ -1307,10 +1309,10 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
                             why += f'inside {home["name"]} in {_years(before)}'
                         else:
                             why += f'between {home["name"]} in {_years(before)} and in {_years(after)}'
-                        kind = 'overlap'
+                        kind, between = 'overlap', other
                         break
             if why:
-                pairs.append({'one': a, 'other': b, 'why': why, 'kind': kind})
+                pairs.append({'one': a, 'other': b, 'why': why, 'kind': kind, 'between': between})
     here = {g['place_id'] for g in groups if g['place_id']}
     unlinked = [g for g in groups if not g['place_id'] and not g['several']]
     if unlinked:
@@ -1324,7 +1326,7 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
                 why = listed_name(g, place) or _why_alike(g['levels'], place['levels'])
                 # Off his page there are many "City Cemetery"s: ask for the town too.
                 if why and not why.startswith('both names') and not why.endswith(_IN_TWO_TOWNS):
-                    pairs.append({'one': g, 'other': place, 'why': why, 'kind': 'registered'})
+                    pairs.append({'one': g, 'other': place, 'why': why, 'kind': 'registered', 'between': None})
     # Two unlinked names that both look like one registered place are settled
     # by looking at each beside it, so the pair of them adds nothing.
     beside: dict[str, set[str]] = {}
@@ -1383,7 +1385,8 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
     for p in pairs:
         sides = (p['one'], p['other'])
         overlap = p['kind'] == 'overlap'
-        to_settle = [g for g in sides if not g['place_id']] or (() if overlap else sides)
+        # Of two registered homes, the one inside the other's years is in question.
+        to_settle = [g for g in sides if not g['place_id']] or ([p['between']] if overlap else sides)
         p['shared'] = sorted({name for g in to_settle for c in g['claims']
                               for pid, name in people.get(c, ()) if pid not in pids})
         also: dict[str, dict] = {}

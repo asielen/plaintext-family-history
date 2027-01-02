@@ -199,6 +199,18 @@ class PlacesOnePersonTests(unittest.TestCase):
         ((_one, _other, why),) = self._pairs()
         self.assertIn('Granton, Kansas in 1905 falls between', why)
 
+    def test_two_registered_homes_list_the_household_in_the_same_record(self) -> None:
+        for lid, name in (('l-0000000001', 'Fairview'), ('l-0000000002', 'Granton')):
+            _add_place(self.conn, lid, name, hierarchy=f'{name}, Kansas, USA')
+        self._fact(place_id='l-0000000001', date='1900')
+        self._fact(place_id='l-0000000002', date='1905', who=[self.ME, 'p-0000000004'], source='s-00000000aa')
+        self._fact(place_id='l-0000000001', date='1910')
+        kin = self._fact(place_id='l-0000000002', date='1905', who=[self.KIN], source='s-00000000aa')
+        self._fact(place_id='l-0000000002', who=[self.OTHER])
+        (pair,) = self._data()['pairs']
+        self.assertEqual(pair['shared'], ['Name of p-0000000004'])
+        self.assertEqual([o['claim_id'] for o in pair['also']], [kin])
+
     def test_a_home_he_only_witnessed_is_not_his(self) -> None:
         self._fact('Lakeside, Kansas', date='1900')
         self._fact('Granton, Kansas', date='1905', who=[self.OTHER, self.ME], roles=('subject', 'witness'))
