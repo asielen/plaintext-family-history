@@ -1,7 +1,7 @@
 ---
 name: normalize-places
 description: >
-  "Clean up my place names", "are these the same town?", "I spell this county three ways". Finds place names that mean the same place and settles them under one, on his yes. Every record keeps its own wording.
+  "Clean up my place names", "are these the same town?", "I spell this county three ways", "clean up the places on Walter's page". Finds place names that mean the same place and settles them under one, on his yes. Every record keeps its own wording.
 ---
 
 # normalize-places
@@ -12,7 +12,7 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
 
 ## When this runs
 
-"Clean up the place names", "are these two the same cemetery?", "should these three 'Fairview City' mentions be one place?", "the site says these records disagree, but it's the same town". For one name in one record he is already looking at, `process-source` or `review-claims` links it on the spot.
+"Clean up the place names", "are these two the same cemetery?", "should these three 'Fairview City' mentions be one place?", "the site says these records disagree, but it's the same town", "her page shows two homes, but it was one house". For one name in one record he is already looking at, `process-source` or `review-claims` links it on the spot.
 
 ## The contract for this skill (state it before you start)
 
@@ -30,6 +30,17 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    fha places candidates --unsettled    # every unlinked name, one-offs too (--all prints a long last section whole)
    ```
    Work in the order it prints: names the records disagree over, names that could not be compared, then the rest by count. The first two show the person and the other record, so you can open both. Real disagreements are in the first list too: a birth in Easton, New York and a birth in Millbrook, Kansas are two places, and `weigh-evidence` takes those.
+
+   **When he names one person**, start from that person's page instead:
+   ```
+   fha places candidates --person <p-id>    # the places on one person's facts, in date order; writes nothing
+   ```
+   It lists the pairs that may be one place, with the reason. A reason is a lead, and nothing more. Open the records behind each pair and say which of these it is:
+   - **One place with two names.** Link the facts, and propose the alternate name if it is likely to come up again.
+   - **One home that a record describes loosely**, such as a newspaper that names the next town over. Link that fact alone. Never add the loose name as an alternate name: somebody else may really have lived there.
+   - **Two real places.** Leave both, and tell him what shows it.
+
+   Then offer the same repair to the other people it lists. A fact that names several people is settled for all of them by one link. For other people's facts with the same words, or in the same record, open each record and propose those links by name, each on its own evidence: "Margaret's 1910 census says the same as Walter's. Shall I link hers too?" When two places are both on the list of places already, moving a fact from one to the other is a correction, so show him both entries first.
 
 2. **Look in the archive first.**
    ```
@@ -89,7 +100,9 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    ```
    When he does not know and wants it kept in view, write the same entry with `status: open`.
 
-   Close by saying which names were joined, which disagreements went away, and what is still open. When a place has a history worth telling (a renamed town, a county that split), offer `place-research` for it.
+   The site shows the change after `fha site page <p-id>` for a few people, or `fha site` for many.
+
+   Close by saying which names were joined, whose pages changed, which disagreements went away, and what is still open. When a place has a history worth telling (a renamed town, a county that split), offer `place-research` for it.
 
 ## Guardrails
 
