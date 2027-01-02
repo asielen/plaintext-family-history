@@ -12901,9 +12901,6 @@ class _SiteBuilder:
         # What a value worked out once and reused (`_memo`) wrote, read and
         # looked for, so every page that reuses it counts them as its own.
         self._memo_effects: dict[tuple[int, str], dict] = {}
-        # The linked preview's open questions: {archive-relative file: the
-        # people their `refs:` name}, so a `--changed` build rebuilds them.
-        self.question_refs: dict[str, set[str]] = {}
         # Closest family first (`site_order`): the family steps from the home
         # person, worked out once. And the early look: a full preview build
         # (`early_look`) writes a "still being built" page for each record
@@ -14268,8 +14265,6 @@ class _SiteBuilder:
             # version - see that check's own comment (PR #193 post-merge
             # review, finding 4).
             refs = list(dict.fromkeys(r for r in info['refs'] if r.startswith('p-')))
-            self.question_refs.setdefault(info.get('file') or '', set()).update(
-                normalize_id(r) for r in refs)
             # Per-ref check (adversarial review of #117, see this method's
             # docstring): the origin check above only ever covers the HOME
             # file's own owner - a question homed in an unrestricted
@@ -14332,10 +14327,9 @@ class _SiteBuilder:
         what the mark may say about the question is decided where it is drawn
         (`_identity_mark`), under the same rules as the questions themselves.
 
-        For a quick build, every question that names a person and one of
-        their vital records, open or not, files that person under the
-        question's file (`question_refs`): opening, closing or deleting it
-        rebuilds their page and their family's."""
+        A quick build compares which facts are in doubt with the last
+        build's (`_question_decisions`): opening, closing or deleting such a
+        question rebuilds the person's page and their family's."""
         undecodable: list[Path] = []
         questions = parse_questions(self.archive_root, on_decode_error=undecodable.append)
         if undecodable and not (self.linked or self.show_questions):
@@ -14368,11 +14362,71 @@ class _SiteBuilder:
         claims = [(cid, t, sid, people[cid]) for cid, (t, sid) in facts.items()]
         merged = {**self.alias_map, **self._index_survivors()}
         self._identity_open = identity_open_vitals(questions, claims, merged)
-        as_if_open = {k: {**v, 'status': 'open'} for k, v in questions.items()}
-        for by_person in identity_open_vitals(as_if_open, claims, merged).values():
+
+    def people_in_questions(self, rel: str) -> set[str]:
+        """Everyone an open question in this file is about, as far as the
+        build shows it: on their page, or beside a fact it puts in doubt."""
+        return ({pid for pid, infos in self.person_questions.items()
+                 if any(info.get('file') == rel for info in infos)}
+                | {pid for by_person in self._identity_open.values()
+                   for pid, infos in by_person.items()
+                   if any(info.get('file') == rel for info in infos)})
+
+    def questions_on_pages(self) -> dict[str, list[dict]]:
+        """The open questions whose words each person's page shows in the
+        owner's own builds: all of theirs in the workbench (its question
+        log), and in the preview only those beside a fact they put in doubt
+        (`_identity_mark`)."""
+        if self.workbench:
+            return self.person_questions
+        out: dict[str, list[dict]] = {}
+        for by_person in self._identity_open.values():
             for pid, infos in by_person.items():
-                for info in infos:
-                    self.question_refs.setdefault(info.get('file') or '', set()).add(pid)
+                mine = self.person_questions.get(pid, ())
+                shown = next((info for info in infos if info in mine), None)
+                if shown is not None and shown not in out.setdefault(pid, []):
+                    out[pid].append(shown)
+        return out
+
+    def _question_decisions(self) -> dict[str, dict]:
+        """`site_decisions` for the open questions, person by person, so
+        saving the questions file rebuilds the pages that show what was
+        changed in it, and not those of everybody it names:
+
+          - `row:identity`: the facts an open question puts in doubt, which
+            then date nothing on their relatives' pages;
+          - `row:identity_words`: what the mark beside such a fact says of
+            the question, where it may be named (so a question that must now
+            be kept off leaves the page at once);
+          - `row:question`: the workbench's question log of each person; on
+            the shared site, how many of their questions the Questions page
+            has."""
+        def h(value) -> str:
+            return hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:12]
+        identity: dict[str, list[str]] = {}
+        for cid, by_person in sorted(self._identity_open.items()):
+            for pid, infos in by_person.items():
+                if infos:
+                    identity.setdefault(pid, []).append(cid)
+        words: dict[str, str] = {}
+        shown: dict[str, object] = {}
+        if self.linked:
+            for pid, cids in identity.items():
+                # Fact by fact: two questions can trade a fact between them.
+                mine = self.person_questions.get(pid, ())
+                words[pid] = h([(cid, next((info['heading'] for info in self._identity_open[cid][pid]
+                                            if info in mine), '')) for cid in cids])
+            if self.workbench:
+                for pid, infos in self.person_questions.items():
+                    shown[pid] = h([(info['heading'], info['file'], info['block'].strip()) for info in infos])
+        elif self.show_questions:
+            for q in self._shared_questions():
+                for pid in q['pids']:
+                    shown[pid] = shown.get(pid, 0) + 1
+            for pid, cids in identity.items():
+                marks = [self._identity_mark(pid, cid, self.persons_dir) for cid in cids]
+                words[pid] = h([(str(mark['question_html']), mark['href']) for mark in marks])
+        return {'row:identity': identity, 'row:identity_words': words, 'row:question': shown}
 
     def _identity_open_for(self, pid: str, cid) -> list[dict]:
         """The open questions that say `pid`'s vital claim `cid` may belong to
@@ -42554,7 +42608,8 @@ class _SiteBuilder:
           - `row:*`: every person's, source's, place's and event's own facts
             (name, dates, kind, file, alternate names, place history), every
             name a link can be written with (`alias`, kept whole, since a
-            changed alias changes what `[[Name]]` links reach);
+            changed alias changes what `[[Name]]` links reach), and what each
+            person's page shows of the open questions (`_question_decisions`);
           - `kin:*`: each person's family ties, how each person is related
             to the home person, and who the home person is.
         Only reads that leave nothing a page reads later belong here: a
@@ -42680,6 +42735,7 @@ class _SiteBuilder:
             'row:family_number': {pid: n for pid in self.person_pages
                                   if (n := self._ancestor_number_here(pid))},
             'row:search_log': self._search_log_decisions(),
+            **self._question_decisions(),
             'alias': {k: v for k, v in aliases.items()},
             # With the kind of tie its record gives ("step", "adoptive").
             'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '

@@ -1,6 +1,6 @@
 {
   "about": "Written by `python tools/scaffold.py write-manifest --repo .`. It says which code and templates make the pages of the site, so an update rebuilds only what it changes. Do not edit it.",
-  "fingerprint": "d5852a2c462df119",
+  "fingerprint": "364173f11c4aebb8",
   "every_page": "dcc83073b0b58137",
   "drawings": [
     "symbols/mark-baptised.svg",
@@ -114,10 +114,10 @@
     "census_fields/1940.json": "b56e5d0c01b7bed8",
     "census_fields/1950.json": "dc07147da366aa39",
     "index.py": "13b89091bdb8a209",
-    "site.py": "7203537ce7197a59",
+    "site.py": "3e54056f01b97bdd",
     "site_background.py": "6d9d94b8a6dadcb2",
-    "site_both.py": "e2b404444f6f0018",
-    "site_changes.py": "575dd0c04dd5e211",
+    "site_both.py": "ed0e50e0aa871b3a",
+    "site_changes.py": "ba967668b247f883",
     "site_css.py": "e7868c90fec483e9",
     "site_hide.py": "87b92d4f59a644e0",
     "site_home.py": "c87a8f3ad0db5deb",

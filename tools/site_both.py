@@ -99,7 +99,7 @@ NOT_WATCHED = frozenset({
     'cache_notes', 'place_notes', 'question_notes', '_switch_warnings',
     '_picture_setting_warning', '_living_photo_warnings_sent', '_hand_pick',
     '_hand_pick_warned', '_hand_pick_reasons', '_page_label', '_moved_sealed_warned',
-    '_by_request_no_profile_warned', 'question_refs', 'pictures_result',
+    '_by_request_no_profile_warned', 'pictures_result',
     'photos_digest', 'photos_sig', 'photo_facts', 'ancestry_by_source', 'shared_pages', '_shared_refs',
     # The record page being built, and what it leaves for the pages after
     # it: swapped out and back by `_build_unit`, and handed over in the
