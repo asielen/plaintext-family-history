@@ -157,8 +157,12 @@ def _is_private(x):
 _SITE = '''
 import site_extra
 from _lib import shown, _is_private
+HELD_SQL = 'AND NOT held'
 def page():
-    return shown(1), _is_private(2)
+    return shown(1), _is_private(2), HELD_SQL
+class Builder:
+    def _photos_held(self):
+        return [self]
 '''
 
 
@@ -172,7 +176,8 @@ class TestMadeUpTools(unittest.TestCase):
         for rel, text in {
                 '_lib.py': _LIB, 'site.py': _SITE, 'site_extra.py': 'WORDS = "a"\n',
                 'lint.py': 'from _lib import for_lint\n', 'README.md': 'Read me\n',
-                'templates/person.html': '<p>\n', 'templates/vendor/fha-world.js': 'world\n',
+                'templates/person.html': '<p>\n', 'templates/base.html': '<html>\n',
+                'templates/_chrome.html': '<nav>\n', 'templates/vendor/fha-world.js': 'world\n',
                 'templates/vendor/fha-site.js': 'script\n', 'census_fields/1900.json': '{}\n'}.items():
             self.write(self.tools / rel, text)
         for rel in ('styles.css', 'custom.css', 'symbols/page-person.svg', 'fonts/a.woff2'):
@@ -259,13 +264,21 @@ class TestMadeUpTools(unittest.TestCase):
         self.assertEqual(self.prints(), self.before)
 
     def test_a_change_to_what_stays_home_must_say_every_page(self) -> None:
-        entries = json.loads((self.tools / site_updates.LIST_FILE).read_text(encoding='utf-8'))
-        entries['updates'].append({'what': 'Who is private', 'pages': ['people'], 'code': ''})
-        self.write(self.tools / site_updates.LIST_FILE, json.dumps(entries))
-        self.edit('_lib.py', 'return True', 'return False')
-        problems = site_code.write_site_code(self.tools, self.design)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn('must be ["all"]', problems[0])
+        for rel, old, new in (('_lib.py', 'return True', 'return False'),
+                              ('site.py', "HELD_SQL = 'AND NOT held'", "HELD_SQL = ''"),
+                              ('site.py', 'return [self]', 'return []'),
+                              ('templates/base.html', '<html>', '<html lang="en">')):
+            with self.subTest(new=new):
+                first = json.dumps({'updates': [{'what': 'First', 'pages': ['all'], 'code': ''}]})
+                self.write(self.tools / site_updates.LIST_FILE, first)
+                self.assertEqual(site_code.write_site_code(self.tools, self.design), [])
+                entries = json.loads((self.tools / site_updates.LIST_FILE).read_text(encoding='utf-8'))
+                entries['updates'].append({'what': 'Who is private', 'pages': ['people'], 'code': ''})
+                self.write(self.tools / site_updates.LIST_FILE, json.dumps(entries))
+                self.edit(rel, old, new)
+                problems = site_code.write_site_code(self.tools, self.design)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn('must be ["all"]', problems[0])
 
     def test_an_entry_names_pages_that_exist(self) -> None:
         code = 'a' * 16

@@ -21,7 +21,7 @@ TWO QUESTIONS, each answered by a file shipped beside this one:
 
         {"what": "A book's page shows its saved pages",
          "pages": ["sources:book"],
-         "code": "<the hash after the change>", "withheld": "<...>"}
+         "code": "<the hash after the change>", "every_page": "<...>"}
 
     The build's record keeps the hash it was built by, so the entries after
     that one are what has changed since (`pages_changed_since`).
@@ -30,7 +30,8 @@ A DOUBT MEANS A FULL BUILD: a record whose hash is not in the list (made
 before the list existed, or by tools somebody edited), a tool edited here, an
 update cut short, an entry that says `all`, or an entry naming a kind of page
 this file does not know. An entry for a change to what the shared site leaves
-out must say `all`; `site_code.py` checks that one.
+out, or to the frame of every page, must say `all`: `site_code.py` keeps a hash
+of that code (`every_page`) to hold the author to it.
 
 `pages` holds any of `KINDS`, or `sources:<source_type>`; an empty list says
 the change reaches no page. The home page, the lists, the charts and the other
@@ -263,9 +264,9 @@ def in_words(pages) -> str:
 
 # - what `fha update-tools` says -
 
-def _sites_built(archive_root: Path) -> list[tuple[str, str | None]]:
-    """(mode, the tools its record names) for the family site and the preview
-    in this archive that have been built; None for a build that stopped."""
+def _sites_built(archive_root: Path) -> list[tuple[str, Path, str, bool]]:
+    """(mode, folder, the tools its record names, whether the build finished)
+    for every family site and preview of this archive that has been built."""
     import site_journal   # noqa: PLC0415 - only this command reads the records
     out = []
     for path in sorted((archive_root / site_journal.JOURNAL_DIR).glob('journal-*.jsonl')):
@@ -275,9 +276,10 @@ def _sites_built(archive_root: Path) -> list[tuple[str, str | None]]:
                 done = any(line.startswith(b'{"t":"end"') for line in fh)
         except (OSError, ValueError):
             continue
-        if (isinstance(head, dict) and head.get('mode') in ('standalone', 'linked')
-                and Path(str(head.get('out') or '')).is_dir()):
-            out.append((head['mode'], head.get('tools') if done else None))
+        if isinstance(head, dict) and head.get('mode') in ('standalone', 'linked'):
+            folder = Path(str(head.get('out') or ''))
+            if folder.is_dir() or not done:
+                out.append((head['mode'], folder, str(head.get('tools')), done))
     return out
 
 
@@ -285,11 +287,14 @@ def next_build_lines(archive_root: Path, now: str, *, tools: Path | None = None,
                      dry_run: bool = False) -> list[str]:
     """What the next build of each site in this archive will be because of
     the tools, in plain sentences. Nothing for an archive with no site."""
-    says: dict[str, list[str]] = {}
-    for mode, recorded in _sites_built(archive_root):
-        changed = None if recorded is None else pages_changed_since(recorded, now, tools)
-        would = 'would' if dry_run else 'will'
-        if changed is None:
+    would = 'would' if dry_run else 'will'
+    after = 'After the update, the' if dry_run else 'The'
+    said: list[tuple[str, Path, str]] = []
+    for mode, folder, recorded, done in _sites_built(archive_root):
+        changed = pages_changed_since(recorded, now, tools) if done else None
+        if not done and recorded == now:
+            line = f'{would} carry on with the build that was stopped.'
+        elif changed is None:
             line = f'{would} be a full one, which writes every page.'
         elif changed.pages:
             line = f'{would} rewrite {in_words(changed.pages)}.'
@@ -298,14 +303,15 @@ def next_build_lines(archive_root: Path, now: str, *, tools: Path | None = None,
                     'styles and drawings the pages use.')
         else:
             line = f'{would} be a quick one: nothing in the new tools changes a page.'
-        says.setdefault(line, []).append(mode)
-    after = 'After the update, the' if dry_run else 'The'
-    if len(says) == 1:
-        return [f'{after} next site build {line}' for line in says]
-    names = {'standalone': 'of the family site (`fha site`)',
-             'linked': 'of your private preview (`fha site --linked`)'}
-    return [f'{after} next build {name} {line}' for mode, name in names.items()
-            for line, modes in says.items() if mode in modes]
+        said.append((mode, folder, line))
+    if len({line for _mode, _folder, line in said}) == 1:
+        return [f'{after} next site build {said[0][2]}']
+    names = {'standalone': 'of the family site', 'linked': 'of your private preview'}
+    modes = [mode for mode, _folder, _line in said]
+    return [f'{after} next build {names[mode]}'
+            + (f' in {folder}' if modes.count(mode) > 1 else
+               ' (`fha site`)' if mode == 'standalone' else ' (`fha site --linked`)') + f' {line}'
+            for mode, folder, line in sorted(said, key=lambda row: row[0], reverse=True)]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -216,12 +216,26 @@ class TestWhatUpdateToolsSays(_UpdateCase):
         self.assertEqual(self.lines(), [
             'The next site build will be a quick one: nothing in the new tools changes a page.'])
 
-    def test_a_build_that_stopped_starts_over(self) -> None:
-        self.update('calendar')
+    def test_a_build_that_stopped(self) -> None:
+        """It is carried on by the same tools, and starts over with others."""
         journal = site_journal.journal_path(self.root, self.out)
         kept = journal.read_bytes().splitlines(keepends=True)
         journal.write_bytes(b''.join(line for line in kept if not line.startswith(b'{"t":"end"')))
         self.assertIn('a full one', self.lines()[0])
+        self.now = site_updates.fingerprint()
+        self.assertEqual(self.lines(), [
+            'The next site build will carry on with the build that was stopped.'])
+
+    def test_two_folders_of_one_site_are_told_apart(self) -> None:
+        self.update('calendar')
+        other = self.root / 'generated' / 'for-the-reunion'
+        other.mkdir(parents=True)
+        head = {'t': 'head', 'mode': 'standalone', 'tools': 'older', 'out': str(other)}
+        (self.root / site_journal.JOURNAL_DIR / 'journal-0.jsonl').write_text(
+            json.dumps(head) + '\n{"t":"end"}\n', encoding='utf-8')
+        self.assertEqual(sorted(self.lines()), sorted([
+            f'The next build of the family site in {self.out} will rewrite the calendar.',
+            f'The next build of the family site in {other} will be a full one, which writes every page.']))
 
     def test_two_sites_that_differ_are_named(self) -> None:
         self.update('calendar')

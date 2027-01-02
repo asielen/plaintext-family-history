@@ -49,10 +49,23 @@ _KNOWN_LOOKUPS = {'load_site_module'}
 # Answers written from the code, never part of it.
 _ANSWERS = {INDEX_CODE_FILE, site_updates.CODE_FILE, site_updates.LIST_FILE}
 
-# A function with one of these in its name has a say in what the shared site
-# leaves out. Not every such decision is in one, so the rule for an entry's
-# author stands beside this check (AGENTS_TOOLING.md).
-_WITHHOLDS_RE = re.compile(r'priva|withh|restrict|redact|living|by_request|publish', re.IGNORECASE)
+# A function, class or constant with one of these in its name has a say in
+# what the shared site leaves out. Not every such decision is in one, so the
+# rule for an entry's author stands beside this check (AGENTS_TOOLING.md).
+_WITHHOLDS_RE = re.compile(
+    r'priva|withh|restrict|redact|living|by_request|publish|held|set_aside|kept_home|sharea|sensitive',
+    re.IGNORECASE)
+# The frame of every page: its head, menu and footer.
+_FRAME = ('templates/base.html', 'templates/_chrome.html')
+
+
+def _names(node: ast.AST) -> list[str]:
+    """What a definition or an assignment is called; nothing for the rest."""
+    if isinstance(node, _DEFINITIONS):
+        return [node.name]
+    targets = node.targets if isinstance(node, ast.Assign) else (
+        [node.target] if isinstance(node, ast.AnnAssign) else [])
+    return [target.id for target in targets if isinstance(target, ast.Name)]
 
 
 class SiteCode:
@@ -60,7 +73,8 @@ class SiteCode:
 
     `names` are the counted top-level names of `_lib.py`, `files` the files of
     the tools folder the answer rests on, `fingerprint` the hash of it all,
-    `withheld` the hash of the functions that say what stays home."""
+    `every_page` the hash of the parts whose change is never a few pages': what
+    says who and what stays home, and the frame every page stands in."""
 
     def __init__(self, tools: Path, design: Path):
         self._tools = tools = Path(tools)
@@ -120,8 +134,13 @@ class SiteCode:
                                     [_shape(stmt) for stmt in shared],
                                     [[name, code_file_hash([tools / name])] for name in data + pages],
                                     self.drawings])
-        self.withheld = _digest([_shape(node) for stmt in whole + shared for node in ast.walk(stmt)
-                                 if isinstance(node, _DEFINITIONS) and _WITHHOLDS_RE.search(node.name)])
+        # Every function inside a class counts for itself, and so does every
+        # constant; a variable inside a function is that function's business.
+        says = [node for stmt in whole + shared
+                for node in [stmt, *(stmt.body if isinstance(stmt, ast.ClassDef) else ())]]
+        self.every_page = _digest([
+            [_shape(node) for node in says if any(map(_WITHHOLDS_RE.search, _names(node)))],
+            [code_file_hash([tools / name]) for name in _FRAME]])
 
     _imported: set[str] = frozenset()
 
@@ -138,7 +157,7 @@ class SiteCode:
                      'It says which code and templates make the pages of the site, so an '
                      'update rebuilds only what it changes. Do not edit it.',
             'fingerprint': self.fingerprint,
-            'withheld': self.withheld,
+            'every_page': self.every_page,
             'drawings': self.drawings,
             'files': {name: code_file_hash([self._tools / name]) for name in self.files},
         }
@@ -162,10 +181,11 @@ def list_problems(entries: list[dict], fingerprint: str) -> list[str]:
         if unknown:
             problems.append(f'{name} names pages nobody knows: {unknown}. It may name '
                             f'{", ".join(site_updates.KINDS)} or sources:<source_type>.')
-        if (before is not None and entry.get('withheld') != before.get('withheld')
+        if (before is not None and entry.get('every_page') != before.get('every_page')
                 and site_updates.ALL not in pages):
-            problems.append(f'{name} comes with a change to a function that says what the shared '
-                            'site leaves out, so its `pages` must be ["all"].')
+            problems.append(f'{name} comes with a change to the code that says what the shared site '
+                            'leaves out, or to the frame of every page (base.html, _chrome.html), so '
+                            'its `pages` must be ["all"].')
     if not entries or entries[-1].get('code') != fingerprint:
         problems.append(
             'What the site\'s pages are made from has changed, and no entry says which pages that '
@@ -186,7 +206,7 @@ def write_site_code(tools: Path, design: Path) -> list[str]:
         kept = json.loads(path.read_text(encoding='utf-8'))
         entries = kept['updates']
         if entries and not entries[-1].get('code'):
-            entries[-1].update(code=found.fingerprint, withheld=found.withheld)
+            entries[-1].update(code=found.fingerprint, every_page=found.every_page)
             _write(path, kept)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return [f'tools/{site_updates.LIST_FILE} could not be read ({exc}).']
