@@ -341,6 +341,7 @@ class TestAnotherProgram(SmallArchive):
         ('process.py', '_read_folder_metas'): READS,
         ('process.py', '_run_exiftool_read_meta'): READS,
         ('scaffold.py', '_report_new_pages'): READS,
+        ('scaffold.py', '_say_next_site_build'): READS,
         ('scaffold.py', '_warn_unmatched_style_rules'): READS,
         ('serve.py', '_os_open'): 'it opens a file or folder for him to look at',
         ('serve.py', 'run_api_pickfile'): 'it shows a window to choose a file in',

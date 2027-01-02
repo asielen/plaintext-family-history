@@ -727,6 +727,7 @@ import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
 import site_touched  # noqa: E402 - the files a build changed without finishing
+import site_updates  # noqa: E402 - the pages an update of the tools changes
 import site_page  # noqa: E402 - `fha site page`: a few pages now, the rest later
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_optional  # noqa: E402 - the pages a build can leave out, and what it says of them
@@ -12626,6 +12627,7 @@ class _SiteBuilder:
         # (`site_noop`), so the next `fha site` tries them again rather than
         # saying the site is up to date.
         self.copy_failures: list[str] = []
+        self._tool_files: set[Path] = set()     # `_copy_tool_file`
 
         self.person_meta: dict[str, sqlite3.Row] = {}
         # On a shared build, each person number no record answers to, with the
@@ -35394,10 +35396,41 @@ class _SiteBuilder:
             self.messages.append('WARNING: tools/templates/vendor is missing; the charts will not draw.')
             return
         try:
-            shutil.copytree(src, self.vendor_dir, dirs_exist_ok=True)
+            shutil.copytree(src, self.vendor_dir, dirs_exist_ok=True,
+                            copy_function=self._copy_tool_file)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the chart scripts into the site ({e}).')
             self.copy_failures.append('vendor')
+
+    def _copy_tool_file(self, src, dest) -> None:
+        """Copy one of the tools' fixed files into the site unless the site's
+        copy is the same already, and note it as one the site should have."""
+        self._tool_files.add(Path(dest))
+        site_css.copy_if_changed(Path(src), Path(dest))
+
+    def _copy_tool_files(self) -> list[str]:
+        """The quick build's copying: every fixed file whose words an update
+        of the tools changed, and the drawings its pages already show. An
+        update that only corrects a script or a colour so reaches the site
+        with no page built again (`site_updates`). Returns what the site
+        should hold of them, so one the tools no longer have is cleared away
+        (`_remove_stale_files`)."""
+        self._tool_files.clear()
+        self._copy_vendor()
+        self._copy_assets()
+        for top in site_updates.DRAWINGS:
+            for dest in sorted((self.assets_dir / top).glob('*.svg')):
+                src = site_css.DESIGN_DIR / top / dest.name
+                if src.is_file():
+                    try:
+                        site_css.copy_if_changed(src, dest)
+                    except OSError as e:
+                        self.messages.append(f'WARNING: could not copy the drawing {src.name} into the '
+                                             f'site ({e}). The site shows the old one until you run '
+                                             '`fha site` again.')
+                        self.copy_failures.append(src.name)
+        return sorted({*(_posix_rel(f, self.out_dir) for f in self._tool_files),
+                       f'{self.assets_dir.name}/custom.css', *site_css.files_for(self.css_names)})
 
     def _copy_assets(self) -> None:
         """Copy the design system - stylesheet, user override, self-hosted fonts -
@@ -35418,17 +35451,19 @@ class _SiteBuilder:
                     # it; a relative on a slow line waits for every byte
                     # before the page shows. The built copy leaves them out
                     # (design/styles.css keeps them; the workbench copy too).
-                    (self.assets_dir / 'styles.css').write_bytes(
-                        _css_without_comments(f.read_text(encoding='utf-8')).encode('utf-8'))
+                    dest = self.assets_dir / 'styles.css'
+                    self._tool_files.add(dest)
+                    site_shared.write_if_changed(
+                        dest, _css_without_comments(f.read_text(encoding='utf-8')).encode('utf-8'))
                 else:
-                    shutil.copy2(f, self.assets_dir / 'styles.css')
+                    self._copy_tool_file(f, self.assets_dir / 'styles.css')
             # custom.css (an empty stub if the source has none, so the link
-            # never 404s) and the extra style sheets: also copied by a quick
-            # build, since they are not part of "the tools" (`_copy_css`).
+            # never 404s) and the extra style sheets (`_copy_css`).
             self._copy_css()
             fonts = src / 'fonts'
             if fonts.is_dir():
-                shutil.copytree(fonts, self.assets_dir / 'fonts', dirs_exist_ok=True)
+                shutil.copytree(fonts, self.assets_dir / 'fonts', dirs_exist_ok=True,
+                                copy_function=self._copy_tool_file)
             # Workbench mode ships the serve chrome's own stylesheet + script
             # into assets/ so the served pages (built here, plus serve's own
             # /review and /inbox which reference the same assets/ dir) stay
@@ -35439,7 +35474,7 @@ class _SiteBuilder:
                 for name in ('workbench.css', 'workbench.js'):
                     f = wb_src / name
                     if f.is_file():
-                        shutil.copy2(f, self.assets_dir / name)
+                        self._copy_tool_file(f, self.assets_dir / name)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the design assets into the site ({e}).')
             self.copy_failures.append('assets')
@@ -41514,23 +41549,22 @@ class _SiteBuilder:
             self.messages.append(self._picture_setting_warning)
         self.messages.extend(self._switch_warnings)
         if whole:
-            # The tree library and the design system change only with the
-            # tools, and changed tools always rebuild everything.
             self._copy_vendor()
             self._copy_assets()
             if resume:
                 plan.static_files = self.static_files()
         else:
-            # A quick build leaves the tools' files as they were but copies
-            # the owner's style sheets again: they are not the tools. A sheet
-            # added or taken away since the last build changes the links on
-            # every page (`site_css.patch_site`, once the pages are written).
-            self._copy_css()
-            was = site_css.names_in(plan.static_files)
-            self.css_changed = was != site_css.css_names()
-            plan.static_files = ([f for f in plan.static_files
-                                  if f not in site_css.files_for(was)]
-                                 + site_css.files_for(site_css.css_names()))
+            # A quick build copies the tools' fixed files and the owner's
+            # style sheets where they changed. A sheet added or taken away
+            # since the last build changes the links on every page
+            # (`site_css.patch_site`, once the pages are written).
+            self.css_changed = site_css.names_in(plan.static_files) != self.css_names
+            failed = len(self.copy_failures)
+            now = self._copy_tool_files()
+            # A copy that failed can hide the files after it: none is then
+            # taken for one the tools no longer have.
+            plan.static_files = (now if len(self.copy_failures) == failed
+                                 else sorted({*now, *plan.static_files}))
         # Every page's menu leaves out Questions and Records differ when
         # they have nothing to show, so both lists are known before the
         # first page is written.
@@ -43557,6 +43591,8 @@ def _site_payload(
             how = (f'Rebuilt {len(plan.rebuild)} of {records} record pages'
                    + (f', {written} of {photos} photo and gallery pages' if photos else '')
                    + ' and the lists; the rest were already up to date.')
+            if plan.update is not None and plan.update.pages:
+                how += f' {_update_line(plan.update)}'
             back_note = site_changes.photos_back_note(plan)
         else:
             back_note = None
@@ -43806,6 +43842,8 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
         'full_command': site_changes.full_build_command(mode), 'mode': mode,
         'started_over': over,
         'where': choice.how if kind in ('resume', 'swap') else None,
+        'update': (_update_line(plan.update) if kind == 'quick' and plan.update is not None
+                   and plan.update.pages else None),
         'first': not (out_dir / 'index.html').is_file(),
         'last_full': sum(row['seconds'] for row in estimate.values()) if estimate else None,
         # Putting a finished build in place says nothing of them either.
@@ -43814,6 +43852,11 @@ def _dry_run_payload(builder: _SiteBuilder, choice: _Choice, *, out_dir: Path, m
 
 
 _DRY_RUN_NAMES = 10
+
+
+def _update_line(update: 'site_updates.Changed') -> str:
+    """Why a quick build after an update writes pages nobody edited."""
+    return f'The tools were updated, which changed {site_updates.in_words(update.pages)}.'
 
 
 def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
@@ -43832,6 +43875,8 @@ def _dry_run_lines(found: dict, mode_name: str, where: str) -> list[str]:
         lines.append(f'Would rebuild {len(found["rebuild"]):,} of '
                      f'{n(found["record_pages"], "record page")}, then the lists, charts and '
                      f'search ({n(found["lists"], "page")}). The rest of the site stays as it is.')
+        if found.get('update'):
+            lines.append(found['update'])
         if found['names']:
             more = len(found['rebuild']) - len(found['names'])
             lines.append('Record pages: ' + '; '.join(found['names'])
