@@ -2490,18 +2490,11 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
-<<<<<<< HEAD
 /* The children, and the brothers and sisters, under the family sentences: a
    small tree of boxes, one branch for each husband, wife or partner (for half
    brothers and sisters, for each parent not shared), in the charts' blue and purple. Two
    columns for a big family where there is room. */
 .kids { container-type: inline-size; margin: var(--space-4) 0 0; max-width: var(--measure); }
-=======
-/* The children under the family sentences: a small tree of boxes, one branch
-   for each husband, wife or partner, in the charts' blue and purple. Two
-   columns for a big family where there is room. */
-.kids { container-type: inline-size; margin: var(--space-4) 0 0; }
->>>>>>> plaintext-family-history/master
 .family-sentences p.kids-with { display: flex; align-items: baseline; gap: 0 0.4em;
                                margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 /* Two lines for a marriage and one for a couple with none on record, as in
@@ -2529,11 +2522,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .kids-f .kids-box { background: var(--tree-lilac); }
 @container (min-width: 29rem) { .kids-two { columns: 2; column-gap: 0.75rem; } }
 @media (pointer: coarse) and (max-width: 60rem) { .kids-box { padding-block: 9px; } .kids li { padding-block: 4px; } }
-<<<<<<< HEAD
 @media print { .kids-box { background: none !important; } .kids-head, .kids-with { break-after: avoid; } }
-=======
-@media print { .kids-box { background: none !important; } .kids-with { break-after: avoid; } }
->>>>>>> plaintext-family-history/master
 /* The roles panel (page_sections: roles) under the family sentences, on
    the same thick rule: one line per role, its icon, kind and years first. */
 .roles-panel .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }

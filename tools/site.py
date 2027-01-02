@@ -18945,10 +18945,7 @@ class _SiteBuilder:
                              if self.workbench else None),
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'children_lists': self._person_children_lists(pid, page_dir),
-<<<<<<< HEAD
             'sibling_lists': self._person_sibling_lists(pid, page_dir),
-=======
->>>>>>> plaintext-family-history/master
             'ancestor_number': self._person_ancestor_number(pid),
             'family_tree': family_tree,
             # Under the tree: everyone who shares records with the person.
@@ -25766,17 +25763,10 @@ class _SiteBuilder:
 
     def _person_family_sentences(self, pid: str, page_dir: Path) -> list:
         """The family at the head of a person page, written as sentences:
-<<<<<<< HEAD
         "Son of Caleb Hartley and Chastina Reed.", "Wife of Edwin Pryor
         (first marriage; he died) and Calvin Hartley (second marriage)." (TOOLING §12, Person page). The children, and
         the brothers and sisters, follow in boxes (`_person_children_lists`,
         `_person_sibling_lists`).
-=======
-        "Son of Caleb Hartley and Chastina Reed.", "Half-sister of Warren
-        Hartley.", "Wife of Edwin Pryor (first marriage; he died) and Calvin
-        Hartley (second marriage)." (TOOLING §12, Person page). The children
-        follow in boxes (`_person_children_lists`).
->>>>>>> plaintext-family-history/master
 
         The family comes from `_lib.close_family` under this build's family
         filters (`_family_filters`), the same reading the timeline's family
@@ -25795,11 +25785,7 @@ class _SiteBuilder:
         the records date that spouse's death before the next marriage.
 
         Returns one Markup per sentence, in a fixed order (parents,
-<<<<<<< HEAD
         marriages), or an empty list."""
-=======
-        brothers and sisters, marriages), or an empty list."""
->>>>>>> plaintext-family-history/master
         family = self._close_family(pid)
         row = self.person_meta.get(pid)
         sex = ((row['sex'] if row is not None else '') or '').strip().upper()
@@ -25875,23 +25861,7 @@ class _SiteBuilder:
         was alive during the marriage (`_lib.kin_relationship`, the rule
         `fha relate` uses)."""
         family = self._close_family(pid)
-<<<<<<< HEAD
         person_ok, _claim_ok, _edge_ok = self._family_filters()
-=======
-        person_ok, _claim_ok, edge_ok = self._family_filters()
-
-        def may_name(other: str) -> bool:
-            return other in self.person_meta and (person_ok is None or person_ok(other)) and (
-                not self._withholds(lambda: self._person_is_redacted(self.person_meta[other])))
-
-        def tie_ok(a: str, rel: str, b: str) -> bool:
-            if edge_ok is None:
-                return True
-            return any(edge_ok(a, rel, b, r['claim_id']) for r in self.conn.execute(
-                'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? '
-                'AND other_id = ?', (a, rel, b)))
-
->>>>>>> plaintext-family-history/master
         spouses = self._marriage_order(pid, [o for o, t in sorted(family.items())
                                              if t['kind'] == 'spouse'])
         rank = set(spouses)
@@ -25904,12 +25874,7 @@ class _SiteBuilder:
         for nature in sorted(by_nature, key=lambda n: (n is not None, n or '')):
             groups: dict[tuple, list[str]] = {}
             for kid in self._by_life(by_nature[nature]):
-<<<<<<< HEAD
                 ties = self._other_parents(kid, {pid})
-=======
-                ties = {o: n for o, n in self._shown_parent_natures(kid).items()
-                        if o != pid and may_name(o) and tie_ok(kid, 'parent', o)}
->>>>>>> plaintext-family-history/master
                 co = ([o for o, n in ties.items() if n is None and o in rank]
                       or [o for o, n in ties.items() if n == nature])
                 groups.setdefault(tuple(self._by_name(co)), []).append(kid)
@@ -25932,7 +25897,6 @@ class _SiteBuilder:
             out.append(('step', [((), self._by_life(step))]))
         return out
 
-<<<<<<< HEAD
     def _other_parents(self, kid: str, known: set[str]) -> dict[str, str | None]:
         """{parent: nature of the tie} for the parents of `kid`, less those in
         `known`, whom this build may name as such: on the shared site neither
@@ -25992,8 +25956,6 @@ class _SiteBuilder:
                     for parents, found in sorted(groups.items(), key=lambda g: not g[0])]})
         return out
 
-=======
->>>>>>> plaintext-family-history/master
     def _in_marriage_order(self, spouses: list[str], groups) -> list[tuple]:
         """`groups` (each the other parents of some children) with those of a
         marriage put in the order of `spouses`; the rest keep their place."""
@@ -26010,14 +25972,9 @@ class _SiteBuilder:
         year they married and how many children they had (two lines lead to
         a husband or wife, one to a partner no record says the person
         married). A name that is one box in a column is found at a glance,
-<<<<<<< HEAD
         where eighteen in a sentence are not. Each box has the years
         the charts show and the charts' colour for a man or a woman, and
         opens the child's page.
-=======
-        where eighteen in a sentence are not. Each box has the years the charts show and the charts'
-        colour for a man or a woman, and opens the child's page.
->>>>>>> plaintext-family-history/master
 
         The line naming the other parent is left out when there is only one
         and the sentence above has just said it ("Husband of Ann Bell.").
@@ -26046,13 +26003,7 @@ class _SiteBuilder:
                     'married': f'married {year}' if year else '',
                     'wed': any(o in spouses for o in co),
                     'count': len(kids) if len(groups) > 1 else 0,
-<<<<<<< HEAD
                     'children': self._family_boxes(kids, page_dir)})
-=======
-                    'children': [{'link': self._markup(self._person_link(k, page_dir)),
-                                  'years': _plain_lifespan(self._vitals_cached(k)),
-                                  'sex': self._tree_sex(k)} for k in kids]})
->>>>>>> plaintext-family-history/master
             out.append({'lead': f'{_cap(_family_word_for("parent", sex, nature))} of'
                                 + (f' {total}' if total > 1 else ''),
                         'groups': shown,

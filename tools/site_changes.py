@@ -63,15 +63,9 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - person pages: everyone a seed reaches (for a source, everyone its
     claims, `people:` or interview `speakers:` named before or after, merged
     ids followed), their family within three steps (the family tree shows
-<<<<<<< HEAD
     grandparents, grandchildren and step-families with their years, and a
-    half-sister's box stands under her other parent's name), all
-    their ancestors (the "line to the home person", the descendant charts)
-    and, for a changed person, everyone whose "who shares records" chart
-=======
-    grandparents, grandchildren and step-families with their years) and,
-    for a changed person, everyone whose "who shares records" chart
->>>>>>> plaintext-family-history/master
+    half-sister's box stands under her other parent's name) and, for a
+    changed person, everyone whose "who shares records" chart
     named them last build, and everyone who shares a record with them
     before or after (only those whose chart names them now, its first
     `_SWARM_CAP`, when the change was a rename that kept their records).

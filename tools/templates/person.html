@@ -93,11 +93,7 @@
   {%- endmacro %}
   {#- Key facts beside the family sentences and the roles panel on a wide
       screen, one over the other on a phone. -#}
-<<<<<<< HEAD
   {% set family_brief = person.family_sentences or person.children_lists or person.sibling_lists %}
-=======
-  {% set family_brief = person.family_sentences or person.children_lists %}
->>>>>>> plaintext-family-history/master
   {% if person.summary or family_brief or person.roles %}<div class="person-facts">{% endif %}
   {% if person.summary %}
   {{ section_open('key-facts', 'person-facts-main') }}
@@ -132,7 +128,6 @@
   <h2 class="section-heading facts-head">Family in brief</h2>
   {% for s in person.family_sentences %}<p>{{ s }}</p>
   {% endfor %}
-<<<<<<< HEAD
   {%- for list in person.children_lists + person.sibling_lists %}
   {#- The children, then the brothers and sisters, in boxes: HTML and
       styles only, so they wrap, print, can be searched and need no script. #}
@@ -141,16 +136,6 @@
     {%- for group in list.groups %}
     {%- if group.with or group.of or group.count %}
     <p class="kids-with">{% if group.with %}<span class="kids-tie{% if group.wed %} kids-wed{% endif %}" aria-hidden="true"></span><span>with {{ group.with }}{% if group.married %}, <span class="kids-years">{{ group.married }}</span>{% endif %}</span>{% elif group.of %}<span>children of {{ group.of }}</span>{% else %}<span>{{ 'others' if 'of' in group else 'other children' }}</span>{% endif %}{% if group.count %} <span class="kids-count">{{ group.count }}<span class="visually-hidden">{{ ' in all' if 'of' in group else ' child' if group.count == 1 else ' children' }}</span></span>{% endif %}</p>
-=======
-  {%- for list in person.children_lists %}
-  {#- The children in boxes: HTML and styles only, so they wrap, print, can
-      be searched and need no script. #}
-  <div class="kids"{% if loop.first %} id="children-list"{% endif %}>
-    <p class="kids-head">{{ list.lead }}</p>
-    {%- for group in list.groups %}
-    {%- if group.with or group.count %}
-    <p class="kids-with">{% if group.with %}<span class="kids-tie{% if group.wed %} kids-wed{% endif %}" aria-hidden="true"></span><span>with {{ group.with }}{% if group.married %}, <span class="kids-years">{{ group.married }}</span>{% endif %}</span>{% else %}<span>other children</span>{% endif %}{% if group.count %} <span class="kids-count">{{ group.count }}<span class="visually-hidden"> child{{ '' if group.count == 1 else 'ren' }}</span></span>{% endif %}</p>
->>>>>>> plaintext-family-history/master
     {%- endif %}
     <ul{% if group.children | length > 6 %} class="kids-two"{% endif %}>
       {%- for kid in group.children %}
