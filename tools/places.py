@@ -1067,8 +1067,6 @@ _COMMON_NAME_WORDS = _KIND_OF_PLACE_WORDS | {
     'park', 'fort', 'mount', 'san', 'santa', 'los', 'las', 'la', 'el', 'de'}
 _HOME_TYPES = ('residence', 'census')
 _POSTCODE_RE = re.compile(r'\s+\d{5}(-\d{4})?(?=\s*(,|$))')
-# A wording that names more than one place cannot be another name for either.
-_SEVERAL_PLACES_RE = re.compile(r';|/|\band\b', re.I)
 # A street address, and what its words are shortened to. "St." is spelled out
 # as "saint" before it gets here.
 _HOUSE_NUMBER_RE = re.compile(r'\d+[a-z]?$')
@@ -1085,6 +1083,17 @@ _SPELLING_RATIO = 0.8
 def _written_levels(text: str) -> _PlaceLevels:
     """A place as a record writes it, in levels, without a postcode."""
     return _place_levels_of(claim_place_parts(_POSTCODE_RE.sub('', str(text or '').strip())))
+
+
+def _names_several(text: str, levels: _PlaceLevels) -> bool:
+    """Does the wording name more than one place ("Fairview and Lakeside,
+    Kansas"), so that it cannot be another name for either? An "and" counts
+    only in the first part, and not in a county or country: Trinidad and
+    Tobago is one place, and so is King and Queen County."""
+    if ';' in text or '/' in text:
+        return True
+    first = levels.below[0] if levels.below else ''
+    return 'and' in first.split() and first != levels.county
 
 
 def _why_alike(a: _PlaceLevels, b: _PlaceLevels) -> str | None:
@@ -1112,7 +1121,7 @@ def _why_alike(a: _PlaceLevels, b: _PlaceLevels) -> str | None:
         extra = [w for w in dict.fromkeys(ours + theirs) if (w in ours) != (w in theirs)]
         return (f'the same name apart from "{" ".join(extra).title()}"' if extra
                 else 'the same name') + apart
-    if a.alone or b.alone or not (a.state or a.country or set(a.below[1:]) & set(b.below[1:])):
+    if a.alone or b.alone or not (a.state or a.country or b.state or b.country or set(a.below[1:]) & set(b.below[1:])):
         return None     # nothing says they are in one part of the world
     shared = [w for w in mine if w in other and w not in _COMMON_NAME_WORDS]
     if len(shared) >= 2:
@@ -1262,8 +1271,8 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
         return None
 
     for g in groups:
-        g['several'] = not g['place_id'] and bool(_SEVERAL_PLACES_RE.search(g['name']))
         g['levels'] = levels(g)
+        g['several'] = not g['place_id'] and _names_several(g['name'], g['levels'])
     pairs: list[dict] = []
     for i, a in enumerate(groups):
         for b in groups[i + 1:]:
@@ -1392,8 +1401,8 @@ def _print_person_places(data: dict) -> None:
 
     print(f'Places on the facts of {who}, in date order:')
     for g in data['places']:
-        print(f"  {format_date_spread(g['date_min'], g['date_max'])}  {label(g)} - "
-              f"{_plural(len(g['claims']), 'fact')}")
+        print(f"  {format_date_spread(g['date_min'], g['date_max'])}  {label(g)} "
+              f"({_plural(len(g['claims']), 'fact')})")
         words = [f'"{text}"' + (f' x{n}' if n > 1 else '')
                  for text, n in sorted(g['wordings'].items(), key=lambda kv: (-kv[1], kv[0]))
                  if g['place_id'] or text != g['name'] or n > 1]

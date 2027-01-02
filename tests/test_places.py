@@ -131,6 +131,7 @@ class PlacesOnePersonTests(unittest.TestCase):
                 ('Cedar Ridge Estates, Breton County, Kansas', 'Upper Cedar Ridge, Kansas', 'Cedar Ridge'),
                 ('12 Mill Street, Fairview, Kansas 66401', '12 Mill St, Fairview, Kansas', 'street address'),
                 ('Fairvue, Kansas', 'Fairview, Kansas', 'spelling'),
+                ('Fairvue, Breton County', 'Fairview, Kansas', 'spelling'),
                 ('214 N 5th St, Fairview, Kansas', '214 North 5th Street, Kansas', 'street address'),
                 ('12 Mill St, Fairview, Kansas', '12 Mill St, Breton County, Kansas', 'street address'),
                 ('12 Mill St, Fairview, Kansas', '12 Mill St, Lakeside, Kansas', 'in two towns'),
@@ -201,6 +202,13 @@ class PlacesOnePersonTests(unittest.TestCase):
                             ('Lakeside, Kansas', '1910'), ('Granton, Kansas', '1920')):
             self._fact(words, date=date)
         self.assertEqual(self._pairs(), [])
+
+    def test_which_wordings_name_several_places(self) -> None:
+        for words, several in (('Fairview and Lakeside, Kansas', True), ('Fairview / Lakeside, Kansas', True),
+                               ('Port of Spain, Trinidad and Tobago', False), ('Trinidad and Tobago', False),
+                               ('King and Queen County, Virginia', False), ('Portland, Oregon', False)):
+            with self.subTest(words=words):
+                self.assertEqual(places._names_several(words, places._written_levels(words)), several)
 
     def test_a_wording_that_names_two_places_is_listed_but_not_paired(self) -> None:
         _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Kansas, USA')
