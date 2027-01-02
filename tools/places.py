@@ -113,10 +113,10 @@ CODE MAP
     _place_pairs                           - records of one fact whose places disagree or
                                              could not be compared
     run_unsettled, _print_unsettled        - --unsettled: names in the order readers meet them
-    _why_alike, _stays_inside              - what makes two places a pair to look at
-    _person_place_groups, _alike_pairs     - one person's places, and those pairs
-    _also_elsewhere                        - other people's facts with the same words
-    run_person_places, _print_person_places - --person: the places on one person's facts
+    _why_alike, _stays_inside              : what makes two places a pair to look at
+    _person_place_groups, _alike_pairs     : one person's places, and those pairs
+    _also_elsewhere                        : other people's facts with the same words
+    run_person_places, _print_person_places : --person, the places on one person's facts
 
   Geocode
     _fold, _geo_key, _hierarchy_parts      : name comparison forms; hierarchy split
