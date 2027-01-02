@@ -36,6 +36,7 @@ Code map
 from __future__ import annotations
 
 import datetime
+import difflib
 import re
 from typing import Callable
 
@@ -65,7 +66,7 @@ _SENTENCE_WORDS = frozenset((
     'a', 'an', 'the', 'he', 'she', 'they', 'his', 'her', 'their', 'is', 'was', 'were',
     'are', 'has', 'had', 'have', 'will', 'would', 'once', 'said', 'now', 'also', 'been',
     'being', 'did', 'does', 'who', 'that', 'which', 'became', 'served', 'worked',
-    'noted', 'reported',
+    'noted', 'reported', 'born',
 ))
 # Words ending in "-ed" that start a job, not a sentence ("hired man").
 _JOB_ED_WORDS = frozenset(('hired',))
@@ -146,26 +147,40 @@ def _initials_lead(text: str, names) -> int:
 
 
 _TITLE_RE = re.compile(r'(?:Dr|Rev|Mr|Mrs|Miss|Capt|Col|Hon)\.?\s+')
-_SURNAME_VERB_RE = re.compile(r"\s+[A-Z][a-z'-]+(?=\s+(?:" + '|'.join(sorted(
+# A surname after a name taken off, with any middle initials before it
+# ("Thomas" off the front of "Thomas E. Hartly, 16, was ...").
+_SURNAME_VERB_RE = re.compile(r"(?:\s+[A-Z]\.)*\s+([A-Z][a-z'-]+)(?=\s+(?:" + '|'.join(sorted(
     _FINITE_VERBS | {'was', 'is'})) + r")\b)")
-_SURNAME_COMMA_RE = re.compile(r"\s+([A-Z][a-z'-]+)(?=\s*,)")
+_SURNAME_COMMA_RE = re.compile(r"(?:\s+[A-Z]\.)*\s+([A-Z][a-z'-]+)"
+                               r"(?=\s*(?:[,;(]|(?:Sr|Jr)\b)(?:(?<=[,(])\s*(\d{1,3})\b)?)")
+# How alike two spellings of a surname must be: "Hartly" and "Hartley" are,
+# "Potter" and "Porter" are not.
+_SURNAME_SPELLING = 0.85
 _SUFFIX_RE = re.compile(r'^(?:,?\s*(?:Sr|Jr)\b\.?|\s+(?:II|III|IV)\b)')
 
 
-def _past_name(raw: str, surnames=frozenset()) -> str:
+def _past_name(raw: str, surnames=frozenset(), given_only: bool = False) -> str:
     """The words after a name taken off: a suffix ("Sr.", "III") and a
     married surname ("Cole" in "Mary Hartley Cole, bookkeeper") go too. A
-    capitalised word before a comma is a surname only when it is one the
-    person is known by or a spouse's (`surnames`, lower case), so "Thomas
-    Hartley Sailor, Millbrook" keeps "Sailor"; before a verb ("Cole worked
-    as ...") it is the subject of a sentence, unless it is a job word."""
+    capitalised word before a comma is a surname when it is one the person
+    is known by or a spouse's (`surnames`, lower case), so "Thomas Hartley
+    Sailor, Millbrook" keeps "Sailor". When only a first name was taken off
+    (`given_only`), it is one too, unless it is a job word, if a record
+    spelled a surname of theirs its own way ("Hartly") or gives the age after
+    it ("Thomas Hartly, 16, was ..."). Before a verb ("Cole worked as ...")
+    it is the subject of a sentence, unless it is a job word."""
     raw = _SUFFIX_RE.sub('', raw)
     m = _SURNAME_VERB_RE.match(raw)
-    if m and not _JOB_WORD_RE.fullmatch(m.group(0).strip()):
+    if m and not _JOB_WORD_RE.fullmatch(m.group(1)):
         return raw[m.end():]
     m = _SURNAME_COMMA_RE.match(raw)
-    if m and m.group(1).casefold() in surnames:
-        return raw[m.end():]
+    if not m:
+        return raw
+    word = m.group(1).casefold()
+    if word in surnames or (given_only and not _JOB_WORD_RE.fullmatch(word) and (
+            m.group(2) or any(difflib.SequenceMatcher(None, word, s).ratio()
+                              >= _SURNAME_SPELLING for s in surnames))):
+        return _SUFFIX_RE.sub('', raw[m.end():]).lstrip('; ')
     return raw
 
 
@@ -178,12 +193,13 @@ def _take_name_off(text: str, names) -> tuple[str, bool]:
     the name in full is left whole (John Miller's "miller" stays his job)."""
     surnames = frozenset(w.casefold() for n in (str(n or '').split() for n in names)
                          for w in (n[-1:] if len(n) > 1 else n))
+    family = {n.split()[-1].casefold() for n in map(str, names) if len(n.split()) > 1}
     title = _TITLE_RE.match(text)
     body = text[title.end():] if title else text
     for name in sorted((str(n) for n in names if n), key=len, reverse=True):
         if body.lower().startswith(name.lower()) and not body[len(name):len(name) + 1].isalnum():
             raw = body[len(name):]
-            raw = _past_name(raw, surnames)
+            raw = _past_name(raw, surnames, name.split()[-1].casefold() not in family)
             rest = raw.lstrip(' ,:-')
             if rest:
                 return rest, False
