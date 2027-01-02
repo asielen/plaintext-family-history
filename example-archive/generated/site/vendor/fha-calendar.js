@@ -559,69 +559,55 @@
 
     if (pick) {
       var who = pick.querySelector('input');
-      var offered = pick.querySelector('ul');
       var everyone = pick.querySelector('[data-everyone]');
       var said = pick.querySelector('[data-pick-said]');
       var known = null;
 
-      var offer = function () {
-        var typed = who.value.trim();
-        offered.textContent = '';
-        said.textContent = '';
-        if (!typed) { offered.hidden = true; return; }
-        said.textContent = 'Getting the list\u2026';
-        withFamily(function (people) {
-          if (who.value.trim() !== typed) return;
-          offered.textContent = '';
-          if (!people) { said.textContent = 'The list of names did not arrive. Type again to try once more.'; return; }
-          if (!known) {
-            known = Object.keys(people).filter(function (id) { return people[id][0]; }).sort(function (a, b) {
-              return people[a][0] < people[b][0] ? -1 : people[a][0] > people[b][0] ? 1 : 0;
-            }).map(function (id) { return { id: id, read: folding().read(people[id][0]) }; });
-          }
-          var words = typed.split(/\s+/).filter(function (w) { return folding().fold(w); });
-          var hits = words.length ? known.filter(function (p) {
-            return words.every(function (w) { return folding().startsAny(p.read, w); });
-          }) : [];
-          hits.slice(0, NAMES).forEach(function (p) {
-            var b = el('button', 'pill', people[p.id][0] + (people[p.id][1] ? ' (' + people[p.id][1] + ')' : ''));
-            b.type = 'button';
-            b.addEventListener('click', function () {
-              who.value = people[p.id][0];
-              offered.hidden = true;
-              said.textContent = '';
-              everyone.hidden = false;
-              choose(p.id, people);
-              who.focus();
-            });
-            offered.appendChild(el('li')).appendChild(b);
-          });
-          offered.hidden = !hits.length;
-          said.textContent = !hits.length ? 'No one by that name.'
-            : hits.length > NAMES ? number(hits.length) + ' people. Type more of the name.' : '';
+      var offers = function (people, typed) {
+        if (!known) {
+          known = Object.keys(people).filter(function (id) { return people[id][0]; }).sort(function (a, b) {
+            return people[a][0] < people[b][0] ? -1 : people[a][0] > people[b][0] ? 1 : 0;
+          }).map(function (id) { return { id: id, read: folding().read(people[id][0]) }; });
+        }
+        var words = typed.split(/\s+/).filter(function (w) { return folding().fold(w); });
+        var hits = words.length ? known.filter(function (p) {
+          return words.every(function (w) { return folding().startsAny(p.read, w); });
+        }) : [];
+        said.textContent = !typed ? '' : !hits.length ? 'No one by that name.'
+          : hits.length > NAMES ? number(hits.length) + ' people. Type more of the name.' : '';
+        return hits.slice(0, NAMES).map(function (p) {
+          return { id: p.id, text: people[p.id][0], detail: people[p.id][1] };
         });
       };
-      var timer = null;
+
+      // The same suggestion list as the site's other name boxes, from a
+      // script that runs after this one.
+      var wire = function () {
+        if (!root.FhaSearch) return;
+        root.FhaSearch.combobox(who, {
+          focus: function () { withFamily(function () {}); },
+          options: function (typed, again) {
+            if (root.FHA_FAMILY) return offers(root.FHA_FAMILY.people, typed.trim());
+            said.textContent = 'Getting the list\u2026';
+            withFamily(function (people) {
+              if (people) again();
+              else said.textContent = 'The list of names did not arrive. Type again to try once more.';
+            });
+            return [];
+          },
+          choose: function (opt) {
+            who.value = opt.text;
+            said.textContent = '';
+            everyone.hidden = false;
+            choose(opt.id, root.FHA_FAMILY.people);
+          }
+        });
+      };
       who.value = '';
-      who.addEventListener('input', function () {
-        root.clearTimeout(timer);
-        timer = root.setTimeout(offer, WAIT_MS);
-      });
-      who.addEventListener('keydown', function (ev) {
-        var first = offered.querySelector('button');
-        if (ev.key === 'Enter' && first) { ev.preventDefault(); first.click(); }
-        if (ev.key === 'Escape') offered.hidden = true;
-      });
-      // The names float over the page, so they go when the keyboard leaves.
-      pick.addEventListener('focusout', function (ev) {
-        if (ev.relatedTarget && !pick.contains(ev.relatedTarget)) offered.hidden = true;
-      });
-      document.addEventListener('click', function (ev) {
-        if (!pick.contains(ev.target)) offered.hidden = true;
-      });
+      if (document.readyState === 'complete') wire();
+      else document.addEventListener('DOMContentLoaded', wire);
       everyone.addEventListener('click', function () {
         who.value = '';
-        offered.hidden = true;
         said.textContent = '';
         everyone.hidden = true;
         choose('', null);

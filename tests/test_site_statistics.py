@@ -2008,12 +2008,12 @@ class BirthdayLinkTests(_Records):
     def test_a_square_links_to_its_day_when_the_calendar_is_on(self):
         self.config('site:\n  statistics: true\n  calendar: true\n')
         self.days()
-        for year, leap_day in (('2026', 28), ('2028', 29)):
+        for year in ('2026', '2028'):       # without and with a 29 February
             with self.subTest(year):
                 self.build(today=f'{year}-06-15')
                 links = self.links()
                 self.assertEqual(links['14 June: 2 birthdays'], 'calendar/06.html#d-14')
-                self.assertEqual(links['29 February: 1 birthday'], f'calendar/02.html#d-{leap_day}')
+                self.assertEqual(links['29 February: 1 birthday'], 'calendar/02.html#d-29')
                 self.assertNotIn('1 January: no birthdays', links)
                 for href in links.values():
                     page, anchor = href.split('#')

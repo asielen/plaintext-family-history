@@ -2465,13 +2465,7 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-arrow > .icon { color: inherit; }
 .wall-year-ctl input { width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
 .wall-year-ctl input::-webkit-inner-spin-button, .wall-year-ctl input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.wall-pick-field { position: relative; }
 .wall-pick .ctl-picker { width: 19rem; }
-.wall-pick .pill-menu { list-style: none; margin: 0; width: max-content; min-width: 100%; max-width: min(28rem, 90vw); }
-.wall-pick .pill-menu[hidden] { display: none; }
-.wall-pick li { margin: 0; }
-.wall-pick .pill-menu .pill { width: 100%; justify-content: flex-start; border-color: transparent; border-radius: var(--radius-md); }
-.wall-pick .pill-menu .pill:is(:hover, :focus-visible) { border-color: var(--ink); }
 .wall-of { font-weight: 700; margin: var(--space-2) 0; }
 .wall-month td[data-day] { cursor: pointer; }
 .wall-month td[data-day]:hover { background: var(--surface); }

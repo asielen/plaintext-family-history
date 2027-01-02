@@ -1263,7 +1263,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a51f8280e87295e6c577e7ece2e44ece96a65a3c2f51e474704e0a7da0d74da7",
+      "sha256": "624d71a06f5a505e6bf28d5acaaec785ed720b7e38c8fd2307b3d93976593600",
       "spec_version": "2.109",
       "src": "design/styles.css"
     },
@@ -2747,7 +2747,7 @@
     {
       "path": ".fha/tools/templates/calendar-month.html",
       "category": "operating",
-      "sha256": "1e24fbca2da1c8ea29fd7754231dc0045ef6232000c7a2ab31b2904d3c3994e7",
+      "sha256": "b5c1147cb3fb12996c152af28bc0decff2064b21599836e1e6ebfa7fe72687c9",
       "spec_version": "2.109",
       "src": "tools/templates/calendar-month.html"
     },
@@ -3027,7 +3027,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-calendar.js",
       "category": "operating",
-      "sha256": "e53af639961651db108b4882c48ebfb12623f619038157b0fb1de87462203a6e",
+      "sha256": "91235e1222af4e10b28b7f04ca4c2abf19909b641eaa4cd7c0ecd7f851ade98a",
       "spec_version": "2.109",
       "src": "tools/templates/vendor/fha-calendar.js"
     },
@@ -3455,7 +3455,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "aebfc9287376efc65b42431f901f7a31484f426598580f69adae7bcd9e5a3246",
+      "sha256": "d3ba8088f72cdfd28a7e43f6ecda7cfa243954e4e451214dda4b4546d18ba811",
       "spec_version": "2.109",
       "src": "TOOLING.md"
     },

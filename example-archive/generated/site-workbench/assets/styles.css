@@ -3574,14 +3574,7 @@ a.ctl:hover { border-color: var(--ink); }
 .wall-year-ctl input { width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
 /* The arrows beside the box step the year; the browser's own would be a second pair. */
 .wall-year-ctl input::-webkit-inner-spin-button, .wall-year-ctl input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.wall-pick-field { position: relative; }
 .wall-pick .ctl-picker { width: 19rem; }
-.wall-pick .pill-menu { list-style: none; margin: 0; width: max-content; min-width: 100%; max-width: min(28rem, 90vw); }
-.wall-pick .pill-menu[hidden] { display: none; }
-.wall-pick li { margin: 0; }
-/* Names are rows of a menu, not a stack of pills. */
-.wall-pick .pill-menu .pill { width: 100%; justify-content: flex-start; border-color: transparent; border-radius: var(--radius-md); }
-.wall-pick .pill-menu .pill:is(:hover, :focus-visible) { border-color: var(--ink); }
 .wall-of { font-weight: 700; margin: var(--space-2) 0; }
 /* A square with anything on its day goes to the day in the list when clicked
    (vendor/fha-calendar.js marks it), and the day gone to is marked. The room

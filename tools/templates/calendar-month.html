@@ -30,10 +30,7 @@
       <a href="{{ '%02d'|format(month) }}.html" data-today>This month</a>
     </div>
     {% if family %}<div class="wall-pick" data-scripted hidden>
-      <div class="wall-pick-field">
-        <span class="ctl ctl-picker">{{ icon('person') }}<label for="wall-of-box" class="visually-hidden">Show only the ancestors of</label><input type="search" id="wall-of-box" placeholder="Everyone, or ancestors of…" autocomplete="off"></span>
-        <ul class="pill-menu" hidden></ul>
-      </div>
+      <span class="ctl ctl-picker">{{ icon('person') }}<label for="wall-of-box" class="visually-hidden">Show only the ancestors of</label><input type="search" id="wall-of-box" placeholder="Everyone, or ancestors of…" autocomplete="off"></span>
       <button type="button" class="ctl" data-everyone hidden>{{ icon('close') }}Show everyone</button>
       <span class="note" data-pick-said aria-live="polite"></span>
     </div>{% endif %}

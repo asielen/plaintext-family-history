@@ -1266,10 +1266,11 @@ class AnyYearAndAncestorsTests(_Base):
 
     def test_a_person_is_chosen_by_typing_their_name(self):
         cdp = self.open(JUNE)
-        cdp.value("(function () { var q = document.getElementById('wall-of-box'); q.value = 'fern';"
+        cdp.value("(function () { var q = document.getElementById('wall-of-box'); q.focus(); q.value = 'fern';"
                   " q.dispatchEvent(new Event('input')); })()")
-        cdp.wait_for("!!document.querySelector('.wall-pick li button')", 20, 'the names')
-        cdp.value("document.querySelector('.wall-pick li button').click()")
+        cdp.wait_for("!!document.querySelector('.wall-pick [role=option]')", 20, 'the names')
+        cdp.value("document.querySelector('.wall-pick [role=option]')"
+                  ".dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
         self.assertEqual(cdp.value(self.GRID)['20'][1], [])
 
     def test_the_calendar_opens_on_todays_month(self):
