@@ -1069,6 +1069,15 @@ _HOME_TYPES = ('residence', 'census')
 _POSTCODE_RE = re.compile(r'\s+\d{5}(-\d{4})?(?=\s*(,|$))')
 # A wording that names more than one place cannot be another name for either.
 _SEVERAL_PLACES_RE = re.compile(r';|/|\band\b', re.I)
+# A street address, and what its words are shortened to. "St." is spelled out
+# as "saint" before it gets here.
+_HOUSE_NUMBER_RE = re.compile(r'\d+[a-z]?$')
+_STREET_WORDS = {'saint': 'street', 'ave': 'avenue', 'av': 'avenue', 'rd': 'road', 'dr': 'drive',
+                 'ln': 'lane', 'blvd': 'boulevard', 'ct': 'court', 'pl': 'place', 'hwy': 'highway',
+                 'n': 'north', 's': 'south', 'e': 'east', 'w': 'west'}
+_IN_TWO_TOWNS = ', in two towns'
+# Other people's facts printed under one pair before "and N more".
+_ALSO_SHOWN = 10
 # How near two spellings must be: "Fairvue" and "Fairview".
 _SPELLING_RATIO = 0.8
 
@@ -1084,28 +1093,32 @@ def _why_alike(a: _PlaceLevels, b: _PlaceLevels) -> str | None:
     country, state or county) and names that share most of their words."""
     if not a.below or not b.below or a.below[0] in b.below[1:] or b.below[0] in a.below[1:]:
         return None     # no name to hold against the other, or one is inside the other
-    if any(x and y and x != y for x, y in ((a.country, b.country), (a.state, b.state),
-                                           (a.county, b.county))):
+    # Kansas Territory and Kansas are one place at two dates.
+    if any(x and y and x != y for x, y in (
+            (a.country, b.country), (a.county, b.county),
+            (a.state.removesuffix(' territory'), b.state.removesuffix(' territory')))):
         return None
+    towns = [{part for part in x.below[1:] if part != x.county} for x in (a, b)]
+    apart = _IN_TWO_TOWNS if all(towns) and not towns[0] & towns[1] else ''
     ours, theirs = a.below[0].split(), b.below[0].split()
-    numbered = [words[0][0].isdigit() for words in (ours, theirs)]
-    if any(numbered) and not all(numbered):
-        return None     # a house, and a place of another kind
-    if all(numbered):
-        return 'the same street address' if ours[:2] == theirs[:2] else None
+    houses = [len(words) > 1 and bool(_HOUSE_NUMBER_RE.match(words[0])) for words in (ours, theirs)]
+    if any(houses):
+        same = all(houses) and len({' '.join(_STREET_WORDS.get(w, w) for w in words)
+                                    for words in (ours, theirs)}) == 1
+        return 'the same street address' + apart if same else None
     mine, other = ([w for w in words if w not in _KIND_OF_PLACE_WORDS] or words
                    for words in (ours, theirs))
     if mine == other:
         extra = [w for w in dict.fromkeys(ours + theirs) if (w in ours) != (w in theirs)]
         return (f'the same name apart from "{" ".join(extra).title()}"' if extra
-                else 'the same name')
+                else 'the same name') + apart
     if a.alone or b.alone or not (a.state or a.country or set(a.below[1:]) & set(b.below[1:])):
         return None     # nothing says they are in one part of the world
     shared = [w for w in mine if w in other and w not in _COMMON_NAME_WORDS]
     if len(shared) >= 2:
         return f'both names have "{" ".join(shared).title()}" in them'
     x, y = ' '.join(mine), ' '.join(other)
-    if x[0] == y[0] and min(len(x), len(y)) > 4 and (
+    if not apart and x[0] == y[0] and min(len(x), len(y)) > 4 and (
             difflib.SequenceMatcher(None, x, y).ratio() >= _SPELLING_RATIO):
         return 'the spelling is close'
     return None
@@ -1232,34 +1245,51 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
     def as_record(g: dict) -> dict:
         return {'place_id': g['place_id'], 'place_text': None if g['place_id'] else g['name']}
 
-    def several(g: dict) -> bool:
-        return not g['place_id'] and bool(_SEVERAL_PLACES_RE.search(g['name']))
+    # The other and older names the list of places has for each place.
+    known: dict[str, list[str]] = {}
+    for row in conn.execute('SELECT place_id, alt_name AS name FROM place_names '
+                            'UNION SELECT place_id, hierarchy FROM place_history'):
+        below = _written_levels(row['name']).below
+        if below:
+            known.setdefault(below[0], []).append(row['place_id'])
+
+    def listed_name(a: dict, b: dict) -> str | None:
+        for g, place in ((a, b), (b, a)):
+            if (place['place_id'] and not g['place_id'] and g['levels'].below
+                    and place['place_id'] in known.get(g['levels'].below[0], ())
+                    and reader.compare(as_record(g), as_record(place)) == PLACES_AGREE):
+                return 'the list of places has it as another or older name of that place'
+        return None
+
     for g in groups:
+        g['several'] = not g['place_id'] and bool(_SEVERAL_PLACES_RE.search(g['name']))
         g['levels'] = levels(g)
     pairs: list[dict] = []
     for i, a in enumerate(groups):
         for b in groups[i + 1:]:
-            if several(a) or several(b):
+            if a['several'] or b['several']:
                 continue
-            why, kind = _why_alike(a['levels'], b['levels']), 'alike'
+            why, kind = listed_name(a, b) or _why_alike(a['levels'], b['levels']), 'alike'
             agree = reader.compare(as_record(a), as_record(b)) == PLACES_AGREE
-            if agree and (why != 'the same name' or (a['place_id'] and b['place_id'])):
-                continue        # one is inside the other, or is its larger place
+            if agree and (not why or (a['place_id'] and b['place_id'])):
+                continue        # one is inside the other
             if not why and not any(x['levels'].below and x['levels'].below[0] in y['levels'].below[1:]
                                    for x, y in ((a, b), (b, a))):
                 for home, other in ((a, b), (b, a)):
                     inside = _stays_inside(home['homes'], other['homes'])
                     if inside:
                         before, stay, after = inside
-                        why = (f'a home at {other["name"]} in {_years(stay)} falls inside '
-                               f'{home["name"]} in {_years(before)}') if before == after else (f'a home at {other["name"]} in {_years(stay)} falls between '
-                               f'{home["name"]} in {_years(before)} and in {_years(after)}')
+                        why = f'a home at {other["name"]} in {_years(stay)} falls '
+                        if before == after:
+                            why += f'inside {home["name"]} in {_years(before)}'
+                        else:
+                            why += f'between {home["name"]} in {_years(before)} and in {_years(after)}'
                         kind = 'overlap'
                         break
             if why:
                 pairs.append({'one': a, 'other': b, 'why': why, 'kind': kind})
     here = {g['place_id'] for g in groups if g['place_id']}
-    unlinked = [g for g in groups if not g['place_id'] and not several(g)]
+    unlinked = [g for g in groups if not g['place_id'] and not g['several']]
     if unlinked:
         for row in conn.execute('SELECT id, name, hierarchy FROM places ORDER BY name, id').fetchall():
             if row['id'] in here:
@@ -1268,8 +1298,9 @@ def _alike_pairs(conn: sqlite3.Connection, groups: list[dict]) -> list[dict]:
                      'wordings': {}, 'claims': [], 'sources': set(), 'homes': []}
             place['levels'] = levels(place)
             for g in unlinked:
-                why = _why_alike(g['levels'], place['levels'])
-                if why and not why.startswith('both names'):
+                why = listed_name(g, place) or _why_alike(g['levels'], place['levels'])
+                # Off his page there are many "City Cemetery"s: ask for the town too.
+                if why and not why.startswith('both names') and not why.endswith(_IN_TWO_TOWNS):
                     pairs.append({'one': g, 'other': place, 'why': why, 'kind': 'registered'})
     # Two unlinked names that both look like one registered place are settled
     # by looking at each beside it, so the pair of them adds nothing.
@@ -1298,7 +1329,7 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
     to look at with it: unlinked ones with the same words, and ones in the same
     records at the same place. When both places are registered only the records
     count, since many people may rightly be linked to either; two homes
-    that only overlap in time say nothing about other people."""
+    that only overlap in time reach other people through a shared record alone."""
     if not pairs:
         return
     people: dict[str, list[tuple[str, str]]] = {}
@@ -1307,32 +1338,44 @@ def _also_elsewhere(conn: sqlite3.Connection, pairs: list[dict], pids: set[str],
                             'ORDER BY cp.claim_id, cp.position'):
         people.setdefault(row['claim_id'], []).append(
             (row['person_id'], row['name'] or fmt_id_display(row['person_id'])))
-    others = [dict(row) for row in conn.execute(
-                  'SELECT c.id, c.source_id, c.place_id, c.place_text, c.date_edtf FROM claims c '
-                  "WHERE (COALESCE(c.place_id, '') != '' OR COALESCE(c.place_text, '') != '') "
-                  f'AND {status_filter} AND COALESCE(c.negated, 0) = 0 ORDER BY c.id')
-              if not pids & {pid for pid, _name in people.get(row['id'], ())}]
-    for row in others:
+    # The other facts, found by their words and by their record: a big archive
+    # has hundreds of thousands, and a pair asks about a handful.
+    by_key: dict[str, list[dict]] = {}
+    by_source: dict[str, list[dict]] = {}
+    sources = {source for p in pairs for g in (p['one'], p['other']) for source in g['sources']}
+    for found in conn.execute(
+            'SELECT c.id, c.source_id, c.place_id, c.place_text, c.date_edtf FROM claims c '
+            "WHERE (COALESCE(c.place_id, '') != '' OR COALESCE(c.place_text, '') != '') "
+            f'AND {status_filter} AND COALESCE(c.negated, 0) = 0 ORDER BY c.id'):
+        if found['place_id'] and found['source_id'] not in sources:
+            continue
+        if pids & {pid for pid, _name in people.get(found['id'], ())}:
+            continue
+        row = dict(found)
         row['key'] = row['place_id'] or _candidate_key(row['place_text'])
-        row['levels'] = None if row['place_id'] else _written_levels(row['place_text'])
+        by_key.setdefault(row['key'], []).append(row)
+        if row['source_id'] in sources:
+            row['levels'] = None if row['place_id'] else _written_levels(row['place_text'])
+            by_source.setdefault(row['source_id'], []).append(row)
     for p in pairs:
         sides = (p['one'], p['other'])
-        to_settle = [g for g in sides if not g['place_id']] or (() if p['kind'] == 'overlap' else sides)
+        overlap = p['kind'] == 'overlap'
+        to_settle = [g for g in sides if not g['place_id']] or (() if overlap else sides)
         p['shared'] = sorted({name for g in to_settle for c in g['claims']
                               for pid, name in people.get(c, ()) if pid not in pids})
-        found: dict[str, dict] = {}
+        also: dict[str, dict] = {}
         for g in to_settle:
             mine = None if g['place_id'] else _written_levels(g['name'])
-            for row in others:
-                same_words = mine is not None and row['key'] == g['key']
-                same_record = row['source_id'] in g['sources'] and (
-                    row['key'] == g['key'] or bool(mine and row['levels'] and _why_alike(mine, row['levels'])))
-                if same_words or same_record:
-                    found.setdefault(row['id'], {
-                        'claim_id': row['id'], 'place_id': row['place_id'] or None,
-                        'place_text': row['place_text'], 'date': row['date_edtf'],
-                        'people': people.get(row['id'], []), 'same_record': row['source_id'] in g['sources']})
-        p['also'] = list(found.values())
+            rows = [] if mine is None or overlap else list(by_key.get(g['key'], ()))
+            rows += [row for source in sorted(g['sources']) for row in by_source.get(source, ())
+                     if row['key'] == g['key'] or (mine and row['levels'] and _why_alike(mine, row['levels']))]
+            for row in rows:
+                also.setdefault(row['id'], {
+                    'claim_id': row['id'], 'place_id': row['place_id'] or None,
+                    'place_text': row['place_text'], 'date': row['date_edtf'],
+                    'people': people.get(row['id'], []), 'same_record': row['source_id'] in g['sources']})
+        # The same record first: the likeliest to be the same home.
+        p['also'] = sorted(also.values(), key=lambda o: (not o['same_record'], o['claim_id']))
 
 
 def _print_person_places(data: dict) -> None:
@@ -1358,6 +1401,8 @@ def _print_person_places(data: dict) -> None:
             print(f"    written {'; '.join(words)}")
         if not g['place_id']:
             print(f"    facts: {', '.join(fmt_id_display(c) for c in g['claims'])}")
+        if g['several']:
+            print('    names more than one place, so it is not compared with the others')
     print()
     if not data['pairs']:
         print('No two of them look like one place.')
@@ -1371,12 +1416,14 @@ def _print_person_places(data: dict) -> None:
                 print(f"    these facts also name {', '.join(p['shared'])}: a link here is theirs too")
             if p['also']:
                 print("    other people's facts to look at with it:")
-                for other in p['also']:
+                for other in p['also'][:_ALSO_SHOWN]:
                     names = ', '.join(name for _pid, name in other['people']) or 'nobody named'
                     print(f"      {fmt_id_display(other['claim_id'])} {other['date'] or 'no date'} {names}: "
                           + (f'"{other["place_text"]}"' if other['place_text']
                              else fmt_id_display(other['place_id']))
                           + (' (in the same record)' if other['same_record'] else ''))
+                if len(p['also']) > _ALSO_SHOWN:
+                    print(f"      and {len(p['also']) - _ALSO_SHOWN} more")
             ids = {g['place_id'] for g in (p['one'], p['other']) if g['place_id']}
             facts = [c for g in (p['one'], p['other']) if not g['place_id'] for c in g['claims']]
             if len(ids) == 1 and facts:

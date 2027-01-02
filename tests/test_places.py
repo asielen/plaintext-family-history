@@ -131,6 +131,11 @@ class PlacesOnePersonTests(unittest.TestCase):
                 ('Cedar Ridge Estates, Breton County, Kansas', 'Upper Cedar Ridge, Kansas', 'Cedar Ridge'),
                 ('12 Mill Street, Fairview, Kansas 66401', '12 Mill St, Fairview, Kansas', 'street address'),
                 ('Fairvue, Kansas', 'Fairview, Kansas', 'spelling'),
+                ('214 N 5th St, Fairview, Kansas', '214 North 5th Street, Kansas', 'street address'),
+                ('12 Mill St, Fairview, Kansas', '12 Mill St, Breton County, Kansas', 'street address'),
+                ('12 Mill St, Fairview, Kansas', '12 Mill St, Lakeside, Kansas', 'in two towns'),
+                ('120 West Mill St, Fairview, Kansas', '120 West Oak St, Fairview, Kansas', None),
+                ('Fairview, Kansas Territory', 'Fairview, Kansas', 'same name'),
                 ('Fairview, Breton County, Kansas', 'Fairview, Marsh County, Kansas', None),
                 ('Fairview, Kansas', 'Fairview, Ohio', None),
                 ('12 Mill Street, Fairview, Kansas', '14 Mill Street, Fairview, Kansas', None),
@@ -141,6 +146,48 @@ class PlacesOnePersonTests(unittest.TestCase):
                 got = places._why_alike(places._written_levels(a), places._written_levels(b))
                 self.assertEqual(got, places._why_alike(places._written_levels(b), places._written_levels(a)))
                 self.assertIn(why, got) if why else self.assertIsNone(got)
+
+    def test_one_address_with_and_without_its_county_is_a_pair(self) -> None:
+        self._fact('12 Mill Street, Fairview, Kansas', date='1910')
+        self._fact('12 Mill Street, Fairview, Breton County, Kansas', date='1920')
+        ((_one, _other, why),) = self._pairs()
+        self.assertEqual(why, 'the same street address')
+
+    def test_a_name_the_list_of_places_already_knows_is_a_pair(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Breton County, Kansas, USA')
+        self.conn.execute("INSERT INTO place_names VALUES ('l-0000000001', 'Hartley Landing')")
+        self.conn.execute('INSERT INTO place_history(place_id, hierarchy) VALUES (?, ?)',
+                          ('l-0000000001', 'Fairview, Marsh County, Kansas, USA'))
+        self._fact('Hartley Landing, Kansas')
+        self._fact('Fairview, Marsh County, Kansas')
+        self._fact('Mill Farm, Hartley Landing, Kansas')
+        for linked in (False, True):        # off his page, then on it
+            with self.subTest(linked=linked):
+                if linked:
+                    self._fact('Fairview', place_id='l-0000000001')
+                pairs = self._data()['pairs']
+                self.assertEqual(len(pairs), 2, pairs)
+                for p in pairs:
+                    self.assertIn('another or older name', p['why'])
+
+    def test_one_name_in_two_towns_is_a_pair_only_on_his_own_page(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'City Cemetery',
+                   hierarchy='City Cemetery, Lakeside, Breton County, Kansas, USA')
+        self._fact('City Cemetery, Fairview, Kansas', ctype='burial')
+        self.assertEqual(self._pairs(), [])
+        self._fact('City Cemetery, Lakeside', ctype='burial', place_id='l-0000000001')
+        ((_one, _other, why),) = self._pairs()
+        self.assertEqual(why, 'the same name, in two towns')
+
+    def test_two_homes_in_the_same_years_do_not_list_strangers(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Kansas, USA')
+        self._fact(place_id='l-0000000001', date='1900')
+        self._fact('Granton, Ohio', date='1905', source='s-00000000aa')
+        self._fact(place_id='l-0000000001', date='1910')
+        self._fact('Granton, Ohio', who=[self.OTHER])
+        kin = self._fact('Granton, Ohio', who=[self.KIN], source='s-00000000aa')
+        (pair,) = self._data()['pairs']
+        self.assertEqual([o['claim_id'] for o in pair['also']], [kin])
 
     def test_a_home_inside_the_years_of_another_is_a_pair(self) -> None:
         self._fact('Lakeside, Kansas', date='1900')
@@ -174,7 +221,7 @@ class PlacesOnePersonTests(unittest.TestCase):
         (pair,) = self._data()['pairs']
         self.assertEqual(pair['shared'], [f'Name of {self.KIN}'])
         self.assertEqual([(o['claim_id'], o['same_record']) for o in pair['also']],
-                         [(same_words, False), (same_record, True)])
+                         [(same_record, True), (same_words, False)])
 
     def test_a_merged_record_counts_as_the_one_kept(self) -> None:
         self._fact('Lakeside, Kansas')
