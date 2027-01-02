@@ -6,7 +6,7 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "856a416a08fd337061abc852c9bf07af101de89a4fff28eb3d26f4a880779193",
+      "sha256": "0a555a784abcd8f21e6586bad0acd4aa39e121dcd6475fb2a86c7aa58a9aece2",
       "spec_version": "2.109",
       "src": ".claude/skills/README.md"
     },
@@ -132,7 +132,7 @@
     {
       "path": ".agents/skills/normalize-places/SKILL.md",
       "category": "operating",
-      "sha256": "3f22ab3e5a588a29b73c8ad849132f207f51d9a3ecf181cbec40f98be64df247",
+      "sha256": "5eaaa40fa263b14c74cf1c394ebab3f69d4097620b6b028c091d1a8dac49d5fc",
       "spec_version": "2.109",
       "src": ".claude/skills/normalize-places/SKILL.md"
     },
@@ -370,7 +370,7 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "856a416a08fd337061abc852c9bf07af101de89a4fff28eb3d26f4a880779193",
+      "sha256": "0a555a784abcd8f21e6586bad0acd4aa39e121dcd6475fb2a86c7aa58a9aece2",
       "spec_version": "2.109"
     },
     {
@@ -478,7 +478,7 @@
     {
       "path": ".claude/skills/normalize-places/SKILL.md",
       "category": "operating",
-      "sha256": "3f22ab3e5a588a29b73c8ad849132f207f51d9a3ecf181cbec40f98be64df247",
+      "sha256": "5eaaa40fa263b14c74cf1c394ebab3f69d4097620b6b028c091d1a8dac49d5fc",
       "spec_version": "2.109"
     },
     {
@@ -1753,7 +1753,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "58ed3259dd59333cf3bc9afcbe9af4714b88de4cadd4b13ffeb79d0b14685eda",
+      "sha256": "188321e8f77ed1f85c16fe2a59ed6e88971a4d001f3b83c7417d8e7064278288",
       "spec_version": "2.109",
       "src": "tools/README.md"
     },
@@ -2117,7 +2117,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "2b6447b71ef4e8b0d683480d38886043650478ebc6e9edf9f550c7f0b22167b4",
+      "sha256": "025bfcad2d4dd642c07fe869f8e557f1ed95af5789eaec306d2377fd17a4553c",
       "spec_version": "2.109",
       "src": "tools/places.py"
     },
@@ -3391,7 +3391,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "b31595e75a4ae881169b4673119c3011504b2232525de25d0da00fac09b7ecea",
+      "sha256": "49d7bda672f7500c784670e97a4e7a08b46464f62b87401734a5fbbbc515b114",
       "spec_version": "2.109"
     },
     {
@@ -3416,7 +3416,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "74dfb6091b190c45e32e8cb3464eb2ce44f2358bc2259903a25323fa9b506f35",
+      "sha256": "4d853f1b47ce02a3b4549e07d203561c34578ef4c9369d8bae72ef090fd616aa",
       "spec_version": "2.109"
     },
     {
@@ -3483,7 +3483,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a413d4e59eb449d7fb74727bf0a275de4b8168f1d11a3e86497122215b7e9562",
+      "sha256": "56f0832578fad2240d7b184d031759525b3add5c13561f3a075cfab678be4483",
       "spec_version": "2.109",
       "src": "TOOLING.md"
     },

@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import io
+import itertools
 import json
 import random
 import sqlite3
@@ -74,6 +75,244 @@ def _add_vital(conn, cid, ctype, people, place_text=None, place_id=None, status=
                      (pid, f'Name of {pid}', f'people/{pid}.md'))
         conn.execute('INSERT INTO claim_persons(claim_id, person_id, position, role) '
                      'VALUES (?,?,?,?)', (cid, pid, position, role))
+
+
+class PlacesOnePersonTests(unittest.TestCase):
+    """`fha places candidates --person`: two names for one home read on a page
+    as two homes, so the page's own places are held against each other, and
+    the other people a repair would reach are listed with it."""
+
+    ME, KIN, OTHER = 'p-0000000001', 'p-0000000002', 'p-0000000003'
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        self.conn = _make_index(self.root)
+        self.addCleanup(self.conn.close)
+        self.n = 0
+
+    def _fact(self, words=None, *, who=None, place_id=None, date='1910', ctype='residence',
+              source=None, roles=(), **kw) -> str:
+        self.n += 1
+        cid = f'c-00000000{self.n:02d}'
+        _add_vital(self.conn, cid, ctype, 
+                   list(itertools.zip_longest(who or [self.ME], roles)), words,
+                   place_id=place_id, date_edtf=date, **kw)
+        self.conn.execute('UPDATE claims SET source_id = ? WHERE id = ?',
+                          (source or f's-00000000{self.n:02d}', cid))
+        return cid
+
+    def _data(self, pid=None, **kw):
+        self.conn.commit()
+        result = places.run_person_places(self.root, pid or self.ME, **kw)
+        self.assertEqual(result['status'], 'ok')
+        return result.data
+
+    def _pairs(self):
+        return [(p['one']['name'], p['other']['name'], p['why']) for p in self._data()['pairs']]
+
+    def _cli(self, *argv):
+        self.conn.commit()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = places._standalone_main(['candidates', '--root', str(self.root), *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_district_and_its_bare_name_are_a_pair(self) -> None:
+        # The registered name repeats its county, as names made from records do.
+        _add_place(self.conn, 'l-0000000001', 'Dry Creek District, Breton County',
+                   hierarchy='Dry Creek District, Breton County, Kansas, USA')
+        self._fact('Dry Creek, Breton County, Kansas')
+        ((_one, _other, why),) = self._pairs()
+        self.assertEqual(why, 'the same name apart from "District"')
+
+    def test_what_makes_a_pair(self) -> None:
+        for a, b, why in (
+                ('Cedar Ridge Estates, Breton County, Kansas', 'Upper Cedar Ridge, Kansas', 'Cedar Ridge'),
+                ('12 Mill Street, Fairview, Kansas 66401', '12 Mill St, Fairview, Kansas', 'street address'),
+                ('Fairvue, Kansas', 'Fairview, Kansas', 'spelling'),
+                ('Fairvue, Breton County', 'Fairview, Kansas', 'spelling'),
+                ('214 N 5th St, Fairview, Kansas', '214 North 5th Street, Kansas', 'street address'),
+                ('12 Mill St, Fairview, Kansas', '12 Mill St, Breton County, Kansas', 'street address'),
+                ('12 Mill St, Fairview, Kansas', '12 Mill St, Lakeside, Kansas', 'in two towns'),
+                ('120 West Mill St, Fairview, Kansas', '120 West Oak St, Fairview, Kansas', None),
+                ('Fairview, Kansas Territory', 'Fairview, Kansas', 'same name'),
+                ('Fairview, Breton County, Kansas', 'Fairview, Marsh County, Kansas', None),
+                ('Fairview, Kansas', 'Fairview, Ohio', None),
+                ('12 Mill Street, Fairview, Kansas', '14 Mill Street, Fairview, Kansas', None),
+                ('Elm Hill Cemetery, Fairview, Kansas', 'Oak Grove Cemetery, Fairview, Kansas', None),
+                ('Mill Creek, Fairview, Kansas', 'Fairview, Kansas', None),
+                ('Breton, Breton County, Kansas', 'Breton County, Kansas', None)):
+            with self.subTest(a=a, b=b):
+                got = places._why_alike(places._written_levels(a), places._written_levels(b))
+                self.assertEqual(got, places._why_alike(places._written_levels(b), places._written_levels(a)))
+                self.assertIn(why, got) if why else self.assertIsNone(got)
+
+    def test_one_address_with_and_without_its_county_is_a_pair(self) -> None:
+        self._fact('12 Mill Street, Fairview, Kansas', date='1910')
+        self._fact('12 Mill Street, Fairview, Breton County, Kansas', date='1920')
+        ((_one, _other, why),) = self._pairs()
+        self.assertEqual(why, 'the same street address')
+
+    def test_a_name_the_list_of_places_already_knows_is_a_pair(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Breton County, Kansas, USA')
+        self.conn.execute("INSERT INTO place_names VALUES ('l-0000000001', 'Hartley Landing')")
+        self.conn.execute('INSERT INTO place_history(place_id, hierarchy) VALUES (?, ?)',
+                          ('l-0000000001', 'Fairview, Marsh County, Kansas, USA'))
+        self._fact('Hartley Landing, Kansas')
+        self._fact('Fairview, Marsh County, Kansas')
+        self._fact('Mill Farm, Hartley Landing, Kansas')
+        for linked in (False, True):        # off his page, then on it
+            with self.subTest(linked=linked):
+                if linked:
+                    self._fact('Fairview', place_id='l-0000000001')
+                pairs = self._data()['pairs']
+                self.assertEqual(len(pairs), 2, pairs)
+                for p in pairs:
+                    self.assertIn('another or older name', p['why'])
+
+    def test_one_name_in_two_towns_is_a_pair_only_on_his_own_page(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'City Cemetery',
+                   hierarchy='City Cemetery, Lakeside, Breton County, Kansas, USA')
+        self._fact('City Cemetery, Fairview, Kansas', ctype='burial')
+        self.assertEqual(self._pairs(), [])
+        self._fact('City Cemetery, Lakeside', ctype='burial', place_id='l-0000000001')
+        ((_one, _other, why),) = self._pairs()
+        self.assertEqual(why, 'the same name, in two towns')
+
+    def test_two_homes_in_the_same_years_do_not_list_strangers(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Kansas, USA')
+        self._fact(place_id='l-0000000001', date='1900')
+        self._fact('Granton, Ohio', date='1905', source='s-00000000aa')
+        self._fact(place_id='l-0000000001', date='1910')
+        self._fact('Granton, Ohio', who=[self.OTHER])
+        kin = self._fact('Granton, Ohio', who=[self.KIN], source='s-00000000aa')
+        (pair,) = self._data()['pairs']
+        self.assertEqual([o['claim_id'] for o in pair['also']], [kin])
+
+    def test_a_home_inside_the_years_of_another_is_a_pair(self) -> None:
+        self._fact('Lakeside, Kansas', date='1900')
+        self._fact('Granton, Kansas', date='1905')
+        self._fact('Lakeside, Kansas', date='1910')
+        ((_one, _other, why),) = self._pairs()
+        self.assertIn('Granton, Kansas in 1905 falls between', why)
+
+    def test_two_registered_homes_list_the_household_in_the_same_record(self) -> None:
+        for lid, name in (('l-0000000001', 'Fairview'), ('l-0000000002', 'Granton')):
+            _add_place(self.conn, lid, name, hierarchy=f'{name}, Kansas, USA')
+        self._fact(place_id='l-0000000001', date='1900')
+        self._fact(place_id='l-0000000002', date='1905', who=[self.ME, 'p-0000000004'], source='s-00000000aa')
+        self._fact(place_id='l-0000000001', date='1910')
+        kin = self._fact(place_id='l-0000000002', date='1905', who=[self.KIN], source='s-00000000aa')
+        unlinked = self._fact('Granton, Kansas', date='1905', who=[self.KIN], source='s-00000000aa')
+        self._fact('Lakeside, Kansas', date='1905', who=[self.KIN], source='s-00000000aa')
+        self._fact(place_id='l-0000000002', who=[self.OTHER])
+        self._fact('Granton, Kansas', who=[self.OTHER])
+        (pair,) = self._data()['pairs']
+        self.assertEqual(pair['shared'], ['Name of p-0000000004'])
+        self.assertEqual([o['claim_id'] for o in pair['also']], [kin, unlinked])
+
+    def test_a_house_within_a_town_is_not_the_house_of_that_name_in_another_state(self) -> None:
+        """The list of places gives the house only its name and the town it is
+        in; a relative's house of the same name in Ohio is not his."""
+        _add_place(self.conn, 'l-0000000001', 'Granton', hierarchy='Granton, Kansas, USA')
+        _add_place(self.conn, 'l-0000000003', 'Lakeside', hierarchy='Lakeside, Kansas, USA')
+        _add_place(self.conn, 'l-0000000002', '12 Mill Street', within='l-0000000001')
+        self._fact(place_id='l-0000000003', date='1900')
+        self._fact(place_id='l-0000000002', date='1905', source='s-00000000aa')
+        self._fact(place_id='l-0000000003', date='1910')
+        same = self._fact('12 Mill Street, Granton, Kansas', who=[self.KIN], source='s-00000000aa')
+        self._fact('12 Mill Street, Granton, Ohio', who=[self.KIN], source='s-00000000aa')
+        (pair,) = self._data()['pairs']
+        self.assertEqual([o['claim_id'] for o in pair['also']], [same])
+
+    def test_a_home_he_only_witnessed_is_not_his(self) -> None:
+        self._fact('Lakeside, Kansas', date='1900')
+        self._fact('Granton, Kansas', date='1905', who=[self.OTHER, self.ME], roles=('subject', 'witness'))
+        self._fact('Lakeside, Kansas', date='1910')
+        self.assertEqual(self._pairs(), [])
+
+    def test_the_same_words_in_another_order_are_another_place(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Kansas City', hierarchy='Kansas City, Missouri, USA')
+        self._fact('Kansas City, Missouri')
+        other = self._fact('Missouri City, Kansas')
+        self._fact('Missouri City, Kansas', who=[self.OTHER])
+        data = self._data()
+        self.assertEqual(len(data['places']), 2)
+        (pair,) = data['pairs']
+        self.assertNotIn(other, pair['one']['claims'])
+        self.assertEqual(pair['also'], [])
+
+    def test_a_home_within_the_other_or_a_move_is_no_pair(self) -> None:
+        for words, date in (('Lakeside, Kansas', '1900'), ('Mill Farm, Lakeside, Kansas', '1905'),
+                            ('Lakeside, Kansas', '1910'), ('Granton, Kansas', '1920')):
+            self._fact(words, date=date)
+        self.assertEqual(self._pairs(), [])
+
+    def test_which_wordings_name_several_places(self) -> None:
+        for words, several in (('Fairview and Lakeside, Kansas', True), ('Fairview / Lakeside, Kansas', True),
+                               ('Port of Spain, Trinidad and Tobago', False), ('Trinidad and Tobago', False),
+                               ('King and Queen County, Virginia', False), ('Portland, Oregon', False)):
+            with self.subTest(words=words):
+                self.assertEqual(places._names_several(words, places._written_levels(words)), several)
+
+    def test_a_wording_that_names_two_places_is_listed_but_not_paired(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Fairview', hierarchy='Fairview, Kansas, USA')
+        self._fact('Fairview, Kansas; Lakeside, Kansas')
+        data = self._data()
+        self.assertEqual((len(data['places']), data['pairs']), (1, []))
+
+    def test_the_other_people_a_repair_reaches_are_listed(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Dry Creek District',
+                   hierarchy='Dry Creek District, Breton County, Kansas, USA')
+        words = 'Dry Creek, Breton County, Kansas'
+        self._fact(words, who=[self.ME, self.KIN], source='s-00000000aa')
+        same_words = self._fact(words, who=[self.OTHER])
+        same_record = self._fact('Dry Creek Township, Breton County, Kansas', who=[self.KIN],
+                                 source='s-00000000aa')
+        self._fact('Dry Creek Township, Breton County, Kansas', who=[self.OTHER])
+        self._fact(words, who=[self.OTHER], place_id='l-0000000001')
+        (pair,) = self._data()['pairs']
+        self.assertEqual(pair['shared'], [f'Name of {self.KIN}'])
+        self.assertEqual([(o['claim_id'], o['same_record']) for o in pair['also']],
+                         [(same_record, True), (same_words, False)])
+
+    def test_a_merged_record_counts_as_the_one_kept(self) -> None:
+        self._fact('Lakeside, Kansas')
+        self._fact('Granton, Kansas', who=[self.KIN])
+        self.conn.execute('UPDATE persons SET merged_into = ? WHERE id = ?', (self.ME, self.KIN))
+        for pid in (self.ME, self.KIN):
+            data = self._data(pid)
+            self.assertEqual(data['person'][0], self.ME)
+            self.assertEqual(len(data['places']), 2)
+
+    def test_suggested_and_negated_facts_stay_out(self) -> None:
+        self._fact('Lakeside, Kansas', status='suggested')
+        self._fact('Granton, Kansas', negated=1)
+        self.assertEqual(self._data()['places'], [])
+        self.assertEqual(len(self._data(include_suggested=True)['places']), 1)
+
+    def test_the_printed_list_gives_the_command_and_writes_nothing(self) -> None:
+        _add_place(self.conn, 'l-0000000001', 'Dry Creek District',
+                   hierarchy='Dry Creek District, Breton County, Kansas, USA')
+        cid = self._fact('Dry Creek, Breton County, Kansas')
+        code, out, _err = self._cli('--person', self.ME)
+        self.assertEqual(code, 0)
+        self.assertIn(f'confirm place {cid} --into l-0000000001 --dry-run', out)
+        self.assertIn('nothing was written', out)
+        self.assertIsNone(self.conn.execute('SELECT place_id FROM claims').fetchone()[0])
+
+    def test_what_it_refuses(self) -> None:
+        self._fact('Lakeside, Kansas')
+        for argv in (('--person', self.ME, '--register'), ('--person', self.ME, '--unsettled'),
+                     ('--person', self.ME, '--dry-run'), ('--person', self.ME, '--threshold', '2'),
+                     ('--person', 'p-0000000009'), ('--person', 'Walter')):
+            with self.subTest(argv=argv):
+                code, out, err = self._cli(*argv)
+                self.assertEqual((code, out), (places.EXIT_FAILURE, ''))
+                self.assertIn('ERROR: ', err)
 
 
 class PlacesUnsettledTests(unittest.TestCase):
