@@ -266,6 +266,31 @@ class FactNotesPageTests(base._Base):
         self.assertIn('<script src="../vendor/fha-facts.js" defer></script>', page)
         self.assertLess(page.index('id="fact-notes"'), page.index('id="records"'))
 
+    def test_a_version_many_records_give_folds_the_ones_past_three(self):
+        """Twelve censuses that agree were twelve titles in one sentence."""
+        self.seed()   # two records give 3 March 1840
+        self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', confidence='low')
+
+        def more(n):
+            sid = f's-dddddddd{n:02d}'
+            self.source(sid, f'Letter {n}', source_type='letter', date='1880')
+            self.dated(f'c-dddddddd{n:02d}', sid, '1840-03-03', '1840-03-03', '1840-03-03')
+
+        def titles(text):
+            return re.findall(r'<a href="[^"]+">([^<]+)</a>', text)
+        more(1)
+        more(2)
+        self.build()
+        note = _note(self.person_page(), 'birth')
+        self.assertNotIn('note-more', note)   # four: "and 1 more" saves nothing
+        more(3)
+        self.build()
+        line = re.search(r'3 March 1840</span>: (.*?)</li>', _note(self.person_page(), 'birth'), re.S).group(1)
+        shown, rest = line.split('<details class="note-more"><summary>and 2 more</summary>')
+        self.assertEqual((len(titles(shown)), len(titles(rest))), (3, 2))
+        self.assertTrue(rest.strip().endswith('</details>.'), rest)
+        self.assertEqual(len(set(titles(line))), 5)
+
     def test_a_place_only_record_is_not_listed_as_supporting_a_day(self):
         # A census that says only "Kansas" fits the 3 March 1840 version, but
         # it gives no day, so the note must not print it under that date.

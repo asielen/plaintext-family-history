@@ -2226,6 +2226,16 @@ ul.fact-notes p { margin: 0; }
 ul.fact-notes ul { margin: 0.2em 0; padding-left: 1.2em; }
 .fact-note-label { font-weight: 700; color: var(--ink); }
 .fact-version { font-weight: 700; }
+/* "and 7 more" after a note's first records, part of the sentence when shut
+   and when open. */
+.note-more, .note-more > summary { display: inline; }
+/* Shut, it is an empty inline block: an inline box would stay in sight, and a
+   block would put the full stop on a line of its own. */
+.note-more::details-content { display: inline-block; }
+.note-more[open]::details-content { display: inline; }
+.note-more > summary { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+.note-more > summary:hover { color: var(--ink); text-decoration-style: solid; }
+.note-more[open] > summary::after { content: ":"; }
 .fact-note-back { font-size: var(--text-xs); }
 dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .fact-pop { position: absolute; z-index: 20; width: max-content; max-width: min(28rem, calc(100vw - 16px));
@@ -2490,10 +2500,11 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
-/* The children under the family sentences: a small tree of boxes, one branch
-   for each husband, wife or partner, in the charts' blue and purple. Two
+/* The children, and the brothers and sisters, under the family sentences: a
+   small tree of boxes, one branch for each husband, wife or partner (for half
+   brothers and sisters, for each parent not shared), in the charts' blue and purple. Two
    columns for a big family where there is room. */
-.kids { container-type: inline-size; margin: var(--space-4) 0 0; }
+.kids { container-type: inline-size; margin: var(--space-4) 0 0; max-width: var(--measure); }
 .family-sentences p.kids-with { display: flex; align-items: baseline; gap: 0 0.4em;
                                margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 /* Two lines for a marriage and one for a couple with none on record, as in
@@ -2521,7 +2532,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .kids-f .kids-box { background: var(--tree-lilac); }
 @container (min-width: 29rem) { .kids-two { columns: 2; column-gap: 0.75rem; } }
 @media (pointer: coarse) and (max-width: 60rem) { .kids-box { padding-block: 9px; } .kids li { padding-block: 4px; } }
-@media print { .kids-box { background: none !important; } .kids-with { break-after: avoid; } }
+@media print { .kids-box { background: none !important; } .kids-head, .kids-with { break-after: avoid; } }
 /* The roles panel (page_sections: roles) under the family sentences, on
    the same thick rule: one line per role, its icon, kind and years first. */
 .roles-panel .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }

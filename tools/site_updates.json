@@ -18,11 +18,42 @@
       "every_page": "dcc83073b0b58137"
     },
     {
+      "what": "Saving the questions file no longer rebuilds the pages of everybody a question names.",
+      "pages": [],
+      "code": "364173f11c4aebb8",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
+      "what": "Brothers and sisters are in small boxes under the children on a person's page.",
+      "pages": [
+        "people"
+      ],
+      "code": "c81d9d691f24efa2",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
+      "what": "A surname a record spells its own way is no longer read as a trade, and a fact linked to a county is no longer put in a town of that name.",
+      "pages": [
+        "people",
+        "places"
+      ],
+      "code": "57c4e920f9fddfba",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
+      "what": "A note on a fact names the first three records that agree, then \"and 7 more\", which opens the rest.",
+      "pages": [
+        "people"
+      ],
+      "code": "a8edb304e0e54963",
+      "every_page": "dcc83073b0b58137"
+    },
+    {
       "what": "The Family section's hourglass chart draws a partner no record says the person married, with the children they had together.",
       "pages": [
         "people"
       ],
-      "code": "ac62af2e7c0d57e5",
+      "code": "747c116c8a3c19e3",
       "every_page": "dcc83073b0b58137"
     }
   ]

@@ -56,14 +56,16 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     the archive), changed person files, records whose row in the index
     changed (a rename, dates, kind, file name, alternate names, link
     aliases, a place's history), records whose page appeared or went,
-    places from `places/*_l-….md`, events, and on the linked preview
-    everyone a changed file's open questions name in `refs:`;
+    places from `places/*_l-….md`, events, and
+    everyone with a birth, marriage, death or burial that an open question
+    begins or stops putting in doubt (`row:identity`), since such a fact
+    dates nothing on their relatives' pages either;
   - person pages: everyone a seed reaches (for a source, everyone its
     claims, `people:` or interview `speakers:` named before or after, merged
     ids followed), their family within three steps (the family tree shows
-    grandparents, grandchildren and step-families with their years), all
-    their ancestors (the "line to the home person", the descendant charts)
-    and, for a changed person, everyone whose "who shares records" chart
+    grandparents, grandchildren and step-families with their years, and a
+    half-sister's box stands under her other parent's name) and, for a
+    changed person, everyone whose "who shares records" chart
     named them last build, and everyone who shares a record with them
     before or after (only those whose chart names them now, its first
     `_SWARM_CAP`, when the change was a rename that kept their records).
@@ -134,6 +136,11 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - when a list of the photos that stay home for somebody set aside changed
     (`photos_held:` in a MANIFEST.md in `set-aside/`): every page that shows
     a picture, since the line put in or taken out can name any photo;
+  - the page of a person whose own page shows a question differently, alone:
+    the words beside a fact it puts in doubt, the workbench's question log,
+    the shared site's count of their questions. Any other edit of
+    `notes/questions.md`, a working file saved many times a day, builds no
+    record page;
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
@@ -231,8 +238,7 @@ _INPUT_FILES = ('fha.yaml',)
 # The site reads home.md (the home page, always rebuilt), and through the
 # shared readers discoveries.md, questions.md, research-log.md,
 # records-to-get.md, cooccur_dismissed.json, narratives/ and surnames/;
-# those, and every notes/ file in the linked preview (its open questions
-# can come from anywhere), rebuild everything.
+# those feed the shared pages, or are compared person by person.
 _HOME_NOTE = 'notes/home.md'
 _NARRATIVES = 'notes/narratives/'
 _RESEARCH_LOG = 'notes/research-log.md'
@@ -939,8 +945,7 @@ def record_reach(builder) -> dict:
     record touched BEFORE it was edited: {'sources': {sid: [people,
     places]}, 'records': {archive-relative path: id}, 'attached':
     {archive-relative path: sid}, 'generated': [paths of generated person
-    views, which the site never reads], 'questions': {archive-relative
-    path: people its open questions name (linked preview)}, 'copies':
+    views, which the site never reads], 'copies':
     {sid: its copy group's key} (`copy_of:`)}. A source's
     people are everyone its claims or `people:` name and its interview
     `speakers:`, merged ids followed to the page they now belong to."""
@@ -1026,19 +1031,21 @@ def record_reach(builder) -> dict:
     for lid, tokens, _asked in _links_in_place_notes(builder):
         for token in tokens:
             cite(token, {f'l:{lid}'})
+    for pages, tokens, _asked in _links_in_questions(builder):
+        for token in tokens:
+            cite(token, pages)
     return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
-            'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()},
             'copies': dict(sorted(builder._source_copy_map().items()))}
 
 
 def _pages_showing_words(builder, records: dict[str, str]):
     """For a file of the archive (its path in the index), the record pages
-    that show its words: its own record's page, for an open question the page
-    of everyone it is about, and for a record with a link in the words of a
-    fact, the pages of that fact's people and places too. `records` is
-    `record_reach`'s: {path: record id}."""
+    that show its words: its own record's page, and for a record with a link
+    in the words of a fact, the pages of that fact's people and places too.
+    `records` is `record_reach`'s: {path: record id}. An open question's
+    words are followed one question at a time (`_links_in_questions`)."""
     facts: dict[str, set[str]] = {}
     for sid, pid, lid in builder.conn.execute(
             'SELECT c.source_id, cp.person_id, c.place_id FROM claims c '
@@ -1052,8 +1059,6 @@ def _pages_showing_words(builder, records: dict[str, str]):
         rel = str(rel or '').replace('\\', '/')
         rid = records.get(rel) or (_id_in_name(rel, 'l') if rel.startswith('places/') else None)
         units = {f'{rid[:1].lower()}:{rid}'} if rid else set()
-        units.update(f'p:{one}' for pid in builder.question_refs.get(rel, ())
-                     for one in _both_ids(builder, pid))
         return units | facts.get(rid, set())
     return pages
 
@@ -1067,6 +1072,21 @@ def _links_in_place_notes(builder):
             asked: set[str] = set()
             rows = citation_rows(notes.splitlines(), NotingNames(builder.alias_map, asked))
             yield lid, {normalize_id(str(token)) for token, _kind, _line in rows}, asked
+
+
+def _links_in_questions(builder):
+    """(the pages that show it, the records it links, the names it links by)
+    for each open question people's pages show. One question at a time: one
+    file can hold thousands, and a person linked in one of them is on the
+    pages of the people that one names, not of everybody in the file."""
+    shown: dict[int, tuple[dict, set[str]]] = {}
+    for pid, infos in builder.questions_on_pages().items():
+        for info in infos:
+            shown.setdefault(id(info), (info, set()))[1].add(f'p:{pid}')
+    for info, pages in shown.values():
+        asked: set[str] = set()
+        rows = citation_rows(info['block'].splitlines(), NotingNames(builder.alias_map, asked))
+        yield pages, {normalize_id(str(token)) for token, _kind, _line in rows}, asked
 
 
 def _with_larger_places(builder, lid: str | None) -> list[str]:
@@ -1106,6 +1126,9 @@ def _pages_of_shared_names(builder, before: dict, now: dict, records: dict[str, 
             out |= pages_of(rel)
     out |= {f'l:{lid}' for lid, _tokens, asked in _links_in_place_notes(builder)
             if names & asked}
+    for pages, _tokens, asked in _links_in_questions(builder):
+        if names & asked:
+            out |= pages
     return out
 
 
@@ -1416,12 +1439,20 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # the name, or one gone, changes whom it is about, not its own file.
     sources |= {sid for sid in set(old_reach.get('sources') or {}) | set(new_reach['sources'])
                 if (old_reach.get('sources') or {}).get(sid) != new_reach['sources'].get(sid)}
-    old_questions = old_reach.get('questions') or {}
+    # The open questions. One that says a birth or death may be another
+    # person's takes its year off the relatives' pages too, so that person
+    # counts as changed; any other can show only on the pages of the people
+    # it names (`_SiteBuilder._question_decisions`).
+    if 'row:identity' in old:
+        people |= changed_in('row:identity')
+        extra |= {f'p:{pid}' for pid in changed_in('row:identity_words') | changed_in('row:question')}
+    else:
+        # A build record from before it kept them: everyone the changed
+        # files' questions name, then and now.
+        for rel in changed:
+            people.update((old_reach.get('questions') or {}).get(rel) or ())
+            people.update(builder.people_in_questions(rel))
     for rel in changed:
-        # The linked preview files a research file's open questions on the
-        # page of everyone their `refs:` name, before and after the edit.
-        for pid in (old_questions.get(rel) or []) + sorted(builder.question_refs.get(rel, ())):
-            people.add(pid)
         rid = records.get(rel)
         old_rid = (old_reach.get('records') or {}).get(rel)
         if rid or old_rid:
@@ -1439,8 +1470,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             # The stories and the research log ("searched on …" lines on
             # person pages) are compared by whom they name, above.
             # Every other note the site reads feeds a shared page only (the
-            # discoveries, questions, surname pages), rebuilt every time; on
-            # the linked preview a question's people are seeded above.
+            # discoveries, questions, surname pages), rebuilt every time; the
+            # questions on people's pages are compared above.
             continue
         if rel == _PLACES_YAML or rel.startswith('events/'):
             continue              # read through the index: compared above
@@ -2112,26 +2143,21 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             people.add(survivor)
             row = builder.person_meta.get(survivor)
 
-    parents: dict[str, set[str]] = {}
     neighbours: dict[str, set[str]] = {}
 
-    def tie(a: str, rel: str, b: str) -> None:
+    def tie(a: str, b: str) -> None:
         # A merged person's ties are drawn as the survivor's too.
         for x in _both_ids(builder, a):
             for y in _both_ids(builder, b):
                 neighbours.setdefault(x, set()).add(y)
                 neighbours.setdefault(y, set()).add(x)
-                if rel == 'parent':
-                    parents.setdefault(x, set()).add(y)
-                elif rel == 'child':
-                    parents.setdefault(y, set()).add(x)
-    for a, rel, b in conn.execute('SELECT person_id, rel, other_id FROM relationships'):
-        tie(a, rel, b)
+    for a, b in conn.execute('SELECT person_id, other_id FROM relationships'):
+        tie(a, b)
     # The owner's own guesses, which the workbench draws as family too.
     for ties in guesses:
         for a, found in ties.items():
-            for group, b in found:
-                tie(a, {'parents': 'parent', 'children': 'child'}.get(group, ''), b)
+            for _group, b in found:
+                tie(a, b)
 
     def with_family(pids: set[str]) -> set[str]:
         found = frontier = set(pids)
@@ -2140,12 +2166,6 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             found = found | frontier
         return found
     persons = with_family(people)
-    stack = list(people)
-    while stack:
-        for parent in parents.get(stack.pop(), ()):
-            if parent not in persons:
-                persons.add(parent)
-                stack.append(parent)
     # A person's "who shares records" chart names people on the same
     # records and photographs, however far apart in the family. Every chart
     # that named a changed person last build is rebuilt (the page's build
@@ -2532,10 +2552,9 @@ def _places_that_may_hold(conn) -> dict[str, set[str]]:
 def pages_naming(conn, ids) -> set[str]:
     """The record pages (site-relative files) that can show any of `ids`:
     for a person, their own page, the pages of their family within
-    `_KIN_REACH` steps and of all their ancestors (trees and relationship
-    lines), the sources whose claims or `people:` name them, and the places
-    of those claims with every place that may list them; for a claim, its source and the
-    people on it; for a source, its own page and its people's and places';
+    `_KIN_REACH` steps, the sources whose claims or `people:` name them, and
+    the places of those claims with every place that may list them; for a
+    claim, its source and the people on it; for a source, its own page and its people's and places';
     for a place, its own page, the places around and inside it, and the
     people and sources of the claims there; for an event, its own page and
     its people and sources. Read from the index alone, for checking a
@@ -2595,25 +2614,14 @@ def pages_naming(conn, ids) -> set[str]:
                 'UNION SELECT place_id FROM source_places WHERE source_id = ?', (sid, sid)):
             places.add(lid)
     neighbours: dict[str, set[str]] = {}
-    parents: dict[str, set[str]] = {}
-    for a, rel, b in conn.execute('SELECT person_id, rel, other_id FROM relationships'):
+    for a, b in conn.execute('SELECT person_id, other_id FROM relationships'):
         neighbours.setdefault(a, set()).add(b)
         neighbours.setdefault(b, set()).add(a)
-        if rel == 'parent':
-            parents.setdefault(a, set()).add(b)
-        elif rel == 'child':
-            parents.setdefault(b, set()).add(a)
     shown = set(people)
     frontier = set(people)
     for _step in range(_KIN_REACH):
         frontier = {n for p in frontier for n in neighbours.get(p, ())} - shown
         shown |= frontier
-    stack = list(people)
-    while stack:
-        for parent in parents.get(stack.pop(), ()):
-            if parent not in shown:
-                shown.add(parent)
-                stack.append(parent)
     for pid in people:
         for sid, lid in conn.execute(
                 'SELECT c.source_id, c.place_id FROM claims c JOIN claim_persons cp '

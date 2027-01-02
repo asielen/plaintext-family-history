@@ -204,6 +204,11 @@ _WEAK_SITE_RE = re.compile(
 # "City and County of ...": a county, though its first and last words say no
 # division (`_lib._names_a_county` reads those two).
 _COUNTY_OF_RE = re.compile(r"\bcounty of\b", re.IGNORECASE)
+# The county word in a registered place's name, and the words before the name
+# in "City and County of Breton". A parish is left out: in most countries its
+# name is also its village's.
+_COUNTY_WORD_RE = re.compile(r"\b(?:county|co)\b", re.IGNORECASE)
+_COUNTY_LEAD_RE = re.compile(r"^(?:city and )?county of\s+", re.IGNORECASE)
 _TOWNSHIP_RE = re.compile(r"\b(?:township|twp|district)\b\.?", re.IGNORECASE)
 # A number that is part of the name ("District 12", "Route 66"), kept when a
 # postal zone or ZIP code is cut from the end of a part.
@@ -525,8 +530,9 @@ class TownReader:
         When the registry gives nothing readable, the words are read. The
         words' first part is skipped when it is the registered place's own
         name, so a church registered as "Zion Lutheran" never becomes a town
-        of that name. With no registered place, the words are read. Never
-        raises; unreadable input is level 'none'."""
+        of that name, and so is a county's name without the word "County",
+        unless the words are a registered town's. With no registered place,
+        the words are read. Never raises; unreadable input is level 'none'."""
         lid = normalize_id(str(place_id or '')) if place_id else ''
         text = str(place_text or '').strip()
         if lid and lid in self._places:
@@ -538,6 +544,15 @@ class TownReader:
                                   weak=_kind(self._places[lid]) in _WEAK_KINDS)
             if town.level == 'none':
                 return own if own.level != 'none' else town
+            county = place_part_key(_COUNTY_LEAD_RE.sub('', name.split(',')[0].strip()))
+            if (own.level == 'town' and not own.place_id
+                    and _kind(self._places[lid]) in ('', 'county') and _COUNTY_WORD_RE.search(name)
+                    and place_part_key(own.name) == county
+                    and place_part_key((text.split(',') + [''])[1]) != county):
+                # "Breton, Kansas" on a fact linked to Breton County is that
+                # county, written without the word, when no town Breton is
+                # registered.
+                return town
             if own.level == 'town' and _inside(own, town, self._country_alias):
                 return own
             return town

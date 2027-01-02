@@ -691,6 +691,26 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assert_matches_full()
 
+    def test_a_half_brothers_mother_renamed(self) -> None:
+        """Terry's mother never married his father, so she is three steps
+        from his half-sister Joan, whose page heads his box with her name."""
+        self.write('people/stubs/bell__ann_p-zz22222222.md',
+                   '---\nid: p-zz22222222\nname: Ann Bell\nsex: F\nliving: false\ntier: stub\n---\n')
+        self.write('sources/other/terrys-mother_s-zz22222222.md', (
+            "---\nid: s-zz22222222\ntitle: A letter about Terry's mother\nsource_type: letter\n"
+            'source_date: 1901\nsource_class: original\n---\n\n## Claims\n```yaml\n'
+            '- value: Terry was the child of Ann Bell\n  id: c-zz00000002\n  type: relationship\n'
+            '  subtype: biological\n  persons: [p-3676j3k7rk, p-zz22222222]\n'
+            '  roles:\n    child: [p-3676j3k7rk]\n    parent: [p-zz22222222]\n'
+            '  status: accepted\n  confidence: high\n```\n'))
+        self.changed_build()
+        joan = self.out / 'persons' / 'p-0gzzc64207.html'
+        self.assertRegex(joan.read_text(encoding='utf-8'), r'children of <a href="[^"]+">Ann Bell</a>')
+        self.edit('people/stubs/bell__ann_p-zz22222222.md', 'name: Ann Bell', 'name: Ann Moss')
+        self.assert_targeted(self.changed_build())
+        self.assertRegex(joan.read_text(encoding='utf-8'), r'children of <a href="[^"]+">Ann Moss</a>')
+        self.assert_matches_full()
+
     def test_home_person_renamed(self) -> None:
         """The person pages are rebuilt, and nothing waits for a full build:
         no page says how anyone is related to the home person by name."""
