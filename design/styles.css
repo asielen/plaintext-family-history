@@ -2226,6 +2226,16 @@ ul.fact-notes p { margin: 0; }
 ul.fact-notes ul { margin: 0.2em 0; padding-left: 1.2em; }
 .fact-note-label { font-weight: 700; color: var(--ink); }
 .fact-version { font-weight: 700; }
+/* "and 7 more" after a note's first records, part of the sentence when shut
+   and when open. */
+.note-more, .note-more > summary { display: inline; }
+/* Shut, it is an empty inline block: an inline box would stay in sight, and a
+   block would put the full stop on a line of its own. */
+.note-more::details-content { display: inline-block; }
+.note-more[open]::details-content { display: inline; }
+.note-more > summary { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+.note-more > summary:hover { color: var(--ink); text-decoration-style: solid; }
+.note-more[open] > summary::after { content: ":"; }
 .fact-note-back { font-size: var(--text-xs); }
 dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .fact-pop { position: absolute; z-index: 20; width: max-content; max-width: min(28rem, calc(100vw - 16px));
