@@ -1267,6 +1267,317 @@ class SeveralMarriagesTests(_TreeBase):
         self.assertNotIn('chart-swap', got['svg'])
 
 
+class UnmarriedPartnerTests(_TreeBase):
+    """A partner no record says the person married, when the two have
+    children together on record, was on the Descendants view, the family
+    list and the family group sheet and missing from the hourglass: the
+    children hung from the person with no word of their other parent. The
+    partner now has a box joined to the person, with no "m." and no year."""
+
+    MAN, WIFE, RUTH, CORA, DORA = ('p-c000000000', 'p-c100000000', 'p-c200000000',
+                                   'p-c300000000', 'p-c400000000')
+    AMOS, HENRY, NORA, ABEL = 'p-d000000000', 'p-d100000000', 'p-d200000000', 'p-d300000000'
+
+    def _born(self, pid, date):
+        self._seed_source('s-' + pid[2:], 'Birth', source_type='vital-record')
+        self._seed_claim('c-' + pid[2:], 's-' + pid[2:], 'birth', 'Born', date_edtf=date,
+                         persons=(pid,), roles={pid: 'child'})
+
+    def _child(self, pid, name, born, *parents, **kw):
+        self._seed_person(pid, name, surname=name.split()[-1], **kw)
+        for par in parents:
+            self._parent(pid, par)
+        if born:
+            self._born(pid, born)
+
+    def _wife_and_partner(self, *, amos_born='1866', **ruth):
+        """Josiah married Anna in 1872 and had Henry; he had Amos with Ruth,
+        whom no record says he married."""
+        self._seed_person(self.MAN, 'Josiah Webb', surname='Webb', sex='M')
+        self._seed_person(self.WIFE, 'Anna Cole', surname='Cole', sex='F')
+        self._seed_person(self.RUTH, 'Ruth Denton', surname='Denton', sex='F', **ruth)
+        self._spouses(self.MAN, self.WIFE, '1872-01-01')
+        self._child(self.AMOS, 'Amos Webb', amos_born, self.MAN, self.RUTH)
+        self._child(self.HENRY, 'Henry Webb', '1874', self.MAN, self.WIFE)
+
+    def _three_partners(self):
+        """Ruth (Amos, 1866), Anna (married 1872, Henry), Cora (Nora,
+        1880): three partners, one of them a wife."""
+        self._wife_and_partner()
+        self._seed_person(self.CORA, 'Cora Reed', surname='Reed', sex='F')
+        self._child(self.NORA, 'Nora Webb', '1880', self.MAN, self.CORA, sex='F')
+
+    def _model(self, pid=None):
+        return tree_data(self._page(pid or self.MAN))['hourglass']
+
+    def _plain(self, pid=None):
+        tree = self._tree(pid or self.MAN)
+        return re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+
+    names = staticmethod(SeveralMarriagesTests._names)
+
+    def test_the_partner_has_a_box_with_no_marriage_on_the_line(self):
+        self._wife_and_partner()
+        self._run(linked=False)
+        model = self._model()
+        # Amos was born before the 1872 wedding: Ruth comes first.
+        self.assertEqual(self.names(model['line']),
+                         ['Ruth Denton', 'union:Amos Webb', 'Josiah Webb', 'union:Henry Webb', 'Anna Cole'])
+        self.assertEqual(model['extra'], [])
+        ruth, anna = (c for c in model['line'] if c['type'] == 'union')
+        self.assertEqual((ruth['label'], ruth['short']), ('', ''))
+        self.assertEqual(ruth['sheet']['title'], 'Family group sheet: Josiah and Ruth')
+        self.assertEqual(anna['short'], 'm. 1872')
+        # Her own page draws him the same way.
+        hers = self._model(self.RUTH)
+        self.assertEqual(self.names(hers['line']), ['Ruth Denton', 'union:Amos Webb', 'Josiah Webb'])
+        self.assertEqual(hers['line'][1]['short'], '')
+        # The list a reader without script has says the same, in the same order.
+        plain = self._plain()
+        self.assertIn('Child with Ruth Denton: Amos Webb.', plain)
+        self.assertLess(plain.index('Child with Ruth Denton'), plain.index('Married 1872: Anna Cole'))
+
+    def test_a_partner_whose_child_came_after_the_wedding_is_second(self):
+        self._wife_and_partner(amos_born='1879')
+        self._run(linked=False)
+        self.assertEqual(self.names(self._model()['line']),
+                         ['Anna Cole', 'union:Henry Webb', 'Josiah Webb', 'union:Amos Webb', 'Ruth Denton'])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_order_is_the_descendants_views(self):
+        script = ('const C = require(process.argv[1]); const d = JSON.parse(process.argv[2]);'
+                  'const rows = C.descendantRows({people: d.people}, {root: d.start, gen: 3, dates: true, hide: false});'
+                  'process.stdout.write(JSON.stringify(rows.filter(r => r.kind === "wed" ? r.depth === 0 : r.beside && !r.depth)'
+                  '.map(r => d.people[r.kind === "wed" ? r.key : r.beside.key].n)));')
+        for amos_born in ('1866', '1879', None):
+            with self.subTest(amos_born):
+                self.tearDown()
+                self.setUp()
+                self._wife_and_partner(amos_born=amos_born)
+                self._seed_person(self.DORA, 'Dora Pryor', surname='Pryor', sex='F')
+                self._spouses(self.MAN, self.DORA, '1890-01-01')
+                self._run(linked=False)
+                page = self._page(self.MAN)
+                r = subprocess.run(['node', '-e', script, str(CHARTS_JS), _DATA.search(page).group(1)],
+                                   capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(r.returncode, 0, r.stderr)
+                model = self._model()
+                places = {model['line'][1]['order']: model['line'][2]['box']['name'],
+                          **{s['order']: s['spouse']['name'] for s in model['stack']}}
+                self.assertEqual([places[n] for n in sorted(places)], json.loads(r.stdout))
+
+    def test_a_child_with_no_other_parent_still_hangs_from_the_person(self):
+        self._wife_and_partner()
+        self._child(self.ABEL, 'Abel Webb', '1869', self.MAN)
+        self._run(linked=False)
+        model = self._model()
+        self.assertEqual([(c['kind'], [k['name'] for k in c['children']]) for c in model['extra']],
+                         [('other', ['Abel Webb'])])
+        self.assertIn('Child: Abel Webb.', self._plain())
+
+    def test_a_partners_other_children_are_no_stepchildren(self):
+        # Ruth's son with another man is nothing to Josiah: no marriage
+        # made him a stepson.
+        self._wife_and_partner()
+        self._child(self.ABEL, 'Abel Denton', '1860', self.RUTH)
+        self._run(linked=False)
+        self.assertNotIn('Abel Denton', self._hour(self.MAN))
+
+    def test_two_who_adopted_a_child_together_are_joined(self):
+        self._seed_person(self.WIFE, 'Anna Cole', surname='Cole', sex='F')
+        self._seed_person(self.RUTH, 'Ruth Denton', surname='Denton', sex='F')
+        self._seed_person(self.AMOS, 'Amos Cole', surname='Cole')
+        self._seed_source('s-2222222222', 'Decree', source_type='court')
+        self._seed_claim('c-2222222222', 's-2222222222', 'relationship', 'Son', subtype='adoptive',
+                         persons=(self.AMOS, self.WIFE, self.RUTH),
+                         roles={self.AMOS: 'child', self.WIFE: 'parent', self.RUTH: 'parent'})
+        for par in (self.WIFE, self.RUTH):
+            self._parent(self.AMOS, par, claim_id='c-2222222222')
+        self._run(linked=False)
+        model = self._model(self.WIFE)
+        self.assertEqual(self.names(model['line']), ['Anna Cole', 'union:Amos Cole', 'Ruth Denton'])
+        self.assertEqual(model['line'][1]['children'][0]['tie'], 'adopted')
+
+    def test_two_guardians_of_a_child_are_no_couple(self):
+        # A court named a brother and a sister. Descendants still shows both.
+        for nature in ('guardian', 'foster'):
+            with self.subTest(nature):
+                self.tearDown()
+                self.setUp()
+                self._seed_person(self.WIFE, 'Anna Cole', surname='Cole', sex='F')
+                self._seed_person(self.RUTH, 'Edwin Cole', surname='Cole', sex='M')
+                self._seed_person(self.AMOS, 'Amos Webb', surname='Webb')
+                self._seed_source('s-2222222222', 'Order', source_type='court')
+                self._seed_claim('c-2222222222', 's-2222222222', 'relationship', 'Ward', subtype=nature,
+                                 persons=(self.AMOS, self.WIFE, self.RUTH),
+                                 roles={self.AMOS: 'child', self.WIFE: 'parent', self.RUTH: 'parent'})
+                for par in (self.WIFE, self.RUTH):
+                    self._parent(self.AMOS, par, claim_id='c-2222222222')
+                self._run(linked=False)
+                self.assertNotIn('Edwin Cole', self._hour(self.WIFE))
+                self.assertIn('Amos Webb', self._hour(self.WIFE))
+                self.assertNotIn('Edwin Cole', self._plain(self.WIFE))
+                self.assertIn('descendants', self._views(self.WIFE))
+
+    def test_descendants_is_not_offered_for_the_couple_alone(self):
+        # The hourglass draws the two together now, so Descendants shows
+        # nothing more until a child has a family.
+        self._wife_and_partner()
+        self._run(linked=False)
+        self.assertNotIn('descendants', self._views(self.MAN))
+        self._child(self.ABEL, 'Abel Webb', '1899', self.AMOS)
+        self._run(linked=False)
+        self.assertIn('descendants', self._views(self.MAN))
+
+    def _hangs_alone(self, *leaks):
+        """Amos hangs from Josiah, and Josiah's page says nothing of
+        another parent."""
+        page = self._page(self.MAN)
+        for leak in (*leaks, self.RUTH):
+            self.assertNotIn(leak, page)
+        model = self._model()
+        self.assertEqual(self.names(model['line']), ['Josiah Webb', 'union:Henry Webb', 'Anna Cole'])
+        self.assertEqual([(c['kind'], [k['name'] for k in c['children']]) for c in model['extra']],
+                         [('other', ['Amos Webb'])])
+        self.assertNotIn('Child with', self._plain())
+        self.assertIn('Child: Amos Webb.', self._plain())
+        self.assertNotIn(' private', self._hour(self.MAN))
+
+    def test_a_living_or_unknown_partner_is_not_hinted_at_on_the_shared_site(self):
+        for living in ('true', 'unknown'):
+            with self.subTest(living):
+                self.tearDown()
+                self.setUp()
+                self._wife_and_partner(living=living)
+                self._born(self.RUTH, '1845')
+                self._run(linked=False)
+                self._hangs_alone('Ruth Denton')
+                self._run(linked=True)
+                self.assertEqual(self.names(self._model()['line'])[0], 'Ruth Denton')
+
+    def test_a_restricted_partner_is_not_hinted_at_on_the_shared_site(self):
+        for marker in ('true', 'by-request'):
+            with self.subTest(marker):
+                self.tearDown()
+                self.setUp()
+                self._wife_and_partner(frontmatter_extra=f'restricted: {marker}')
+                self._run(linked=False)
+                self._hangs_alone('Ruth Denton')
+
+    def test_a_tie_on_a_sealed_record_is_not_hinted_at_on_the_shared_site(self):
+        self._wife_and_partner()
+        self.conn.execute("DELETE FROM relationships WHERE ? IN (person_id, other_id)", (self.RUTH,))
+        self._seed_source('s-3333333333', 'Sealed', source_type='court', restricted='true')
+        self._seed_claim('c-3333333333', 's-3333333333', 'relationship', 'Her son',
+                         persons=(self.AMOS, self.RUTH),
+                         roles={self.AMOS: 'child', self.RUTH: 'parent'})
+        self._parent(self.AMOS, self.RUTH, claim_id='c-3333333333')
+        self._run(linked=False)
+        self._hangs_alone('Ruth Denton')
+        self._run(linked=True)
+        self.assertEqual(self.names(self._model()['line'])[0], 'Ruth Denton')
+
+    def test_a_private_child_of_the_couple_carries_nothing(self):
+        # As on the Descendants view: the two parents, both dead, and a box
+        # reading "Private" between them, with no sheet of their own.
+        self._wife_and_partner()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = ?", (self.AMOS,))
+        self._run(linked=False)
+        page = self._page(self.MAN)
+        for leak in ('Amos', self.AMOS, '1866'):
+            self.assertNotIn(leak, page)
+        union = next(c for c in self._model()['line'] if c['type'] == 'union' and not c['short'])
+        self.assertEqual([k['kind'] for k in union['children']], ['private'])
+        self.assertIsNone(union['sheet'])
+
+    def test_a_partner_held_by_a_guess_is_marked_as_one(self):
+        # Workbench: only Amos's own record says Ruth is his mother, with no
+        # source. Her box is the dotted one Descendants draws.
+        self._wife_and_partner()
+        self.conn.execute("DELETE FROM relationships WHERE ? IN (person_id, other_id)", (self.RUTH,))
+        path = next((self.archive_root / 'people').glob(f'*{self.AMOS}.md'))
+        path.write_text(f'---\nid: {self.AMOS}\nname: Amos Webb\nrelationships:\n'
+                        f'  - to: "[[{self.RUTH}|Ruth Denton]]"\n    type: parent\n'
+                        '    status: hypothesis\n---\n# Amos\n', encoding='utf-8', newline='')
+        self._run(linked=True, workbench=True)
+        ruth = self._model()['line'][0]['box']
+        self.assertEqual((ruth['name'], ruth['hypothesis']), ('Ruth Denton', True))
+
+    def test_three_partners_stack_and_only_the_marriage_says_so(self):
+        self._three_partners()
+        self._run(linked=False)
+        model = self._model()
+        self.assertEqual(self.names(model['line']), ['Josiah Webb', 'union:Amos Webb', 'Ruth Denton'])
+        self.assertEqual(SeveralMarriagesTests._stack(model),
+                         [(2, 'Anna Cole', 'm. 1872', '2'), (3, 'Cora Reed', '', '3')])
+        self.assertEqual(set(model['swap']), {'1', '2', '3'})
+        self.assertEqual(self.names(model['swap']['3']['line']), ['Josiah Webb', 'union:Nora Webb', 'Cora Reed'])
+        self.assertFalse(any(c['numbered'] for c in [model['line'][1], *model['stack']]))
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_partner_takes_no_number_from_the_marriages(self):
+        # Ruth stands first and was never recorded married: the wedding of
+        # 1872 is his first marriage and the one of 1890 his second.
+        self._wife_and_partner()
+        self._seed_person(self.DORA, 'Dora Pryor', surname='Pryor', sex='F')
+        self._spouses(self.MAN, self.DORA, '1890-01-01')
+        self._run(linked=False)
+        svg = draw_main(self._page(self.MAN), None)
+        self.assertEqual(re.findall(r'class="chart-marriage-label"[^>]*>([^<]*)<', svg),
+                         ['1. m. 1872', '2. m. 1890'])
+        self.assertEqual([c['label'] for c in self._model()['stack']],
+                         ['married 1872, first marriage', 'married 1890, his second marriage'])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_drawing_joins_the_partner_and_keeps_the_room(self):
+        self._three_partners()
+        self._child(self.ABEL, 'Abel Webb', '1869', self.MAN)
+        two = WhileTheTreeLoadsTests._big_family(self, 'Twice', [4], alone=3)
+        partner = 'p-c500000000'
+        self._seed_person(partner, 'Ida Castle', surname='Castle', sex='F')
+        for n in range(3):
+            self._child('p-e%09d' % n, f'Kit{n} Mason', f'189{n}', two, partner)
+        self._run(linked=False)
+        WhileTheTreeLoadsTests._room(self, [self.MAN, self.WIFE, self.RUTH, two, partner])
+        page = self._page(self.MAN)
+        for width in (254, 400, 900):
+            for main in (None, '2', '3'):
+                svg = draw_main(page, main, width)
+                _no_line_through_a_box(self, svg, (width, main))
+                self.assertEqual(re.findall(r'class="chart-marriage-label"[^>]*>([^<]*)<', svg), ['m. 1872'])
+                for name in ('Ruth Denton', 'Anna Cole', 'Cora Reed'):
+                    self.assertIn(f'aria-label="{name}', svg)
+            _no_line_through_a_box(self, draw(self._page(two), 'hourglass', width=width)['svg'], width)
+        svg = draw_main(page, None)
+        self.assertIn('aria-label="Show 1 child, with Cora Reed"', svg)
+        # Read a family at a time: the partner, the sheet, the child.
+        order = [svg.index(x) for x in ('aria-label="Ruth Denton', 'aria-label="Family group sheet: Josiah and Ruth"',
+                                        'aria-label="Amos Webb')]
+        self.assertEqual(order, sorted(order))
+        # Paper shows every family, each partner on a row of their own.
+        got = WhileTheTreeLoadsTests._paper(self, self.MAN)
+        for name in ('Ruth Denton', 'Anna Cole', 'Cora Reed', 'Amos Webb', 'Henry Webb', 'Nora Webb', 'Abel Webb'):
+            self.assertIn(f'aria-label="{name}', got['svg'])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_tree_as_wide_as_its_drawing_takes_the_sheets_width(self):
+        # The page decides from `_hourglass_min_width` whether Friends &
+        # associates still fits beside the tree. Two children by a wife and
+        # two by a mother nobody recorded were counted as the wife's alone.
+        from test_site import site
+        self._three_partners()
+        small = WhileTheTreeLoadsTests._big_family(self, 'Small', [1])
+        both = WhileTheTreeLoadsTests._big_family(self, 'Both', [2], alone=2)
+        self._run(linked=False)
+        room, beside = site._ptree_room(1006), site._ptree_room(site._PTREE_PAIRED_WIDTH)
+        for pid, wide in ((self.MAN, True), (self.RUTH, False), (small, False), (both, True)):
+            svg = draw(self._page(pid), 'hourglass', width=room)['svg']
+            drawn = int(re.search(r' width="(\d+)"', svg).group(1)) - 24
+            least = site._hourglass_min_width(self._model(pid), room)
+            self.assertLessEqual(least, drawn, pid)
+            self.assertEqual((drawn > beside, least > beside), (wide, wide), pid)
+
+
 class BusyHourglassTests(unittest.TestCase):
     """The busy-person archive's Amos Walter Hartley: three wives, children
     by the first and the third."""

@@ -1232,37 +1232,40 @@
    * where the couple has one, the family group sheet symbol on it; each
    * marriage's children hang from a line dropped from the middle of the
    * marriage below both lines. A marriage with more children than fit
-   * across the reader's screen hangs them in rows. Children with no
-   * marriage recorded hang from the person, and the groups the line has no
-   * place for (stepchildren, a middle husband's other children) sit under
-   * it with their words.
+   * across the reader's screen hangs them in rows. A partner no record
+   * says the person married is joined the same way with no "m." and no
+   * year. Children whose other parent is not shown hang from the person,
+   * and the groups the line has no place for (stepchildren, a middle
+   * husband's other children) sit under it with their words.
    *
    * `model` is the page's own hourglass, worked out by fha site under the
    * site's privacy rules (each box already Private, left out or shown):
    * {name, parents: [box], line: [cell], extra: [cell]}; a cell is
    * {type: 'box', box, stepfam} or {type: 'union', kind ('marriage' for a
-   * marriage), short ("m. 1871"), label (said in full), children: [box],
-   * caption, stepfam, sheet: {href, title}}; a box is {kind (shown, stub,
-   * private, empty), name, url, years, me, step, stepfam, sex, hypothesis}.
+   * couple, married or not), short ("m. 1871", '' for a couple with no
+   * marriage recorded), label (said in full), children: [box], caption,
+   * stepfam, sheet: {href, title}}; a box is {kind (shown, stub, private,
+   * empty), name, url, years, me, step, stepfam, sex, hypothesis}.
    * `opts.width` is the room on the screen, `opts.step` false leaves the
    * step-family out.
    *
-   * A person married three times or more (#773): in one line a wife sat
-   * between two husbands, or a husband between two wives, and read as
-   * married to both. Then `model.stack` holds every marriage but the one in
+   * A person with three or more husbands, wives or partners (#773): in one
+   * line a wife sat between two husbands, or a husband between two wives,
+   * and read as married to both. Then `model.stack` holds every marriage but the one in
    * the line, each a marriage cell with its `spouse`, its `order` (its
-   * number in marriage order, shown before "m. 1881" when `numbered`) and
+   * place in the order, which names it in `swap`), its `nth` (its number
+   * among the marriages, shown before "m. 1881" when `numbered`) and
    * its children, which are not drawn: the stack sits on the person's
    * left, each husband or wife on a double line of their own from a short
    * stem at the person's side, joined to the person and nobody else. One
    * with children carries a "Show 2 children" link (`show`, the marriage's
-   * number) that draws the hourglass again from `model.swap[show]`, that
+   * `order`) that draws the hourglass again from `model.swap[show]`, that
    * marriage in the line (`opts.main`). */
   var HG = { bw: 150, bh: 50, mw: 56, gap: 16, kgap: 24, up: 34, down: 34, drop: 12, rowGap: 24,
              stem: 20, sw: 124, srow: 82, link: 18, sclear: 20 };
 
   /* The hourglass to draw: the page's own, or the way `main` (a
-   * marriage's number) names in its `swap`. */
+   * marriage's `order`) names in its `swap`. */
   function hgModel(model, main) {
     var way = main && model && model.swap ? model.swap[main] : null;
     if (!way) return model || {};
@@ -1275,7 +1278,7 @@
   /* The words over a marriage's double line: "m. 1881", and its number
    * first ("2. m. 1881") when the stacked hourglass numbers its marriages. */
   function hgWords(c) {
-    return c.short ? (c.numbered && c.order ? c.order + '. ' : '') + c.short : '';
+    return c.short ? (c.numbered && c.nth ? c.nth + '. ' : '') + c.short : '';
   }
 
   /* Paper: the width of a printed page's text in CSS pixels (A4 or Letter
@@ -1437,7 +1440,8 @@
   /* The hourglass read (and tabbed through) a family at a time, the
    * drawing unchanged: after the parents, each marriage in line order with
    * its two partners, its sheet and its children row by row; the person's
-   * children with no marriage recorded follow the person's first family. */
+   * children whose other parent is not shown follow the person's first
+   * family. */
   function hgReadingOrder(cells, parts, mine, items) {
     var done = [], meDone = false, mineDone = false;
     function emit(i) {
@@ -1462,8 +1466,8 @@
    * row as in Descendants: the parents over the person, the first marriage
    * beside the person, each later one tied to a line down the person's
    * left, each marriage's children in rows of up to three under it, and
-   * the person's children with no marriage recorded hung from that line
-   * last. The step-family is left out. Read a family at a time. */
+   * the person's children whose other parent is not shown hung from that
+   * line last. The step-family is left out. Read a family at a time. */
   function hgStackedSvg(model, opts, marks) {
     var cells = (model.line || []).filter(function (c) { return !c.stepfam; });
     var parents = model.parents || [];
@@ -1551,7 +1555,7 @@
     var pad = 12, ty = 16;
     var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY + ty + pad);
     return '<svg class="family-chart chart-hourglass chart-stacked" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
-      '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
+      '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, partners and children') + '">' +
       '<g transform="translate(' + (pad - minX) + ' ' + ty + ')">' + lines.join('') + items.join('') + '</g></svg>';
   }
 
@@ -1568,8 +1572,8 @@
     var minX = Infinity, maxX = -Infinity, maxY = 0, minY = 0;
     function span(l, r, b) { minX = Math.min(minX, l); maxX = Math.max(maxX, r); maxY = Math.max(maxY, b); }
 
-    // The person's own children with no marriage recorded hang from the
-    // person, as in Descendants; the step-family groups the line has no
+    // The person's own children whose other parent is not shown hang from
+    // the person, as in Descendants; the step-family groups the line has no
     // place for sit under it with their words.
     var meKids = [];
     var own = function (c) { return c.type === 'union' && c.kind === 'other'; };
@@ -1745,7 +1749,7 @@
     var pad = 12, top = 16;
     var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY - minY + top + pad);
     return '<svg class="family-chart chart-hourglass" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
-      '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
+      '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, partners and children') + '">' +
       '<g transform="translate(' + (pad - minX) + ' ' + (top - minY) + ')">' + out.lines.join('') +
       out.items.map(function (it) { return it.svg; }).join('') + '</g></svg>';
   }
