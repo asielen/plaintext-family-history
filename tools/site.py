@@ -18945,6 +18945,7 @@ class _SiteBuilder:
                              if self.workbench else None),
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'children_lists': self._person_children_lists(pid, page_dir),
+            'sibling_lists': self._person_sibling_lists(pid, page_dir),
             'ancestor_number': self._person_ancestor_number(pid),
             'family_tree': family_tree,
             # Under the tree: everyone who shares records with the person.
@@ -25762,15 +25763,15 @@ class _SiteBuilder:
 
     def _person_family_sentences(self, pid: str, page_dir: Path) -> list:
         """The family at the head of a person page, written as sentences:
-        "Son of Caleb Hartley and Chastina Reed.", "Half-sister of Warren
-        Hartley.", "Wife of Edwin Pryor (first marriage; he died) and Calvin
-        Hartley (second marriage)." (TOOLING §12, Person page). The children
-        follow in boxes (`_person_children_lists`).
+        "Son of Caleb Hartley and Chastina Reed.", "Wife of Edwin Pryor
+        (first marriage; he died) and Calvin Hartley (second marriage)." (TOOLING §12, Person page). The children, and
+        the brothers and sisters, follow in boxes (`_person_children_lists`,
+        `_person_sibling_lists`).
 
         The family comes from `_lib.close_family` under this build's family
         filters (`_family_filters`), the same reading the timeline's family
-        rows use, so a page never calls a man "brother" here and
-        "half-brother" further down. On the shared site a living, unknown,
+        rows and the boxes use, so a page never calls a man "brother" here
+        and "half-brother" further down. On the shared site a living, unknown,
         restricted or by-request relative is left out of every sentence, not
         named and not "a living child" (SPEC §21: a living person is added
         to no list of the family). "Half" follows `fha relate`: a
@@ -25784,7 +25785,7 @@ class _SiteBuilder:
         the records date that spouse's death before the next marriage.
 
         Returns one Markup per sentence, in a fixed order (parents,
-        brothers and sisters, marriages), or an empty list."""
+        marriages), or an empty list."""
         family = self._close_family(pid)
         row = self.person_meta.get(pid)
         sex = ((row['sex'] if row is not None else '') or '').strip().upper()
@@ -25814,12 +25815,6 @@ class _SiteBuilder:
         for nature in nature_order(parents):
             names = [link(o) for o in self._by_name(parents[nature])]
             out.append(f'{_cap(word("child", nature))} of {_and_list(names)}.')
-
-        # Brothers and sisters, full ones first.
-        siblings = by_nature('sibling')
-        for nature in nature_order(siblings):
-            names = [link(o) for o in self._by_life(siblings[nature])]
-            out.append(f'{_cap(_sibling_word(sex, nature))} of {_and_list(names)}.')
 
         # Marriages, in the order the records date them.
         spouses = self._marriage_order(pid, [o for o, t in sorted(family.items())
@@ -25866,19 +25861,7 @@ class _SiteBuilder:
         was alive during the marriage (`_lib.kin_relationship`, the rule
         `fha relate` uses)."""
         family = self._close_family(pid)
-        person_ok, _claim_ok, edge_ok = self._family_filters()
-
-        def may_name(other: str) -> bool:
-            return other in self.person_meta and (person_ok is None or person_ok(other)) and (
-                not self._withholds(lambda: self._person_is_redacted(self.person_meta[other])))
-
-        def tie_ok(a: str, rel: str, b: str) -> bool:
-            if edge_ok is None:
-                return True
-            return any(edge_ok(a, rel, b, r['claim_id']) for r in self.conn.execute(
-                'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? '
-                'AND other_id = ?', (a, rel, b)))
-
+        person_ok, _claim_ok, _edge_ok = self._family_filters()
         spouses = self._marriage_order(pid, [o for o, t in sorted(family.items())
                                              if t['kind'] == 'spouse'])
         rank = set(spouses)
@@ -25891,8 +25874,7 @@ class _SiteBuilder:
         for nature in sorted(by_nature, key=lambda n: (n is not None, n or '')):
             groups: dict[tuple, list[str]] = {}
             for kid in self._by_life(by_nature[nature]):
-                ties = {o: n for o, n in self._shown_parent_natures(kid).items()
-                        if o != pid and may_name(o) and tie_ok(kid, 'parent', o)}
+                ties = self._other_parents(kid, {pid})
                 co = ([o for o, n in ties.items() if n is None and o in rank]
                       or [o for o, n in ties.items() if n == nature])
                 groups.setdefault(tuple(self._by_name(co)), []).append(kid)
@@ -25915,6 +25897,65 @@ class _SiteBuilder:
             out.append(('step', [((), self._by_life(step))]))
         return out
 
+    def _other_parents(self, kid: str, known: set[str]) -> dict[str, str | None]:
+        """{parent: nature of the tie} for the parents of `kid`, less those in
+        `known`, whom this build may name as such: on the shared site neither
+        the parent nor the record of the tie may be private."""
+        person_ok, _claim_ok, edge_ok = self._family_filters()
+
+        def may_name(other: str) -> bool:
+            return other in self.person_meta and (person_ok is None or person_ok(other)) and (
+                not self._withholds(lambda: self._person_is_redacted(self.person_meta[other])))
+
+        def tie_ok(other: str) -> bool:
+            if edge_ok is None:
+                return True
+            return any(edge_ok(kid, 'parent', other, r['claim_id']) for r in self.conn.execute(
+                "SELECT claim_id FROM relationships WHERE person_id = ? AND rel = 'parent' "
+                'AND other_id = ?', (kid, other)))
+        return {o: n for o, n in self._shown_parent_natures(kid).items()
+                if o not in known and may_name(o) and tie_ok(o)}
+
+    def _family_boxes(self, pids: list[str], page_dir: Path) -> list[dict]:
+        """The small boxes of Family in brief, one for each person."""
+        return [{'link': self._markup(self._person_link(p, page_dir)),
+                 'years': _plain_lifespan(self._vitals_cached(p)),
+                 'sex': self._tree_sex(p)} for p in pids]
+
+    def _person_sibling_lists(self, pid: str, page_dir: Path) -> list[dict]:
+        """The brothers and sisters for Family in brief, in boxes like the
+        children's (`_person_children_lists`): full ones first, then the half
+        brothers and sisters, grouped by the parent the two do not share
+        ("children of Louisa Denton"), then the rest. That parent is named
+        only where this build may name them (`_other_parents`); the others
+        come under "others" when somebody else's children are named."""
+        meta = self.person_meta.get(pid)
+        sex = ((meta['sex'] if meta is not None else '') or '').strip().upper()
+        by_nature: dict = {}
+        for other, tie in sorted(self._close_family(pid).items()):
+            if tie['kind'] == 'sibling':
+                by_nature.setdefault(tie['nature'], []).append(other)
+        # A stepmother is left in: her children are not the person's mother's.
+        own = {p for p, n in self._shown_parent_natures(pid).items() if n is None}
+        out = []
+        for nature in sorted(by_nature, key=lambda n: (n is not None, n or '')):
+            groups: dict[tuple, list[str]] = {}
+            for other in self._by_life(by_nature[nature]):
+                apart = ([o for o, n in self._other_parents(other, own).items() if n is None]
+                         if nature == 'half' else [])
+                groups.setdefault(tuple(self._by_name(apart)), []).append(other)
+            total = sum(len(found) for found in groups.values())
+            out.append({
+                'lead': f'{_cap(_sibling_word(sex, nature))} of' + (f' {total}' if total > 1 else ''),
+                'unseen': '',
+                'groups': [{
+                    'of': self._markup(_and_list([self._person_link(o, page_dir) for o in parents])) if parents else '',
+                    'count': len(found) if len(groups) > 1 else 0,
+                    'children': self._family_boxes(found, page_dir)}
+                    # "others" last, after the families they are not of.
+                    for parents, found in sorted(groups.items(), key=lambda g: not g[0])]})
+        return out
+
     def _in_marriage_order(self, spouses: list[str], groups) -> list[tuple]:
         """`groups` (each the other parents of some children) with those of a
         marriage put in the order of `spouses`; the rest keep their place."""
@@ -25931,8 +25972,9 @@ class _SiteBuilder:
         year they married and how many children they had (two lines lead to
         a husband or wife, one to a partner no record says the person
         married). A name that is one box in a column is found at a glance,
-        where eighteen in a sentence are not. Each box has the years the charts show and the charts'
-        colour for a man or a woman, and opens the child's page.
+        where eighteen in a sentence are not. Each box has the years
+        the charts show and the charts' colour for a man or a woman, and
+        opens the child's page.
 
         The line naming the other parent is left out when there is only one
         and the sentence above has just said it ("Husband of Ann Bell.").
@@ -25961,9 +26003,7 @@ class _SiteBuilder:
                     'married': f'married {year}' if year else '',
                     'wed': any(o in spouses for o in co),
                     'count': len(kids) if len(groups) > 1 else 0,
-                    'children': [{'link': self._markup(self._person_link(k, page_dir)),
-                                  'years': _plain_lifespan(self._vitals_cached(k)),
-                                  'sex': self._tree_sex(k)} for k in kids]})
+                    'children': self._family_boxes(kids, page_dir)})
             out.append({'lead': f'{_cap(_family_word_for("parent", sex, nature))} of'
                                 + (f' {total}' if total > 1 else ''),
                         'groups': shown,
