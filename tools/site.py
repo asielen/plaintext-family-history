@@ -21178,12 +21178,18 @@ class _SiteBuilder:
         text = ', '.join(x for x in (when, where) if x)
         return text[:1].upper() + text[1:] if start else text
 
+    # How many records a note on a fact names before "and 7 more".
+    _NOTE_RECORDS = 3
+
     def _version_records(self, version: list, page_dir: Path) -> str:
         """The records of one version, each named once and linked to its
         claim's row: "the 1850 census, Easton birth register". An index or
         transcription made from another record says so, and that it counts
         once; so does a copy of a record named before it (`copy_of:`); a
-        record of low confidence only says so."""
+        record of low confidence only says so. Past `_NOTE_RECORDS` of them
+        the rest wait behind "and 7 more", so a date fifteen records give is
+        not fifteen titles in one sentence; printing opens it
+        (`vendor/fha-site.js`)."""
         parts: list[str] = []
         seen: set[str] = set()
         first_copy: dict[str, str] = {}
@@ -21207,7 +21213,11 @@ class _SiteBuilder:
                    if normalize_id(str(r.get('source_id') or '')) == sid):
                 part += ' (low confidence)'
             parts.append(part)
-        return ', '.join(parts)
+        rest = parts[self._NOTE_RECORDS:]
+        if len(rest) < 2:   # "and 1 more" would save nothing
+            return ', '.join(parts)
+        return (f'{", ".join(parts[:self._NOTE_RECORDS])} <details class="note-more"><summary>and '
+                f'{len(rest)} more</summary> {", ".join(rest)}</details>')
 
     def _proof_for_ruling(self, pid: str, cid: str, ctype: str) -> str:
         """The proof argument that set a version aside (#705), or '': a
