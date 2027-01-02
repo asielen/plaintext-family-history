@@ -1,0 +1,13 @@
+{
+  "about": "One entry for each change to what the site's pages are made from, oldest first, naming the pages it changes. `fha site` reads it after an update. How to add one: AGENTS_TOOLING.md.",
+  "updates": [
+    {
+      "what": "The first entry: a site built before this list existed is built in full once.",
+      "pages": [
+        "all"
+      ],
+      "code": "5989fcfe6e0db806",
+      "every_page": "dcc83073b0b58137"
+    }
+  ]
+}
