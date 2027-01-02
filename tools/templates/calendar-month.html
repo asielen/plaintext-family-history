@@ -61,4 +61,7 @@
   </div>{% endif %}
 </article>
 <script src="{{ root_prefix }}/vendor/fha-calendar.js" defer></script>
+{#- The name box's suggestions are the search box's script, which the page
+    otherwise has only when the site has a search box (`site: search`). -#}
+{% if family and not show_search %}<script src="{{ root_prefix }}/vendor/fha-search.js" defer></script>{% endif %}
 {% endblock %}

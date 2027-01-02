@@ -1273,6 +1273,17 @@ class AnyYearAndAncestorsTests(_Base):
                   ".dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
         self.assertEqual(cdp.value(self.GRID)['20'][1], [])
 
+    def test_a_name_is_still_offered_with_the_search_box_turned_off(self):
+        self.config(ON + '  search: false\n')
+        self.build()
+        html = self.page(JUNE)
+        self.assertNotIn('site-search', html)
+        self.assertEqual(html.count('vendor/fha-search.js'), 1)
+        cdp = self.open(JUNE)
+        cdp.value("(function () { var q = document.getElementById('wall-of-box'); q.focus(); q.value = 'fern';"
+                  " q.dispatchEvent(new Event('input')); })()")
+        cdp.wait_for("!!document.querySelector('.wall-pick [role=option]')", 20, 'the names')
+
     def test_the_calendar_opens_on_todays_month(self):
         from _cdp import Cdp
         cdp = Cdp(CHROME, 1050, 900, shared=True)

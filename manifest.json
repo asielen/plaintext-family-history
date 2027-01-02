@@ -2747,7 +2747,7 @@
     {
       "path": ".fha/tools/templates/calendar-month.html",
       "category": "operating",
-      "sha256": "b5c1147cb3fb12996c152af28bc0decff2064b21599836e1e6ebfa7fe72687c9",
+      "sha256": "22c6a9e4084bef63d14721b18420308aa590d51077c42d03f6e5bcafe036f87a",
       "spec_version": "2.109",
       "src": "tools/templates/calendar-month.html"
     },
