@@ -10524,7 +10524,7 @@ _CRUMB_PARENTS = {
     'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'whats-new-month.html': [_HOME_CRUMB, ('What’s new', 'whats-new.html')],
-    'calendar-month.html': [_HOME_CRUMB, ('Family calendar', 'calendar.html')],
+    'calendar-month.html': [_HOME_CRUMB, ('Family calendar', 'calendar.html#all')],
     'records-by-decade.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'graves.html': [_HOME_CRUMB, ('Places', 'places.html')],
@@ -37358,13 +37358,19 @@ class _SiteBuilder:
         def mark(kind: str) -> str | None:
             return self._symbol_href(timeline_mark(kind), page_dir)
 
-        # The site holds one year, so December's next month is its January.
+        # The links without a script stay in the one year drawn, so
+        # December's next month is its January.
         names = [{'label': name, 'href': f'{n:02d}.html'} for n, name in enumerate(_MONTH_NAMES, 1)]
         cards = []
         dated = 0
-        news = self._calendar_news(year, page_dir)
+        # The events and articles are kept under the day the record names,
+        # 29 February too (any leap year will do): the page's script lays them
+        # out for whatever year is asked.
+        leap = 2000
+        news = self._calendar_news(leap, page_dir)
+        family = self._write_calendar_family()
         news_tag = self._symbol_href(_RECORD_TAGS['newspaper'], page_dir) if news else None
-        for entry in family_calendar_year(self.conn, year):
+        for entry in family_calendar_year(self.conn, leap):
             days = {d: [ev for ev in evs if self._calendar_event_is_shown(ev)]
                     for d, evs in entry['days'].items()}
             month = {'month': entry['month'],
@@ -37374,42 +37380,59 @@ class _SiteBuilder:
                                     if self._calendar_event_is_shown(ev)]}
             at = entry['month'] - 1
             events = [ev for evs in month['days'].values() for ev in evs] + month['month_only']
+            for ev in events:
+                for p in ev['people']:
+                    meta = self.person_meta.get(p['id'])
+                    p['key'] = self._shown_row(meta)['id'] if meta is not None else p['id']
             dated += sum(map(len, month['days'].values()))
             tally = Counter(ev['type'] for ev in events)
-            # "Last 150 years" and "Before that" only where both have events.
-            since = year - self.calendar_box_years if self.calendar_box_years else 0
-            if len({ev['year'] >= since for ev in events}) < 2:
-                since = 0
             self._page_label = f'calendar/{names[at]["href"]}'
             self._write_page(page_dir / names[at]['href'], 'calendar-month.html', {
-                'root_prefix': '..', 'year': year, 'name': names[at]['label'],
+                'root_prefix': '..', 'year': year, 'name': names[at]['label'], 'month': entry['month'],
+                'family': family,
                 'months': [{**m, 'current': m is names[at]} for m in names],
                 'previous': names[at - 1], 'next': names[(at + 1) % 12],
                 'squares': self._markup(wall_month_squares_html(
                     year, month, person, mark, self.calendar_box_years, news_tag)),
-                'days': self._markup(wall_month_days_html(month, person, news_tag)),
+                'days': self._markup(wall_month_days_html(month, person, news_tag, mark)),
                 'dated': bool(month['days'] or month['news']), 'only_news': not month['days'],
                 'count': len(events), 'bar': len(events) > _LIST_BAR_FROM,
                 # No square has a line: paper would have an empty grid, so the list prints too.
                 'bare': bool(events) and not any(
                     wall_box_events(year, evs, self.calendar_box_years) for evs in month['days'].values()),
-                'since': since, 'box_years': self.calendar_box_years,
+                'box_years': self.calendar_box_years,
                 'kinds': [{'value': kind, 'label': label, 'count': tally[kind]}
                           for kind, label in _CALENDAR_KINDS if tally[kind]]})
             for day, evs in month['days'].items():
                 at_day = f'calendar/{names[at]["href"]}#d-{day}'
                 self._calendar_day_links[entry['month'], day] = at_day
-                if day == 28 and any(str(ev['date']).endswith('-02-29') for ev in evs):
-                    self._calendar_day_links[2, 29] = at_day     # moved to the 28th this year
             cards.append({'number': entry['month'], 'label': names[at]['label'],
                           'href': f'calendar/{names[at]["href"]}',
                           'count': len(events), 'articles': sum(map(len, month['news'].values()))})
         self._page_label = 'calendar.html'
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
-            'root_prefix': '.', 'year': year, 'months': cards,
+            'root_prefix': '.', 'months': cards,
             # The box looks in the home page's calendar-data.js, which holds
             # the events dated to the day, under the same privacy rules.
             'bar': dated > _LIST_BAR_FROM})
+
+    def _write_calendar_family(self) -> bool:
+        """`data/calendar-family.js` (`window.FHA_FAMILY`), for a month page's
+        "ancestors of": {id: [name, years, [birth parents' ids]]}. Cut from the
+        Charts page's people (`_chart_people`), so it names no one and draws no
+        tie that file would not: a living relative on a shared site has no name
+        here and cannot be chosen, though the line still passes through them.
+        Adoptive, foster and step parents and unsourced guesses are left out.
+        False when there is nobody to choose."""
+        chart = self._chart_people()
+        if chart is None:
+            return False
+        people = {key: [p.get('n', ''), p.get('y', ''),
+                        [t[0] for t in p.get('p', []) if t[1] == '' and t[2] != 'h']]
+                  for key, p in chart['people'].items()}
+        self._write_data_js('calendar-family.js', 'FHA_FAMILY', {'people': people},
+                            'the calendar cannot show one person\u2019s ancestors')
+        return True
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
         """May this calendar event appear on this build's home page?

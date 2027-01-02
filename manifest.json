@@ -1263,7 +1263,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "b887d13b0d7ff1e2e26f915445e2dc0dbbc6f47efb073d6e021e19fbf28f8b48",
+      "sha256": "624d71a06f5a505e6bf28d5acaaec785ed720b7e38c8fd2307b3d93976593600",
       "spec_version": "2.109",
       "src": "design/styles.css"
     },
@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "293542e52a91a5049e33566fd44688ab760f9730b9c48e6f88c031de7b8e2248",
+      "sha256": "0147b11357ba7c6424d1f73704a11b88c3e26f5579c1450a993c57e2539ebf60",
       "spec_version": "2.109",
       "src": "docs/DESIGN.md"
     },
@@ -1760,7 +1760,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "5e69e33fda93886467d04b6cff4873fc4a3d22dd040d5a73a4ccfceb847dfc66",
+      "sha256": "8d7f12dd7627317c9c8b9e4cc002a5bfc44e27e3d543374ade49176486d6a404",
       "spec_version": "2.109",
       "src": "tools/_lib.py"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "8f773de5173328eaf40f5482fa0987c27e187d68f75b3d7f64fca39a76a64e9c",
+      "sha256": "5d0eaefbb1538bd4d0811b0360b5aabc12116b505c69dc85b3bb9043e68aa2c2",
       "spec_version": "2.109",
       "src": "tools/index_code.json"
     },
@@ -2390,7 +2390,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "18bfc35c47cbfaf9bdaa423ab7cdba1392feded20e1243e758a008d34cc21252",
+      "sha256": "17e6bc9df1309628c04a8564d9bfa0292745e8eff0e3fa452a895f6f01871638",
       "spec_version": "2.109",
       "src": "tools/site.py"
     },
@@ -2747,14 +2747,14 @@
     {
       "path": ".fha/tools/templates/calendar-month.html",
       "category": "operating",
-      "sha256": "ce2315e9ff1a2a8695ae61afd3ed644be96e5e500945ce31cc682a12c18a384a",
+      "sha256": "22c6a9e4084bef63d14721b18420308aa590d51077c42d03f6e5bcafe036f87a",
       "spec_version": "2.109",
       "src": "tools/templates/calendar-month.html"
     },
     {
       "path": ".fha/tools/templates/calendar.html",
       "category": "operating",
-      "sha256": "54f40dde57a39c5cfffe997768327ab182d2fde0484fb590b91b153395fe9747",
+      "sha256": "3bdd5626611134218dc3991520f5ffcfa99b7f45cd6d3804103e1aef82adc087",
       "spec_version": "2.109",
       "src": "tools/templates/calendar.html"
     },
@@ -3027,7 +3027,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-calendar.js",
       "category": "operating",
-      "sha256": "cba648e840dae7964873eeeeda80db0acf675aa3665b63e49b9f2a71a6ac310b",
+      "sha256": "91235e1222af4e10b28b7f04ca4c2abf19909b641eaa4cd7c0ecd7f851ade98a",
       "spec_version": "2.109",
       "src": "tools/templates/vendor/fha-calendar.js"
     },
@@ -3069,7 +3069,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-home.js",
       "category": "operating",
-      "sha256": "44db011316605a22a73f3365a1a3778be703cc8ac7f689c046c16286e3663355",
+      "sha256": "f25313e2d74aa1aa0ceb48c2ec07b1c93739da01fa5dd91803f8388e27c8b645",
       "spec_version": "2.109",
       "src": "tools/templates/vendor/fha-home.js"
     },
@@ -3400,13 +3400,13 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "1cff51d9df1ba7aecdc83cbd67b98df09be549d92a96377af59bf4a1f1611c1e",
+      "sha256": "9bba7126f310d43072db5ec835d51a924710269b7daac34aea49766bb8524d20",
       "spec_version": "2.109"
     },
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "25bdff83715ffe75640fe7ca2d7bbf9fcf8b14fe689090f8079a7411a10e2d6c",
+      "sha256": "56807d26550e9662beedbc5a8408f1d544d2564cc63c4b75dc81fe765dfc5990",
       "spec_version": "2.109"
     },
     {
@@ -3455,7 +3455,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "1ce897d00eb589731abb95ec51740e74478d6cdff53ee5b5383a700f34f75268",
+      "sha256": "d3ba8088f72cdfd28a7e43f6ecda7cfa243954e4e451214dda4b4546d18ba811",
       "spec_version": "2.109",
       "src": "TOOLING.md"
     },

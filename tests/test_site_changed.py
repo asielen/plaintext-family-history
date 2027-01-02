@@ -521,7 +521,8 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertEqual([p.name for p in months], [f'{n:02d}.html' for n in range(1, 13)])
         with mock.patch.object(site, '_today', return_value='2027-01-01'):
             self.changed_build()
-            for page in [self.out / 'calendar.html', *months]:
+            # The front page names no year; each month is drawn for the new one.
+            for page in months:
                 text = page.read_text(encoding='utf-8')
                 self.assertIn('2027', text, page.name)
                 self.assertNotIn('2026', text, page.name)

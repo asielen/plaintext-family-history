@@ -183,9 +183,7 @@
    * nearest day in the window (a day ahead before a day behind) when nothing
    * is on file for today, since a month page lists only the days that have an
    * event or an article. `articles`: only days with an article. With no such
-   * day, the top of this month's page. The page has 29 February only when the
-   * site was built in a leap year, which the data does not say, so that day's
-   * link goes to the 28th when the 28th is listed, else to the top of February. */
+   * day, the top of this month's page. */
   function dayHref(data, today, articles) {
     var offsets = weekOffsets(today), news = data.news || {}, listed = {}, best = '';
     Object.keys(news).forEach(function (md) { listed[md] = news[md] > 0; });
@@ -195,7 +193,6 @@
       var nearer = best ? Math.abs(offsets[best]) - Math.abs(offsets[md]) : 1;
       if (nearer > 0 || (nearer === 0 && offsets[md] > offsets[best])) best = md;
     });
-    if (best === '02-29') best = listed['02-28'] ? '02-28' : '02';
     var at = (best || pad(today.getMonth() + 1)).split('-');
     return 'calendar/' + at[0] + '.html' + (at[1] ? '#d-' + Number(at[1]) : '');
   }

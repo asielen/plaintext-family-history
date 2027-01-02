@@ -293,7 +293,8 @@ class EveryBoxTests(_Built):
         c = Cdp(idx.CHROME, 1280, 900, shared=True)
         try:
             for rel, keys in pages.items():
-                c.open((self.out / rel).as_uri())
+                # calendar.html alone goes on to today's month.
+                c.open((self.out / rel).as_uri() + ('#all' if rel == 'calendar.html' else ''))
                 c.wait_for(f'(function (w, d) {{ return {PAGE_READY}; }})(window, document)', 30, f'{rel} to be ready')
                 c.value(KEY_JS + ' window.boxNamed = function (key) { return Array.prototype.filter.call('
                         "document.querySelectorAll('input[type=search]'), function (n) { return keyOf(n) === key; })[0]; }; true")

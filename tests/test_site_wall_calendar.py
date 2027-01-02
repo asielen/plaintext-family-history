@@ -125,11 +125,11 @@ class WallCalendarTests(_Base):
         self.build(today='2026-06-15')
         june, july = self.page(JUNE), self.page('calendar/07.html')
         self.assertIn('<title>June 2026, family calendar', june)
-        self.assertRegex(june, r'<h1[^>]*>.*?June 2026</h1>')
+        self.assertRegex(june, r'<h1[^>]*>.*?June <span data-year-word>2026</span></h1>')
         self.assertEqual(june.count('<table class="wall-month">'), 1)
-        self.assertIn(f'b. <a href="../persons/{ME}.html">Ada Example</a> (1850)', june)
+        self.assertRegex(june, rf'alt="Born"[^>]*> <a href="../persons/{ME}.html">Ada Example</a> \(1850\)')
         self.assertNotIn('Fern Example', june)
-        self.assertIn(f'd. <a href="../persons/{OTHER}.html">Fern Example</a> (1921)', july)
+        self.assertRegex(july, rf'alt="Died"[^>]*> <a href="../persons/{OTHER}.html">Fern Example</a> \(1921\)')
         self.assertNotIn('Ada Example', july)
         self.assertIn('Nothing on file for January yet.', self.page('calendar/01.html'))
 
@@ -157,7 +157,7 @@ class WallCalendarTests(_Base):
         self.assertIsNone(re.search(r'\.wall-month\s*\{[^}]*break-inside', css))
         self.assertTrue(re.search(r'table tr,[^{}]*\{\s*break-inside:\s*avoid', css))
 
-    def test_every_event_is_in_the_list_once_and_n_more_links_its_day(self):
+    def test_every_event_is_in_the_list_once_and_the_day_number_links_it(self):
         self.person(ME, 'Ada Example')
         self.source('s-1111111111', 'Register')
         for n in range(5):
@@ -167,9 +167,12 @@ class WallCalendarTests(_Base):
         self.build()
         html = self.page(JUNE)
         grid = html.split('<table class="wall-month">', 1)[1].split('</table>', 1)[0]
-        # Read aloud on its own, the link still says which day it opens.
-        self.assertIn('<a href="#d-14" aria-label="1 more on this day, 14 June">'
-                      '1 more on this day</a>', grid)
+        # Read aloud on its own, the link still says which day it opens. It
+        # says nothing about how much more the day holds.
+        self.assertIn('<a class="day-num" href="#d-14" aria-label="14 June, everything on this day">14</a>', grid)
+        self.assertIn('<a class="day-num" href="#d-30"', grid)
+        self.assertIn('<span class="day-num">15</span>', grid)
+        self.assertNotIn('more on this day', html)
         listed = day_list(html)
         for year in ('1880', '1881', '1882', '1883', '1884', '1921'):
             self.assertEqual(listed.count(f'({year})'), 1, year)
@@ -191,8 +194,8 @@ class WallCalendarTests(_Base):
                               f'{MONTH_NAMES[before]}</a>', html)
                 self.assertIn(f'<a href="{after + 1:02d}.html" rel="next">Next month: '
                               f'{MONTH_NAMES[after]}</a>', html)
-                self.assertIn('<a href="../calendar.html">The whole year 2026</a>', html)
-                row = html.split('aria-label="Months of 2026"', 1)[1].split('</nav>', 1)[0]
+                self.assertIn('<a href="../calendar.html#all">All months</a>', html)
+                row = html.split('aria-label="Months"', 1)[1].split('</nav>', 1)[0]
                 self.assertEqual(re.findall(r'aria-current="page">(\w+)<', row), [MONTH_NAMES[n]])
                 self.assertEqual(re.findall(r'href="(\d\d)\.html"', row),
                                  [f'{m:02d}' for m in range(1, 13) if m != n + 1])
@@ -210,7 +213,7 @@ class WallCalendarTests(_Base):
         self.config(ON)
         self.build(today='2026-06-15')
         html = self.page('calendar.html')
-        self.assertIn('<title>Family calendar 2026', html)
+        self.assertIn('<title>Family calendar - ', html)
         cards = re.findall(r'<li id="m-(\d+)"><a href="([^"]+)"><b>(\w+)</b> <span>([^<]*)</span>', html)
         self.assertEqual([c[:3] for c in cards],
                          [(str(n), MONTHS[n - 1], MONTH_NAMES[n - 1]) for n in range(1, 13)])
@@ -285,17 +288,32 @@ class WallCalendarTests(_Base):
         self.assertIn('Ada Example', self.page(JUNE))
         self.assertNotIn('Cleo', self.whole_calendar())
 
-    def test_feb_29_goes_on_feb_28_in_a_common_year_and_stays_in_a_leap_year(self):
-        self.seed_ada(date='1852-02-29')
+    def test_a_line_names_the_record_a_merged_one_now_stands_for(self):
+        # "Ancestors of" matches lines against the family file, which knows
+        # only the surviving record.
+        self.seed_ada()
+        self.person(OTHER, 'Ada Example')
+        path = next(self.root.rglob(f'*{ME}*.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace('---\n', f'---\nmerged_into: {OTHER}\n', 1),
+                        encoding='utf-8')
+        self.conn.execute('UPDATE persons SET merged_into=? WHERE id=?', (OTHER, ME))
+        self.config(ON)
+        self.build()
+        self.assertEqual(re.findall(r'data-p="([^"]*)"', self.page(JUNE)), [OTHER])
+
+    def test_feb_29_is_listed_as_the_29th_and_squared_on_the_28th_in_a_common_year(self):
+        # The list is the same in every year; only the grid depends on which.
+        self.seed_ada(date='1952-02-29')
         self.config(ON)
         self.build(today='2027-03-01')
         common = self.page('calendar/02.html')
-        self.assertIn('<h3>28 February</h3>', common)
-        self.assertIn('Ada Example</a> (29 February) (1852)', common)
+        self.assertIn('<h3>29 February</h3>', common)
+        grid = common.split('<table class="wall-month">', 1)[1].split('</table>', 1)[0]
+        self.assertRegex(grid, r'href="#d-29" aria-label="28 February[^<]*>28</a>'
+                               r'<span class="wall-line">.*?Ada Example</a> \(29 February\) \(1952\)')
         self.build(today='2028-03-01')
         leap = self.page('calendar/02.html')
-        self.assertIn('<h3>29 February</h3>', leap)
-        self.assertIn('Ada Example</a> (1852)', leap)
+        self.assertIn('<a class="day-num" href="#d-29"', leap)
         self.assertNotIn('(29 February)', leap)
 
     def test_switching_off_removes_every_calendar_page_and_the_folder(self):
@@ -455,21 +473,12 @@ class DayBoxTests(_Base):
 
     def square(self, day, rel=JUNE):
         """The HTML of one day's square."""
-        found = re.search(rf'<td><span class="day-num">{day}</span>(.*?)</td>', self.page(rel))
+        found = re.search(rf'<td><(?:a|span) class="day-num"[^>]*>{day}</(?:a|span)>(.*?)</td>', self.page(rel))
         self.assertIsNotNone(found)
         return found.group(1)
 
     def years(self, day, rel=JUNE):
         return re.findall(r'\((\d{4})\)', self.square(day, rel))
-
-    def more(self, day, rel=JUNE):
-        """The number the square's link gives, or None with no link."""
-        found = re.search(r'<a href="#d-(\d+)"[^>]*>(\d+) more on this day</a>', self.square(day, rel))
-        if found is None:
-            self.assertNotIn('more', self.square(day, rel))
-            return None
-        self.assertEqual(found.group(1), str(day))
-        return int(found.group(2))
 
     def test_a_square_shows_births_and_marriages_and_leaves_the_rest_to_the_list(self):
         self.event('birth', '1890-06-14')
@@ -478,43 +487,38 @@ class DayBoxTests(_Base):
             self.event(kind, '1920-06-14')
         self.build()
         self.assertEqual(self.years(14), ['1912', '1890'])
-        self.assertEqual(self.more(14), 4)
         listed = day_list(self.page(JUNE))
-        for short in ('b.', 'm.', 'bap.', 'd.', 'bur.', 'arr.'):
-            self.assertIn(f'">{short} ', listed)
+        for word in ('Born', 'Married', 'Baptised', 'Died', 'Buried', 'Arrived'):
+            self.assertIn(f'alt="{word}"', listed)
 
     def test_a_square_goes_150_years_back_from_the_year_of_the_build(self):
         self.event('birth', '1876-06-14')
         self.event('birth', '1875-06-14', (OTHER,))
         self.build(today='2026-06-15')
         self.assertEqual(self.years(14), ['1876'])
-        self.assertEqual(self.more(14), 1)
         self.build(today='2027-01-01')
         self.assertEqual(self.years(14), [])
-        self.assertEqual(self.more(14), 2)      # an empty square still leads to its day
 
     def test_a_square_has_four_lines_newest_first(self):
         for year in (1900, 1880, 1920, 1890, 1910, 1700):
             self.event('birth', f'{year}-06-14')
         self.build()
         self.assertEqual(self.years(14), ['1920', '1910', '1900', '1890'])
-        self.assertEqual(self.more(14), 2)
-        # The day's list keeps its own order, oldest first.
+        # The day's list is newest first too.
         self.assertEqual(re.findall(r'\((\d{4})\)', day_list(self.page(JUNE))),
-                         ['1700', '1880', '1890', '1900', '1910', '1920'])
+                         ['1920', '1910', '1900', '1890', '1880', '1700'])
 
-    def test_a_square_that_shows_its_whole_day_has_no_link(self):
+    def test_a_day_with_nothing_has_no_link(self):
         self.event('birth', '1890-06-14')
         self.build()
-        self.assertIsNone(self.more(14))
         self.assertEqual(self.square(15), '')
+        self.assertNotIn('href="#d-15"', self.page(JUNE))
 
     def test_a_birth_dated_after_this_year_is_a_slip_and_stays_in_the_list(self):
         self.event('birth', '2090-06-14')
         self.config(ON + '  calendar_box_years: 0\n')
         self.build()
         self.assertEqual(self.years(14), [])
-        self.assertEqual(self.more(14), 1)
 
     def test_each_line_has_its_drawn_mark_with_the_word_for_a_screen_reader(self):
         self.event('birth', '1890-06-14')
@@ -538,17 +542,16 @@ class DayBoxTests(_Base):
 
     def test_the_legend_says_what_the_marks_mean_and_how_far_back_they_go(self):
         self.event('birth', '1890-06-14')
-        self.event('birth', '1700-07-14')
+        self.event('death', '1700-07-14')
         self.build()
         legend = re.search(r'<p class="wall-legend">.*?</p>', self.page(JUNE)).group(0)
-        self.assertEqual(re.findall(r'mark-(\w+)\.svg', legend), ['born', 'married'])
-        words = ' '.join(re.sub(r'<[^>]+>', ' ', legend).split())
-        self.assertEqual(words, 'In the squares, since 1876: born, married. In the list: '
-                         'b. born, bap. baptised, m. married, d. died, bur. buried, arr. arrived')
-        # No square of July shows a mark, so there is none to explain.
+        self.assertEqual(re.findall(r'mark-(\w+)\.svg', legend), ['born', 'married', 'born'])
+        words = ' '.join(re.sub(r'<[^>]+>', '', legend).split())
+        self.assertEqual(words, 'In the squares, since 1876: born, married. In the list: born')
+        # No square of July shows a mark, so the squares' half is put away.
         july = self.page('calendar/07.html')
-        self.assertIn('<p class="wall-legend">b. born', july)
-        self.assertNotIn('wall-mark', july)
+        self.assertIn('<span class="wall-legend-marks" hidden>', july)
+        self.assertIn('mark-died.svg', july)
         # A phone hides the squares, and with them what their marks mean.
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         phone = '\n'.join(re.findall(r'@media screen and \(max-width: 40rem\) \{\n(.*?)\n\}\n', css, re.S))
@@ -564,7 +567,7 @@ class DayBoxTests(_Base):
                 res = self.build()
                 self.assertEqual(self.years(14), years)
                 self.assertFalse([m for m in res['messages'] if 'calendar_box_years' in m])
-        self.assertIn('In the squares: ', self.page(JUNE))      # no year to name
+        self.assertIn('In the squares<span class="wall-since"></span>: ', self.page(JUNE))      # no year to name
 
     def test_a_wrong_value_warns_and_uses_150(self):
         self.event('birth', '1890-06-14')
@@ -591,7 +594,6 @@ class DayBoxTests(_Base):
         self.event('birth', '1991-06-20', (LIVE,))
         self.build()
         self.assertEqual(self.years(14), ['1890'])
-        self.assertEqual(self.more(14), 1)
         self.assertEqual(self.square(20), '')
         self.assertEqual(day_list(self.page(JUNE)).count('<li '), 2)
 
@@ -604,13 +606,13 @@ class DayBoxTests(_Base):
             ev('burial', 'Margaret Cole', 1921), ev('birth', 'Ida Castle', 1950)]}}
         before = _lib.wall_month_html(2026, month)
         page = (_lib.wall_month_squares_html(2026, month, mark=lambda kind: f'{kind}.svg', box_years=0)
-                + _lib.wall_month_days_html(month))
+                + _lib.wall_month_days_html(month, mark=lambda kind: f'{kind}.svg'))
         self.assertIn('data-kind="death" data-year="1650"', page)
         self.assertIn('wall-mark', page)
         self.assertEqual(_lib.wall_month_html(2026, month), before)
         self.assertIn('d. Caleb Hartley (1650)</span>', before)
         self.assertIn('<span class="wall-line">and 1 more</span>', before)
-        for site_only in ('wall-mark', 'more on this day', '#d-', 'In the squares', 'data-', 'wall-undated', 'wall-legend-list'):
+        for site_only in ('wall-mark', '#d-', 'In the squares', 'data-', 'wall-undated', 'wall-legend-list'):
             self.assertNotIn(site_only, before)
 
 
@@ -659,7 +661,7 @@ class DayNewsTests(_Base):
             ('Fairview Champion \u00b7 1883', '../sources/s-bbbbbbbbbb.html', 'Hunters return'),
             ('1890', '../sources/s-cccccccccc.html', 'Picnic at the mill'),
             ('Easton Star &amp; Sun \u00b7 1903', '../sources/s-aaaaaaaaaa.html', 'Hartley barn &lt;raised&gt;')])
-        square = re.search(r'<span class="day-num">14</span>(.*?)</td>', self.page(JUNE)).group(1)
+        square = re.search(r'class="day-num"[^>]*>14</a>(.*?)</td>', self.page(JUNE)).group(1)
         self.assertIn('<a class="wall-news-mark" href="#d-14" aria-label="3 newspaper articles printed on 14 June"', square)
         self.links_resolve()
 
@@ -687,21 +689,20 @@ class DayNewsTests(_Base):
         self.assertNotIn('wall-news', july)
         self.links_resolve()
 
-    def test_an_article_of_29_february_goes_on_the_28th_in_a_common_year(self):
+    def test_an_article_of_29_february_is_listed_there_and_marked_on_the_28th_in_a_common_year(self):
         self.article('s-aaaaaaaaaa', 'Leap day dance', '1884-02-29')
         feb = 'calendar/02.html'
         self.build(today='2027-03-01')
-        self.assertIn('>1 newspaper article printed on 29 February<', self.day(28, feb))
-        self.assertIn('Fairview Champion \u00b7 1884 (29 February)', self.day(28, feb))
-        self.assertIsNone(self.day(29, feb))
+        self.assertIn('>1 newspaper article printed on 29 February<', self.day(29, feb))
+        self.assertIsNone(self.day(28, feb))
+        self.assertIn('<a class="wall-news-mark" href="#d-29" aria-label="1 newspaper article printed on 29 February"',
+                      self.page(feb))
+        self.links_resolve(feb)
         self.article('s-bbbbbbbbbb', 'Ice on the creek', '1885-02-28')
         self.build(today='2027-03-01')
-        self.assertIn('>2 newspaper articles printed on 28 and 29 February<', self.day(28, feb))
-        self.links_resolve(feb)
-        self.build(today='2028-03-01')
+        self.assertIn('aria-label="2 newspaper articles printed on 28 and 29 February"', self.page(feb))
         self.assertIn('>1 newspaper article printed on 28 February<', self.day(28, feb))
-        self.assertIn('>1 newspaper article printed on 29 February<', self.day(29, feb))
-        self.assertNotIn('(29 February)', self.page(feb))
+        self.links_resolve(feb)
 
     def test_only_an_article_dated_to_the_day_and_no_index_entry_is_listed(self):
         self.article('s-aaaaaaaaaa', 'Year only', '1883')
@@ -776,11 +777,11 @@ class FindInAMonthTests(_Busy):
     def test_every_line_carries_the_kind_and_year_it_already_says(self):
         self.build()
         html = self.page(JUNE)
-        lines = re.findall(r'<li data-kind="(\w+)" data-year="(\d+)">(\w+)\. .*?\((\d+)\)</li>', html)
+        lines = re.findall(r'<li data-kind="(\w+)" data-year="(\d+)" data-p="[^"]+"><img[^>]*? alt="(\w+)".*?\((\d+)\)</li>', html)
         self.assertEqual(len(lines), 19)
-        short = {'birth': 'b', 'marriage': 'm', 'death': 'd', 'baptism': 'bap', 'burial': 'bur'}
+        word = {'birth': 'Born', 'marriage': 'Married', 'death': 'Died', 'baptism': 'Baptised', 'burial': 'Buried'}
         for kind, year, said, said_year in lines:
-            self.assertEqual((short[kind], year), (said, said_year))
+            self.assertEqual((word[kind], year), (said, said_year))
         self.assertEqual(len(re.findall(r'data-year=', html)), 19)
 
     def test_the_controls_are_hidden_until_the_script_shows_them(self):
@@ -803,20 +804,13 @@ class FindInAMonthTests(_Busy):
         self.assertIn('aria-live="polite">19 events<', html)
         self.assertIn('Show the whole month', html)
 
-    def test_the_years_split_where_the_squares_do(self):
-        self.build(today='2026-06-15')
-        html = self.page(JUNE)
-        self.assertIn('data-since="1876"', html)
-        self.assertEqual(re.findall(r'<button type="button" data-value="(\w*)" aria-pressed="(\w+)">([^<]+)<', html),
-                         [('', 'true', 'All years'), ('near', 'false', 'Last 150 years'),
-                          ('before', 'false', 'Before that')])
-        # No limit, or every event on one side of it: nothing to choose.
-        for years in (0, 900, 1):
-            with self.subTest(years=years):
-                self.config(f'{ON}  calendar_box_years: {years}\n')
-                self.build(today='2026-06-15')
-                self.assertNotIn('data-since', self.page(JUNE))
-                self.assertNotIn('All years', self.page(JUNE))
+    def test_the_years_switch_is_there_unless_there_is_no_limit(self):
+        self.build()
+        self.assertIn('data-box-years="150"', self.page(JUNE))
+        self.assertIn('Last 150 years', self.page(JUNE))
+        self.config(f'{ON}  calendar_box_years: 0\n')
+        self.build()
+        self.assertNotIn('All years', self.page(JUNE))
 
     def test_a_short_month_is_a_plain_list(self):
         self.event('birth', '1890-07-01')
@@ -832,7 +826,6 @@ class FindInAMonthTests(_Busy):
         self.build()
         html = self.page('calendar.html')
         self.assertRegex(html, r'<div class="fbar"[^>]* hidden>')
-        self.assertIn('data-year="2026"', html)
         self.assertNotIn('calendar-data.js"', html)
         self.assertNotIn('Fern', html)
         self.assertTrue((self.out / 'data' / 'calendar-data.js').is_file())
@@ -902,7 +895,7 @@ class CalendarScriptTests(unittest.TestCase):
         got = self.node('let n = 0; const real = String.prototype.normalize;'
                         'String.prototype.normalize = function (f) { n++; return real.call(this, f); };'
                         "const out = []; for (const q of ['zoe', 'zoe hart', 'zoe hartley1 z h'])"
-                        ' { n = 0; out.push([C.findInYear(input, q, 2026).length, n]); }'
+                        ' { n = 0; out.push([C.findInYear(input, q).length, n]); }'
                         'console.log(JSON.stringify(out));', data)
         self.assertEqual([found for found, _n in got], [50, 50, 11])
         self.assertLessEqual(got[0][1], 150)
@@ -912,14 +905,13 @@ class CalendarScriptTests(unittest.TestCase):
         data = {'people': [['Thomas Hartley', 'persons/a.html'], ['Mary O\u2019Brien', ''], ['Ada Cole', '']],
                 'events': [['06-14', 'marriage', 1875, [0, 1]], ['02-29', 'birth', 1848, [0]],
                            ['12-05', 'death', 1901, [0], 0], ['01-01', 'birth', 1850, [2]]]}
-        def find(q, year=2026):
-            return self.node('console.log(JSON.stringify(C.findInYear(input[0], input[1], input[2])));', [data, q, year])
+        def find(q):
+            return self.node('console.log(JSON.stringify(C.findInYear(input[0], input[1])));', [data, q])
         got = find('hartley')
         self.assertEqual([(e['names'], e['when'], e['href']) for e in got], [
-            ('Thomas Hartley', 'Born 29 February 1848', 'calendar/02.html#d-28'),
+            ('Thomas Hartley', 'Born 29 February 1848', 'calendar/02.html#d-29'),
             ('Thomas Hartley', 'Died 5 December 1901', 'calendar/12.html#d-5'),
             ('Thomas Hartley and Mary O\u2019Brien', 'Married 14 June 1875', 'calendar/06.html#d-14')])
-        self.assertEqual(find('hartley', 2028)[0]['href'], 'calendar/02.html#d-29')
         self.assertEqual(len(find("thomas o'brien")), 1)       # both names, one wedding
         self.assertEqual((find('  '), find('zzyzx')), ([], []))
 
@@ -982,7 +974,7 @@ class InTheBrowserTests(_Busy):
         self.build()
         cdp = self.open(JUNE)
         self.press(cdp, '[data-value="marriage"]')
-        cdp.value("document.querySelector('td[data-day=d-20] .day-num').click()")
+        cdp.value("document.querySelector('td[data-day=d-20] a.day-num').click()")
         cdp.frames()
         got = cdp.value("(function () { var d = document.querySelector('.wall-day:target');"
                         " return {id: d && d.id, top: d.getBoundingClientRect().top,"
@@ -1032,7 +1024,7 @@ class InTheBrowserTests(_Busy):
 
     def test_the_year_opens_on_this_month_and_finds_a_name(self):
         self.build()
-        cdp = self.open('calendar.html')
+        cdp = self.open('calendar.html#all')
         self.assertEqual(cdp.value("(function () { var li = document.querySelector('.wall-year li');"
                                    " return [li.id, li.textContent.indexOf('This month') >= 0,"
                                    " document.querySelectorAll('.wall-year [aria-current]').length,"
@@ -1052,7 +1044,7 @@ class InTheBrowserTests(_Busy):
         for n in range(60):
             self.event('death', f'{1800 + n}-07-{n % 28 + 1:02d}')
         self.build()
-        cdp = self.open('calendar.html')
+        cdp = self.open('calendar.html#all')
         self.type(cdp, 'obrien')
         cdp.wait_for("document.querySelectorAll('.wall-found li').length > 0")
         seen = ("(function () { var m = document.querySelector('[data-index-more]'); return ["
@@ -1068,7 +1060,7 @@ class InTheBrowserTests(_Busy):
         names = self.out / 'data' / 'calendar-data.js'
         kept = names.read_bytes()
         names.unlink()
-        cdp = self.open('calendar.html')
+        cdp = self.open('calendar.html#all')
         self.type(cdp, 'obrien')
         cdp.wait_for("document.querySelector('[data-index-count]').textContent === 'The list of names did not arrive. Type again to try once more; the months below still open.'")
         self.assertTrue(cdp.value("document.querySelector('[data-index-empty]').hidden"))
@@ -1092,11 +1084,12 @@ class InTheBrowserTests(_Busy):
         cdp.value("document.querySelector('[data-print-list]').click()")
 
     def test_a_month_with_nothing_in_its_squares_prints_its_list(self):
+        this_year = datetime.date.today().year
         for n in range(20):
-            self.event('birth', f'{1850 + n}-07-{n + 3:02d}')      # all before the squares' first year
-        self.event('birth', '1861-09')                             # and one month with no day at all
-        self.build(today='2026-06-15')
-        for rel, said in (('calendar/07.html', '(1869)'), ('calendar/09.html', '(1861)')):
+            self.event('birth', f'{1650 + n}-07-{n + 3:02d}')      # all before the squares' first year
+        self.event('birth', '1661-09')                             # and one month with no day at all
+        self.build(today=f'{this_year}-06-15')
+        for rel, said in (('calendar/07.html', '(1669)'), ('calendar/09.html', '(1661)')):
             with self.subTest(rel):
                 cdp = self.cdp_plain(rel)
                 self.assertTrue(cdp.value("document.querySelector('[data-print-list]').checked"))
@@ -1104,12 +1097,10 @@ class InTheBrowserTests(_Busy):
                     sheets = self.sheets(cdp, paper)
                     self.assertEqual(len(sheets), 1, sheets)
                     self.assertIn(said, sheets[0])
-                    self.assertNotIn('more on this day', sheets[0])
         self.ask_for_the_list(cdp := self.cdp_plain('calendar/07.html'))      # not wanted after all
         sheets = self.sheets(cdp)
         self.assertEqual(len(sheets), 1)
-        self.assertEqual(sheets[0].count('1 more on this day'), 20)
-        self.assertNotIn('(1869)', sheets[0])
+        self.assertNotIn('(1669)', sheets[0])
         self.assertFalse(self.cdp_plain(JUNE).value("document.querySelector('[data-print-list]').checked"))
 
     def cdp_plain(self, rel):
@@ -1122,9 +1113,10 @@ class InTheBrowserTests(_Busy):
         return cdp
 
     def test_a_filtered_list_on_paper_says_so_and_has_only_its_lines(self):
-        self.build(today='2026-06-15')
+        since = datetime.date.today().year - 150       # the script counts from the year shown
+        self.build()
         cdp = self.open(JUNE)
-        self.assertIn('1 more on this day', self.sheets(cdp)[0])      # the grid alone tells of the rest
+        self.assertNotIn('more on this day', self.sheets(cdp)[0])
         self.ask_for_the_list(cdp)
         whole = ' '.join(self.sheets(cdp))
         self.assertIn('(1921)', whole)
@@ -1134,11 +1126,10 @@ class InTheBrowserTests(_Busy):
         cdp.wait_for("document.querySelector('[data-index-count]').textContent === '9 of 19 events'")
         self.press(cdp, '[data-value="death"]')
         self.press(cdp, '[data-value="near"]')
-        grid, listed = self.sheets(cdp)
-        self.assertNotIn('more on this day', grid)
-        self.assertIn('6 of 19 events: names with \u201chartley\u201d, deaths, 1876 and later', listed)
-        self.assertEqual(re.findall(r'(\w+)\. Fern Hartley \((\d+)\)', listed),
-                         [('d', str(y)) for y in (1920, 1921, 1922, 1923, 1924, 1931)])
+        _grid, listed = self.sheets(cdp)
+        self.assertIn('6 of 19 events: names with \u201chartley\u201d, deaths, %d and later' % since, listed)
+        self.assertEqual(re.findall(r'Fern Hartley \((\d+)\)', listed)[-6:],
+                         [str(y) for y in (1924, 1923, 1922, 1921, 1920, 1931)])
         self.assertNotIn('Ada', listed)
         # The screen has its own count, once.
         self.assertFalse(cdp.value("document.querySelector('.wall-chosen').getClientRects().length > 0"))
@@ -1199,6 +1190,106 @@ class InTheBrowserTests(_Busy):
                 sheets, sideways = self.printed(cdp)
                 self.assertGreater(sheets, 1)
                 self.assertTrue(sideways)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class AnyYearAndAncestorsTests(_Base):
+    """The month is drawn for whatever year is asked, and can be narrowed to
+    one person and those they descend from."""
+
+    GRID = ("(function () { var out = {}; document.querySelectorAll('.wall-month td').forEach(function (td) {"
+            " var n = td.querySelector('.day-num'); if (!n) return;"
+            " out[n.textContent] = [td.cellIndex, [].map.call(td.querySelectorAll('.wall-line'),"
+            " function (l) { return l.textContent.trim(); })]; }); return out; })()")
+
+    def setUp(self):
+        super().setUp()
+        self.person(ME, 'Ada Example')
+        self.person(OTHER, 'Fern Example')
+        self.person(QUIET, 'Cole Example')
+        self.source('s-1111111111', 'Register')
+        self.claim('c-1111111111', 's-1111111111', 'birth', '1890-06-14', [ME])
+        self.claim('c-2222222222', 's-1111111111', 'birth', '1920-06-14', [OTHER])
+        self.claim('c-3333333333', 's-1111111111', 'birth', '1892-06-20', [QUIET])
+        self.claim('c-4444444444', 's-1111111111', 'birth', '1892-02-29', [QUIET])
+        # Fern is Ada's child; Cole is no relation.
+        self.conn.execute('INSERT INTO relationships (person_id, rel, other_id) VALUES (?,?,?)',
+                          (OTHER, 'parent', ME))
+        self.config(ON)
+        self.build()
+
+    def open(self, rel, query=''):
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((self.out / rel).as_uri() + query)
+        cdp.wait_for("document.querySelector('.wall-calendar').hasAttribute('data-drawn')", 20, 'the grid')
+        return cdp
+
+    def test_a_month_opens_on_todays_year_and_steps_to_any_other(self):
+        cdp = self.open(JUNE, '?y=2026')
+        self.assertEqual(cdp.value(self.GRID)['14'][0], 0)            # 14 June 2026 is a Sunday
+        cdp.value("document.querySelector('[data-year-step=\\'1\\']').click()")
+        self.assertEqual(cdp.value(self.GRID)['14'][0], 1)            # and a Monday in 2027
+        self.assertEqual(cdp.value("document.querySelector('h1 [data-year-word]').textContent"), '2027')
+        self.assertIn('y=2027', cdp.value("document.querySelector('[rel=next]').getAttribute('href')")
+                      + ('y=2027' if datetime.date.today().year == 2027 else ''))
+        # Squares reach 150 years back from the year shown.
+        cdp.value("(function () { var y = document.querySelector('[data-year-box]'); y.value = 1900;"
+                  " y.dispatchEvent(new Event('change')); })()")
+        grid = cdp.value(self.GRID)
+        self.assertEqual(grid['14'][1], ['Ada Example (1890)'])       # Fern is not born yet
+        plain = self.open(JUNE)
+        self.assertEqual(plain.value("document.querySelector('[data-year-box]').value"),
+                         str(datetime.date.today().year))
+
+    def test_february_follows_the_year(self):
+        cdp = self.open('calendar/02.html', '?y=2028')
+        self.assertEqual(cdp.value(self.GRID)['29'][1], ['Cole Example (1892)'])
+        cdp.value("document.querySelector('[data-year-step=\\'-1\\']').click()")
+        grid = cdp.value(self.GRID)
+        self.assertNotIn('29', grid)
+        self.assertEqual(grid['28'][1], ['Cole Example (29 February) (1892)'])
+
+    def test_ancestors_of_one_person_leaves_their_line_only(self):
+        cdp = self.open(JUNE, f'?of={OTHER}')
+        cdp.wait_for("!document.querySelector('.wall-of').hidden", 20, 'the choice')
+        grid = cdp.value(self.GRID)
+        self.assertEqual(grid['14'][1], ['Fern Example (1920)', 'Ada Example (1890)'])
+        self.assertEqual(grid['20'][1], [])
+        self.assertFalse(cdp.value("document.querySelector('#d-20').getClientRects().length > 0"))
+        self.assertIn('Only Fern Example and their ancestors: 2 events in June.',
+                      cdp.value("document.querySelector('.wall-of').textContent"))
+        self.assertIn(f'of={OTHER}', cdp.value("document.querySelector('[rel=next]').getAttribute('href')"))
+        cdp.value("document.querySelector('[data-everyone]').click()")
+        self.assertEqual(cdp.value(self.GRID)['20'][1], ['Cole Example (1892)'])
+
+    def test_a_person_is_chosen_by_typing_their_name(self):
+        cdp = self.open(JUNE)
+        cdp.value("(function () { var q = document.getElementById('wall-of-box'); q.focus(); q.value = 'fern';"
+                  " q.dispatchEvent(new Event('input')); })()")
+        cdp.wait_for("!!document.querySelector('.wall-pick [role=option]')", 20, 'the names')
+        cdp.value("document.querySelector('.wall-pick [role=option]')"
+                  ".dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
+        self.assertEqual(cdp.value(self.GRID)['20'][1], [])
+
+    def test_a_name_is_still_offered_with_the_search_box_turned_off(self):
+        self.config(ON + '  search: false\n')
+        self.build()
+        html = self.page(JUNE)
+        self.assertNotIn('site-search', html)
+        self.assertEqual(html.count('vendor/fha-search.js'), 1)
+        cdp = self.open(JUNE)
+        cdp.value("(function () { var q = document.getElementById('wall-of-box'); q.focus(); q.value = 'fern';"
+                  " q.dispatchEvent(new Event('input')); })()")
+        cdp.wait_for("!!document.querySelector('.wall-pick [role=option]')", 20, 'the names')
+
+    def test_the_calendar_opens_on_todays_month(self):
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.send('Page.navigate', url=(self.out / 'calendar.html').as_uri())
+        cdp.wait_for(f"location.pathname.endsWith('/calendar/{datetime.date.today().month:02d}.html')", 20, 'today')
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -1325,7 +1416,7 @@ class HomeLinksTests(_Base):
             self.assertEqual(at[8, 20, True, 2027], 'calendar/08.html#d-26')
             self.assertEqual(at[5, 1, False, 2027], 'calendar/05.html')
             # Only the 29th has anything, and the data cannot say whether the page does.
-            self.assertEqual(at[2, 29, False, 2028], 'calendar/02.html')
+            self.assertEqual(at[2, 29, False, 2028], 'calendar/02.html#d-29')
 
     @unittest.skipUnless(CHROME, 'Chrome is not installed')
     def test_the_links_on_the_page_on_a_quiet_day(self):

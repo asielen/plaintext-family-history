@@ -6,25 +6,39 @@
 {#- One month of the family calendar (calendar/06.html; TOOLING §12). The
     grid is laid out by the same code as the private printed calendar
     (`fha calendar --format html`); the site passes in only the events its own
-    privacy rules allow. The links between months need no script. Finding a
-    name, choosing kinds and years, and the print button do
-    (vendor/fha-calendar.js), so they are hidden until it runs. In a month
-    with nothing to show in any square (`bare`) the list prints unless the
-    reader says otherwise. A day's newspaper articles are a closed fold at its
-    end and are never printed, so a heading with only those under it
-    (`only_news`) is left off paper. -#}
-<article class="wall-calendar{% if bare %} is-bare prints-list{% endif %}"{% if bar %} data-index="calendar-month"{% endif %}{% if since %} data-since="{{ since }}"{% endif %}>
-  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} {{ year }}</h1>
+    privacy rules allow. It arrives drawn for the build's year, and the links
+    between months need no script. Any other year, "Ancestors of", finding a
+    name, choosing kinds and the print button need vendor/fha-calendar.js, so
+    they are hidden until it runs. In a month with nothing to show in any
+    square (`bare`) the list prints unless the reader says otherwise. A day's
+    newspaper articles are a closed fold at its end and are never printed, so a
+    heading with only those under it (`only_news`) is left off paper. -#}
+<article class="wall-calendar{% if bare %} is-bare prints-list{% endif %}" data-month="{{ month }}" data-box-years="{{ box_years }}"{% if bar %} data-index="calendar-month"{% endif %}>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ name }} <span data-year-word>{{ year }}</span></h1>
   <div class="wall-nav">
     <nav class="wall-steps" aria-label="Previous and next month">
       <a href="{{ previous.href }}" rel="prev">Previous month: {{ previous.label }}</a>
       <a href="{{ next.href }}" rel="next">Next month: {{ next.label }}</a>
-      <a href="../calendar.html">The whole year {{ year }}</a>
+      <a href="../calendar.html#all">All months</a>
     </nav>
-    {{ parts.page_links(months, 'Months of ' ~ year) }}
+    {{ parts.page_links(months, 'Months') }}
+    <div class="wall-choose">
+    <div class="wall-when" data-scripted hidden>
+      <button type="button" class="ctl wall-arrow" data-year-step="-1" aria-label="Year before" title="Year before">{{ icon('prev') }}</button>
+      <span class="ctl wall-year-ctl"><label for="wall-year-box" class="visually-hidden">Year</label><input type="number" id="wall-year-box" data-year-box min="1" max="9999" autocomplete="off"></span>
+      <button type="button" class="ctl wall-arrow" data-year-step="1" aria-label="Year after" title="Year after">{{ icon('next') }}</button>
+      <a href="{{ '%02d'|format(month) }}.html" data-today>This month</a>
+    </div>
+    {% if family %}<div class="wall-pick" data-scripted hidden>
+      <span class="ctl ctl-picker">{{ icon('person') }}<label for="wall-of-box" class="visually-hidden">Show only the ancestors of</label><input type="search" id="wall-of-box" placeholder="Everyone, or ancestors of…" autocomplete="off"></span>
+      <button type="button" class="ctl" data-everyone hidden>{{ icon('close') }}Show everyone</button>
+      <span class="note" data-pick-said aria-live="polite"></span>
+    </div>{% endif %}
+    </div>
   </div>
+  <p class="wall-of" aria-live="polite" hidden></p>
   <p class="print-page wall-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this month</button>
-    {%- if count %} <label><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}> Also print the full list</label>{% endif %}</p>
+    {%- if count %} <label class="ctl"><input type="checkbox" data-print-list autocomplete="off"{% if bare %} checked{% endif %}>Also print the full list</label>{% endif %}</p>
   {{ squares }}
   {% if days %}<div class="wall-days">
     {% if dated %}<h2{% if only_news %} class="wall-only-news"{% endif %}>{{ name }}, day by day</h2>{% endif %}
@@ -32,7 +46,7 @@
     {% set search = {'label': 'Find a name in ' ~ name, 'placeholder': 'Find a name'} %}
     {% set pills = {'key': 'kind', 'label': 'Kind of event', 'options': kinds, 'all_count': count} if kinds | length > 1 else none %}
     {% set said = '{:,} events'.format(count) %}
-    {% if since %}
+    {% if box_years %}
     {% call parts.filter_bar('Choose which events to show', search=search, pills=pills, count=said, clear='Show the whole month') %}
       {{ parts.switch('period', 'Years', [{'value': '', 'label': 'All years'}, {'value': 'near', 'label': 'Last ' ~ box_years ~ ' years'},
                                           {'value': 'before', 'label': 'Before that'}], '') }}
@@ -47,4 +61,7 @@
   </div>{% endif %}
 </article>
 <script src="{{ root_prefix }}/vendor/fha-calendar.js" defer></script>
+{#- The name box's suggestions are the search box's script, which the page
+    otherwise has only when the site has a search box (`site: search`). -#}
+{% if family and not show_search %}<script src="{{ root_prefix }}/vendor/fha-search.js" defer></script>{% endif %}
 {% endblock %}
