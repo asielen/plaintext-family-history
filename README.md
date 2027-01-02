@@ -6,11 +6,11 @@ A family-history archive made of plain files you can open in any text editor, wi
 
 ![spec](https://img.shields.io/badge/spec-v2.109-blue) ![works with](https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex_%7C_Human-8A2BE2) ![format](https://img.shields.io/badge/format-plain_text-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-[![How the archive works. Sources and conclusions are plain files in the archive. An index is computed from them, and the tools use it to build a website and charts. An AI assistant works with the archive, the index and the tools.](images/how-it-works.svg)](images/how-it-works.svg)
-
 For a hundred years genealogy lived in a filing cabinet, and anyone could open the drawer. No login, no subscription, no file format that stopped opening. Your great-grandchildren could pull the folder and read it. Modern genealogy software and websites have lost that.
 
 Plaintext is that filing cabinet, built to last for generations. Your records are ordinary files in formats that will still open decades from now: Markdown text, CSV and YAML, JPEG and TIFF images with their captions written inside them. Every fact traces back to the source that states it, and nothing the AI suggests counts until you accept it. Search, family trees, a website and the assistant all sit on top of those files and are rebuilt from them. Delete every one of those layers and the archive still reads.
+
+[![How the archive works. Sources and conclusions are plain files in the archive. An index is computed from them, and the tools use it to build a website and charts. An AI assistant works with the archive, the index and the tools.](images/how-it-works.svg)](images/how-it-works.svg)
 
 ## Start your archive
 
